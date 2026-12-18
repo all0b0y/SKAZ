@@ -429,9 +429,9 @@ def test_instructions_offer_the_canvas_and_self_check_and_leave_values_to_the_ca
     text = instructions(None)
     rules = text[text.index("<canvas>"):]
     assert "skaz_answer_blocks" in rules and "```skaz-canvas" in rules and "self_check" in rules
-    assert "At most 2 canvases" in rules  # default cap
-    assert "Keep short answers, greetings, code and plain-text requests plain" in rules
-    assert "only shows information" in rules and "skaz_ask_user" in rules
+    assert "At most 3 canvases" in rules  # default cap
+    assert "never force one on greetings, short direct replies, code or plain-text requests" in rules
+    assert "strictly local" in rules and "skaz_ask_user" in rules
     for name in canvas.COMPONENTS:
         assert name in rules
     # One compact example that SKAZ draws as written, and its sources after the fence.
@@ -486,3 +486,25 @@ async def test_the_answer_blocks_tool_returns_the_canvas_catalog_and_self_check(
     assert only["blocks"] == [] and only["rules"] == [] and "hint" not in only
     refused = await tools.call("skaz_answer_blocks", {"names": []})
     assert refused.is_error
+
+
+def test_scene_line_supports_label_and_build_keeps_valid_scene_elements() -> None:
+    from skaz.knowledge.answer_blocks import canvas
+
+    payload = "\n".join([
+        json.dumps({"updateComponents": {"components": [
+            {"id": "root", "component": "Column", "children": ["sc", "unsafe"]},
+            {"id": "sc", "component": "Scene", "width": 400, "height": 160, "elements": [
+                {"shape": "rect", "x": 20, "y": 40, "width": 80, "height": 40, "label": "Input"},
+                {"shape": "line", "x1": 100, "y1": 60, "x2": 240, "y2": 60, "arrow": "end", "label": "Flow"},
+                {"shape": "path", "d": "javascript:alert(1)"},
+            ]},
+            {"id": "unsafe", "component": "Scene", "elements": [{"shape": "path", "d": "javascript:alert(1)"}]},
+        ]}}),
+    ])
+    block, hidden = canvas.build(payload)
+    assert hidden == 1
+    assert [c.id for c in block.components] == ["root", "sc"]
+    scene = block.components[1]
+    assert len(scene.elements) == 2
+    assert scene.elements[1].label == "Flow"

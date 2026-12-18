@@ -3,7 +3,7 @@ import type { KbFailure } from '../../frontend/src/api/kb/types.gen';
 import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import type { BbChatMessage } from '../../frontend/src/api/bbChat';
 import type { KbCitation, KbMessage, KbMessagePart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
-import { libraryAction, normalizeSkazToolName } from './materialActivity';
+import { codeModeAction, libraryAction, normalizeSkazToolName } from './materialActivity';
 import { record as fields, text as plainText } from './capabilityValues';
 
 export interface BbSourceRef { material_id: string; seg: number }
@@ -229,7 +229,12 @@ export function isPlanCall(row: RawTimelineRow): boolean {
 
 function work(row: RawTimelineRow, id: string): KbToolPart & { command?: string; note?: string } {
   const name = typeof row.workKind === 'string' && labels.has(row.workKind) ? row.workKind : 'bb';
-  const action = name === 'tool' ? libraryAction(row.toolName, row.status === 'running') : undefined;
+  const normalized = typeof row.toolName === 'string' ? normalizeSkazToolName(row.toolName) : '';
+  const action = name === 'tool'
+    ? ((normalized === 'execute' || normalized === 'codemode'
+      ? codeModeAction(row.toolArgs, row.status === 'running')
+      : undefined) ?? libraryAction(row.toolName, row.status === 'running'))
+    : undefined;
   // BB provides queries separately from results and page contents.
   const note = name === 'web-search' && Array.isArray(row.queries)
     ? row.queries.slice(0, 12).map(query => plainText(query, 1024)).filter(Boolean).join(' · ')

@@ -62,7 +62,7 @@ ChatLookup = Callable[[str], tuple[str, Sequence[Message]] | None]
 
 #: The chat prompt's version. Any change to the rules gets the next one, with its full text in
 #: ``prompts/<version>.md`` and a line in ``prompts/CHANGELOG.md`` (``prompt_snapshot``).
-PROMPT_VERSION = "chat-v2"
+PROMPT_VERSION = "chat-v3"
 VERSION_MARKER = f"<prompt_version>{PROMPT_VERSION}</prompt_version>"
 
 ANSWER_DELIVERY = """\
@@ -107,33 +107,48 @@ and stop once the request is satisfied. Send the finished answer.
 </reply_check>"""
 
 _CANVAS_CHOICES = """\
-- "A vs B", the same criteria across options -> a Table, or Tabs with one view per option.
-- Numbers that matter -> Stat components in a Row; measured values -> a Chart (bar to compare, line \
-for a trend over an ordered axis).
-- An overview of several parts or concepts -> Cards in a Column, or Tabs; many facts with the same \
-fields -> a Table.
-- Flashcards, cards to memorize, a test, an exam or a quiz -> the study tools, not a canvas, self_check \
-or Markdown; one check question while explaining a part -> a self_check block."""
+Choose the visual form that fits the idea best — combine components freely inside the canvas:
+- Spatial relationships, systems, architectures, mechanisms, pipelines, concepts/sets, geometry or mental models -> \
+Scene (declarative vector shapes, arrows, paths, parametric curves, groups, optional click-to-inspect via onSelect); \
+prefer a canvas Scene (with Cards, Stats or Tabs) over Mermaid for structured or interactive explanations.
+- Quantitative relationships, parameter sensitivity or "what happens if X changes" -> Slider / Choice / \
+Toggle bound via @path to a Scene, formula Chart (expr over xRange), Stat or conditional Text/Card (calc, format, when).
+- Comparisons across shared criteria -> Table, or Tabs with one view per option; key quantities -> Stat in a Row; \
+measured series -> Chart (bar to compare, line for trends).
+- Multi-part overviews -> Cards in a Column, or Tabs; flashcards, decks, tests or quizzes -> the study tools, \
+not a canvas, self_check or Markdown; one check question inside an explanation -> a self_check block."""
 
 _CANVAS = """\
 <canvas>
-Canvas: SKAZ draws what you lay out in a ```skaz-canvas fence with A2UI components, live while you \
-write: a table, a chart, key numbers, an overview in cards or tabs. Use one when the user asks for a \
-table, a chart or a visual, or when the answer is a comparison, a set of numbers or a structured \
-overview that reads better laid out than told. Keep short answers, greetings, code and plain-text \
-requests plain. At most 2 canvases per answer, with a sentence of prose around them, not a repeat of \
-their contents.
+Canvas: SKAZ draws what you compose in a ```skaz-canvas fence with A2UI components, live while you \
+write. When explaining how a system, architecture, mechanism, pipeline, concept or quantitative \
+relationship works — or comparing options or presenting structured data — compose concise, \
+single-purpose canvases woven inline into your prose right where each idea needs a visual (for \
+example: explain the mechanism -> a focused Scene -> continue the prose -> a focused Table or Chart \
+if a later section needs one) instead of packing everything into one giant canvas; never force one on \
+greetings, short direct replies, code or plain-text requests. At most 3 canvases per answer, each with \
+one clear visual focus.
 {canvas_choices}
-A canvas only shows information. Never put in it a question to the user (that is skaz_ask_user), a \
-plan or an approval, a permission, a button, a link, an input or a tool call: the catalog has none.
-Before the first canvas of a chat, call skaz_answer_blocks with ["canvas"] for the component catalog. \
-Write A2UI v1.0 messages, one JSON object per line, each {"updateComponents":{"components":[...]}}. \
-Start with the component whose id is "root", then its children top-down, a few components per line, \
-so the user sees it build. Components: Column, Row (up to 4 side by side), Card, Tabs, Divider, Text \
-(Markdown and $math$), List, Table, Chart (bar or line), Stat. Children are referred to by id; each \
-component sits in one place. Use only supported facts and values; never invent numbers to fill one.
-Never put citation tokens inside a canvas: cite the fragments it rests on right after the closing \
-``` (⟦m:...|...⟧, ⟦p:...⟧, ⟦w:...⟧). If it rests on your own knowledge, put ⟦knowledge⟧ before the fence.
+A canvas is strictly local to the answer: users can explore parameters and inspect elements on the \
+canvas, never trigger actions, open external URLs, run tools or answer questions to you (questions use \
+skaz_ask_user; plans/approvals stay out of the canvas).
+Visual-first layout: inside an interactive canvas, put the title and main visual (Scene or Chart) \
+first, optional key Stat readouts, and compact controls below the visual. Prefer one Choice segmented \
+selector for sequential phases or modes (such as handshake steps) instead of many separate Toggle \
+switches; keep controls concise (at most 2-3 Sliders or 1-3 Toggles).
+Before the first canvas of a chat, call skaz_answer_blocks with ["canvas"] to inspect the component \
+and function schemas. Write A2UI v1.0 JSONL — 1 or 2 small components per JSON line: optional \
+{{"updateDataModel":{{"path":"/","value":{{...}}}}}} and {{"updateComponents":{{"components":[...]}}}}. \
+Start with "root", then stream each component on its own line top-down (never pack the whole canvas \
+onto one giant line) so the user watches the canvas build piece by piece.
+Components: Column, Row (up to 4 side by side), Card, Tabs, Divider, Text (Markdown and $math$), List, \
+Table, Chart (discrete values or formula expr), Stat, Slider, Choice, Toggle, Scene (vector drawing). \
+Children are referenced by id; each component sits in one place. Dynamic fields bind via {{"@path":"/k"}} \
+and pure local {{"@call":"calc"|"format"|"when","args":{{...}}}}.
+Keep factual claims and measurements grounded in real evidence (never invent source figures); when \
+building an illustrative/conceptual model or simulation from general knowledge, make clear it is schematic \
+and place ⟦knowledge⟧ before the fence. Never put citation tokens inside a canvas: cite supporting \
+sources right after the closing ``` (⟦m:...|...⟧, ⟦p:...⟧, ⟦w:...⟧).
 A self_check block (```skaz-block; its schema comes from skaz_answer_blocks) is one check question \
 inside an explanation, never a test.
 Example with fictitious values and ids; replace everything, never copy them:
@@ -144,7 +159,8 @@ Example with fictitious values and ids; replace everything, never copy them:
 
 def canvas_rules() -> str:
     """The canvas rules both chat prompts share."""
-    return (_CANVAS.replace("{canvas_choices}", _CANVAS_CHOICES)
+    return (_CANVAS.replace("{{", "{").replace("}}", "}")
+            .replace("{canvas_choices}", _CANVAS_CHOICES)
             .replace("{canvas_example}", canvas.fence(canvas.PROMPT_EXAMPLE)))
 
 INSTRUCTIONS = """\

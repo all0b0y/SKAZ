@@ -5,6 +5,17 @@ Every change to the chat rules (`chats/context.py`: `bb_instructions` and `instr
 starts with `<prompt_version>…</prompt_version>` from chat-v2 on. `test_chat_prompt_versions.py` fails
 when the text changes without a new version.
 
+## chat-v3 — 2026-12-18
+
+- Universal A2UI canvas (`skaz:canvas/v1`, backward-compatible): adds declarative vector `Scene`
+  drawings (`circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon`, `path`, parametric `curve`,
+  `text`, `group`, click-to-inspect `onSelect`), local exploration controls (`Slider`, `Choice`, `Toggle`),
+  formula-driven `Chart` curves (`expr` over `xRange`), `updateDataModel`, `@path`, and pure local
+  `@call` functions (`calc`, `format`, `when`).
+- Universal guidance: use the canvas only when visual, spatial, comparative or interactive exploration
+  genuinely improves understanding and retention over prose, with creative freedom inside the canvas and
+  strict local-only boundaries (no actions, external links, user questions or tool calls).
+
 ## chat-v2 — 2026-12-18
 
 - One A2UI canvas (```` ```skaz-canvas ````, catalog `skaz:canvas/v1`) replaces the presentation answer

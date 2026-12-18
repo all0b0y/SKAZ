@@ -224,7 +224,7 @@ async def test_every_engine_gets_a_concrete_block_choice_guide_and_valid_example
     rules = env.agents.engines[engine].turns[-1].instructions
     from skaz.knowledge.answer_blocks import canvas
 
-    assert "A vs B" in rules and "a Table, or Tabs" in rules and "Stat components in a Row" in rules
+    assert "Spatial relationships" in rules and "Comparisons across shared criteria" in rules and "Quantitative relationships" in rules
     assert "⟦knowledge⟧" in rules
     assert "skaz_web_read" in rules
     assert "Ask for permission to use general knowledge" not in rules

@@ -508,45 +508,81 @@ export interface KbBranchParent {
   seq: number;
 }
 
-/** A checked canvas: its components in reading order, ``root`` first. */
+/** A checked canvas: its components in reading order, ``root`` first, plus optional initial data model. */
 export interface KbCanvasBlock {
   kind: "canvas";
   title: string | null;
-  components: Array<KbCanvasColumn | KbCanvasRow | KbCanvasCard | KbCanvasTabs | KbCanvasDivider | KbCanvasText | KbCanvasList | KbCanvasTable | KbCanvasChart | KbCanvasStat>;
+  components: Array<KbCanvasColumn | KbCanvasRow | KbCanvasCard | KbCanvasTabs | KbCanvasDivider | KbCanvasText | KbCanvasList | KbCanvasTable | KbCanvasChart | KbCanvasStat | KbCanvasSlider | KbCanvasChoice | KbCanvasToggle | KbCanvasScene>;
+  data_model?: Record<string, KbJsonValue>;
+}
+
+/** Pure local function call evaluated reactively against the canvas data model. */
+export interface KbCanvasCall {
+  "@call": "calc" | "format" | "when";
+  args?: Record<string, KbJsonValue>;
 }
 
 /** One child in a card, with an optional heading. */
 export interface KbCanvasCard {
   id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
   component: "Card";
-  title?: string | null;
+  title?: string | KbCanvasDataPath | KbCanvasCall | null;
   child: string;
 }
 
-/** Numbers per label as bars or lines; the user hovers for values and hides a series. */
+/** Measured bars/lines (with ``labels``) or reactive mathematical plots (``expr`` over ``xRange``). */
 export interface KbCanvasChart {
   id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
   component: "Chart";
-  variant?: "bar" | "line";
-  labels: Array<string>;
+  variant?: "bar" | "line" | "plot";
+  labels?: Array<string> | null;
   series: Array<KbCanvasSeries>;
   unit?: string | null;
+  xRange?: Array<number> | null;
+  yRange?: Array<number> | null;
+  xLabel?: string | null;
+  samples?: number;
+}
+
+/** Local segmented selector bound to a string ``@path``. */
+export interface KbCanvasChoice {
+  id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  component: "Choice";
+  label?: string | KbCanvasDataPath | KbCanvasCall | null;
+  value: KbCanvasDataPath;
+  options: Array<KbCanvasChoiceOption>;
+}
+
+export interface KbCanvasChoiceOption {
+  label: string;
+  value: string;
 }
 
 /** Children one under another. */
 export interface KbCanvasColumn {
   id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
   component: "Column";
   children: Array<string>;
 }
 
+/** Reference to a value in the local canvas data model (``{"@path": "/k"}``). */
+export interface KbCanvasDataPath {
+  "@path": string;
+}
+
 export interface KbCanvasDivider {
   id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
   component: "Divider";
 }
 
 export interface KbCanvasList {
   id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
   component: "List";
   items: Array<string>;
   ordered?: boolean;
@@ -555,22 +591,200 @@ export interface KbCanvasList {
 /** A few short children side by side (they stack on a narrow screen). */
 export interface KbCanvasRow {
   id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
   component: "Row";
   children: Array<string>;
 }
 
-export interface KbCanvasSeries {
-  name: string;
-  values: Array<number | null>;
+/** Universal declarative vector canvas (shapes, arrows, paths, parametric curves, groups, click selection). */
+export interface KbCanvasScene {
+  id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  component: "Scene";
+  width?: number;
+  height?: number;
+  title?: string | KbCanvasDataPath | KbCanvasCall | null;
+  grid?: boolean;
+  elements: Array<KbCanvasSceneCircle | KbCanvasSceneEllipse | KbCanvasSceneRect | KbCanvasSceneLine | KbCanvasScenePolyline | KbCanvasScenePolygon | KbCanvasScenePath | KbCanvasSceneCurve | KbCanvasSceneText | KbCanvasSceneGroup>;
 }
 
-/** One key number with what it is. */
+export interface KbCanvasSceneCircle {
+  tone?: "ink" | "muted" | "accent" | "positive" | "negative" | "caution" | "info" | KbCanvasDataPath | KbCanvasCall;
+  fill?: "none" | "solid" | "soft" | "hatch" | "dots" | "grid" | "stripe" | KbCanvasDataPath | KbCanvasCall;
+  stroke?: "solid" | "dashed" | "dotted" | "none" | KbCanvasDataPath | KbCanvasCall;
+  strokeWidth?: number | null;
+  opacity?: number | KbCanvasDataPath | KbCanvasCall | null;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  onSelect?: KbCanvasSceneSelect | null;
+  shape: "circle";
+  cx: number | KbCanvasDataPath | KbCanvasCall;
+  cy: number | KbCanvasDataPath | KbCanvasCall;
+  r: number | KbCanvasDataPath | KbCanvasCall;
+  label?: string | KbCanvasDataPath | KbCanvasCall | null;
+}
+
+export interface KbCanvasSceneCurve {
+  tone?: "ink" | "muted" | "accent" | "positive" | "negative" | "caution" | "info" | KbCanvasDataPath | KbCanvasCall;
+  fill?: "none" | "solid" | "soft" | "hatch" | "dots" | "grid" | "stripe" | KbCanvasDataPath | KbCanvasCall;
+  stroke?: "solid" | "dashed" | "dotted" | "none" | KbCanvasDataPath | KbCanvasCall;
+  strokeWidth?: number | null;
+  opacity?: number | KbCanvasDataPath | KbCanvasCall | null;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  onSelect?: KbCanvasSceneSelect | null;
+  shape: "curve";
+  xExpr: string;
+  yExpr: string;
+  tMin?: number;
+  tMax?: number;
+  samples?: number;
+  closed?: boolean;
+}
+
+export interface KbCanvasSceneEllipse {
+  tone?: "ink" | "muted" | "accent" | "positive" | "negative" | "caution" | "info" | KbCanvasDataPath | KbCanvasCall;
+  fill?: "none" | "solid" | "soft" | "hatch" | "dots" | "grid" | "stripe" | KbCanvasDataPath | KbCanvasCall;
+  stroke?: "solid" | "dashed" | "dotted" | "none" | KbCanvasDataPath | KbCanvasCall;
+  strokeWidth?: number | null;
+  opacity?: number | KbCanvasDataPath | KbCanvasCall | null;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  onSelect?: KbCanvasSceneSelect | null;
+  shape: "ellipse";
+  cx: number | KbCanvasDataPath | KbCanvasCall;
+  cy: number | KbCanvasDataPath | KbCanvasCall;
+  rx: number | KbCanvasDataPath | KbCanvasCall;
+  ry: number | KbCanvasDataPath | KbCanvasCall;
+  label?: string | KbCanvasDataPath | KbCanvasCall | null;
+}
+
+export interface KbCanvasSceneGroup {
+  shape: "group";
+  tx?: number | KbCanvasDataPath | KbCanvasCall | null;
+  ty?: number | KbCanvasDataPath | KbCanvasCall | null;
+  rotate?: number | KbCanvasDataPath | KbCanvasCall | null;
+  scale?: number | KbCanvasDataPath | KbCanvasCall | null;
+  originX?: number | KbCanvasDataPath | KbCanvasCall | null;
+  originY?: number | KbCanvasDataPath | KbCanvasCall | null;
+  opacity?: number | KbCanvasDataPath | KbCanvasCall | null;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  elements: Array<KbCanvasSceneCircle | KbCanvasSceneEllipse | KbCanvasSceneRect | KbCanvasSceneLine | KbCanvasScenePolyline | KbCanvasScenePolygon | KbCanvasScenePath | KbCanvasSceneCurve | KbCanvasSceneText | KbCanvasSceneGroup>;
+}
+
+export interface KbCanvasSceneLine {
+  shape: "line";
+  x1: number | KbCanvasDataPath | KbCanvasCall;
+  y1: number | KbCanvasDataPath | KbCanvasCall;
+  x2: number | KbCanvasDataPath | KbCanvasCall;
+  y2: number | KbCanvasDataPath | KbCanvasCall;
+  arrow?: "none" | "end" | "start" | "both";
+  tone?: "ink" | "muted" | "accent" | "positive" | "negative" | "caution" | "info" | KbCanvasDataPath | KbCanvasCall;
+  stroke?: "solid" | "dashed" | "dotted" | "none" | KbCanvasDataPath | KbCanvasCall;
+  strokeWidth?: number | null;
+  opacity?: number | KbCanvasDataPath | KbCanvasCall | null;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+}
+
+export interface KbCanvasScenePath {
+  tone?: "ink" | "muted" | "accent" | "positive" | "negative" | "caution" | "info" | KbCanvasDataPath | KbCanvasCall;
+  fill?: "none" | "solid" | "soft" | "hatch" | "dots" | "grid" | "stripe" | KbCanvasDataPath | KbCanvasCall;
+  stroke?: "solid" | "dashed" | "dotted" | "none" | KbCanvasDataPath | KbCanvasCall;
+  strokeWidth?: number | null;
+  opacity?: number | KbCanvasDataPath | KbCanvasCall | null;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  onSelect?: KbCanvasSceneSelect | null;
+  shape: "path";
+  d: string | KbCanvasDataPath | KbCanvasCall;
+}
+
+export interface KbCanvasScenePolygon {
+  tone?: "ink" | "muted" | "accent" | "positive" | "negative" | "caution" | "info" | KbCanvasDataPath | KbCanvasCall;
+  fill?: "none" | "solid" | "soft" | "hatch" | "dots" | "grid" | "stripe" | KbCanvasDataPath | KbCanvasCall;
+  stroke?: "solid" | "dashed" | "dotted" | "none" | KbCanvasDataPath | KbCanvasCall;
+  strokeWidth?: number | null;
+  opacity?: number | KbCanvasDataPath | KbCanvasCall | null;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  onSelect?: KbCanvasSceneSelect | null;
+  shape: "polygon";
+  points: Array<Array<number | KbCanvasDataPath | KbCanvasCall>>;
+  label?: string | KbCanvasDataPath | KbCanvasCall | null;
+}
+
+export interface KbCanvasScenePolyline {
+  tone?: "ink" | "muted" | "accent" | "positive" | "negative" | "caution" | "info" | KbCanvasDataPath | KbCanvasCall;
+  fill?: "none" | "solid" | "soft" | "hatch" | "dots" | "grid" | "stripe" | KbCanvasDataPath | KbCanvasCall;
+  stroke?: "solid" | "dashed" | "dotted" | "none" | KbCanvasDataPath | KbCanvasCall;
+  strokeWidth?: number | null;
+  opacity?: number | KbCanvasDataPath | KbCanvasCall | null;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  onSelect?: KbCanvasSceneSelect | null;
+  shape: "polyline";
+  points: Array<Array<number | KbCanvasDataPath | KbCanvasCall>>;
+}
+
+export interface KbCanvasSceneRect {
+  tone?: "ink" | "muted" | "accent" | "positive" | "negative" | "caution" | "info" | KbCanvasDataPath | KbCanvasCall;
+  fill?: "none" | "solid" | "soft" | "hatch" | "dots" | "grid" | "stripe" | KbCanvasDataPath | KbCanvasCall;
+  stroke?: "solid" | "dashed" | "dotted" | "none" | KbCanvasDataPath | KbCanvasCall;
+  strokeWidth?: number | null;
+  opacity?: number | KbCanvasDataPath | KbCanvasCall | null;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  onSelect?: KbCanvasSceneSelect | null;
+  shape: "rect";
+  x: number | KbCanvasDataPath | KbCanvasCall;
+  y: number | KbCanvasDataPath | KbCanvasCall;
+  width: number | KbCanvasDataPath | KbCanvasCall;
+  height: number | KbCanvasDataPath | KbCanvasCall;
+  rx?: number | KbCanvasDataPath | KbCanvasCall | null;
+  label?: string | KbCanvasDataPath | KbCanvasCall | null;
+}
+
+/** Optional local click selection on a scene shape: writes ``value`` to ``path``. */
+export interface KbCanvasSceneSelect {
+  path: string;
+  value: string | number | boolean;
+}
+
+export interface KbCanvasSceneText {
+  shape: "text";
+  x: number | KbCanvasDataPath | KbCanvasCall;
+  y: number | KbCanvasDataPath | KbCanvasCall;
+  text: string | KbCanvasDataPath | KbCanvasCall;
+  align?: "start" | "middle" | "end";
+  size?: "sm" | "md" | "lg";
+  weight?: "normal" | "bold";
+  tone?: "ink" | "muted" | "accent" | "positive" | "negative" | "caution" | "info" | KbCanvasDataPath | KbCanvasCall;
+  opacity?: number | KbCanvasDataPath | KbCanvasCall | null;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  onSelect?: KbCanvasSceneSelect | null;
+}
+
+/** Either discrete ``values`` (matching ``labels``) or a reactive math formula ``expr`` of ``x``. */
+export interface KbCanvasSeries {
+  name: string;
+  values?: Array<number | KbCanvasDataPath | KbCanvasCall | null> | null;
+  expr?: string | null;
+}
+
+/** Local numeric slider bound to ``@path`` for exploring parameters live. */
+export interface KbCanvasSlider {
+  id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  component: "Slider";
+  label: string | KbCanvasDataPath | KbCanvasCall;
+  value: KbCanvasDataPath;
+  min: number;
+  max: number;
+  step?: number | null;
+  unit?: string | null;
+}
+
+/** One key number with what it is (supports dynamic ``@path`` or ``@call``). */
 export interface KbCanvasStat {
   id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
   component: "Stat";
-  value: string;
-  label: string;
-  note?: string | null;
+  value: string | KbCanvasDataPath | KbCanvasCall;
+  label: string | KbCanvasDataPath | KbCanvasCall;
+  note?: string | KbCanvasDataPath | KbCanvasCall | null;
 }
 
 export interface KbCanvasTab {
@@ -581,6 +795,7 @@ export interface KbCanvasTab {
 /** Rows of values under column headings; the user sorts it by a column. */
 export interface KbCanvasTable {
   id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
   component: "Table";
   columns: Array<string>;
   rows: Array<Array<string | number | null>>;
@@ -589,16 +804,27 @@ export interface KbCanvasTable {
 /** Views of the same subject the user switches between. */
 export interface KbCanvasTabs {
   id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
   component: "Tabs";
   tabs: Array<KbCanvasTab>;
 }
 
-/** Markdown with math (``$…$``); ``title``/``subtitle``/``caption`` are one line. */
+/** Markdown with math (``$…$``); ``title``/``subtitle``/``caption`` are one line. May bind via ``@path`` or ``@call``. */
 export interface KbCanvasText {
   id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
   component: "Text";
-  text: string;
+  text: string | KbCanvasDataPath | KbCanvasCall;
   variant?: "title" | "subtitle" | "body" | "caption";
+}
+
+/** Local boolean switch bound to ``@path``. */
+export interface KbCanvasToggle {
+  id: string;
+  visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
+  component: "Toggle";
+  label: string | KbCanvasDataPath | KbCanvasCall;
+  value: KbCanvasDataPath;
 }
 
 export interface KbCauseChainBlock {
@@ -6126,7 +6352,7 @@ export interface KbEndpoints {
   };
   "GET /kb/wiki/catalog": {
     path: Record<string, never>;
-    query: { kind?: "concept" | "note" | "folder" | "analysis" | null; ids?: string | null; limit?: number; after_key?: string | null; after_id?: string | null };
+    query: { kind?: "concept" | "note" | "analysis" | "folder" | null; ids?: string | null; limit?: number; after_key?: string | null; after_id?: string | null };
     body: never;
     response: Array<KbPageRef>;
     status: 200;

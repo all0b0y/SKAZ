@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, protocol, session, shell, systemPreferences } from 'electron';
 import type { Tray } from 'electron';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { migrateLegacyProfile, resolveStorageProfile } from './storageProfile';
 import { BackendManager } from './backend';
@@ -52,7 +53,7 @@ const RENDERER_HTML = path.join(thisDir, '..', 'renderer', 'index.html');
 const APP_ICON = path.join(REPO_ROOT, 'icon', 'icon.png');
 
 // Exact renderer identity for trust checks. Parsed-equality, never prefix match.
-const EXPECTED_RENDERER_URL = isDev && RENDERER_DEV_URL ? RENDERER_DEV_URL : `file://${RENDERER_HTML}`;
+const EXPECTED_RENDERER_URL = isDev && RENDERER_DEV_URL ? RENDERER_DEV_URL : pathToFileURL(RENDERER_HTML).href;
 const EXPECTED_RENDERER_ORIGIN =
   isDev && RENDERER_DEV_URL ? new URL(RENDERER_DEV_URL).origin : 'file://';
 
@@ -372,7 +373,7 @@ function createWindow(): void {
     ...(process.platform === 'darwin' && { vibrancy: 'sidebar' as const, visualEffectState: 'active' as const }),
     ...(process.platform === 'win32' && { backgroundMaterial: 'acrylic' as const }),
     show: false,
-    titleBarStyle: 'hiddenInset',
+    ...(process.platform === 'darwin' && { titleBarStyle: 'hiddenInset' as const }),
     webPreferences: {
       preload: PRELOAD,
       contextIsolation: true,

@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import os
 import signal
+import sys
 import threading
 import time
 
@@ -22,7 +23,38 @@ POLL_SECONDS = 1.0
 SHUTDOWN_GRACE_SECONDS = 10.0
 
 
+def _pid_alive_win32(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    STILL_ACTIVE = 259
+    ERROR_ACCESS_DENIED = 5
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+    exit_code = wintypes.DWORD()
+    try:
+        ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
+    finally:
+        kernel32.CloseHandle(handle)
+    return bool(ok and exit_code.value == STILL_ACTIVE)
+
+
 def _pid_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        return _pid_alive_win32(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -66,7 +98,10 @@ def start() -> threading.Thread | None:
         while not parent_gone(original, declared):
             time.sleep(POLL_SECONDS)
         logger.warning("Desktop process exited; shutting the backend down.")
-        os.kill(os.getpid(), signal.SIGTERM)
+        if sys.platform == "win32":
+            signal.raise_signal(signal.SIGTERM)
+        else:
+            os.kill(os.getpid(), signal.SIGTERM)
         time.sleep(SHUTDOWN_GRACE_SECONDS)
         os._exit(1)
 

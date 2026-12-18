@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -24,26 +25,69 @@ try {
   mkdirSync(data, { mode: 0o700 });
   // The official server runs its migration before creating its listener. Deny all
   // networking for the whole process tree, including during Linux desktop smoke setup.
+  const win32 = process.platform === 'win32';
   const linux = process.platform === 'linux';
-  const sandbox = linux ? '/usr/bin/python3' : '/usr/bin/sandbox-exec';
-  const policy = linux
-    ? ['-I', fileURLToPath(new URL('./bb-seed-linux.py', import.meta.url))]
-    : ['-p', '(version 1)(allow default)(deny network*)'];
-  const child = spawn(sandbox, [
-    ...policy, electron,
-    join(pkg, 'dist/bb-server.js'), '--data-dir', data,
-    '--server-bind-host', '127.0.0.1', '--server-port', '38886',
-  ], {
-    detached: true,
-    stdio: ['ignore', 'ignore', 'inherit'],
-    cwd: scratch,
-    env: { HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TMPDIR: scratch,
-      ELECTRON_RUN_AS_NODE: '1', BB_TELEMETRY: 'false' },
-  });
+  let blocker;
+  let command;
+  let commandArgs;
+  let spawnOptions;
+  if (win32) {
+    blocker = createServer();
+    await new Promise((resolveListen, rejectListen) => {
+      blocker.once('error', rejectListen);
+      blocker.listen(0, '127.0.0.1', resolveListen);
+    });
+    const addr = blocker.address();
+    if (!addr || typeof addr === 'string') { throw new Error('Could not bind temporary port on Windows'); }
+    const winEnv = {};
+    for (const key of ['SystemRoot', 'WINDIR', 'COMSPEC', 'ComSpec', 'PATHEXT', 'PATH', 'Path']) {
+      if (process.env[key]) { winEnv[key] = process.env[key]; }
+    }
+    command = electron;
+    commandArgs = [
+      join(pkg, 'dist/bb-server.js'), '--data-dir', data,
+      '--server-bind-host', '127.0.0.1', '--server-port', String(addr.port),
+    ];
+    spawnOptions = {
+      detached: false,
+      windowsHide: true,
+      stdio: ['ignore', 'ignore', 'inherit'],
+      cwd: scratch,
+      env: {
+        ...winEnv, HOME: home, USERPROFILE: home, TEMP: scratch, TMP: scratch,
+        ELECTRON_RUN_AS_NODE: '1', BB_TELEMETRY: 'false',
+      },
+    };
+  } else {
+    const sandbox = linux ? '/usr/bin/python3' : '/usr/bin/sandbox-exec';
+    const policy = linux
+      ? ['-I', fileURLToPath(new URL('./bb-seed-linux.py', import.meta.url))]
+      : ['-p', '(version 1)(allow default)(deny network*)'];
+    command = sandbox;
+    commandArgs = [
+      ...policy, electron,
+      join(pkg, 'dist/bb-server.js'), '--data-dir', data,
+      '--server-bind-host', '127.0.0.1', '--server-port', '38886',
+    ];
+    spawnOptions = {
+      detached: true,
+      stdio: ['ignore', 'ignore', 'inherit'],
+      cwd: scratch,
+      env: {
+        HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TMPDIR: scratch,
+        ELECTRON_RUN_AS_NODE: '1', BB_TELEMETRY: 'false',
+      },
+    };
+  }
+  const child = spawn(command, commandArgs, spawnOptions);
   const timer = setTimeout(() => {
     if (child.pid !== undefined) {
-      try { process.kill(-child.pid, 'SIGKILL'); } catch (error) {
-        if (error.code !== 'ESRCH') { throw error; }
+      if (win32) {
+        child.kill();
+      } else {
+        try { process.kill(-child.pid, 'SIGKILL'); } catch (error) {
+          if (error.code !== 'ESRCH') { throw error; }
+        }
       }
     }
   }, 30_000);
@@ -53,11 +97,15 @@ try {
       child.once('exit', resolveExit);
     });
     const stderr = readFileSync(join(data, 'logs/server-stdio.log'), 'utf8');
-    if (exitCode !== 1 || !/listen (EPERM|EACCES)\b/.test(stderr)) {
+    const listenPattern = win32 ? /listen (EPERM|EACCES|EADDRINUSE)\b/ : /listen (EPERM|EACCES)\b/;
+    if (exitCode !== 1 || !listenPattern.test(stderr)) {
       throw new Error('bb did not finish its no-network schema initialization');
     }
   } finally {
     clearTimeout(timer);
+    if (blocker?.listening) {
+      await new Promise((resolveClose) => { blocker.close(() => resolveClose()); });
+    }
   }
 
   const database = new DatabaseSync(join(data, 'bb.db'));

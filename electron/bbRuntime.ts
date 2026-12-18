@@ -28,6 +28,10 @@ const INHERITED_ENV = new Set([
   'SSH_AUTH_SOCK', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME',
   'CLAUDE_CONFIG_DIR',
 ]);
+const WIN_INHERITED_ENV = [
+  'SystemRoot', 'WINDIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+  'COMSPEC', 'PATHEXT', 'HOMEDRIVE', 'HOMEPATH', 'ProgramFiles', 'ProgramFiles(x86)',
+];
 
 export interface BbRuntimeHandle {
   baseUrl: string;
@@ -105,6 +109,7 @@ async function groupMembers(pid: number, signal?: AbortSignal): Promise<Set<stri
 }
 
 async function processGroupStillRunning(pid: number): Promise<boolean> {
+  if (process.platform === 'win32') { return bbProcessExists(pid); }
   try { return bbProcessExists(-pid); } catch (error) {
     // macOS can report EPERM for a group whose last process has just exited.
     // Confirm absence independently before considering the group stopped.
@@ -129,6 +134,11 @@ async function stopProcess(child: ChildProcess | undefined): Promise<void> {
   // forwarding the signal, the dedicated process group still owns the children.
   child.kill('SIGTERM');
   if (await waitForProcessGroup(pid, STOP_MS)) { return; }
+  if (process.platform === 'win32') {
+    await run('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }).catch(() => undefined);
+    if (!await waitForProcessGroup(pid, KILL_MS)) { throw new Error('The bb process group did not stop'); }
+    return;
+  }
   try { process.kill(-pid, 'SIGKILL'); } catch (error) {
     if (hasErrorCode(error, 'ESRCH')) { return; }
     if (hasErrorCode(error, 'EPERM') && !await processGroupStillRunning(pid)) { return; }
@@ -137,7 +147,62 @@ async function stopProcess(child: ChildProcess | undefined): Promise<void> {
   if (!await waitForProcessGroup(pid, KILL_MS)) { throw new Error('The bb process group did not stop'); }
 }
 
+async function isWin32Descendant(listeningPid: number, rootPid: number, signal: AbortSignal): Promise<boolean> {
+  if (listeningPid === rootPid) { return true; }
+  const { stdout } = await run('powershell.exe', [
+    '-NoProfile', '-Command',
+    'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId)" }',
+  ], { signal, timeout: 3000, windowsHide: true });
+  const parentOf = new Map<number, number>();
+  for (const line of stdout.split(/\r?\n/u)) {
+    const [pStr, ppStr] = line.trim().split(',');
+    const p = Number(pStr);
+    const pp = Number(ppStr);
+    if (Number.isSafeInteger(p) && Number.isSafeInteger(pp)) { parentOf.set(p, pp); }
+  }
+  let cur: number | undefined = listeningPid;
+  for (let hop = 0; hop < 32 && cur !== undefined; hop += 1) {
+    if (cur === rootPid) { return true; }
+    const next = parentOf.get(cur);
+    if (next === undefined || next === cur) { break; }
+    cur = next;
+  }
+  return false;
+}
+
+async function assertWin32BbPeer(socket: Socket, port: number, group: number, signal: AbortSignal): Promise<void> {
+  if (socket.destroyed || (socket.remoteAddress !== undefined && socket.remoteAddress !== LOOPBACK)
+      || (socket.remotePort !== undefined && socket.remotePort !== port)) {
+    throw new Error('The private bb connection has closed');
+  }
+  const target = `${LOOPBACK}:${port}`;
+  for (const pause of [0, 30, 60, 120, 240]) {
+    if (pause) { await delay(pause, undefined, { signal }); }
+    signal.throwIfAborted();
+    if (socket.destroyed) { break; }
+    const { stdout } = await run('netstat.exe', ['-ano', '-p', 'tcp'], { signal, timeout: 2000, windowsHide: true })
+      .catch(() => ({ stdout: '' }));
+    let listeningPid: number | undefined;
+    for (const line of stdout.split(/\r?\n/u)) {
+      const m = /^\s*TCP\s+([^\s]+)\s+\S+\s+LISTENING\s+(\d+)\s*$/iu.exec(line);
+      if (m && m[1] === target) {
+        listeningPid = Number(m[2]);
+        break;
+      }
+    }
+    if (listeningPid === undefined) { continue; }
+    if (!await isWin32Descendant(listeningPid, group, signal)) {
+      throw new Error('The private bb peer belongs to a different process group');
+    }
+    signal.throwIfAborted();
+    if (!socket.destroyed) { return; }
+    break;
+  }
+  throw new Error('The private bb connection could not be verified');
+}
+
 export async function assertBbPeer(socket: Socket, port: number, group: number, signal: AbortSignal): Promise<void> {
+  if (process.platform === 'win32') { return assertWin32BbPeer(socket, port, group, signal); }
   const localPort = socket.localPort;
   if (socket.destroyed || localPort === undefined) { throw new Error('The private bb connection has closed'); }
   const peer = `n${LOOPBACK}:${port}->${LOOPBACK}:${localPort}`;
@@ -292,11 +357,16 @@ export class BbRuntime {
     signal.throwIfAborted();
     const [server, daemon] = await selectPorts();
     signal.throwIfAborted();
+    const win32 = process.platform === 'win32';
     const baseUrl = `http://${LOOPBACK}:${server}`;
-    const env = Object.fromEntries(Object.entries(this.options.env ?? process.env).filter(([key]) => INHERITED_ENV.has(key)));
+    const rawEnv = this.options.env ?? process.env;
+    const winUpper = win32 ? new Set([...INHERITED_ENV, ...WIN_INHERITED_ENV].map((k) => k.toUpperCase())) : null;
+    const env = Object.fromEntries(Object.entries(rawEnv).filter(([key]) =>
+      winUpper ? winUpper.has(key.toUpperCase()) : INHERITED_ENV.has(key)));
     const profile = path.dirname(dataDir);
     // An app opened from Finder has a short PATH. Agents are found by the login shell's PATH.
-    const userPath = (this.options.env ? env.PATH : await agentSearchPath()) || SYSTEM_PATH;
+    const userPath = (this.options.env ? (env.PATH ?? env.Path) : await agentSearchPath())
+      || (win32 ? (process.env.PATH ?? process.env.Path ?? '') : SYSTEM_PATH);
     signal.throwIfAborted();
     if (this.options.shareLoginsOf) { await prepareSharedAgents(profile, userPath, this.options.shareLoginsOf); }
     const tools = [bbProviderToolsPath(profile), userPath].join(path.delimiter);
@@ -306,10 +376,11 @@ export class BbRuntime {
     signal.throwIfAborted();
     // A private install can finish after startup. Only its account wrapper may expose it.
     const searchPath = [wrappers, userPath].join(path.delimiter);
+    if (win32) { delete env.Path; }
     const child = spawn(executable, [launcher, '--data-dir', dataDir,
       '--server-bind-host', LOOPBACK, '--server-port', String(server), '--host-daemon-port', String(daemon),
       '--no-in-app-updates', '--bundled'], {
-      detached: true, cwd: dataDir, stdio: 'ignore',
+      detached: !win32, ...(win32 && { windowsHide: true }), cwd: dataDir, stdio: 'ignore',
       env: { ...env, PATH: searchPath, CODEX_HOME: codexHome,
         ELECTRON_RUN_AS_NODE: '1', BB_DATA_DIR: dataDir, BB_TELEMETRY: 'false' },
     });

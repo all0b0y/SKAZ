@@ -68,20 +68,65 @@ function LiveLine({ step, agent, sending, started, status }: {
 }
 
 type Step = { icon: string; label: string; state: 'run' | 'ok' | 'error' | 'stopped'; tag?: string; note?: string; id?: string | null;
-  ms?: number | null; command?: string; open?: () => void; search?: boolean; recordId?: string; action?: ReactNode }
+  ms?: number | null; command?: string; open?: () => void; search?: boolean; recordId?: string; action?: ReactNode; emptyReasoning?: boolean }
+
+const TOOL_ICON: ReadonlyArray<[string, string]> = [
+  ['skaz_wiki_index', 'book-open'],
+  ['skaz_read_page', 'book-open'],
+  ['skaz_wiki_create_page', 'file-pen'],
+  ['skaz_wiki_edit_page', 'file-pen'],
+  ['skaz_wiki_rename_page', 'file-pen'],
+  ['skaz_wiki_delete_page', 'file-pen'],
+  ['skaz_wiki_propose_fix', 'file-pen'],
+  ['skaz_search', 'search'],
+  ['skaz_grep', 'file-search'],
+  ['skaz_neighbors', 'git-branch'],
+  ['skaz_research_status', 'file-search'],
+  ['skaz_science_search', 'search'],
+  ['skaz_web_search', 'globe'],
+  ['WebSearch', 'globe'],
+  ['skaz_web_read', 'globe'],
+  ['skaz_read_material', 'file-text'],
+  ['skaz_list_materials', 'file-text'],
+  ['skaz_list_folders', 'folder'],
+  ['skaz_recent_speech', 'mic'],
+  ['skaz_get_fragment', 'quote'],
+  ['skaz_answer_blocks', 'layout-grid'],
+  ['skaz_study_make_deck', 'graduation-cap'],
+  ['skaz_study_make_test', 'graduation-cap'],
+  ['skaz_study_show', 'graduation-cap'],
+  ['skaz_study_read', 'graduation-cap'],
+  ['skaz_study_unclear', 'graduation-cap'],
+  ['skaz_study_past_questions', 'graduation-cap'],
+  ['skaz_study_mistakes', 'graduation-cap'],
+  ['skaz_ask_user', 'message-circle'],
+  ['skaz_me_edit', 'user-round'],
+  ['reasoning', 'sparkles'],
+  ['command', 'terminal'],
+  ['plan-steps', 'list-checks'],
+  ['plan-change', 'list-checks'],
+  ['file-change', 'file-pen'],
+  ['file-read', 'file-text'],
+  ['tool-search', 'sparkles'],
+  ['search', 'search'],
+]
+
+function toolIcon(name: string): string {
+  return TOOL_ICON.find(([tool]) => name === tool || name.endsWith(tool))?.[1] ?? 'wrench'
+}
 
 function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
   const rows: Array<Step> = []
   for (const part of parts) {
     if (part.type === 'tool') {
       const target = part.target
-      const icon = part.name === 'search' ? 'search' : part.name === 'command' ? 'terminal' :
-        part.name === 'reasoning' ? 'sparkle' : part.name.includes('file') ? 'file-text' : 'wrench'
       const state = part.status === 'running' && live ? 'run' : part.status === 'error' ? 'error' : part.status === 'stopped' ? 'stopped' : 'ok'
-      rows.push({ icon, state, label: part.label, ms: part.duration_ms, id: part.call_id,
+      const note = 'note' in part && typeof part.note === 'string' ? part.note : undefined
+      const command = 'command' in part && typeof part.command === 'string' ? part.command : undefined
+      const emptyReasoning = part.name === 'reasoning' && !note && !command && state !== 'error'
+      rows.push({ icon: toolIcon(part.name), state, label: part.label, ms: part.duration_ms, id: part.call_id,
         search: part.name.includes('search') || part.name === 'skaz_grep',
-        note: 'note' in part && typeof part.note === 'string' ? part.note : undefined,
-        command: 'command' in part && typeof part.command === 'string' ? part.command : undefined,
+        note, command, emptyReasoning,
         open: target ? () => openReader(target.type === 'page' ? 'wiki' : 'material', target.id) : undefined })
     } else if (part.type === 'permission' || part.type === 'web_search') {
       rows.push({ icon: part.type === 'web_search' ? 'globe' : 'file-pen', label: part.type === 'web_search' ? part.query : part.title,
@@ -90,7 +135,10 @@ function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
         recordId: part.id })
     }
   }
-  return rows
+  const hasConcrete = rows.some(row => !row.emptyReasoning)
+  if (hasConcrete) {return rows.filter(row => !row.emptyReasoning)}
+  // Collapse consecutive bare reasoning markers into one calm step.
+  return rows.filter((row, idx) => !row.emptyReasoning || idx === 0)
 }
 
 function planLabel(plan: BbChatSnapshot['plan']) {
@@ -100,29 +148,42 @@ function planLabel(plan: BbChatSnapshot['plan']) {
   if (step) {return 'Step ' + (index + 1) + ' of ' + plan.steps.length + ' · ' + step.text}
 }
 
-export function Trace({ started, live, stopped, steps, durationMs, children, waiting, agent, sending, plan, textAt, textLength, onStop }: {
+export function Trace({ started, live, stopped, steps, durationMs, children, waiting, agent, sending, plan, textAt, livePhase, textLength, onStop }: {
   onStop?: () => void
-  plan?: BbChatSnapshot['plan']; textAt?: () => number; textLength?: number
+  plan?: BbChatSnapshot['plan']; textAt?: () => number; livePhase?: () => 'canvas' | 'writing' | undefined; textLength?: number
   started: number; live: boolean; stopped?: boolean; steps: Array<Step>; durationMs?: number | null; children?: ReactNode; waiting?: boolean; agent?: string; sending?: boolean
 }) {
-  const [open, setOpen] = useState(false)
-  const running = steps.find(step => step.state === 'run') ?? steps.at(-1)
+  const [userOpen, setUserOpen] = useState<boolean | undefined>(undefined)
+  const [tickedPhase, setTickedPhase] = useState<'canvas' | 'writing' | undefined>()
+  useClockTick(live, () => {
+    const next = livePhase?.()
+    if (next !== tickedPhase) {setTickedPhase(next)}
+  })
+  const phase = live ? (livePhase?.() ?? tickedPhase) : undefined
+  const activeStep = steps.find(step => step.state === 'run')
+  const running = activeStep ?? steps.at(-1)
   const query = running?.search ? running.note : undefined
   const tool = query ? running?.label + ' · ' + query : running?.label
   const planned = planLabel(plan)
-  const label = planned && query ? planned + ' · ' + tool : planned ?? tool
-  const activity = waiting ? 'waiting' : live && (running || plan || textLength)
-    ? [steps.length, running?.id, running?.state, tool, plan?.sourceSeq, planned, textLength].join('|') : ''
+  const phaseLabel = phase === 'canvas' ? 'Drawing visual canvas' : phase === 'writing' ? 'Writing answer' : undefined
+  const label = planned
+    ? (query ? planned + ' · ' + tool : planned)
+    : activeStep
+      ? tool
+      : (phaseLabel ?? tool)
+  const activity = waiting ? 'waiting' : live && (running || plan || textLength || phase)
+    ? [steps.length, running?.id, running?.state, tool, plan?.sourceSeq, planned, phase, textLength].join('|') : ''
   const status = useWorkStatus(live, started, activity, textAt)
   const failed = steps.filter(step => step.state === 'error').length
   const hasDetails = !!steps.length || (!live && !!plan)
+  const open = hasDetails && (userOpen ?? (live && steps.length > 0))
   if (!live && !stopped && !hasDetails && (durationMs === null || durationMs === undefined) && !children) {return null}
   return <div className="th" data-open={open} data-state={live ? 'run' : 'done'}>
-    <button type="button" className="th__sum w54" onClick={() => {if (hasDetails) {setOpen(!open)}}} aria-expanded={hasDetails ? open : undefined}>
+    <button type="button" className="th__sum w54" onClick={() => {if (hasDetails) {setUserOpen(!open)}}} aria-expanded={hasDetails ? open : undefined}>
       {live && waiting ? <>
         <WorkMark waiting /><span className="th__label">Waiting for your answer</span>
       </> : live ? <LiveLine started={started} step={label} agent={agent} sending={sending} status={status} /> : <>
-        <span className="th__mark"><Icon name={stopped ? 'square' : failed ? 'x' : 'check'} /></span>
+        {(stopped || !!failed) && <span className="th__mark"><Icon name={stopped ? 'square' : 'x'} /></span>}
         <span className="th__label">{typeof durationMs === 'number' ? (stopped ? 'Stopped after ' : 'Worked for ') + duration(durationMs) : stopped ? 'Stopped' : 'Work'}</span>
         {!!steps.length && <><span className="dot-sep">·</span><span className="th__time tnum">{steps.length} {steps.length === 1 ? 'step' : 'steps'}</span></>}
         {!!failed && <><span className="dot-sep">·</span><span className="th__err">{failed} failed</span></>}
@@ -136,7 +197,7 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
       {open && !live && plan && <PlanHistory plan={plan} />}
       {open && !!steps.length && <ol className="calls">{steps.map((step, index) => <Fragment key={step.recordId ?? index}>
       <li className="call" data-state={step.state}>
-        <span className="call__ic"><Icon name={step.icon} /></span>
+        <span className="call__ic"><Icon name={step.state === 'run' ? 'loader-circle' : step.icon} className={step.state === 'run' ? 'spin' : undefined} /></span>
         <span className="call__lb">{step.open ? <button type="button" onClick={step.open}>{step.label}</button> : step.label}
           {(step.state === 'error' || step.tag) && <span className="call__tag" data-tone={step.state === 'error' || step.tag === 'Denied' ? 'danger' : 'ok'}>
             {step.state === 'error' ? 'Failed' : step.tag}
@@ -229,6 +290,7 @@ export const TurnView = memo(function TurnView({ papers, turn, index, first, las
     durationMs={answer?.work_duration_ms} steps={steps} plan={tracePlan}
     waiting={last && writable && !!live && !stopped && pending && waiting} onStop={onStop}
     textAt={() => live?.textAt(answer?.bbAssistant?.turnId) ?? 0}
+    livePhase={() => live?.phase(answer?.bbAssistant?.turnId)}
     textLength={live && answer?.parts.reduce((length, part) => part.type === 'text' ? length + part.text.length : length, 0)}>
     {last && writable && pending && <Requests chatId={chatId} agent={engineNames[engine]} decisions={decisions}
       sendMessage={sendMessage} onDecision={() => live?.waitForResume(engine)} />}

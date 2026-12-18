@@ -29,4 +29,26 @@ describe('backend environment (L3)', () => {
     const off = backendEnvironment({ ...shell, SKAZ_ALLOW_ENV_KEYS: '0' }, false);
     expect(off).not.toHaveProperty('OPENAI_API_KEY');
   });
+
+  it('on win32 preserves Windows system vars case-insensitively without leaking secrets or changing darwin', async () => {
+    const { backendEnvironment } = await import('./backend');
+    const winSource = {
+      Path: 'C:\\Windows\\System32',
+      SystemRoot: 'C:\\Windows',
+      APPDATA: 'C:\\Users\\me\\AppData\\Roaming',
+      USERPROFILE: 'C:\\Users\\me',
+      OPENAI_API_KEY: 'sk-from-shell',
+      GITHUB_TOKEN: 'ghp_x',
+      SKAZ_BROWSER_BRIDGE: 'untrusted',
+    };
+    const winEnv = backendEnvironment(winSource, true, 'win32');
+    expect(winEnv).toEqual({
+      Path: 'C:\\Windows\\System32',
+      SystemRoot: 'C:\\Windows',
+      APPDATA: 'C:\\Users\\me\\AppData\\Roaming',
+      USERPROFILE: 'C:\\Users\\me',
+    });
+    const darwinEnv = backendEnvironment(winSource, true, 'darwin');
+    expect(darwinEnv).toEqual({});
+  });
 });

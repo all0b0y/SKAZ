@@ -2,7 +2,6 @@
 // templates here. Attribute spelling and event bindings are for React. No
 // review switches, example conversations, sample files, or scripted runs.
 import { Icon } from '../core'
-import { useClockTick } from './activity'
 
 // js/chat53.js, decision cards, result file kinds and sidebar state marks
 export const KIND = {
@@ -48,9 +47,10 @@ export function PinActions({choose}: {choose: (action?: "explain" | "where") => 
   </>
 }
 
-// r054-paper/src/js/lib.js, dial() and ICON.wait.
+// Clean Google/Material progress ring during active work and quiet dot when waiting.
 export function WorkMark({ small, waiting }: { small?: boolean; waiting?: boolean }) {
-  useClockTick(!waiting)
-  const mark = waiting ? 'w54-wait' : 'w54-dial'
-  return <span className={mark + (small ? ' sm' : '')} aria-hidden="true"><i /></span>
+  if (waiting) {
+    return <span className={'w54-wait' + (small ? ' sm' : '')} aria-hidden="true"><i /></span>
+  }
+  return <span className={'g-work' + (small ? ' sm' : '')} aria-hidden="true"><Icon name="loader-circle" className="spin" /></span>
 }

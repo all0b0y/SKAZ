@@ -22,19 +22,146 @@ function entity(value:string) {
   return point > 31 && point < 0x11_00_00 && (point < 0xD8_00 || point > 0xF8_FF) ? String.fromCodePoint(point) : entities.get(name) ?? value;
 }
 
+const MATH_OPEN = '\uE001';
+const MATH_CLOSE = '\uE002';
+const MATH_TOKEN = /\uE001(\d+)\uE002/gu;
+
+/** Protects TeX delimiters outside code blocks/spans so @lezer/markdown never splits `_`, `\!`, `{}` inside formulas. */
+function shieldMath(source: string): { text: string; formulas: Array<string> } {
+  if (!source.includes('$') && !source.includes('\\')) {return { text: source, formulas: [] };}
+  const clean = source.includes(MATH_OPEN) || source.includes(MATH_CLOSE)
+    ? source.replaceAll(MATH_OPEN, '').replaceAll(MATH_CLOSE, '')
+    : source;
+  const formulas: Array<string> = [];
+  let out = '';
+  let i = 0;
+  const pushMath = (raw: string) => {
+    const idx = formulas.push(raw) - 1;
+    out += MATH_OPEN + idx + MATH_CLOSE;
+  };
+  while (i < clean.length) {
+    const ch = clean[i] ?? '';
+    if ((i === 0 || clean[i - 1] === '\n') && /^[ \t]{0,3}(`{3,}|~{3,})/u.test(clean.slice(i))) {
+      const m = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(clean.slice(i));
+      const fence = m?.[1] ?? '```';
+      let pos = clean.indexOf('\n', i);
+      if (pos < 0) {out += clean.slice(i); break;}
+      pos++;
+      let close = -1;
+      while (pos < clean.length) {
+        const nextNl = clean.indexOf('\n', pos);
+        const lineEnd = nextNl < 0 ? clean.length : nextNl;
+        if (clean.slice(pos, lineEnd).trim().startsWith(fence) && new RegExp(`^[${fence[0]}]{${fence.length},}$`, 'u').test(clean.slice(pos, lineEnd).trim())) {
+          close = nextNl < 0 ? clean.length : nextNl + 1;
+          break;
+        }
+        if (nextNl < 0) {break;}
+        pos = nextNl + 1;
+      }
+      const end = close < 0 ? clean.length : close;
+      out += clean.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '`') {
+      const run = /^`+/u.exec(clean.slice(i))?.[0] ?? '`';
+      const end = clean.indexOf(run, i + run.length);
+      if (end >= 0 && !clean.slice(i + run.length, end).includes('\n')) {
+        out += clean.slice(i, end + run.length);
+        i = end + run.length;
+        continue;
+      }
+      out += run;
+      i += run.length;
+      continue;
+    }
+    if (ch === '\\') {
+      const next = clean[i + 1];
+      if (next === '(' || next === '[') {
+        const closeSeq = next === '(' ? String.raw`\)` : String.raw`\]`;
+        const end = clean.indexOf(closeSeq, i + 2);
+        if (end > i + 2) {
+          pushMath(clean.slice(i, end + 2));
+          i = end + 2;
+          continue;
+        }
+      }
+      out += clean.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === '$') {
+      if (clean[i + 1] === '$') {
+        let end = i + 2;
+        while (end < clean.length) {
+          const hit = clean.indexOf('$$', end);
+          if (hit < 0) {end = -1; break;}
+          if (clean[hit - 1] !== '\\') {end = hit; break;}
+          end = hit + 2;
+        }
+        if (end > i + 2) {
+          pushMath(clean.slice(i, end + 2));
+          i = end + 2;
+          continue;
+        }
+      } else {
+        const afterOpen = clean[i + 1] ?? '';
+        if (afterOpen && !/[\s$\n]/u.test(afterOpen)) {
+          const nl = clean.indexOf('\n', i + 1);
+          const limit = nl < 0 ? clean.length : nl;
+          let end = -1;
+          for (let j = i + 1; j < limit; j++) {
+            if (clean[j] === '\\') {j++; continue;}
+            if (clean[j] === '$') {
+              const beforeClose = clean[j - 1] ?? '';
+              const afterClose = clean[j + 1] ?? '';
+              if (!/\s/u.test(beforeClose) && !/\d/u.test(afterClose)) {end = j; break;}
+            }
+          }
+          if (end > i + 1) {
+            pushMath(clean.slice(i, end + 1));
+            i = end + 1;
+            continue;
+          }
+        }
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return { text: out, formulas };
+}
+
 /** `marks` are the nodes behind the marks of liveMarkdown.ts. */
 export default function Rich({text:source,inline,chatId,marks}:{text:string;inline:boolean;chatId?:string;marks?:ReadonlyArray<ReactNode>}) {
-  const text = inline ? source : repair(source);
+  const repaired = inline ? source : repair(source);
+  const { text, formulas } = shieldMath(repaired);
   const raw = (node:Node) => text.slice(node.from,node.to);
   function words(value:string):ReactNode {
     if (!MARK.test(value)) {return value;}
     return value.split(MARK).map((piece,i) => i % 2 === 0 ? piece : <Fragment key={'m'+i}>
       {piece === CARET ? <span className="tx-caret has-on" aria-hidden="true"/> : marks?.[markIndex(piece)]}</Fragment>);
   }
-  const prose = (value:string):ReactNode => {
+  const renderMathOrWords = (value: string): ReactNode => {
     const found = mathematical(value);
     return Array.isArray(found) ? found.map((piece:ReactNode,i) => typeof piece === 'string' ?
       <Fragment key={'w'+i}>{words(piece)}</Fragment> : piece) : typeof found === 'string' ? words(found) : found;
+  };
+  const prose = (value:string):ReactNode => {
+    if (!formulas.length || !value.includes(MATH_OPEN)) {return renderMathOrWords(value);}
+    const parts: Array<ReactNode> = [];
+    let last = 0;
+    for (const match of value.matchAll(MATH_TOKEN)) {
+      const idx = match.index;
+      if (idx > last) {parts.push(<Fragment key={'t'+last}>{renderMathOrWords(value.slice(last, idx))}</Fragment>);}
+      const rawFormula = formulas[Number(match[1])];
+      if (rawFormula !== undefined) {
+        parts.push(<Fragment key={'f'+idx}>{renderMathOrWords(rawFormula)}</Fragment>);
+      }
+      last = idx + match[0].length;
+    }
+    if (last < value.length) {parts.push(<Fragment key={'t'+last}>{renderMathOrWords(value.slice(last))}</Fragment>);}
+    return parts;
   };
   function content(node:Node, depth:number):ReactNode {
     if (depth>48) {return raw(node);}
@@ -104,8 +231,8 @@ export default function Rich({text:source,inline,chatId,marks}:{text:string;inli
     if (inline && !['em','strong','del'].includes(tag)) {return content(node,depth);}
     return createElement(tag,null,content(node,depth));
   }
-  if (text.endsWith(CARET) && plainProse(text.slice(0, -CARET.length))) {
-    return inline ? <>{words(text)}</> : <p>{words(text)}</p>;
+  if (repaired.endsWith(CARET) && plainProse(repaired.slice(0, -CARET.length))) {
+    return inline ? <>{words(repaired)}</> : <p>{words(repaired)}</p>;
   }
   return <>{content(gfm.parse(text).topNode,0)}</>;
 }

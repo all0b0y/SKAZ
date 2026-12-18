@@ -579,7 +579,18 @@ def locate_opencode(name: str = "opencode", *, home: Path | None = None) -> Loca
     found = locate(name)
     if found is not None:
         return found
-    binary = (home or Path.home()) / ".opencode" / "bin" / name
+    base_home = home or Path.home()
+    if sys.platform == "win32":
+        local_app_data = Path(os.environ.get("LOCALAPPDATA") or (base_home / "AppData" / "Local"))
+        candidates = (
+            base_home / ".opencode" / "bin" / f"{name}.exe",
+            local_app_data / "Programs" / "ai.opencode.desktop" / "resources" / f"{name}-cli.exe",
+        )
+        for candidate in candidates:
+            if candidate.is_file():
+                return Located(candidate, str(candidate.parent))
+        return None
+    binary = base_home / ".opencode" / "bin" / name
     if binary.is_file() and os.access(binary, os.X_OK):
         path = [str(binary.parent), "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         return Located(binary, os.pathsep.join(path))

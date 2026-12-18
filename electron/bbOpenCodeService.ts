@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { record } from './bb/capabilityValues';
-import { hasErrorCode, privateBbText } from './bbRuntimePolicy';
+import { bbProcessExists, hasErrorCode, privateBbText } from './bbRuntimePolicy';
 import { sharedAgents } from './bbSharedLogins';
 import { agentSearchPath } from './shellPath';
 
@@ -42,6 +42,16 @@ async function ownsService(env: Environment, port: number) {
   const pid = state?.pid;
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1 ||
       typeof state?.url !== 'string' || new URL(state.url).origin !== 'http://' + host + ':' + port) { return false; }
+  if (process.platform === 'win32') {
+    if (!bbProcessExists(pid)) { return false; }
+    const { stdout } = await run('netstat.exe', ['-ano', '-p', 'tcp'], { timeout: 2000, windowsHide: true })
+      .catch(() => ({ stdout: '' }));
+    const target = `${host}:${port}`;
+    return stdout.split(/\r?\n/u).some((line) => {
+      const m = /^\s*TCP\s+([^\s]+)\s+\S+\s+LISTENING\s+(\d+)\s*$/iu.exec(line);
+      return m?.[1] === target && Number(m[2]) === pid;
+    });
+  }
   const lsof = process.platform === 'linux' ? '/usr/bin/lsof' : '/usr/sbin/lsof';
   const check = async (...args: Array<string>) => (await run(lsof, ['-nP', '-a', '-p', String(pid), '-Fn', ...args],
     {timeout: 2000})).stdout.split('\n');
@@ -56,6 +66,17 @@ async function ownsService(env: Environment, port: number) {
 }
 
 async function service(binary: string, env: Environment, ...args: Array<string>) {
+  if (process.platform === 'win32') {
+    const winEnv: NodeJS.ProcessEnv = { PATH: await agentSearchPath() };
+    for (const key of ['SystemRoot', 'WINDIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP']) {
+      if (process.env[key]) { winEnv[key] = process.env[key]; }
+    }
+    const opts = { cwd: env.HOME, env: { ...winEnv, ...env, OPENCODE_DISABLE_PROJECT_CONFIG: '1' }, timeout: 5000, windowsHide: true };
+    if (binary.toLowerCase().endsWith('.cmd')) {
+      return run(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', binary, 'service', ...args], opts);
+    }
+    return run(binary, ['service', ...args], opts);
+  }
   return run(binary, ['service', ...args], {
     cwd: env.HOME, env: { PATH: await agentSearchPath(), ...env, OPENCODE_DISABLE_PROJECT_CONFIG: '1' }, timeout: 5000,
   });
@@ -67,7 +88,9 @@ async function directory(path: string, create: boolean) {
     catch (error) { if (!hasErrorCode(error, 'EEXIST')) { throw error; } }
   }
   const info = await lstat(path);
-  if (!info.isDirectory() || info.uid !== process.getuid?.()) { throw new Error('Unsafe OpenCode profile directory.'); }
+  if (!info.isDirectory() || (process.platform !== 'win32' && info.uid !== process.getuid?.())) {
+    throw new Error('Unsafe OpenCode profile directory.');
+  }
 }
 
 async function privateDirectories(profile: string, env: Environment, create: boolean) {
@@ -122,5 +145,5 @@ export async function stopOpenCodeService(profile: string) {
   catch (error) { if (hasErrorCode(error, 'ENOENT')) { return; } throw error; }
   const port = configPort(env);
   if (!port || !await ownsService(env, port)) { return; }
-  await service(join(profile, 'bb-provider-tools', 'accounts', 'opencode'), env, 'stop');
+  await service(join(profile, 'bb-provider-tools', 'accounts', process.platform === 'win32' ? 'opencode.cmd' : 'opencode'), env, 'stop');
 }

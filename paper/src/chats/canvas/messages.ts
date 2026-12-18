@@ -4,6 +4,8 @@
  * waits for more text.
  */
 
+export type DataUpdate = { path: string; value: unknown }
+
 /** The end of the JSON object or array that starts at `start`, or -1 when it isn't complete yet. */
 function valueEnd(text: string, start: number) {
   let depth = 0
@@ -25,6 +27,44 @@ function valueEnd(text: string, start: number) {
   return -1
 }
 
+const MSG_KEYS = new Set(['createSurface', 'updateDataModel', 'updateComponents'])
+
+function repairClosingBrackets(line: string): Record<string, unknown> | null {
+  if (!line.startsWith('{')) {return null}
+  const match = /[}\]]{2,}$/u.exec(line)
+  if (!match) {return null}
+  const prefix = line.slice(0, match.index)
+  const stack: Array<string> = []
+  let inStr = false
+  let escape = false
+  for (const ch of prefix) {
+    if (inStr) {
+      if (escape) {escape = false}
+      else if (ch === '\\') {escape = true}
+      else if (ch === '"') {inStr = false}
+      continue
+    }
+    if (ch === '"') {inStr = true}
+    else if (ch === '{' || ch === '[') {stack.push(ch)}
+    else if (ch === '}' || ch === ']') {
+      const expected = ch === '}' ? '{' : '['
+      if (!stack.length || stack[stack.length - 1] !== expected) {return null}
+      stack.pop()
+    }
+  }
+  if (inStr || stack.length < 1 || stack.length > 12 || Math.abs(stack.length - match[0].length) > 2) {return null}
+  const closing = stack.reverse().map(c => (c === '{' ? '}' : ']')).join('')
+  try {
+    const parsed: unknown = JSON.parse(prefix + closing)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {return null}
+    const keys = Object.keys(parsed).filter(k => k !== 'version')
+    if (!keys.length || !keys.every(k => MSG_KEYS.has(k))) {return null}
+    return parsed as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
+
 /** The complete JSON values from `from` on and where reading stopped. Text that isn't JSON is skipped by line. */
 export function readValues(text: string, from = 0): { values: Array<unknown>; next: number } {
   const values: Array<unknown> = []
@@ -38,18 +78,89 @@ export function readValues(text: string, from = 0): { values: Array<unknown>; ne
       at = newline + 1
       continue
     }
+    const nl = text.indexOf('\n', at)
     const end = valueEnd(text, at)
-    if (end < 0) {break}
+    if (end < 0) {
+      if (nl >= 0) {
+        const repaired = repairClosingBrackets(text.slice(at, nl).trim())
+        if (repaired) {
+          values.push(repaired)
+          at = nl + 1
+          continue
+        }
+      }
+      break
+    }
     try {
       const value: unknown = JSON.parse(text.slice(at, end))
       values.push(...(Array.isArray(value) ? value : [value]))
-    } catch { /* a broken line is left out; the backend reports it when the fence closes */ }
-    at = end
+      at = end
+    } catch {
+      const repaired = nl >= 0 ? repairClosingBrackets(text.slice(at, nl).trim()) : null
+      if (repaired) {
+        values.push(repaired)
+        at = nl + 1
+      } else {
+        at = end
+      }
+    }
   }
   return { values, next: at }
 }
 
-/** The components the messages define. Anything but `updateComponents` (and `createSurface`) is ignored: a canvas only shows. */
+/** Index immediately after `[` for `"<key>": [` outside string literals, or -1 if not found. */
+function findKeyArray(text: string, key: string): number {
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== '"') {continue}
+    const start = i + 1
+    let end = start
+    while (end < text.length) {
+      const ch = text[end]
+      if (ch === '\\') {end += 2; continue}
+      if (ch === '"') {break}
+      end++
+    }
+    if (end >= text.length) {return -1}
+    i = end
+    if (text.slice(start, end) !== key) {continue}
+    let k = end + 1
+    while (k < text.length && /\s/u.test(text[k] ?? '')) {k++}
+    if (text[k] !== ':') {continue}
+    k++
+    while (k < text.length && /\s/u.test(text[k] ?? '')) {k++}
+    if (text[k] === '[') {return k + 1}
+  }
+  return -1
+}
+
+/**
+ * Extracts already-balanced components from an unclosed `updateComponents` line so completed blocks
+ * appear smoothly stage-by-stage while partial components wait without flicker.
+ */
+export function readStreamingPreview(text: string, from = 0): Array<unknown> {
+  const tail = text.slice(from)
+  const compPos = findKeyArray(tail, 'components')
+  if (compPos < 0) {return []}
+  const out: Array<unknown> = []
+  let at = compPos
+  while (at < tail.length) {
+    const ch = tail[at] ?? ''
+    if (/\s/u.test(ch) || ch === ',') {at++; continue}
+    if (ch === ']' || ch !== '{') {break}
+    const end = valueEnd(tail, at)
+    if (end < 0) {break}
+    try {
+      const item: unknown = JSON.parse(tail.slice(at, end))
+      if (item && typeof item === 'object' && !Array.isArray(item) && typeof (item as { id?: unknown }).id === 'string') {
+        out.push(item)
+      }
+    } catch { /* wait for the closing line */ }
+    at = end
+  }
+  return out
+}
+
+/** The components the messages define. */
 export function componentsOf(values: ReadonlyArray<unknown>): Array<unknown> {
   const components: Array<unknown> = []
   for (const message of values) {
@@ -58,6 +169,29 @@ export function componentsOf(values: ReadonlyArray<unknown>): Array<unknown> {
     if (update && Array.isArray(update.components)) {components.push(...(update.components as Array<unknown>))}
   }
   return components
+}
+
+/** Data model updates from `createSurface.dataModel` and `updateDataModel` messages. */
+export function dataUpdatesOf(values: ReadonlyArray<unknown>): Array<DataUpdate> {
+  const updates: Array<DataUpdate> = []
+  for (const message of values) {
+    if (!message || typeof message !== 'object') {continue}
+    const msg = message as {
+      createSurface?: { dataModel?: unknown }
+      updateDataModel?: { path?: unknown; value?: unknown }
+    }
+    if (msg.createSurface && typeof msg.createSurface === 'object' && msg.createSurface.dataModel &&
+      typeof msg.createSurface.dataModel === 'object' && !Array.isArray(msg.createSurface.dataModel)) {
+      updates.push({ path: '/', value: msg.createSurface.dataModel })
+    }
+    if (msg.updateDataModel && typeof msg.updateDataModel === 'object' && 'value' in msg.updateDataModel) {
+      const path = typeof msg.updateDataModel.path === 'string' && msg.updateDataModel.path ? msg.updateDataModel.path : '/'
+      if (path.startsWith('/') && !path.includes('__proto__') && !path.includes('constructor') && !path.includes('prototype')) {
+        updates.push({ path, value: msg.updateDataModel.value })
+      }
+    }
+  }
+  return updates
 }
 
 const FENCE = /^[ \t]{0,12}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})?(`{3,})([^`]*)$/u

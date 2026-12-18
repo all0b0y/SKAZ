@@ -18,9 +18,21 @@ function rejectUnsafeFile(stat: ReturnType<typeof fstatSync>): void {
 
 export function privateBbText(file: string): string | undefined {
   let fd: number;
-  try { fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW); } catch (error) {
-    if (hasErrorCode(error, 'ENOENT')) { return undefined; }
-    throw error;
+  if (process.platform === 'win32') {
+    try {
+      if (lstatSync(file).isSymbolicLink()) {
+        throw Object.assign(new Error('Symlink refused in private bb profile'), { code: 'ELOOP' });
+      }
+      fd = openSync(file, constants.O_RDONLY);
+    } catch (error) {
+      if (hasErrorCode(error, 'ENOENT')) { return undefined; }
+      throw error;
+    }
+  } else {
+    try { fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW); } catch (error) {
+      if (hasErrorCode(error, 'ENOENT')) { return undefined; }
+      throw error;
+    }
   }
   try {
     rejectUnsafeFile(fstatSync(fd));
@@ -68,7 +80,7 @@ function checkProfile(dataDir: string): void {
     if (!hasErrorCode(error, 'EEXIST')) { throw error; }
   }
   const stat = lstatSync(dataDir);
-  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
+  if (!stat.isDirectory() || (process.platform !== 'win32' && (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0))) {
     throw new Error('The private bb profile must be a user-owned directory with mode 0700');
   }
   const marker = bbRuntimeMarker(dataDir);

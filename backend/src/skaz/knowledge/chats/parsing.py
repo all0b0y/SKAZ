@@ -26,10 +26,10 @@ from typing import Literal
 OPEN, CLOSE = "⟦", "⟧"
 FENCE_INFO = "skaz-connection"
 BLOCK_FENCE_INFO = "skaz-block"
-#: A2UI canvas (``answer_blocks.canvas``): JSON lines of display-only components.
+#: A2UI canvas (``answer_blocks.canvas``): JSON lines of components and local data.
 CANVAS_FENCE_INFO = "skaz-canvas"
 MAX_TOKEN_CHARS = 1200
-MAX_FENCE_CHARS = 20_000
+MAX_FENCE_CHARS = 48_000
 _LIST_MARKER = r"(?:[-+*]|[0-9]{1,9}[.)])"
 _FENCE_PREFIX = rf"[ \t]{{0,12}}(?:{_LIST_MARKER}[ \t]{{1,4}})?"
 _FENCE_OPEN = re.compile(rf"^{_FENCE_PREFIX}(`{{3,}})([^`\r\n]*)\r?\n", re.MULTILINE)

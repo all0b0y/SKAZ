@@ -7,10 +7,13 @@ so the next desktop launch cannot own them. Real subprocesses, no mocks.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+from skaz import parent_watchdog
 
 PARENT = r"""
 import os, subprocess, sys
@@ -27,11 +30,24 @@ os._exit(0)  # the parent dies without stopping its child, like a crashed Electr
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+    return parent_watchdog._pid_alive(pid)
+
+
+def test_pid_alive_reports_self_and_exited_child() -> None:
+    assert parent_watchdog._pid_alive(os.getpid()) is True
+
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait(timeout=10)
+    assert parent_watchdog._pid_alive(proc.pid) is False
+
+
+def test_parent_gone_checks_declared_pid() -> None:
+    ppid = os.getppid()
+    assert parent_watchdog.parent_gone(ppid, os.getpid()) is False
+
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait(timeout=10)
+    assert parent_watchdog.parent_gone(ppid, proc.pid) is True
 
 
 def test_backend_exits_after_its_parent_dies(tmp_path: Path) -> None:
@@ -53,4 +69,4 @@ def test_backend_exits_after_its_parent_dies(tmp_path: Path) -> None:
         assert not _alive(child), "backend kept running after its parent died"
     finally:
         if _alive(child):
-            os.kill(child, 9)
+            os.kill(child, signal.SIGTERM if sys.platform == "win32" else 9)

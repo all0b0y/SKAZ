@@ -8,6 +8,12 @@ type Reference = { material_id: string; seg?: number };
 type Counter = 'found_materials' | 'read_materials';
 type Action = { name: string; label: string; counter?: Counter; refs: Array<Reference> };
 const labels = new Map(Object.entries(toolLabels));
+const internalLabels = new Map<string, { name: string; running: string; done: string }>([
+  ['execute', { name: 'tool', running: 'Running tools', done: 'Ran tools' }],
+  ['search', { name: 'tool-search', running: 'Selecting tools', done: 'Selected tools' }],
+  ['codemode', { name: 'tool', running: 'Running tools', done: 'Ran tools' }],
+  ['bash', { name: 'command', running: 'Running a step', done: 'Completed a step' }],
+]);
 const materialTools = new Set([
   'skaz_search', 'skaz_grep', 'skaz_list_materials', 'skaz_get_fragment', 'skaz_read_material', 'skaz_recent_speech',
 ]);
@@ -17,7 +23,7 @@ const studyTools = new Set(['skaz_study_make_deck', 'skaz_study_make_test', 'ska
 /** Provider tool identifiers are not free-form labels, command lines or arguments. */
 export function normalizeSkazToolName(tool: string): string {
   return tool.replace(
-    /^(?:mcp__editor_skaz_[0-9a-f]{8}__|mcp__skaz__|skaz[.:]|skaz__|mcp_skaz_|skaz_(?=skaz_))/u,
+    /^(?:mcp__editor_skaz_[0-9a-f]{8}__|mcp__skaz__|mcp__[a-z0-9_-]+__(?=skaz_)|skaz[.:]|skaz__|mcp_skaz_|skaz_(?=skaz_))/u,
     '',
   );
 }
@@ -27,7 +33,34 @@ export function libraryAction(tool: unknown, running = false) {
   const name = normalizeSkazToolName(tool);
   if (!name) { return; }
   const label = labels.get(name);
-  return label ? { name, label: running ? label.running : label.done } : { name: 'tool', label: name };
+  if (label) { return { name, label: running ? label.running : label.done }; }
+  const internal = internalLabels.get(name);
+  return internal ? { name: internal.name, label: running ? internal.running : internal.done } : { name: 'tool', label: name };
+}
+
+function joinActionLabels(items: ReadonlyArray<string>): string {
+  return items.map((text, idx) => idx === 0 ? text : text.charAt(0).toLowerCase() + text.slice(1)).join(', ');
+}
+
+/** Extracts ONLY static allowlisted SKAZ tool labels from a CodeMode script snippet (zero untrusted data leaves). */
+export function codeModeAction(toolArgs: unknown, running = false): { name: string; label: string } | undefined {
+  const code = record(toolArgs)?.code;
+  if (typeof code !== 'string' || !code) { return undefined; }
+  const seen: Array<string> = [];
+  for (const match of code.slice(0, 4096).matchAll(/\b(skaz_[a-z_]+)\b/gu)) {
+    const id = match[1];
+    if (id && labels.has(id) && !seen.includes(id)) {
+      seen.push(id);
+      if (seen.length >= 4) { break; }
+    }
+  }
+  if (!seen.length) { return undefined; }
+  const phrase = joinActionLabels(seen.map((id) => {
+    const entry = labels.get(id)!;
+    return running ? entry.running : entry.done;
+  }));
+  const primary = seen.includes('skaz_answer_blocks') ? 'skaz_answer_blocks' : seen[0]!;
+  return { name: primary, label: phrase };
 }
 
 /** Only the outer SKAZ result envelope is data. Never scan tool arguments, snippets or agent prose. */
@@ -165,7 +198,17 @@ export async function projectMaterialActivity(
       if (part.type !== 'tool') { continue; }
       const actions = calls.get(part);
       if (!actions) { continue; }
-      if (actions.length === 1 && actions[0] && (actions[0].name !== 'tool' || part.name === 'tool')) {
+      const concrete: Array<Action> = [];
+      for (const item of actions) {
+        if (item.name !== 'tool' && !concrete.some((c) => c.name === item.name)) { concrete.push(item); }
+      }
+      if (concrete.length === 1 && concrete[0]) {
+        part.name = concrete[0].name;
+        part.label = concrete[0].label;
+      } else if (concrete.length > 1) {
+        part.name = concrete.find((c) => c.name === 'skaz_answer_blocks')?.name ?? concrete[0]!.name;
+        part.label = joinActionLabels(concrete.map((c) => c.label));
+      } else if (actions.length === 1 && actions[0] && part.name === 'tool') {
         part.name = actions[0].name;
         part.label = actions[0].label;
       }

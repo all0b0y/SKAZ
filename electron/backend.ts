@@ -39,6 +39,9 @@ interface BackendLaunch { command: string; args: Array<string> }
 /** What the backend may see of this process's environment (L3); everything else stays here. */
 const SYSTEM_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LANGUAGE', 'TZ',
   '__CF_USER_TEXT_ENCODING'];
+/** Windows-only system keys required by Python, subprocesses, and sockets on Win32. */
+const WIN_SYSTEM_ENV = ['SystemRoot', 'WINDIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+  'COMSPEC', 'PATHEXT', 'HOMEDRIVE', 'HOMEPATH', 'ProgramFiles', 'ProgramFiles(x86)'];
 /** A proxy and its certificates: downloads and providers must keep working behind one. */
 const NETWORK_ENV = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
   'all_proxy', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE'];
@@ -58,13 +61,26 @@ const ENV_KEY_NAMES = new Set(['OPENROUTER_API_KEY', 'OPEN_ROUTER_KEY', 'OPENAI_
  * backend's own settings; a development run also passes uv/SKAZ_* switches and, when
  * SKAZ_ALLOW_ENV_KEYS is on, the provider keys of the documented fallback.
  */
-export function backendEnvironment(source: NodeJS.ProcessEnv, packaged: boolean): NodeJS.ProcessEnv {
+export function backendEnvironment(
+  source: NodeJS.ProcessEnv,
+  packaged: boolean,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
   const out: Record<string, string> = {};
-  const allowed = new Set([...SYSTEM_ENV, ...NETWORK_ENV, ...BACKEND_ENV, ...(packaged ? [] : DEV_ENV)]);
+  const allowed = new Set([
+    ...SYSTEM_ENV,
+    ...(platform === 'win32' ? WIN_SYSTEM_ENV : []),
+    ...NETWORK_ENV,
+    ...BACKEND_ENV,
+    ...(packaged ? [] : DEV_ENV),
+  ]);
+  // Windows environment variable names are case-insensitive (e.g. Path, ComSpec, SystemRoot).
+  const allowedUpper = platform === 'win32' ? new Set([...allowed].map((key) => key.toUpperCase())) : null;
   const envKeys = !packaged && /^(1|true|yes|on)$/i.test(source.SKAZ_ALLOW_ENV_KEYS?.trim() ?? '');
   for (const [name, value] of Object.entries(source)) {
     if (value === undefined || name.toUpperCase() === 'SKAZ_BROWSER_BRIDGE') { continue; }
-    if (allowed.has(name) || name.startsWith('LC_')
+    const allowVar = allowedUpper ? allowedUpper.has(name.toUpperCase()) : allowed.has(name);
+    if (allowVar || name.startsWith('LC_')
       || (!packaged && DEV_PREFIXES.some((prefix) => name.startsWith(prefix)))
       || (envKeys && ENV_KEY_NAMES.has(name))) {
       out[name] = value;
@@ -157,15 +173,21 @@ export class BackendManager {
   }
 
   private resolveSpawn(port: number): BackendLaunch {
+    const win32 = process.platform === 'win32';
     // Packaged app: the backend is a frozen binary inside the bundle's
     // Resources, because an installed .app has neither the repo nor uv.
-    const bundled = path.join(process.resourcesPath ?? '', 'backend', 'skaz-backend');
+    const bundled = path.join(process.resourcesPath ?? '', 'backend', win32 ? 'skaz-backend.exe' : 'skaz-backend');
     if (app.isPackaged && existsSync(bundled)) {
       return { command: bundled, args: ['--port', String(port)] };
     }
     // Development: prefer an existing backend virtualenv; fall back to `uv run`
     // per docs/API.md. Both run `python -m skaz --port N` from repo root.
-    const venvPython = path.join(this.repoRoot, 'backend', '.venv', 'bin', 'python');
+    const venvPython = path.join(
+      this.repoRoot,
+      'backend',
+      '.venv',
+      ...(win32 ? ['Scripts', 'python.exe'] : ['bin', 'python']),
+    );
     if (existsSync(venvPython)) {
       return { command: venvPython, args: ['-m', 'skaz', '--port', String(port)] };
     }

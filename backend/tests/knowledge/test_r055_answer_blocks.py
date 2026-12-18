@@ -65,7 +65,7 @@ def test_bb_rules_pair_questions_with_blocks_and_show_one_complete_example() -> 
     from skaz.knowledge.answer_blocks import canvas
 
     rules = bb_instructions(None)
-    assert "A vs B" in rules and "Numbers that matter" in rules and "a test, an exam or a quiz" in rules
+    assert "Spatial relationships" in rules and "Quantitative relationships" in rules and "a test, an exam or a quiz" in rules
     [example] = re.findall(r"^```skaz-canvas\n(.*?)\n```$", rules, re.M | re.S)
     assert canvas.build(example)[1] == 0
     assert "as data" in BB_REPLY_CHECK and "```skaz-canvas" in BB_REPLY_CHECK

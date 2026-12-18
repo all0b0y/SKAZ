@@ -12,7 +12,7 @@
   "skaz_science_search": { "running": "Searching scientific papers", "done": "Search scientific papers" },
   "skaz_wiki_index": { "running": "Listing wiki pages", "done": "List wiki pages" },
   "skaz_read_page": { "running": "Reading a wiki page", "done": "Read a wiki page" },
-  "skaz_answer_blocks": { "running": "Checking block schemas", "done": "Check block schemas" },
+  "skaz_answer_blocks": { "running": "Preparing visual layout", "done": "Prepared visual layout" },
   "skaz_list_folders": { "running": "Listing folders", "done": "List folders" },
   "skaz_wiki_create_page": { "running": "Creating a wiki page", "done": "Create a wiki page" },
   "skaz_wiki_edit_page": { "running": "Editing a wiki page", "done": "Edit a wiki page" },

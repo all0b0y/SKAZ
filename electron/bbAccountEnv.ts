@@ -26,6 +26,8 @@ export function providerLoginEnv(profile:string, id:Agent): NodeJS.ProcessEnv {
 }
 
 const quote = (value:string) => "'" + value.replaceAll("'", String.raw`'\''`) + "'";
+const cmdSet = (name:string, value:string) => `set "${name}=${value.replaceAll('%', '%%')}"`;
+const cmdQuote = (value:string) => `"${value.replaceAll('"', '\\"')}"`;
 
 // BB checks auth.json in its own process before spawning the CLI. Its health check
 // must see the same SKAZ account as a new command, even without a shell profile.
@@ -103,14 +105,56 @@ async function script(profile:string, id:Agent, binary:string) {
   return [...lines, 'exec ' + quote(binary) + ' "$@"', ''].join('\n');
 }
 
+async function winScript(profile:string, id:Agent, binary:string, ready:boolean) {
+  if (!ready) { return '@echo off\r\nexit /b 1\r\n'; }
+  const env = providerLoginEnv(profile, id);
+  const lines = ['@echo off', 'setlocal'];
+  for (const [name, value] of Object.entries(env)) {
+    if (typeof value === 'string') { lines.push(cmdSet(name, value)); }
+  }
+  if (id === 'codex') {
+    const key = join(profile, 'data', 'codex', 'account', 'key-profile');
+    lines.push(
+      'if /i not "%~1"=="login" if /i not "%~1"=="logout" if exist "' + join(key, 'auth.json') + '" ' + cmdSet('CODEX_HOME', key),
+    );
+    const plan = (await planSetting(binary)).replace(/'/g, '').trim();
+    lines.push(
+      `if "%~1"=="app-server" (`,
+      `  ${cmdQuote(binary)} %* -c web_search="disabled"${plan ? ' ' + plan : ''}`,
+      `  exit /b %ERRORLEVEL%`,
+      `)`,
+    );
+  }
+  if (id === 'acp-opencode') {
+    const permission = { websearch: 'deny', webfetch: 'deny', codesearch: 'deny', browser: 'deny' };
+    lines.push(
+      cmdSet('OPENCODE_DISABLE_PROJECT_CONFIG', '1'),
+      cmdSet('OPENCODE_CONFIG_CONTENT', JSON.stringify({ permission })),
+    );
+  }
+  if (env.HERMES_MANAGED_DIR) {
+    const policyReady = await prepareHermesPolicy(env.HERMES_MANAGED_DIR).catch(() => false);
+    if (!policyReady) { lines.push('if /i "%~1"=="acp" exit /b 1'); }
+    else { lines.push(`if /i "%~1"=="acp" if not exist "${join(env.HERMES_MANAGED_DIR, 'config.yaml')}" exit /b 1`); }
+  }
+  lines.push(`${cmdQuote(binary)} %*`, 'exit /b %ERRORLEVEL%', '');
+  return lines.join('\r\n');
+}
+
 async function findTool(searchPath:string, name:string, wrappers:string) {
+  const win32 = process.platform === 'win32';
+  const candidates = win32
+    ? (name === 'opencode' ? ['opencode.exe', 'opencode.cmd', 'opencode-cli.exe', 'opencode'] : [`${name}.exe`, `${name}.cmd`, name])
+    : [name];
   for (const dir of searchPath.split(delimiter)) {
-    if (!isAbsolute(dir) || dir === wrappers) {continue;}
-    const file = join(dir,name);
-    try {
-      await access(file,constants.X_OK);
-      if ((await stat(file)).isFile()) {return file;}
-    } catch {continue;}
+    if (!isAbsolute(dir) || (win32 ? dir.toLowerCase() === wrappers.toLowerCase() : dir === wrappers)) {continue;}
+    for (const candidate of candidates) {
+      const file = join(dir,candidate);
+      try {
+        if (!win32) { await access(file,constants.X_OK); }
+        if ((await stat(file)).isFile()) {return file;}
+      } catch {continue;}
+    }
   }
   return undefined;
 }
@@ -118,17 +162,18 @@ async function findTool(searchPath:string, name:string, wrappers:string) {
 // The bundled host launches providers by name. Give each its own HOME without changing
 // the host's HOME or mixing a browser login with another provider's account files.
 export async function prepareAccountTools(profile:string, searchPath:string, only?:Agent): Promise<string> {
+  const win32 = process.platform === 'win32';
   const wrappers = join(profile,'bb-provider-tools','accounts');
   await mkdir(wrappers,{recursive:true,mode:0o700});
   const info = await lstat(wrappers);
-  if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) {
+  if (!info.isDirectory() || (!win32 && (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0))) {
     throw new Error('The agent launcher directory is not private.');
   }
   const shared = sharedAgents(profile);
   const own = {'acp-hermes-agent':shared.hermes, 'acp-opencode':shared.opencode, codex:undefined};
   for (const [name,id] of Object.entries(agents)) {
     if (only && only !== id) {continue;}
-    const target = join(wrappers,name);
+    const target = join(wrappers, win32 ? `${name}.cmd` : name);
     // With the user's data, run the user's own version of the program.
     const binary = own[id] ? await findTool(dirname(own[id].binary),name,wrappers) : await findTool(searchPath,name,wrappers);
     if (!binary) {await rm(target,{force:true}); continue;}
@@ -142,7 +187,9 @@ export async function prepareAccountTools(profile:string, searchPath:string, onl
       }
     }
     const tmp = join(wrappers,randomUUID());
-    const body = ready ? await script(profile,id,binary) : '#!/bin/sh\nexit 1\n';
+    const body = win32
+      ? await winScript(profile, id, binary, ready)
+      : (ready ? await script(profile,id,binary) : '#!/bin/sh\nexit 1\n');
     try {
       await writeFile(tmp,body,{mode:0o700,flag:'wx'});
       await rename(tmp,target);

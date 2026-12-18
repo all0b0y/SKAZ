@@ -930,15 +930,30 @@ BLOCK_RULES = (
 OFFERED_BLOCKS = ("self_check",)
 #: Rules of the canvas (``answer_blocks.canvas``), returned with its catalog.
 CANVAS_RULES = (
-    "Write a ```skaz-canvas fence of A2UI v1.0 messages, one JSON object per line: "
-    "{\"updateComponents\": {\"components\": [...]}}. version, surfaceId and createSurface may be left out.",
-    "The component with id \"root\" holds everything else; write it first, then its children top-down, "
-    "a few components per line, so the user sees the canvas build.",
+    "Write a ```skaz-canvas fence of A2UI v1.0 JSONL messages — 1 or 2 small components per JSON line: optional "
+    "{\"updateDataModel\": {\"path\": \"/\", \"value\": {...}}} and {\"updateComponents\": {\"components\": [...]}}. "
+    "version, surfaceId and createSurface may be left out.",
+    "Start with updateDataModel (if used) and \"root\", then stream each component on its own line top-down "
+    "(never pack the whole canvas onto one giant line) so the user watches the canvas build live.",
     "Each component is {\"id\", \"component\": <name>, ...its fields}; children are referred to by id and "
     "each component sits in one place. At most 80 components, 8 levels deep.",
     "A component that doesn't fit its schema is left out; a canvas whose root can't be drawn is not drawn.",
-    "Display only: no actions, links, inputs, data bindings (@path) or function calls (@call).",
-    "Text takes Markdown and $math$; other fields are plain text. No citation tokens inside: cite the "
+    "Local exploration only: Slider, Choice, Toggle and Scene.onSelect bind to local @path state and pure "
+    "local @call functions (calc, format, when). When explaining systems with adjustable parameters or modes, "
+    "prefer updateDataModel + Slider/Choice/Toggle + @call so the user can explore live. Never emit actions, "
+    "links, user prompts or tool calls.",
+    "One focused visual per canvas woven inline into the prose at the logical moment: split distinct visuals "
+    "(e.g., diagram, table, chart) into separate small ```skaz-canvas blocks (up to 3 per answer) instead of "
+    "one giant canvas. Inside an interactive canvas put the title and visual (Scene or Chart) first, optional "
+    "Stat readouts next, and compact controls below the visual. Prefer one Choice segmented selector for "
+    "sequential steps/modes instead of rows of Toggles; format numeric Stat values cleanly with @call: format.",
+    "Keep each JSONL line cleanly balanced (updateComponents ends in }]}}).",
+    "Scene draws safe SVG primitives (circle, ellipse, rect, line with arrows, polyline, polygon, path, "
+    "parametric curve, text, group) using tones (ink, muted, accent, positive, negative, caution, info) "
+    "and fills (none, solid, soft, hatch, dots, grid, stripe). Give Scene boxes generous width/spacing and "
+    "short 1-3 word labels; every separate ```skaz-canvas fence needs its own component with id \"root\". "
+    "Chart supports discrete values or formula expr.",
+    "Text, List, Table and Stat support Markdown and $math$. No citation tokens inside: cite the "
     "sources right after the closing fence.",
 )
 
@@ -1067,11 +1082,12 @@ TOOLS: tuple[SkazTool, ...] = (
     ),
     SkazTool(
         "skaz_answer_blocks",
-        "Fetch the canvas component catalog (\"canvas\": A2UI tables, charts, key numbers, cards, tabs) or "
-        "the self_check block schema, with rules and an example. "
+        "Fetch the canvas component catalog (\"canvas\": A2UI layouts, tables, charts, vector Scene architecture/mechanism drawings, "
+        "local Sliders/Choices/Toggles and pure calc/format/when bindings) or the self_check block schema, with "
+        "streaming rules and an example. "
         "MUST call before the first ```skaz-canvas or ```skaz-block of a chat — never guess fields. "
         "Do NOT call for plain prose, code, greetings, or short answers.",
-        AnswerBlocksArgs, _answer_blocks, own_data=True,
+        AnswerBlocksArgs, _answer_blocks, own_data=True, max_output_bytes=60_000,
     ),
 )
 TOOL_NAMES: tuple[str, ...] = tuple(tool.name for tool in TOOLS)

@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import type { KbCanvasBlock } from '../../types'
 import Rich from '../../shared/rich'
 import { LiveCanvas, ReadyCanvas } from '.'
-import { componentsOf, readValues, splitCanvas } from './messages'
+import { componentsOf, readStreamingPreview, readValues, splitCanvas } from './messages'
 import { Draft } from './schema'
 import { sortRows } from './catalog'
 
@@ -41,7 +41,7 @@ it('draws from root with each component in one place, leaving out cycles, invali
   expect(ids(draft)).toEqual([])
   draft.add([
     { id: 'a', component: 'Card', child: 'root' },
-    { id: 'b', component: 'Text', text: { '@path': '/x' } },
+    { id: 'b', component: 'Text', text: { '@unknownDirective': '/x' } },
   ])
   // A card whose only child is an ancestor has nothing to show.
   expect(ids(draft)).toEqual([])
@@ -129,5 +129,325 @@ it('draws a canvas while it streams, line by line, without drawing a half-writte
   // What was drawn stays in place as the canvas grows.
   expect(container.querySelector('.cv-title')).toBe(head)
   rerender(<LiveCanvas body={'{"updateComponents":{"components":[{"id":"root","component":"Button"}]}}'} closed />)
-  expect(container.textContent).toBe('This canvas could not be drawn.')
+  expect(container.textContent).toContain('This canvas could not be drawn')
+})
+
+it('updates Scene shapes, Stat calc/format, Toggle visibility and formula Chart live from local controls', async () => {
+  const interactiveBlock: KbCanvasBlock = {
+    kind: 'canvas',
+    title: null,
+    data_model: { r: 2, showCurve: true, mode: 'a', picked: 'none' },
+    components: [
+      { id: 'root', component: 'Column', children: ['sl', 'ch', 'tg', 'st', 'sc', 'plot'] },
+      { id: 'sl', component: 'Slider', label: 'Radius', value: { '@path': '/r' }, min: 1, max: 10, step: 1, unit: 'cm' },
+      { id: 'ch', component: 'Choice', label: 'Mode', value: { '@path': '/mode' }, options: [{ label: 'Alpha', value: 'a' }, { label: 'Beta', value: 'b' }] },
+      { id: 'tg', component: 'Toggle', label: 'Show curve', value: { '@path': '/showCurve' } },
+      { id: 'st', component: 'Stat', value: { '@call': 'format', args: { template: '{v} cm', v: { '@call': 'calc', args: { expr: 'r * 2' } } } }, label: { '@path': '/picked' } },
+      {
+        id: 'sc',
+        component: 'Scene',
+        width: 300,
+        height: 200,
+        title: 'Interactive sphere',
+        elements: [
+          {
+            shape: 'circle', cx: 150, cy: 100,
+            r: { '@call': 'calc', args: { expr: 'r * 10' } },
+            tone: 'accent', fill: 'hatch', label: 'Sphere',
+            onSelect: { path: '/picked', value: 'sphere' },
+          },
+          {
+            shape: 'curve', xExpr: '20 + t * 260', yExpr: '100 - r * 5 * sin(t * pi)',
+            tMin: 0, tMax: 1, samples: 12, visible: { '@path': '/showCurve' },
+          },
+        ],
+      },
+      {
+        id: 'plot',
+        component: 'Chart',
+        variant: 'plot',
+        xRange: [0, 4],
+        samples: 12,
+        series: [{ name: 'f(x)', expr: 'r * x' }],
+      },
+    ],
+  }
+
+  const { container } = render(<ReadyCanvas block={interactiveBlock} />)
+  const circle = () => container.querySelector('.cv-scene g > circle')!
+  expect(circle().getAttribute('r')).toBe('20')
+  expect(container.querySelector('.cv-stat strong')?.textContent).toBe('4 cm')
+  expect(container.querySelectorAll('.cv-scene svg > path')).toHaveLength(1)
+
+  const rangeInput = container.querySelector('input[type="range"]') as HTMLInputElement
+  await act(async () => { fireEvent.change(rangeInput, { target: { value: '5' } }) })
+  expect(circle().getAttribute('r')).toBe('50')
+  expect(container.querySelector('.cv-stat strong')?.textContent).toBe('10 cm')
+
+  await act(async () => { fireEvent.click(screen.getByRole('radio', { name: 'Beta' })) })
+  expect(screen.getByRole('radio', { name: 'Beta' }).getAttribute('aria-checked')).toBe('true')
+
+  await act(async () => { fireEvent.click(container.querySelector('.cv-scene-hit')!) })
+  expect(container.querySelector('.cv-stat span')?.textContent).toBe('sphere')
+
+  await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Show curve' })) })
+  expect(container.querySelectorAll('.cv-scene svg > path')).toHaveLength(0)
+})
+
+it('preserves user slider changes while LiveCanvas streams subsequent updateComponents lines', async () => {
+  const dm = JSON.stringify({ updateDataModel: { path: '/', value: { k: 2 } } })
+  const l1 = line(
+    { id: 'root', component: 'Column', children: ['sl', 'st'] },
+    { id: 'sl', component: 'Slider', label: 'Gain', value: { '@path': '/k' }, min: 1, max: 10, step: 1 },
+    { id: 'st', component: 'Stat', value: { '@call': 'format', args: { template: '{k}x' } }, label: 'Factor' },
+  )
+  const l2 = line(
+    { id: 'root', component: 'Column', children: ['sl', 'st', 'note'] },
+    { id: 'note', component: 'Text', variant: 'caption', text: 'Streamed caption' },
+  )
+  const { container, rerender } = render(<LiveCanvas body={dm + '\n' + l1 + '\n'} closed={false} />)
+  expect(container.querySelector('.cv-stat strong')?.textContent).toBe('2x')
+  const slider = container.querySelector('input[type="range"]') as HTMLInputElement
+  await act(async () => { fireEvent.change(slider, { target: { value: '7' } }) })
+  expect(container.querySelector('.cv-stat strong')?.textContent).toBe('7x')
+
+  await act(async () => { rerender(<LiveCanvas body={dm + '\n' + l1 + '\n' + l2 + '\n'} closed={false} />) })
+  expect(container.querySelector('.cv-cap')?.textContent).toBe('Streamed caption')
+  expect(container.querySelector('.cv-stat strong')?.textContent).toBe('7x')
+})
+
+it('scales line charts to data without forcing zero and renders inline formatting in List and Table', () => {
+  const tightBlock: KbCanvasBlock = {
+    kind: 'canvas',
+    title: null,
+    components: [
+      { id: 'root', component: 'Column', children: ['ln', 'ls', 'tb'] },
+      { id: 'ln', component: 'Chart', variant: 'line', labels: ['T1', 'T2', 'T3'], series: [{ name: 'Temp', values: [98.1, 98.5, 98.9] }] },
+      { id: 'ls', component: 'List', items: ['**Bold** item'] },
+      { id: 'tb', component: 'Table', columns: ['**Col**'], rows: [['*Cell*']] },
+    ],
+  }
+  const { container } = render(<ReadyCanvas block={tightBlock} />)
+  const tickLabels = [...container.querySelectorAll('.cv-ln svg text')].slice(0, 5).map(n => Number(n.textContent))
+  expect(Math.min(...tickLabels)).toBeGreaterThan(95)
+  expect(container.querySelector('.cv-list strong')?.textContent).toBe('Bold')
+  expect(container.querySelector('tbody em')?.textContent).toBe('Cell')
+})
+
+it('rejects disallowed calls, actions and unsafe SVG paths in Draft', () => {
+  const draft = new Draft()
+  draft.add([
+    { id: 'root', component: 'Column', children: ['ok', 'badCall', 'badPath', 'badExpr'] },
+    { id: 'ok', component: 'Divider' },
+    { id: 'badCall', component: 'Text', text: { '@call': 'openUrl', args: { url: 'https://x' } } },
+    { id: 'badPath', component: 'Scene', elements: [{ shape: 'path', d: 'javascript:alert(1)' }] },
+    { id: 'badExpr', component: 'Chart', variant: 'plot', xRange: [0, 1], series: [{ name: 's', expr: 'alert(1)' }] },
+  ])
+  expect(ids(draft)).toEqual(['root', 'ok'])
+})
+
+it('repairs transposed trailing brackets on completed JSONL lines while waiting on unclosed lines', () => {
+  const brokenLine = '{"updateComponents":{"components":[{"id":"tabs","component":"Tabs","tabs":[{"title":"A","child":"t1"}]}}]'
+  const partial = '{"updateComponents":{"components":[{"id":"t1"'
+  const { values } = readValues(brokenLine + '\n' + partial)
+  expect(values).toHaveLength(1)
+  expect(componentsOf(values)).toHaveLength(1)
+})
+
+it('renders backend-serialized Scene and Chart components containing null optional fields', () => {
+  const serialized = {
+    kind: 'canvas',
+    title: null,
+    components: [
+      { id: 'root', component: 'Column', children: ['sc'] },
+      {
+        id: 'sc',
+        component: 'Scene',
+        width: 600,
+        height: 280,
+        title: null,
+        grid: false,
+        elements: [
+          {
+            shape: 'rect', x: 70, y: 20, width: 120, height: 30, rx: null,
+            label: 'Client', tone: 'accent', fill: 'soft', stroke: 'solid',
+            strokeWidth: null, opacity: null, visible: null, onSelect: null,
+          },
+          {
+            shape: 'line', x1: 130, y1: 90, x2: 470, y2: 90, arrow: 'end',
+            tone: 'accent', stroke: 'solid', strokeWidth: 2, opacity: null, visible: null,
+          },
+          {
+            shape: 'text', x: 300, y: 82, text: '1. SYN', align: 'middle',
+            size: 'sm', weight: 'normal', tone: 'accent', opacity: null, visible: null, onSelect: null,
+          },
+        ],
+      },
+    ],
+  } as unknown as KbCanvasBlock
+  const { container } = render(<ReadyCanvas block={serialized} />)
+  expect(container.querySelectorAll('.cv-scene')).toHaveLength(1)
+  expect(container.querySelectorAll('.cv-scene g > rect')).toHaveLength(1)
+  expect(container.querySelectorAll('.cv-scene svg > line')).toHaveLength(1)
+  expect(container.textContent).toContain('Client')
+  expect(container.textContent).toContain('1. SYN')
+})
+
+it('renders completed components stage by stage while holding incomplete trailing Scene inside the drafting veil', async () => {
+  const chunk1 = '{"updateComponents":{"components":[{"id":"root","component":"Column","children":["head","st","sc"]},{"id":"head","component":"Text","variant":"title","text":"LLM Architecture"},{"id":"st","component'
+  expect(readStreamingPreview(chunk1)).toHaveLength(2)
+  const { container, rerender } = render(<LiveCanvas body={chunk1} closed={false} />)
+  expect(container.querySelector('.cv-title')?.textContent).toBe('LLM Architecture')
+  expect(container.querySelector('.cv-veil-tail')?.textContent).toContain('Composing next block')
+
+  const chunk2 = '{"updateComponents":{"components":[{"id":"root","component":"Column","children":["head","st","sc"]},{"id":"head","component":"Text","variant":"title","text":"LLM Architecture"},{"id":"st","component":"Stat","value":"32K","label":"Context"},{"id":"sc","component":"Scene","width":400,"height":200,"elements":[{"shape":"rect","x":20,"y":20,"width":100,"height":40,"label":"Tokens"},{"shape":"text","x":300'
+  await act(async () => { rerender(<LiveCanvas body={chunk2} closed={false} />) })
+  expect(container.querySelector('.cv-stat strong')?.textContent).toBe('32K')
+  expect(container.querySelectorAll('.cv-scene')).toHaveLength(0)
+
+  const complete = '{"updateComponents":{"components":[{"id":"root","component":"Column","children":["head","st","sc"]},{"id":"head","component":"Text","variant":"title","text":"LLM Architecture"},{"id":"st","component":"Stat","value":"32K","label":"Context"},{"id":"sc","component":"Scene","width":400,"height":200,"elements":[{"shape":"rect","x":20,"y":20,"width":100,"height":40,"label":"Tokens"},{"shape":"circle","cx":200,"cy":40,"r":18},{"shape":"text","x":300,"y":44,"text":"Heads"}]}]}}'
+  await act(async () => { rerender(<LiveCanvas body={complete} closed />) })
+  expect(container.querySelector('.cv-veil-tail')).toBeNull()
+  expect(container.querySelectorAll('.cv-scene')).toHaveLength(1)
+  expect(container.textContent).toContain('Heads')
+})
+
+it('renders optional midpoint labels on Scene lines and keeps valid shapes when one Scene element is invalid', () => {
+  const mixed: KbCanvasBlock = {
+    kind: 'canvas',
+    title: null,
+    components: [
+      { id: 'root', component: 'Column', children: ['sc', 'badScene'] },
+      {
+        id: 'sc',
+        component: 'Scene',
+        width: 400,
+        height: 160,
+        elements: [
+          { shape: 'rect', x: 20, y: 40, width: 80, height: 40, label: 'Input' },
+          { shape: 'line', x1: 100, y1: 60, x2: 260, y2: 60, arrow: 'end', label: 'Tokens' },
+          { shape: 'path', d: 'javascript:alert(1)' },
+        ],
+      },
+      { id: 'badScene', component: 'Scene', elements: [{ shape: 'path', d: 'javascript:alert(1)' }] },
+    ],
+  } as unknown as KbCanvasBlock
+  const { container } = render(<ReadyCanvas block={mixed} />)
+  expect(container.querySelectorAll('.cv-scene')).toHaveLength(1)
+  expect(container.querySelectorAll('.cv-scene g > rect')).toHaveLength(1)
+  expect(container.querySelectorAll('.cv-scene g > line')).toHaveLength(1)
+  expect(container.textContent).toContain('Input')
+  expect(container.textContent).toContain('Tokens')
+})
+
+it('wraps and scales long Scene labels into multi-line tspan elements to fit narrow boxes', () => {
+  const narrow: KbCanvasBlock = {
+    kind: 'canvas',
+    title: null,
+    components: [
+      { id: 'root', component: 'Column', children: ['sc'] },
+      {
+        id: 'sc',
+        component: 'Scene',
+        width: 300,
+        height: 120,
+        elements: [
+          { shape: 'rect', x: 20, y: 20, width: 96, height: 54, label: 'Эмбеддинг + позиция' },
+        ],
+      },
+    ],
+  } as unknown as KbCanvasBlock
+  const { container } = render(<ReadyCanvas block={narrow} />)
+  const spans = [...container.querySelectorAll('.cv-scene-lbl tspan')]
+  expect(spans.length).toBeGreaterThanOrEqual(2)
+  const labelText = container.querySelector('.cv-scene-lbl') as SVGTextElement | null
+  expect(labelText?.textContent).toBe('Эмбеддинг + позиция')
+  expect(Number.parseFloat(labelText?.style.fontSize || '13')).toBeLessThanOrEqual(13)
+})
+
+it('moves control rows emitted above a Scene into a bottom .cv-deck without .cv-row dividers and keeps toggles interactive', async () => {
+  const block: KbCanvasBlock = {
+    kind: 'canvas',
+    title: null,
+    data_model: { syn: true, fin: false, ack: true, data: true },
+    components: [
+      { id: 'root', component: 'Column', children: ['title', 'r1', 'r2', 'scene', 'cap'] },
+      { id: 'title', component: 'Text', variant: 'title', text: 'TCP handshake' },
+      { id: 'r1', component: 'Row', children: ['tSyn', 'tAck'] },
+      { id: 'r2', component: 'Row', children: ['tData', 'tFin'] },
+      { id: 'tSyn', component: 'Toggle', label: 'SYN', value: { '@path': '/syn' } },
+      { id: 'tAck', component: 'Toggle', label: 'ACK', value: { '@path': '/ack' } },
+      { id: 'tData', component: 'Toggle', label: 'Data', value: { '@path': '/data' } },
+      { id: 'tFin', component: 'Toggle', label: 'FIN', value: { '@path': '/fin' } },
+      {
+        id: 'scene',
+        component: 'Scene',
+        width: 400,
+        height: 180,
+        elements: [
+          { shape: 'line', x1: 60, y1: 50, x2: 340, y2: 50, arrow: 'end', label: 'SYN', visible: { '@path': '/syn' } },
+          { shape: 'line', x1: 340, y1: 110, x2: 60, y2: 110, arrow: 'end', label: 'FIN', visible: { '@path': '/fin' } },
+        ],
+      },
+      { id: 'cap', component: 'Text', variant: 'caption', text: 'Toggle phases below.' },
+    ],
+  } as unknown as KbCanvasBlock
+  const { container } = render(<ReadyCanvas block={block} />)
+  const scene = container.querySelector('.cv-scene')!
+  const deck = container.querySelector('.cv-deck')!
+  const cap = container.querySelector('.cv-cap')!
+  expect(scene.compareDocumentPosition(deck) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(deck.compareDocumentPosition(cap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(container.querySelectorAll('.cv-row')).toHaveLength(0)
+  expect(deck.querySelectorAll('.cv-ctl-pills')).toHaveLength(2)
+  expect(container.querySelectorAll('.cv-scene g > line')).toHaveLength(1)
+  await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'FIN' })) })
+  expect(container.querySelectorAll('.cv-scene g > line')).toHaveLength(2)
+})
+
+it('anchors positive-only growth line charts at zero without negative ticks and separates xLabel from ticks', () => {
+  const block: KbCanvasBlock = {
+    kind: 'canvas',
+    title: null,
+    components: [
+      { id: 'root', component: 'Column', children: ['ch'] },
+      {
+        id: 'ch',
+        component: 'Chart',
+        variant: 'line',
+        xLabel: 'Годы',
+        labels: ['0', '10', '20'],
+        series: [{ name: 'Balance', values: [100000, 500000, 2338000] }],
+      },
+    ],
+  } as unknown as KbCanvasBlock
+  const { container } = render(<ReadyCanvas block={block} />)
+  const yTicks = [...container.querySelectorAll('.cv-ln svg > g > text')].map(el => el.textContent ?? '')
+  expect(yTicks.some(t => t.startsWith('-'))).toBe(false)
+  expect(yTicks[0]).toBe('0')
+  const xLabel = container.querySelector('.cv-ln .cv-xlbl') as SVGTextElement
+  const xTick = [...container.querySelectorAll('.cv-ln svg g[data-current] text, .cv-ln svg > g text')].find(el => el.textContent === '10') as SVGTextElement
+  expect(Number(xLabel.getAttribute('y')) - Number(xTick.getAttribute('y'))).toBeGreaterThanOrEqual(20)
+})
+
+it('formats raw floating-point @call calc results in Stat cleanly', () => {
+  const block: KbCanvasBlock = {
+    kind: 'canvas',
+    title: null,
+    data_model: { p: 100000, r: 0.08, n: 10 },
+    components: [
+      { id: 'root', component: 'Column', children: ['st'] },
+      {
+        id: 'st',
+        component: 'Stat',
+        label: 'Future value',
+        value: { '@call': 'calc', args: { expr: 'p * (1 + r)^n' } },
+      },
+    ],
+  } as unknown as KbCanvasBlock
+  const { container } = render(<ReadyCanvas block={block} />)
+  const text = container.querySelector('.cv-stat strong')?.textContent ?? ''
+  expect(text).not.toContain('215892.4997')
+  expect(text).not.toMatch(/\.\d{5,}/u)
+  expect(text).toMatch(/215[.,\s\u00a0\u202f]?892/u)
 })

@@ -48,14 +48,21 @@ async function isFile(path: string) {
 
 // The user's own program, never the copy SKAZ installed: another version could change their data.
 async function ownProgram(profile: string, name: string, searchPath: string) {
+  const win32 = process.platform === 'win32';
   const ours = join(profile, 'bb-provider-tools') + sep;
+  const candidates = win32
+    ? [`${name}.exe`, `${name}.cmd`, ...(name === 'opencode' ? ['opencode-cli.exe'] : []), name]
+    : [name];
   for (const dir of searchPath.split(delimiter)) {
-    const file = join(dir, name);
-    if (!isAbsolute(dir) || file.startsWith(ours)) { continue; }
-    try {
-      await access(file, constants.X_OK);
-      if ((await stat(file)).isFile()) { return file; }
-    } catch { continue; }
+    if (!isAbsolute(dir)) { continue; }
+    for (const candidate of candidates) {
+      const file = join(dir, candidate);
+      if (win32 ? file.toLowerCase().startsWith(ours.toLowerCase()) : file.startsWith(ours)) { continue; }
+      try {
+        if (!win32) { await access(file, constants.X_OK); }
+        if ((await stat(file)).isFile()) { return file; }
+      } catch { continue; }
+    }
   }
   return undefined;
 }
@@ -63,9 +70,17 @@ async function ownProgram(profile: string, name: string, searchPath: string) {
 interface Search { profile: string; home: string; searchPath: string; environment: NodeJS.ProcessEnv }
 
 function command(search: Search, binary: string, args: Array<string>, extra: NodeJS.ProcessEnv, timeout: number) {
+  const win32 = process.platform === 'win32';
   const env: NodeJS.ProcessEnv = { HOME: search.home, PATH: search.searchPath, ...extra };
-  for (const name of ['USER', 'LOGNAME', 'SHELL', 'LANG', 'TMPDIR']) { env[name] = search.environment[name]; }
-  return run(binary, args, { cwd: search.profile, env, timeout, maxBuffer: 1024 * 1024 });
+  const keys = win32
+    ? ['USER', 'LOGNAME', 'SHELL', 'LANG', 'TMPDIR', 'SystemRoot', 'WINDIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP']
+    : ['USER', 'LOGNAME', 'SHELL', 'LANG', 'TMPDIR'];
+  for (const name of keys) { if (search.environment[name]) { env[name] = search.environment[name]; } }
+  if (win32 && binary.toLowerCase().endsWith('.cmd')) {
+    return run(search.environment.ComSpec || search.environment.COMSPEC || 'cmd.exe',
+      ['/d', '/s', '/c', binary, ...args], { cwd: search.profile, env, timeout, maxBuffer: 1024 * 1024, windowsHide: true });
+  }
+  return run(binary, args, { cwd: search.profile, env, timeout, maxBuffer: 1024 * 1024, ...(win32 && { windowsHide: true }) });
 }
 
 async function owns(path: string, profile: string) {
@@ -165,7 +180,8 @@ async function shareLocks(profile: string, state: string) {
   await mkdir(join(link, '..'), { recursive: true, mode: 0o700 });
   if (await readlink(link).catch(() => undefined) === target) { return; }
   await rm(link, { recursive: true, force: true });
-  await symlink(target, link);
+  if (process.platform === 'win32') { await symlink(target, link, 'junction'); }
+  else { await symlink(target, link); }
 }
 
 function connected(text: string) {

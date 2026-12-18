@@ -13,9 +13,15 @@ await Promise.all(['package.json', 'package-lock.json'].map((name) =>
 
 // The pinned packages ship the native arm64 bindings already exercised in Electron.
 // Build-time npm stages the closure. The installed app starts it directly with Electron.
-execFileSync('npm', [
-  'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',
-], { cwd: stage, stdio: 'inherit' });
+const args = ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'];
+if (process.platform === 'win32') {
+  execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npm', ...args], {
+    cwd: stage,
+    stdio: 'inherit',
+  });
+} else {
+  execFileSync('npm', args, { cwd: stage, stdio: 'inherit' });
+}
 const require = createRequire(import.meta.url);
 const seedScript = fileURLToPath(new URL('./bb-policy-seed.mjs', import.meta.url));
 execFileSync(process.execPath, [seedScript, stage, require('electron')], { stdio: 'inherit' });

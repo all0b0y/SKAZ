@@ -9,7 +9,7 @@ import Rich from '../shared/rich'
 // The app loads the renderer before the first answer. Tests take it directly.
 vi.mock('../shared/markdown', async load => ({ ...await load<{prepareMarkdown: () => void}>(),
   Formatted: (props: { text: string; marks?: ReadonlyArray<ReactNode> }) => <Rich {...props} inline={false} /> }))
-vi.mock('../core', () => ({ Icon: () => null, mark: vi.fn(), go:vi.fn() }))
+vi.mock('../core', () => ({ Icon: ({ name, className }: { name: string; className?: string }) => <svg data-icon={name} className={className} />, mark: vi.fn(), go: vi.fn() }))
 vi.mock('./SaveAnswer', () => ({ AnswerFooter: () => null }))
 vi.mock('../composer/references', () => ({ tokenLabel: vi.fn() }))
 vi.mock('./decisions', () => ({ Requests: () => null }))
@@ -218,4 +218,25 @@ it.each([
   expect(first?.getAttribute('data-long') ?? undefined).toBe(size)
   expect(second?.hasAttribute('data-first')).toBe(false)
   expect(second?.hasAttribute('data-long')).toBe(false)
+})
+
+it('collapses bare reasoning spam, uses semantic icons (including tool-search) without clock dial and reports Drawing visual canvas during live canvas streaming', () => {
+  const thought = (id: string) => ({ type: 'tool', name: 'reasoning', label: 'Thought', call_id: id, status: 'unknown' }) as const
+  const select = { type: 'tool', name: 'tool-search', label: 'Selected tools', call_id: 's1', status: 'done' } as const
+  const doneCanvas = { type: 'tool', name: 'skaz_answer_blocks', label: 'Prepared visual layout', call_id: 'b1', status: 'done' } as const
+  const bus = new LiveText()
+  const ans = message([thought('r1'), select, doneCanvas, thought('r2')])
+  const { container, rerender } = render(<TurnView index={0} last chatId="chat" engine="codex" writable
+    turn={{ id: 't', answers: [ans] }} live={bus} />)
+  expect(container.querySelector('.w54-dial')).toBeNull()
+  expect(container.querySelector('.g-work')).not.toBeNull()
+  expect(container.querySelectorAll('.call')).toHaveLength(2)
+  expect([...container.querySelectorAll('.call__ic svg')].map(el => el.getAttribute('data-icon'))).toEqual(['sparkles', 'layout-grid'])
+  act(() => {
+    bus.push({ turnId: 'one', items: [{ fragmentId: 'f', firstSeq: 1, lastSeq: 2, createdAt: 1, text: 'Intro\n```skaz-canvas\n{"updateComponents":{"components":[{"id":"root"' }] })
+    rerender(<TurnView index={0} last chatId="chat" engine="codex" writable
+      turn={{ id: 't', answers: [ans] }} live={bus} />)
+  })
+  tick(2100)
+  expect(container.querySelector('.th__label')?.textContent).toBe('Drawing visual canvas')
 })

@@ -49,6 +49,18 @@ export function createAgentLogins(profile: string) {
   async function ask(id: AcpAgent) {
     const [name, ...args] = id === 'acp-hermes-agent' ? ['hermes', 'auth', 'list']
       : ['opencode', 'auth', 'list', '--format', 'json', '--standalone'];
+    if (process.platform === 'win32') {
+      const env: NodeJS.ProcessEnv = { PATH: await agentSearchPath() };
+      for (const key of ['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TMPDIR',
+        'SystemRoot', 'WINDIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP']) {
+        if (process.env[key]) { env[key] = process.env[key]; }
+      }
+      const wrapper = join(profile, 'bb-provider-tools', 'accounts', `${name ?? ''}.cmd`);
+      const comspec = process.env.ComSpec || 'cmd.exe';
+      const { stdout } = await run(comspec, ['/d', '/s', '/c', wrapper, ...args],
+        { cwd: profile, env, timeout: 20_000, maxBuffer: 1024 * 1024, windowsHide: true });
+      return hasLogin(id, stdout);
+    }
     const env: NodeJS.ProcessEnv = { PATH: await agentSearchPath() };
     for (const key of ['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TMPDIR']) { env[key] = process.env[key]; }
     const { stdout } = await run(join(profile, 'bb-provider-tools', 'accounts', name ?? ''), args,

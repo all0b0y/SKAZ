@@ -21,6 +21,17 @@ type Shown = { started: number; shownMs?: number }
  * changed prose. The final, source-resolved Markdown comes from snapshot,
  * never from a transient delta. React owns the containing elements only.
  */
+function hasOpenCanvas(text: string): boolean {
+  return text.includes('```') && splitCanvas(text).some(piece => piece.kind === 'canvas' && !piece.closed)
+}
+
+export function liveActivityPhase(update?: BbLiveAssistantText): 'canvas' | 'writing' | undefined {
+  if (!update) {return undefined}
+  const tail = update.items.at(-1)?.text ?? ''
+  if (!tail) {return undefined}
+  return hasOpenCanvas(tail) ? 'canvas' : 'writing'
+}
+
 export class LiveText {
   private latest?: BbLiveAssistantText
   private receivedAt = 0
@@ -41,6 +52,9 @@ export class LiveText {
   }
   textAt(turnId?: string) {
     return !turnId || turnId === this.latest?.turnId ? this.receivedAt : 0
+  }
+  phase(turnId?: string) {
+    return !turnId || turnId === this.latest?.turnId ? liveActivityPhase(this.latest) : undefined
   }
   waitForResume(engine: BbChatSnapshot['engine']) {
     const clock = { at: Date.now(), engine: engine === 'claude_code' ? 'claude' : engine }
@@ -86,8 +100,9 @@ export class LiveText {
     // growing paragraph costs more as it gets longer. Coalesce arrivals for
     // longer fragments, bounded even at BB's 32,768-character limit. New fragments
     // return to the short interval. No polling in the intervening frames.
-    const length = this.latest.items.at(-1)?.text.length ?? 0
-    const interval = Math.min(150, 48 + length / 270)
+    const tailText = this.latest.items.at(-1)?.text ?? ''
+    const length = tailText.length
+    const interval = hasOpenCanvas(tailText) ? 80 : Math.min(150, 48 + length / 270)
     const remaining = this.drawnAt + interval - performance.now()
     if (this.drawnAt && remaining > 0) {
       this.delay = window.setTimeout(() => { this.delay = 0; this.schedule() }, Math.ceil(remaining))

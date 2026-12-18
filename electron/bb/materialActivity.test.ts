@@ -164,3 +164,29 @@ it('finds a deck or test by title when a code-mode call keeps only its input', a
   expect(messages[0]?.parts.filter((part) => part.type === 'study')).toEqual([note]);
   expect(JSON.stringify(messages)).not.toContain('PRIVATE');
 });
+
+it('maps raw provider internal tool names and CodeMode routed calls to readable SKAZ labels', async () => {
+  const messages = await projectChatRows([
+    { ...work(1, 'running'), toolName: 'execute' },
+    { ...work(2), toolName: 'execute' },
+    { ...work(3, 'running'), toolName: 'search' },
+    { ...work(4), toolName: 'search' },
+    { ...work(5, 'running'), toolName: 'execute', toolArgs: { code: 'await tools.skaz.skaz_search({query:"PRIVATE"}); await tools.skaz.skaz_answer_blocks({names:["canvas"]})' } },
+  ], options);
+  expect(messages[0]?.parts).toMatchObject([
+    { name: 'tool', label: 'Running tools', status: 'running' },
+    { name: 'tool', label: 'Ran tools', status: 'done' },
+    { name: 'tool-search', label: 'Selecting tools', status: 'running' },
+    { name: 'tool-search', label: 'Selected tools', status: 'done' },
+    { name: 'skaz_answer_blocks', label: 'Searching the library, preparing visual layout', status: 'running' },
+  ]);
+  expect(JSON.stringify(messages)).not.toContain('PRIVATE');
+
+  const routed = [work(6)];
+  const msg2 = await projectChatRows(routed, options);
+  await projectMaterialActivity({ events: { list: async () => [event(6, { tool: 'execute', result: { metadata: { toolCalls: [
+    result('skaz_search', { materials: [] }),
+    { tool: 'skaz.skaz_answer_blocks', status: 'completed', result: { content: [{ type: 'text', text: '{}' }] } },
+  ] } } })] } }, threadId, 6, msg2, async () => []);
+  expect(msg2[0]?.parts[0]).toMatchObject({ name: 'skaz_answer_blocks', label: 'Search Library, prepared visual layout' });
+});

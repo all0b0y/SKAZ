@@ -98,6 +98,9 @@ export function AnswerBlock({ part, chatId, refs }: Props) {
     </> : ready ? <>
       {heading && <div className="b54-h"><h4>{heading}</h4></div>}
       <Content block={block} part={part} refs={refs} />
+      {block.kind === 'canvas' && part.hidden > 0 && (
+        <p className="cv-hidden-note">{part.hidden} invalid {part.hidden === 1 ? 'component' : 'components'} omitted.</p>
+      )}
       {markdown && <div className="b54-acts">
         <button type="button" className="ib xs" aria-label="Copy" data-tip="Copy"
           onClick={() => void copy(markdown).catch(report)}><Icon name="copy" /></button>

@@ -224,7 +224,8 @@ class AnswerBlocks:
             return BlockPart(block_id, "broken", kind=canvas.KIND, error=UNEXPECTED,
                              raw=payload[:MAX_RAW_CHARS])
         return BlockPart(block_id, "ready", kind=canvas.KIND, hidden=hidden,
-                         data=json.dumps(block.model_dump(mode="json"), ensure_ascii=False, sort_keys=True))
+                         data=json.dumps(block.model_dump(mode="json", by_alias=True),
+                                         ensure_ascii=False, sort_keys=True))
 
 
 def _used_only(data: Any, sources: Sequence[BlockSource]) -> tuple[Any, list[BlockSource]]:
