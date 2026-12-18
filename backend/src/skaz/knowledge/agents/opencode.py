@@ -82,6 +82,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import logging
 import os
@@ -151,6 +152,17 @@ from .transcript import render_prompt
 from .usage import opencode_usage
 
 logger = logging.getLogger(__name__)
+_CATALOGUE_READ = contextvars.ContextVar("opencode_catalogue_read", default=False)
+
+
+class _QuietCatalogueRead(logging.Filter):
+    """Drops httpx's line per request while one private server is polled for its plugins."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _CATALOGUE_READ.get()
+
+
+logging.getLogger("httpx").addFilter(_QuietCatalogueRead())
 
 #: The OpenCode build SKAZ verified (ACP config options, ``debug agent``, permission rules). Older
 #: builds are refused; :func:`limits_applied` guards newer ones on every check.
@@ -981,6 +993,7 @@ class OpenCodeEngine:
         )
         CHILDREN.add(process, group=True)
         loop = asyncio.get_running_loop()
+        quiet = _CATALOGUE_READ.set(True)
         try:
             async with asyncio.timeout(max(self._status_timeout, 60.0)):
                 assert process.stdout is not None
@@ -1004,6 +1017,7 @@ class OpenCodeEngine:
             logger.warning("OpenCode's own server didn't list its models: %s", type(error).__name__)
             return ""
         finally:
+            _CATALOGUE_READ.reset(quiet)
             if process.returncode is None:
                 kill_group(process.pid, signal.SIGTERM)
                 try:

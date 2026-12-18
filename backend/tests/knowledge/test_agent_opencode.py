@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import logging
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -576,14 +577,19 @@ def test_v2_free_tier_cost_lists(provider: str, model_id: str, cost: Any, expect
     assert free_tier({"providerID": provider, "id": model_id, "cost": cost}) is expected
 
 
-async def test_v2_reads_models_from_its_own_server_when_the_quick_list_is_empty(tmp_path: Path) -> None:
+async def test_v2_reads_models_from_its_own_server_when_the_quick_list_is_empty(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
     """OpenCode 2.4.5: each ``opencode api`` call starts a fresh server that answers ``model.list``
     before its plugins have loaded, so the list is empty; ``opencode models`` polls ``plugin.list``
     first. SKAZ does the same on one private ``opencode serve`` and stops it afterwards."""
     engine, fake = engine_for(tmp_path, v2_scenario(api_model_list={"location": {}, "data": []},
                                                     plugins_after=3))
-    assert await engine.models() == (
-        ModelOption(V2_ID, "Gemini 4 Hydrogen", ("low", "medium", "high", "xhigh")),)
+    with caplog.at_level(logging.INFO):
+        assert await engine.models() == (
+            ModelOption(V2_ID, "Gemini 4 Hydrogen", ("low", "medium", "high", "xhigh")),)
+    # One read polls the private server dozens of times; the app log must not get a line for each.
+    assert not [record for record in caplog.records if record.name.startswith("httpx")]
     starts = fake.records("start")
     serve = next(item for item in starts if item["argv"][:1] == ["serve"])
     password = serve["env"]["OPENCODE_SERVER_PASSWORD"]
