@@ -116,7 +116,8 @@ class QuestionIn(_Args):
         default_factory=list,
         max_length=4,
         description="Where the right answer is in the sources (verbatim quote); required when basis is "
-        "'source', empty when basis is 'agent'.",
+        "'source' for every type, open included (the ideas' citations don't replace it), empty when "
+        "basis is 'agent'.",
     )
     explanation: str | None = Field(default=None, max_length=MAX_TEXT)
     ideas: list[IdeaIn] = Field(
@@ -783,6 +784,9 @@ def check_question(reader: MaterialReader, item: QuestionIn, *, allow_agent: boo
         if item.type == "short"
         else ()
     )
+    if item.basis == "source" and not item.citations and item.ideas:
+        raise Refused("a source-backed question needs its own citations with a verbatim quote for its "
+                      "answer; the citations of its ideas don't replace them")
     cites, links = _cites_for_basis(reader, item.citations, item.basis, "question", allow_agent=allow_agent)
     explanation = (
         _inert(item.explanation, "The explanation") if item.explanation and item.explanation.strip() else None

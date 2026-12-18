@@ -78,10 +78,14 @@ export function usePicker(chat: BbChatSnapshot | undefined, open: boolean, adopt
     await send('PATCH', '/kb/agents/prefs/models', {changes, catalog:{[engine]:list.map(m => m.id)}})
     invalidate('agents:prefs')
   }
+  const setFavorite = async (id: string, value: boolean) => {
+    await send('PATCH', '/kb/agents/prefs/models', {changes:[{kind:'favorite', engine, model:id, value}], catalog:{[engine]:list.map(m => m.id)}})
+    invalidate('agents:prefs')
+  }
   // The button shows the model alone; the route behind it is one hover away.
   const route = model && accountProvider(engine, active ?? {id:model,routeProviderId:null})
   const via = [agentLabels[engine], display, route && route !== engine && engine !== 'codex' && (providerNames.get(route) ?? route)].filter(Boolean).join(' · ')
-  return { status, setProviders, via, prefs: prefs.data, error: prefs.error ?? status.error, enabled, none: !!status.data && !status.data.some(ready),
+  return { status, setProviders, setFavorite, via, prefs: prefs.data, error: prefs.error ?? status.error, enabled, none: !!status.data && !status.data.some(ready),
     models, available, engine, providerId, model, display, effort, efforts, change, list, saving, blocked,
     loading: prefs.loading || status.loading || models.loading,
     existing: lockedEngine, ready: !!prefs.data && !!status.data }
@@ -116,9 +120,9 @@ function accountsFor(data: AccountList | undefined, engine: BbProviderEngine) {
 
 export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HTMLElement, close:()=>void}) {
   const [setup, show] = useState<BbProviderEngine | '*'>()
-  const [choosing, choose] = useState(false)
   const [sources, showSources] = useState(false)
   const [switching, setSwitching] = useState(false)
+  const [starring, setStarring] = useState(false)
   const accounts = useAccounts()
   const [limit, setLimit] = useState(50)
   const [older, showOlder] = useState(false)
@@ -150,8 +154,9 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
   }
   const agents = engineNames.filter(k => !prefs?.hidden_agents.includes(k) || k === engine)
   const start = (key: BbProviderEngine, favorite?: string) => {
+    if (p.existing && key !== engine) { toast('Start a new chat to use a different agent.', 'info'); return }
+    if (!p.status.data) { toast('Checking which agents are ready…', 'info'); return }
     if (!ready(p.available(key))) { show(key); return }
-    choose(false)
     if (key === engine && !favorite) {return}
     const saved = prefs?.last_choices[key]
     p.change({engine:key,model:favorite ?? saved?.model ?? null,effort:saved?.effort ?? null})
@@ -183,6 +188,13 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
     finally {setSwitching(false)}
   }
   const selectEffort = (v: string) => p.change({engine,model,effort:v})
+  const starred = new Set(prefs?.favorites.map(f => f.engine + '\n' + f.model))
+  const star = async (id: string, value: boolean) => {
+    if (starring) {return}
+    setStarring(true)
+    try {await p.setFavorite(id, value)} catch (error) {report(error)}
+    finally {setStarring(false)}
+  }
   const favorites = prefs?.favorites.filter(f => {
     if (!isEngine(f.engine) || !agents.includes(f.engine) ||
       prefs.providers[f.engine + '::' + routeName(f.engine, f.model)] === false) {return false}
@@ -202,25 +214,11 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
           <div className="set-row__l a50__who"><Brand name={key}/><span><b>{engines[key].name}</b><small>{methods[key]}</small></span></div>
           <div className="set-row__c"><button type="button" className="btn line sm" data-act="a50-open" data-id={key} onClick={() => show(key)}>Sign in</button></div></div>)}</div></div>
         : <Suspense fallback={<p className="pk-note">Loading…</p>}><Setup engine={setup} back={() => show(undefined)}/></Suspense>}
-    </div> : choosing ? <div className="pk-agents" role="group" aria-label="Agent">
-      <div className="pop__sec"><span>Change agent</span><button type="button" onClick={() => choose(false)}>Back</button></div>
-      {p.existing && <p className="pk-note">Start a new chat to use a different agent.</p>}
-      {agents.map(key => {
-        const status = p.available(key)
-        const update = status?.canUpdate || status?.health === 'unsupported_version'
-        return <div className="pk-agent" key={key}>
-          <button type="button" className="mi" data-act="pk-agent" data-id={key} aria-pressed={key === engine}
-            disabled={p.status.loading || (p.existing && key !== engine)} onClick={() => start(key)}>
-            <Brand name={key}/><span className="t">{agentLabels[key]}{update && <small>Update available</small>}</span>
-            {key === engine && !update && <Icon name="check" className="ck"/>}
-          </button>
-          {update && <button type="button" className="pk-link" data-act="pk-state" data-id={key} onClick={() => show(key)}>Update</button>}
-        </div>
-      })}
     </div> : <>
-      <div className="pop__sec"><span>{agentLabels[engine]}</span><button type="button" onClick={() => choose(true)}>Change agent</button></div>
       {p.none && <Auth where="picker" open={() => show('*')}/>}
-      {!!favorites.length && <div className="pk-favs"><span className="pk-favs__l">Favorites</span>{favorites.map((f,i) => {
+      {!!favorites.length && <div className="pk-favs" role="group" aria-label="Favorites"
+        onWheel={e => { if (e.deltaY && !e.deltaX) {e.currentTarget.scrollLeft += e.deltaY} }}>
+        <span className="pk-favs__l">Favorites</span>{favorites.map((f,i) => {
         const key = f.engine
         if (!isEngine(key)) {return null}
         const title = (engine === key && list.find(m => m.id === f.model)?.displayName) || modelName(key,{id:f.model,displayName:f.model})
@@ -229,64 +227,97 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
           disabled={p.existing && key !== engine} data-tip={engines[key].name + ' · ' + title} onClick={() => start(key,f.model)}>
           <Brand name={key}/><b>{short(title)}</b>{reason && <span>{effortName(reason)}</span>}</button>
       })}</div>}
-      {providers.size > 1 && <div className="pk-src" data-open={sources || undefined}>
-        <button type="button" className="mi" aria-expanded={sources} onClick={() => showSources(!sources)}>
-          <span className="t">Providers</span><span className="pk-src__n tnum">{on} of {providers.size} on</span><Icon name="chevron-down"/></button>
-        {sources && <div role="group" aria-label="Providers">{[...providers].map(([id,item]) =>
-          <div className="pk-src__r" key={id} data-off={!item.on || undefined}>
-            <span className="p54-picker__mark"><ProviderMark id={id}/></span><span className="t">{item.label}</span>
-            <span title={item.on && on === 1 ? 'One provider has to stay on' : undefined}>
-              <button type="button" className="switch sm" role="switch" aria-label={item.label} aria-checked={item.on}
-                disabled={switching || (item.on && on === 1)} onClick={() => void toggle(id,!item.on)}/></span>
-          </div>)}</div>}
-      </div>}
-      <div className="pk-models" role="group" aria-label="Model" data-agent={engine} key={engine}
-        onScroll={e => {
-          const x = e.currentTarget
-          if (limit < total && x.scrollTop + x.clientHeight > x.scrollHeight - 80) {setLimit(limit + 50)}
-        }}>
-        {accounts.error && <p className="pk-note" role="alert">Couldn’t load accounts.
-          <button type="button" onClick={accounts.reload}>Retry</button></p>}
-        {[...grouped].sort(([,a],[,b]) => a.order - b.order).map(([key,{label,provider,rows}]) =>
-          <div key={key} role="group" aria-label={label}>
-            <div className="pop__sec">{label}</div>
-            {rows.map(m => <button type="button" key={m.id} className={'mi pk-model' + (m.id === model ? ' is-hl' : '')}
-              data-act="pk-model" data-id={m.id} aria-pressed={m.id === model}
-              onClick={() => p.change({engine,model:m.id,effort:effort && m.reasoning.includes(effort) ? effort : m.defaultReasoning || m.reasoning[0] || null})}>
-              <span className="p54-picker__mark"><ProviderMark id={provider}/></span><span className="t">{m.displayName || m.id}</span>
-              {model === m.id && <Icon name="check" className="ck"/>}
-            </button>)}
-          </div>)}
-        {!grouped.size && !failed.length && <p className="pk-note">{p.error?.message ?? p.models.error?.message ??
-          (p.models.loading || p.status.loading ? 'Loading…' : 'No models available.')}</p>}
-        {total > limit && <button type="button" className="pk-more" data-act="pk-more" onClick={() => setLimit(limit+50)}>{total-limit} older</button>}
-        {excluded > 0 && total <= limit && <button type="button" className="pk-more" data-act="pk-more" onClick={() => {setLimit(limit + 50);showOlder(true)}}>{excluded} older</button>}
+      <div className="pk-grid">
+        <div className="pk-col pk-agents" role="group" aria-label="Agent">
+          {agents.map(key => {
+            const status = p.available(key)
+            const update = status?.canUpdate || status?.health === 'unsupported_version'
+            const off = p.status.data && !ready(status)
+            return <div className="pk-agent" key={key} data-off={off ? update ? 'update' : 'signin' : undefined}>
+              <button type="button" className="pk-row" data-act="pk-agent" data-id={key} aria-pressed={key === engine}
+                aria-disabled={(p.existing && key !== engine) || undefined} onClick={() => start(key)}>
+                <Brand name={key}/><span className="t"><b>{agentLabels[key]}</b>{update ? <small>Update available</small> : off && <small>Not signed in</small>}</span></button>
+              {update && <button type="button" className="pk-link" data-act="pk-state" data-id={key} onClick={() => show(key)}>Update</button>}
+            </div>
+          })}
+          {p.status.error && <p className="pk-note" role="alert">Couldn’t check the agents.
+            <button type="button" className="pk-more" onClick={p.status.reload}>Retry</button></p>}
+          {p.existing && <p className="pk-note">Start a new chat to use a different agent.</p>}
+        </div>
+        <div className="pk-col pk-mcol">
+          {providers.size > 1 && <div className="pk-src" data-open={sources || undefined}>
+            <button type="button" className="mi" aria-expanded={sources} onClick={() => showSources(!sources)}>
+              <span className="t">Providers</span><span className="pk-src__n tnum">{on} of {providers.size} on</span><Icon name="chevron-down"/></button>
+            {sources && <div role="group" aria-label="Providers">{[...providers].map(([id,item]) =>
+              <div className="pk-src__r" key={id} data-off={!item.on || undefined}>
+                <span className="p54-picker__mark"><ProviderMark id={id}/></span><span className="t">{item.label}</span>
+                <span title={item.on && on === 1 ? 'One provider has to stay on' : undefined}>
+                  <button type="button" className="switch sm" role="switch" aria-label={item.label} aria-checked={item.on}
+                    disabled={switching || (item.on && on === 1)} onClick={() => void toggle(id,!item.on)}/></span>
+              </div>)}</div>}
+          </div>}
+          <div className="pk-models" role="group" aria-label="Model" data-agent={engine} key={engine}
+            onScroll={e => {
+              const x = e.currentTarget
+              if (limit < total && x.scrollTop + x.clientHeight > x.scrollHeight - 80) {setLimit(limit + 50)}
+            }}>
+            {accounts.error && <p className="pk-note" role="alert">Couldn’t load accounts.
+              <button type="button" onClick={accounts.reload}>Retry</button></p>}
+            {[...grouped].sort(([,a],[,b]) => a.order - b.order).map(([key,{label,provider,rows}]) =>
+              <div key={key} role="group" aria-label={label}>
+                <div className="pop__sec">{label}</div>
+                {rows.map(m => {
+                  const marked = starred.has(engine + '\n' + m.id)
+                  const name = m.displayName || m.id
+                  return <div className="pk-mrow" key={m.id}>
+                    <button type="button" className={'mi pk-model' + (m.id === model ? ' is-hl' : '')}
+                      data-act="pk-model" data-id={m.id} aria-pressed={m.id === model}
+                      onClick={() => p.change({engine,model:m.id,effort:effort && m.reasoning.includes(effort) ? effort : m.defaultReasoning || m.reasoning[0] || null})}>
+                      <span className="p54-picker__mark"><ProviderMark id={provider}/></span><span className="t">{name}</span>
+                      {model === m.id && <Icon name="check" className="ck"/>}
+                    </button>
+                    <button type="button" className="pk-star" data-act="pk-star" data-id={m.id} aria-pressed={marked} disabled={starring}
+                      aria-label={marked ? 'Remove ' + name + ' from favorites' : 'Add ' + name + ' to favorites'}
+                      onClick={() => void star(m.id, !marked)}><Icon name="star"/></button>
+                  </div>
+                })}
+              </div>)}
+            {!grouped.size && !failed.length && <p className="pk-note">{p.error?.message ?? p.models.error?.message ??
+              (p.models.loading || p.status.loading ? 'Loading…' : 'No models available.')}</p>}
+            {total > limit && <button type="button" className="pk-more" data-act="pk-more" onClick={() => setLimit(limit+50)}>{total-limit} older</button>}
+            {excluded > 0 && total <= limit && <button type="button" className="pk-more" data-act="pk-more" onClick={() => {setLimit(limit + 50);showOlder(true)}}>{excluded} older</button>}
+          </div>
+          <div className="hr"/>
+          {failed.filter(account => providers.get(account.provider)?.on !== false).map(account => <button type="button" className="mi p54-picker__failed" key={account.id} onClick={() => settings(account.id)}>
+            <span className="p54-picker__mark"><ProviderMark id={account.provider}/></span><span className="t">{account.label}<small>{account.kind === 'key' ? 'Key refused' :
+              account.kind === 'signin' ? 'Sign in' : 'Connection failed'}</small></span>
+            <span className="b54-more">Fix</span></button>)}
+          <button type="button" className="mi" onClick={() => settings('add')}><Icon name="plus"/><span className="t">Add an account</span></button>
+        </div>
+        <div className="pk-col pk-effort">
+          <div className="pk-eff__h"><span>Reasoning</span>{effort && <b>{effortName(effort)}</b>}</div>
+          {efforts.length > 1 ? <>
+            <div className="pk-eff" role="radiogroup" aria-label="Reasoning" style={slider}>
+              <span className="pk-eff__fill" aria-hidden="true"/>
+              {efforts.map((level,i) => <button type="button" key={level} role="radio" data-act="pk-effort" data-id={level}
+                aria-checked={i === index} aria-label={effortName(level)} tabIndex={i === index ? 0 : -1}
+                data-on={i <= index ? '' : undefined} onClick={() => selectEffort(level)}
+                onKeyDown={e => {
+                  const to = e.key === 'Home' ? 0 : e.key === 'End' ? efforts.length-1 : e.key === 'ArrowLeft' ? i-1 : e.key === 'ArrowRight' ? i+1 : -1
+                  const value = efforts[to]
+                  if (value) {
+                    e.preventDefault()
+                    selectEffort(value)
+                    e.currentTarget.parentElement?.querySelectorAll('button')[to]?.focus()
+                  }
+                }}><i/></button>)}
+            </div><div className="pk-eff__ends"><span>Quicker</span><span>Deeper</span></div>
+            <p className="pk-eff__note">{effort && knownEffort(effort) && notes[effort]}</p></> :
+            <p className="pk-note">{agentLabels[engine]} picks its own reasoning.<small>There is nothing to tune here.</small></p>}
+        </div>
       </div>
-      <div className="hr"/>
-      {failed.filter(account => providers.get(account.provider)?.on !== false).map(account => <button type="button" className="mi p54-picker__failed" key={account.id} onClick={() => settings(account.id)}>
-        <span className="p54-picker__mark"><ProviderMark id={account.provider}/></span><span className="t">{account.label}<small>{account.kind === 'key' ? 'Key refused' :
-          account.kind === 'signin' ? 'Sign in' : 'Connection failed'}</small></span>
-        <span className="b54-more">Fix</span></button>)}
-      <button type="button" className="mi" onClick={() => settings('add')}><Icon name="plus"/><span className="t">Add an account</span></button>
-      {efforts.length > 1 && <div className="pk-effort">
-        <div className="pk-eff__h"><span>Reasoning</span>{effort && <b>{effortName(effort)}</b>}</div>
-        <div className="pk-eff" role="radiogroup" aria-label="Reasoning" style={slider}>
-          <span className="pk-eff__fill" aria-hidden="true"/>
-          {efforts.map((level,i) => <button type="button" key={level} role="radio" data-act="pk-effort" data-id={level}
-            aria-checked={i === index} aria-label={effortName(level)} tabIndex={i === index ? 0 : -1}
-            data-on={i <= index ? '' : undefined} onClick={() => selectEffort(level)}
-            onKeyDown={e => {
-              const to = e.key === 'Home' ? 0 : e.key === 'End' ? efforts.length-1 : e.key === 'ArrowLeft' ? i-1 : e.key === 'ArrowRight' ? i+1 : -1
-              const value = efforts[to]
-              if (value) {
-                e.preventDefault()
-                selectEffort(value)
-                e.currentTarget.parentElement?.querySelectorAll('button')[to]?.focus()
-              }
-            }}><i/></button>)}
-        </div><div className="pk-eff__ends"><span>Quicker</span><span>Deeper</span></div>
-        <p className="pk-eff__note">{effort && knownEffort(effort) && notes[effort]}</p>
-      </div>}
+      <div className="pk-foot"><span className="pk-sum">{[agentLabels[engine], model && p.display, effort && effortName(effort)].filter(Boolean).join(' · ')}</span>
+        <span className="pk-note2">{p.existing ? 'this chat' : 'default for new chats'}</span><kbd className="pk-esc">esc</kbd></div>
     </>}
   </Popover>
 }

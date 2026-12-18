@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { chatTitle } from '../chats/model';
 import { Icon, get, go, report, send } from '../core';
 import type { KbStudyAnswerIn, KbStudyPart, KbStudyQuestion, KbStudyResult } from '../types';
 import { ask, citeName, useReviewMode, useSessionKeys } from './Review';
@@ -82,9 +83,11 @@ export default function Quiz({initial, close, onResult}: Props) {
   const last = index === block.questions.length - 1;
   const path = '/kb/study/' + block.id;
   const locked = useRef(false);
+  const progress = useRef<HTMLDivElement>(null);
   useEffect(() => {
     panel.current?.scrollTo(0, 0);
     panel.current?.querySelector<HTMLElement>('.tst-in:enabled')?.focus();
+    progress.current?.querySelector<HTMLElement>('[aria-current=step]')?.scrollIntoView?.({block:'nearest', inline:'nearest'});
   }, [index, finished]);
   // The backend returns an open answer immediately, then posts its judgement asynchronously.
   useEffect(() => {
@@ -145,14 +148,19 @@ export default function Quiz({initial, close, onResult}: Props) {
     className:'tst-in', 'data-role':'tst-in', value:text, disabled:immutable || busy, 'aria-label':'Your answer',
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => edit({...drafts, [q.id]: {item_id:q.id, text:e.target.value}}),
   };
-  return <section className="rvw tst" tabIndex={-1} role="dialog" aria-modal="true" aria-label="Test">
-    <div className="rvw-top"><span className="rvw-deck">{block.title}</span>
-      <div className="tst-prog" role="group" aria-label="Questions" style={{overflowX:'auto'}}>
+  const madeIn = block.made_in;
+  return <section className="rvw tst" tabIndex={-1} role="dialog" aria-modal="true" aria-label={'Test · ' + block.title}>
+    <div className="rvw-top tst-top">
+      <div className="tst-prog" role="group" aria-label="Questions" ref={progress}>
         {block.questions.map((item, i) => <button type="button" key={item.id} data-act="tst-go" data-i={i} aria-label={'Question ' + (i + 1)}
           aria-current={i === index && !finished ? 'step' : undefined} disabled={busy} onClick={() => jump(i)}
           data-s={item.response?.checked ? verdict(item) : i === index && !finished ? 'now' : drafts[item.id] ? 'answered' : ''}>{i + 1}</button>)}
       </div>
-      <button type="button" className="ib" data-act="tst-close" aria-label="Close test" data-tip="Esc" data-tip-pos="below" onClick={close}><Icon name="x"/></button>
+      <div className="tst-top__acts">
+        {madeIn && <button type="button" className="btn ghost sm" data-act="tst-chat" data-tip={chatTitle(madeIn.title)} data-tip-pos="below"
+          onClick={() => { close(); go('chats', {c: madeIn.id}); }}><Icon name="message-circle"/>Go to chat</button>}
+        <button type="button" className="ib" data-act="tst-close" aria-label="Close test" data-tip="Esc" data-tip-pos="below" onClick={close}><Icon name="x"/></button>
+      </div>
     </div>
     <div className="rvw-stage tst-stage" ref={panel}>
       {finished ? <Results block={block} fresh={!initial.result} jump={jump} close={close}/> : <>

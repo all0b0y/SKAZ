@@ -13,6 +13,9 @@ from ..errors import KnowledgeError
 from ..ids import new_id
 from ..markdown.page import Cite
 from ..study.activity import StudyAction, StudyActivity, StudyObserver
+from ..study.agent import StudyAgent
+from ..study.agent import choose as choose_agent
+from ..study.agent import chosen as chosen_agent
 from ..study.service import StudyService
 from ..study.store import StudyBlock
 from ..study.unclear import unclear_overview
@@ -27,9 +30,11 @@ from .schemas_study import (
     KbDeckStudyResult,
     KbDeckView,
     KbPreviewCard,
+    KbStudyAgent,
     KbStudyAlsoRight,
     KbStudyAnswerIn,
     KbStudyCard,
+    KbStudyChatRef,
     KbStudyCountIn,
     KbStudyGradeIn,
     KbStudyGroups,
@@ -194,6 +199,7 @@ def study_part(study: StudyService, block: StudyBlock, citation: CitationFn) -> 
     if block.kind == "deck":
         unclear = sum(1 for card in cards if card.unclear)
     result = study.result(block) if block.kind == "test" else None
+    made_in = study.made_in(block)
     return KbStudyPart(
         type="study", id=block.id, kind=block.kind, title=block.title, engine=block.engine,
         origin=block.origin,
@@ -205,6 +211,7 @@ def study_part(study: StudyService, block: StudyBlock, citation: CitationFn) -> 
                              partly=result["partly"],
                              rows=[KbStudyResultRow(**row) for row in result["rows"]]) if result else None,
         chat_id=block.chat_id, message_id=block.message_id, pile=_pile(study, block), unclear=unclear,
+        made_in=KbStudyChatRef(id=made_in[0], title=made_in[1]) if made_in else None,
     )
 
 
@@ -230,13 +237,18 @@ async def _view(study: StudyService, request: Request, block: StudyBlock) -> KbS
 @router.post("/decks/preview")
 async def preview_deck(body: KbDeckRequest, study: StudyDep, response: Response) -> KbDeckPreview:
     try:
-        plan = await study.preview_deck(body.sources, body.count, body.kind, body.title)
+        plan = await study.preview_deck(body.sources, body.count, body.kind, body.title,
+                                        make=body.make, instruction=body.instruction)
     except KnowledgeError as error:
         raise _http(error) from error
     response.headers["ETag"] = plan.etag
     return KbDeckPreview(title=plan.title, cards=[
         KbPreviewCard(front=c.draft.question, back=c.draft.answer, source=c.source, kind=c.kind)
         for c in plan.cards
+    ] + [
+        KbPreviewCard(front=q.item.question, back="; ".join(q.item.answers), source=q.source,
+                      kind=q.item.type, wrong=list(q.item.wrong))
+        for q in plan.questions
     ])
 
 
@@ -246,8 +258,8 @@ async def create_deck(
 ) -> KbJob:
     try:
         plan = await study.preview_deck(
-            body.sources, body.count, body.kind, body.title, create=True,
-            if_match=request.headers.get("If-Match"),
+            body.sources, body.count, body.kind, body.title, make=body.make, instruction=body.instruction,
+            create=True, if_match=request.headers.get("If-Match"),
         )
     except KnowledgeError as error:
         raise _http(error) from error
@@ -255,7 +267,7 @@ async def create_deck(
 
     async def save(job: JobContext) -> None:
         await disk_call(study.publish_deck, plan, page_id)
-        await job.count(blocks_written=len(plan.cards))
+        await job.count(blocks_written=len(plan.cards) + len(plan.questions))
 
     try:
         job = await wiki.jobs.start("deck", page_id, "saving", save)
@@ -267,16 +279,24 @@ async def create_deck(
 
 @router.get("/settings")
 async def read_study_settings(study: StudyDep) -> KbStudySettings:
+    agent = await disk_call(chosen_agent, study.kb.settings)
     return KbStudySettings(new_per_day=await disk_call(study.new_per_day),
-                           exam_date=await disk_call(study.exam_date))
+                           exam_date=await disk_call(study.exam_date),
+                           agent=None if agent is None else KbStudyAgent(
+                               engine=agent.engine, model=agent.model, effort=agent.effort))
 
 
 @router.patch("/settings")
 async def change_study_settings(body: KbStudySettingsPatch, study: StudyDep) -> KbStudySettings:
     try:
-        await disk_call(study.set_new_per_day, body.new_per_day)
+        if body.new_per_day is not None:
+            await disk_call(study.set_new_per_day, body.new_per_day)
         if "exam_date" in body.model_fields_set:
             await disk_call(study.set_exam_date, body.exam_date)
+        if "agent" in body.model_fields_set:
+            agent = body.agent
+            await disk_call(choose_agent, study.kb.settings, None if agent is None else
+                            StudyAgent(agent.engine, agent.model, agent.effort))
         return await read_study_settings(study)
     except KnowledgeError as error:
         raise _http(error) from error

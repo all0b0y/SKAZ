@@ -47,6 +47,7 @@ export interface KbAccounts {
   accounts: Array<KbAccount>;
   providers: Array<KbAccountProvider>;
   agents: Record<string, Array<string>>;
+  problems?: Record<string, string>;
 }
 
 export interface KbAcknowledged {
@@ -989,6 +990,8 @@ export interface KbDeckRequest {
   count: number | null;
   kind: "qa" | "cloze" | "mix";
   title?: string | null;
+  make?: "deck" | "test";
+  instruction?: string | null;
 }
 
 export interface KbDeckStudy {
@@ -2518,11 +2521,13 @@ export interface KbPoint {
   text: string;
 }
 
+/** A previewed card, or a previewed test question (front: the question, back: its right answers). */
 export interface KbPreviewCard {
   front: string;
   back: string;
-  kind: "qa" | "cloze";
+  kind: "qa" | "cloze" | "choice" | "multi" | "short" | "open";
   source: string;
+  wrong?: Array<string>;
 }
 
 export interface KbPrivacy {
@@ -3131,6 +3136,13 @@ export interface KbStepsBlock {
   steps: Array<KbStep>;
 }
 
+/** The agent, model and reasoning that make decks and tests and check the answers in tests. */
+export interface KbStudyAgent {
+  engine: "codex" | "claude_code" | "hermes" | "opencode";
+  model?: string | null;
+  effort?: string | null;
+}
+
 /** «Also right in your answer» (P3-a 6b): beyond the key ideas; never changes the score. */
 export interface KbStudyAlsoRight {
   text: string;
@@ -3160,6 +3172,11 @@ export interface KbStudyCard {
   graded: "again" | "hard" | "good" | "easy" | null;
   due: string | null;
   unclear?: boolean;
+}
+
+export interface KbStudyChatRef {
+  id: string;
+  title: string;
 }
 
 /** «Count it»: the user counts a key idea as said («counted by you»), or takes that back. */
@@ -3300,6 +3317,7 @@ export interface KbStudyPart {
   message_id: string;
   pile?: KbStudyPile | null;
   unclear?: number;
+  made_in?: KbStudyChatRef | null;
 }
 
 /** P3-d: «I know this» (Good), a skip (Again once per pass), ← back, or «Go through again». */
@@ -3408,11 +3426,13 @@ export interface KbStudySaveIn {
 export interface KbStudySettings {
   new_per_day: number;
   exam_date: string | null;
+  agent?: KbStudyAgent | null;
 }
 
 export interface KbStudySettingsPatch {
-  new_per_day: number;
+  new_per_day?: number | null;
   exam_date?: string | null;
+  agent?: KbStudyAgent | null;
 }
 
 export interface KbStudyShelfEntry {

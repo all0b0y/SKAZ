@@ -111,6 +111,7 @@ from ..skills import SKILL_READER, SkazSkill
 from ..skills.settings import enabled_skills
 from ..sources.service import SourceService
 from ..sources.visual import PreparedVisual, VisualSourceUnsupported
+from ..study.agent import study_agent
 from ..study.scheduling import Mode
 from ..study.store import StudyBlock
 from . import shaping
@@ -486,13 +487,18 @@ class ChatService:
     async def _show_saved(self, study: StudyService, chat: Chat, page_ids: Sequence[str] | None,
                           mode: Mode, card_ids: Sequence[str] | None, *, decks_only: bool = False,
                           limit: int | None = None) -> tuple[str, StudyBlock]:
-        engine = await disk_call(self.registry.default)
-        last = await disk_call(LastChoice(self.registry.settings).get, engine)
-        model, effort = last if last is not None else (None, None)
+        agent = await disk_call(study_agent, self.registry.settings)
+        engine, model, effort = agent.engine, agent.model, agent.effort
         try:
             await self._check_model(engine, model, effort)
         except ChatInvalid:
-            model, effort = None, None  # a remembered model the agent no longer offers: its own default
+            # A remembered model the agent no longer offers: its own default. The choice only picks
+            # the judge of open answers.
+            model, effort = None, None
+        except EngineUnavailable:
+            # The agent can't list its models now (BB mode: SKAZ's own OpenCode lists none, BB's
+            # does): the choice made in BB's picker stands.
+            pass
         message_id = new_id("msg")
         ref = RunRef(run_id="", chat_id=chat.id, message_id=message_id, engine=engine)
         block = await disk_call(study.show_saved, ref, page_ids, mode, card_ids, notify=False,

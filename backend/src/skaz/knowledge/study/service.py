@@ -59,7 +59,7 @@ from .checks import (
     clean_study_title,
     short_matches,
 )
-from .deck_agent import generate
+from .deck_agent import generate, generate_test
 from .format import (
     Card,
     DraftCard,
@@ -74,11 +74,13 @@ from .format import (
 from .generate import (
     DeckKind,
     DeckRequest,
+    GeneratedQuestion,
     InvalidDeck,
     Preview,
     PreviewMismatch,
     Selection,
     StalePreview,
+    StudyMake,
     deck_title,
     missed_cards,
     selection,
@@ -1599,7 +1601,8 @@ class StudyService:
     def _deck_selection(self, reader: MaterialReader, request: DeckRequest) -> Selection:
         # A finished test already has checked answers. Never send a user's failed
         # attempts to the agent or invent replacements for them.
-        block = self.store.block(request.sources[0]) if len(request.sources) == 1 else None
+        block = (self.store.block(request.sources[0])
+                 if len(request.sources) == 1 and request.make == "deck" else None)
         if not block or block.kind != "test":
             # Read the library, excerpts and destinations together. The lock
             # is released before splitting passages or calling the model.
@@ -1637,9 +1640,10 @@ class StudyService:
 
     async def preview_deck(
         self, sources: list[str], count: int | None, kind: DeckKind, title: str | None,
-        *, create: bool = False, if_match: str | None = None,
+        *, make: StudyMake = "deck", instruction: str | None = None,
+        create: bool = False, if_match: str | None = None,
     ) -> Preview:
-        request = DeckRequest(tuple(dict.fromkeys(sources)), count, kind)
+        request = DeckRequest(tuple(dict.fromkeys(sources)), count, kind, make, (instruction or "").strip())
         key = replace(request, sources=tuple(sorted(request.sources)))
         async with self._deck_locks.setdefault(key, asyncio.Lock()):
             cached = self._deck_previews.get(key)
@@ -1661,41 +1665,78 @@ class StudyService:
             if create and cached and cached.version != selected.version:
                 raise PreviewMismatch() if if_match is not None else StalePreview()
             name = deck_title((title or "").strip() or selected.title)
-            name = await disk_call(self._free_title, "deck", name)
+            name = await disk_call(self._free_title, request.make, name)
             if cached and cached.version == selected.version:
                 self._remember_preview(key, cached)
                 return replace(cached, title=name)
             cards = selected.mistakes
+            questions: tuple[GeneratedQuestion, ...] = ()
             if not cards:
                 if self.wiki is None:
-                    raise StudyError("Creating decks isn't available here.")
-                cards = await generate(self.wiki.ingest, reader, selected, request)
-            plan = Preview(name, cards, request, selected.version)
+                    raise StudyError("Creating decks and tests isn't available here.")
+                if request.make == "test":
+                    questions = await generate_test(self.wiki.ingest, reader, selected, request)
+                else:
+                    cards = await generate(self.wiki.ingest, reader, selected, request)
+            plan = Preview(name, cards, request, selected.version, questions)
             # Never return a stale answer if the user edited a source during generation.
             await disk_call(self._check_deck_version, plan)
             self._remember_preview(key, plan)
             return plan
 
     def publish_deck(self, preview: Preview, page_id: str) -> None:
+        """Save the previewed cards as a deck page, or the previewed questions as a test page."""
         with self.kb.writing():
             # A page or material may change after the job was queued.
             self._check_deck_version(preview)
             language = self._language()
-            sources = dict.fromkeys(c.material_id for card in preview.cards for c in card.draft.cites)
+            test = preview.request.make == "test"
+            cites = ([c for q in preview.questions for c in q.item.cites] if test
+                     else [c for card in preview.cards for c in card.draft.cites])
+            sources = dict.fromkeys(c.material_id for c in cites)
             folders: dict[str, None] = {}
             for source in sources:
                 material = self.kb.material_repo.get(source)
                 if not material:
-                    raise NotFound("A source was removed. Preview the cards again.")
+                    raise NotFound("A source was removed. Preview again.")
                 folders[material.folder_id] = None
-            for key in dict.fromkeys(card.source for card in preview.cards):
+            picked = ([q.source for q in preview.questions] if test
+                      else [card.source for card in preview.cards])
+            for key in dict.fromkeys(picked):
                 page = self.kb.page_repo.get(key)
                 if page:
                     folders.update(dict.fromkeys(page.folders))
-            meta = PageMeta(skaz_id=page_id, kind="deck", title=preview.title, language=language,
-                            sources=tuple(sources), folders=tuple(folders))
-            drafts = [(new_id("c"), card.draft) for card in preview.cards]
-            self.kb.create_page(PageDocument(meta, spaced(deck_parts(drafts, language, new_id))))
+            meta = PageMeta(skaz_id=page_id, kind="test" if test else "deck", title=preview.title,
+                            language=language, sources=tuple(sources), folders=tuple(folders))
+            if not test:
+                drafts = [(new_id("c"), card.draft) for card in preview.cards]
+                self.kb.create_page(PageDocument(meta, spaced(deck_parts(drafts, language, new_id))))
+                return
+            questions = [(new_id("c"), q.item) for q in preview.questions]
+            self.kb.create_page(PageDocument(meta, spaced(test_parts([
+                (item_id, DraftQuestion(q.type, q.question, q.answers, q.cites, q.links, q.wrong, q.accept,
+                                        q.explanation, basis=q.basis))
+                for item_id, q in questions
+            ], language, new_id))))
+            for item_id, q in questions:
+                if q.ideas:  # made with the test, like a chat-made one (P3-a)
+                    self.items.put_ideas(item_id, [
+                        {"id": f"k{n}", "text": text, "cites": [cite_json(cite) for cite in idea_cites]}
+                        for n, (text, idea_cites) in enumerate(q.ideas, start=1)
+                    ], now=_now(), block_id=None, page_id=page_id)
+
+    def made_in(self, block: StudyBlock) -> tuple[str, str] | None:
+        """The chat that made this deck or test, ``(id, title)``, while that chat still exists."""
+        chat_id: str | None = block.chat_id if block.origin == "agent" else None
+        if chat_id is None and block.page_id is not None:
+            try:
+                chat_id = self._document(block.page_id).meta.extra.get("skaz_chat")
+            except (OSError, UnicodeDecodeError, ValueError, KnowledgeError):
+                return None
+        if not isinstance(chat_id, str) or not chat_id or chat_id == WIKI_STUDY_CHAT_ID:
+            return None
+        chat = ChatRepository(self.kb.db).get(chat_id)
+        return (chat.id, chat.title) if chat is not None else None
 
     def deck(self, page_id: str) -> dict[str, Any]:
         record = self.kb.page_repo.get(page_id)

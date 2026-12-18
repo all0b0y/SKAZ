@@ -3,13 +3,15 @@
 import asyncio
 import json
 import re
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
 import pytest
 
-from skaz.knowledge.agents.engine import AgentTurn
+from skaz.knowledge.agents.engine import AgentTurn, ModelOption
 from skaz.knowledge.agents.fake import FakeEngine, Gate, ScriptItem
+from skaz.knowledge.agents.last_choice import LastChoice
 from skaz.knowledge.markdown.page import Block, Cite, PageDocument, PageMeta
 from skaz.knowledge.markdown.source import FragmentInput
 
@@ -25,14 +27,15 @@ def _card(question: str, answer: str, source: str, quote: str, seg: int = 1) -> 
             "citations": [{"material_id": source, "seg": seg, "quote": quote}]}
 
 
-def _agent(app: Any, cards: list[dict[str, Any]] | None, gate: asyncio.Event | None = None) -> FakeEngine:
+def _agent(app: Any, cards: list[dict[str, Any]] | None, gate: asyncio.Event | None = None,
+           models: Sequence[ModelOption] | None = None) -> FakeEngine:
     def script(turn: AgentTurn) -> list[ScriptItem]:
         if not turn.response_schema or turn.response_schema["title"] != "skaz_study_deck":
             return text("OK")
         reply = text(json.dumps({"cards": cards}, ensure_ascii=False) if cards is not None else "Bad JSON")
         return [Gate(gate), *reply] if gate is not None else reply
 
-    engine = FakeEngine("codex", script=script)
+    engine = FakeEngine("codex", script=script, models=models)
     ingest = app.state.runtime.kb_ingest
     ingest.engines = lambda _engine_id: engine
     ingest.detector = PatternDetector()
@@ -312,7 +315,7 @@ async def test_bad_agent_response_does_not_generate_fallback_cards(
 async def test_no_call_outside_the_wiki_budget_and_profile(
     kb_app: Any, kb_client: httpx.AsyncClient, failure: str,
 ) -> None:
-    """[feature:materials.cards] The wiki budget and chosen model apply before dispatch."""
+    """[feature:materials.cards] The wiki budget and the Study model apply before dispatch."""
     await kb_client.post("/kb/library", json={})
     runtime = kb_app.state.runtime
     quote = "The instrument measures current. "
@@ -321,14 +324,49 @@ async def test_no_call_outside_the_wiki_budget_and_profile(
     if failure == "budget":
         runtime.kb_ingest.update_settings(budget=10_000)
     elif failure == "model":
-        runtime.kb_ingest.update_settings(engine="codex", model="unavailable")
+        missing = {"engine": "codex", "model": "unavailable"}
+        chosen = await kb_client.patch("/kb/study/settings", json={"agent": missing})
+        assert chosen.status_code == 200, chosen.text
     else:
         runtime.kb_ingest.engines = lambda _: None
     body = {"sources": [key], "count": None, "kind": "qa"}
     response = await kb_client.post(PREVIEW, json=body)
     assert response.status_code == 503, response.text
     assert failure != "budget" or "budget" in response.json()["detail"]
+    assert failure != "model" or "Study model" in response.json()["detail"]
     assert not engine.turns and not runtime.kb.pages(kind="deck")
+
+
+async def test_cards_are_made_by_the_chat_model_unless_study_has_its_own(
+    kb_app: Any, kb_client: httpx.AsyncClient,
+) -> None:
+    """[feature:wiki.deck] Study makes cards with the chats' model, not the wiki's, until it has its own;
+    in the language of the sources until a wiki language is chosen."""
+    await kb_client.post("/kb/library", json={})
+    runtime = kb_app.state.runtime
+    quote = "A volt is one joule per coulomb."
+    key = _material(runtime.kb, "Units", quote)
+    # OpenCode 2.4 lists no models in SKAZ's folder: the choice made in the picker still stands.
+    engine = _agent(kb_app, [_card("What is a volt?", "One joule per coulomb", key, quote)], models=())
+    runtime.kb_ingest.update_settings(engine="codex", model="wiki-only", effort="max")
+    LastChoice(runtime.kb.settings).remember("codex", "chat-model", "high")
+    body = {"sources": [key], "count": None, "kind": "qa"}
+
+    assert (await kb_client.post(PREVIEW, json=body)).status_code == 200
+    assert (engine.turns[-1].model, engine.turns[-1].effort) == ("chat-model", "high")
+    assert "in the language of the sources" in engine.turns[-1].instructions
+    assert (await kb_client.get("/kb/study/settings")).json()["agent"] is None
+
+    own = {"engine": "codex", "model": "study-model", "effort": "low"}
+    assert (await kb_client.patch("/kb/study/settings", json={"agent": own})).json()["agent"] == own
+    assert (await kb_client.post(PREVIEW, json={**body, "count": 1})).status_code == 200
+    assert (engine.turns[-1].model, engine.turns[-1].effort) == ("study-model", "low")
+    runtime.kb_ingest.update_settings(language="ru")
+    assert (await kb_client.post(PREVIEW, json={**body, "count": 2})).status_code == 200
+    assert "flashcards in ru " in engine.turns[-1].instructions
+
+    back = await kb_client.patch("/kb/study/settings", json={"agent": None})
+    assert back.json()["agent"] is None and back.json()["new_per_day"] == 20
 
 
 async def test_edit_during_agent_generation_discards_the_result(
@@ -378,3 +416,90 @@ async def test_unreadable_note_does_not_reuse_last_indexed_version(
     assert (await kb_client.post(DECKS, json=body, headers=headers)).status_code == 412
     assert (await kb_client.post(PREVIEW, json=body)).status_code == 404
     assert len(engine.turns) == 1 and not kb.pages(kind="deck")
+
+
+def _question(
+    kind: str, question: str, answers: list[str], source: str, quote: str, **extra: Any,
+) -> dict[str, Any]:
+    return {"type": kind, "question": question, "answers": answers, "wrong": [], "accept": [], "ideas": [],
+            "citations": [{"material_id": source, "seg": 1, "quote": quote}], **extra}
+
+
+async def test_a_test_is_made_from_the_preview_with_the_users_wish(
+    kb_app: Any, kb_client: httpx.AsyncClient,
+) -> None:
+    """[feature:wiki.deck] The New dialog makes a test: checked questions, the user's wish, a test page."""
+    await kb_client.post("/kb/library", json={})
+    kb = kb_app.state.runtime.kb
+    volt = "A volt is one joule per coulomb. One kilovolt equals 1000 volts."
+    key = _material(kb, "Units", volt)
+    kb.create_page(PageDocument(
+        meta=PageMeta(skaz_id="pg-mine", kind="note", title="My lecture", language="en"),
+        parts=[Block.create("c-one", "user_note", "The resistance was 50 ohms.", owner="user")],
+    ))
+    joule = "A volt is one joule per coulomb."
+    questions = [
+        _question("choice", "What is a volt?", ["One joule per coulomb"], key, joule,
+                  wrong=["One watt per ampere", "One ohm per metre"]),
+        _question("short", "How many volts make a kilovolt?", ["1000"], key,
+                  "One kilovolt equals 1000 volts.", accept=["1 000"]),
+        _question("open", "Explain what a volt measures.", ["Energy per unit of charge"], key, volt, ideas=[
+            {"text": "Joules of energy", "citations": [
+                {"material_id": key, "seg": 1, "quote": "A volt is one joule per coulomb."}]},
+            {"text": "Per coulomb of charge", "citations": [
+                {"material_id": key, "seg": 1, "quote": "A volt is one joule per coulomb."}]},
+        ]),
+        _question("short", "The resistance was how many ohms?", ["50"], "pg-mine",
+                  "The resistance was 50 ohms."),
+        _question("short", "Who wrote it?", ["Ohm"], "mat-000000000000", "Nobody wrote this here at all."),
+        _question("choice", "What is a volt?", ["One joule per coulomb"], key, joule, wrong=["A repeat"]),
+    ]
+
+    def script(turn: AgentTurn) -> list[ScriptItem]:
+        if not turn.response_schema or turn.response_schema["title"] != "skaz_study_test":
+            return text("OK")
+        return text(json.dumps({"questions": questions}, ensure_ascii=False))
+
+    engine = FakeEngine("codex", script=script)
+    ingest = kb_app.state.runtime.kb_ingest
+    ingest.engines = lambda _engine_id: engine
+    ingest.detector = PatternDetector()
+    body = {"sources": [key, "pg-mine"], "count": None, "kind": "qa", "make": "test",
+            "instruction": "Ask about units only", "title": "Units test"}
+
+    preview = await kb_client.post(PREVIEW, json=body)
+
+    assert preview.status_code == 200, preview.text
+    assert len(engine.turns) == 1 and "«Ask about units only»" in engine.turns[0].instructions
+    shown = preview.json()
+    assert shown["title"] == "Units test"
+    assert [(c["kind"], c["front"]) for c in shown["cards"]] == [
+        ("choice", "What is a volt?"), ("short", "How many volts make a kilovolt?"),
+        ("open", "Explain what a volt measures."), ("short", "The resistance was how many ohms?"),
+    ]
+    assert shown["cards"][0]["wrong"] == ["One watt per ampere", "One ohm per metre"]
+    again = await kb_client.post(PREVIEW, json={**body, "instruction": "Ask about dates"})
+    assert again.status_code == 200 and len(engine.turns) == 2
+
+    made = await kb_client.post(DECKS, json=body, headers={"If-Match": preview.headers["etag"]})
+
+    assert made.status_code == 202, made.text
+    await kb_app.state.runtime.kb_wiki.jobs.wait(made.json()["id"])
+    job = (await kb_client.get(f"/kb/jobs/{made.json()['id']}")).json()
+    assert job["state"] == "done" and job["progress"]["blocks_written"] == 4, job
+    assert not kb.pages(kind="deck")
+    page = kb.pages(kind="test")[0]
+    assert page.title == "Units test" and made.headers["location"] == f"{DECKS}/{page.id}"
+    opened = await kb_client.post(f"{DECKS}/{page.id}/study", json={"mode": "all"})
+    assert opened.status_code == 200, opened.text
+    study = opened.json()["study"]
+    assert study["kind"] == "test" and study["made_in"] is None
+    by_type = {q["question"]: q for q in study["questions"]}
+    assert {q["type"] for q in study["questions"]} == {"choice", "short", "open"}
+    assert by_type["The resistance was how many ohms?"]["basis"] == "source"
+    assert by_type["What is a volt?"]["citations"][0]["material_id"] == key
+    with kb.db.read() as connection:
+        ideas = connection.execute("SELECT ideas FROM study_items WHERE page_id = ?", (page.id,)).fetchall()
+    assert [[idea["text"] for idea in json.loads(row[0])] for row in ideas] == [
+        ["Joules of energy", "Per coulomb of charge"],
+    ]

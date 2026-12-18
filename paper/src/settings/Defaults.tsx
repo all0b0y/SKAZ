@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Dialog, get, go, invalidate, send, useData } from '../core';
-import type { KbDecisions, KbRecognitionSettings, KbWikiSettingsUpdate } from '../types';
+import type { KbDecisions, KbRecognitionSettings, KbStudyAgent } from '../types';
 import { BUDGET } from './paperObjects';
 import { Dropdown, Failure, Row, Seg, Sheet, useJob } from './controls';
 import type { Choice, Group } from './controls';
-import { DecisionDownload, saveWiki, Secret, useDecisions, useWiki } from './options';
+import { DecisionDownload, saveWiki, Secret, useCards, useDecisions, useWiki } from './options';
 import { engineNames, names, unsupported, useModels } from './providers';
 import type { Provider } from './providers';
 
@@ -46,20 +46,23 @@ function Decisions() {
 const choiceKey = (engine?: string|null, model?: string|null, effort?: string|null) =>
   JSON.stringify([engine || null, model || null, effort || null]);
 
-function wikiChoices(providers: Array<Provider>) {
-  const choices = new Map<string,KbWikiSettingsUpdate>();
+type ModelPick = {engine: KbStudyAgent['engine']; model: string | null; effort: string | null};
+const SAME_AS_CHATS = 'chats';
+
+function modelChoices(providers: Array<Provider>) {
+  const choices = new Map<string,ModelPick>();
   const groups: Array<Group> = [];
   for (const engine of engineNames) {
     const options: Array<Choice> = [];
     const key = choiceKey(engine);
-    choices.set(key, {wiki_engine:engine, wiki_model:null, wiki_effort:null});
+    choices.set(key, {engine, model:null, effort:null});
     options.push([key, names[engine] + ' · Default']);
     for (const provider of providers) {
       for (const model of provider.models) {
         if (!model.visible || model.engine !== engine) {continue;}
         for (const effort of model.reasoning.length ? model.reasoning : [null]) {
           const id = choiceKey(engine, model.id, effort);
-          choices.set(id, {wiki_engine:engine, wiki_model:model.id, wiki_effort:effort});
+          choices.set(id, {engine, model:model.id, effort});
           options.push([id, (model.displayName || model.id) + (effort ? ' · ' + effort : ''), provider.name]);
         }
       }
@@ -75,18 +78,21 @@ export default function Defaults() {
   const wiki = useWiki();
   const recognition = useData('settings:recognition', () => get<KbRecognitionSettings>('/kb/settings/recognition'));
   const { busy, run } = useJob();
-  const {groups, choices} = useMemo(() => wikiChoices(models.providers),[models.providers]);
+  const study = useCards();
+  const {groups, choices} = useMemo(() => modelChoices(models.providers),[models.providers]);
   const defaultAgent = prefs?.default;
   const last = defaultAgent && prefs?.last_choices[defaultAgent];
   const current = models.providers.flatMap(p => p.models).find(m => m.engine === defaultAgent &&
     (last?.model ? last.model === m.id : m.isDefault));
   const chat = [current?.displayName || last?.model || (defaultAgent && names[defaultAgent]),last?.effort || current?.defaultReasoning].filter(Boolean).join(' · ');
+  const studyGroups: Array<Group> = [['', [[SAME_AS_CHATS, 'Same as chats', chat || undefined]]], ...groups];
+  const own = study.data?.agent;
   const setting = wiki.data;
   const providerCount = models.providers.filter(p => !p.local && !p.custom);
   const values = BUDGET.map(value => value * 1000);
   const budget = setting?.wiki_budget_characters;
   return <>
-    {[...models.failures,wiki,recognition].map((load,i) => <Failure key={i} {...load}/>)}
+    {[...models.failures,wiki,recognition,study].map((load,i) => <Failure key={i} {...load}/>)}
     <Sheet tab="models" controls={{
       'default-agent': <Seg label="Default agent" value={defaultAgent} disabled={!prefs || busy || models.prefs.loading}
         items={[[ 'codex','Codex'],['claude_code','Claude Code',unsupported],['hermes','Hermes'],['opencode','OpenCode']]}
@@ -99,12 +105,22 @@ export default function Defaults() {
         <button type="button" className="btn line sm" onClick={() => go('settings',{tab:'ai', row:'pv-hide'})}>Open</button></>,
       'wiki-model': <Dropdown label="Wiki model" groups={groups} value={choiceKey(setting?.wiki_engine || defaultAgent,setting?.wiki_model,setting?.wiki_effort)}
         placeholder={[setting?.wiki_model, setting?.wiki_effort].filter(Boolean).join(' · ')} disabled={busy || !setting}
-        onChange={key => { const change = choices.get(key); if (change) {run(() => saveWiki(change));} }}/>,
+        onChange={key => {
+          const pick = choices.get(key);
+          if (pick) {run(() => saveWiki({wiki_engine:pick.engine, wiki_model:pick.model, wiki_effort:pick.effort}));}
+        }}/>,
       'wiki-budget': <>{budget !== undefined && budget !== null && !values.includes(budget) && <span className="set-v t-meta">{budget.toLocaleString('en')}</span>}
         <div className="set-steps" role="radiogroup" aria-label="Budget">{values.map(v =>
           <button type="button" role="radio" key={v} disabled={!setting || busy} aria-checked={budget === v}
             onClick={() => run(() => saveWiki({wiki_budget_characters:v}))}><i/><span>{v/1000}k</span></button>)}</div></>,
       decisions: <Decisions/>,
+      'study-model': <Dropdown label="Study model" groups={studyGroups} value={study.data && (own ? choiceKey(own.engine, own.model, own.effort) : SAME_AS_CHATS)}
+        placeholder={[own?.model, own?.effort].filter(Boolean).join(' · ')} disabled={busy || !study.data}
+        onChange={key => {
+          const agent = key === SAME_AS_CHATS ? null : choices.get(key);
+          if (agent === undefined) {return;}
+          run(async () => { await send('PATCH', '/kb/study/settings', {agent}); invalidate('study:settings'); });
+        }}/>,
       'recognition-check': <Seg label="Recognition check" items={[[ 'same_as_wiki', 'Agent'],['off','Off']]}
         value={recognition.data?.engine === 'off' ? 'off':'same_as_wiki'} disabled={!recognition.data || busy}
         onChange={engine => run(async () => { await send('PUT','/kb/settings/recognition',{engine}); recognition.reload(); })}/>,

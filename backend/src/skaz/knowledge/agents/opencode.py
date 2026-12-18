@@ -11,9 +11,11 @@ Terminal; OpenCode writes the credential to SKAZ's ``auth.json``, which SKAZ nev
 Separately, SKAZ-managed accounts supply provider settings with private file references.
 
 OpenCode 2.0+ uses ``--standalone`` for short CLI commands (never ACP), ``debug agents`` for the
-resolved policy, JSON ``auth list`` and ``api model.list`` for credentials/catalogue. v2 permissions,
-variants and costs are normalized alongside v1's shapes. Per-turn MCP config sets ``codemode: false``
-so SKAZ tools stay directly callable; only instructions are kept between live turns, never MCP tokens.
+resolved policy, JSON ``auth list`` and ``api model.list`` for credentials/catalogue (empty on 2.4.5:
+a fresh server answers before its plugins load — then one private ``opencode serve`` is asked).
+v2 permissions, variants and costs are normalized alongside v1's shapes. Per-turn MCP config sets
+``codemode: false`` so SKAZ tools stay directly callable; only instructions are kept between live
+turns, never MCP tokens.
 v2.3.0 shapes are covered by fakes from the F5 brief's offline probe; no model is called by the tests.
 
 Checked on OpenCode 1.17.18 (the installed binary, offline, isolated folder; source read from the
@@ -84,6 +86,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -94,6 +97,8 @@ from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequenc
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
+
+import httpx
 
 from ...native_io import disk_call
 from ...visual_transport041.capabilities import (
@@ -233,6 +238,11 @@ _COUNT = re.compile(r"(\d+)\s+credentials?\b")
 _CREDENTIAL_TYPES = frozenset({"api", "oauth", "wellknown"})
 #: One account list serves the reconcile step and the account list of the same request.
 CONNECTIONS_FRESH_S = 5.0
+#: 2.4.5 ``opencode models`` polls ``plugin.list`` this often, for at most this long, before
+#: ``model.list``: the catalogue is filled only once the plugins have loaded.
+PLUGIN_POLL_S = 0.025
+PLUGIN_SETTLE_S = 5.0
+_LISTENING = re.compile(r"http://127\.0\.0\.1:\d+")
 
 
 # -- pure helpers ---------------------------------------------------------------
@@ -943,11 +953,65 @@ class OpenCodeEngine:
         standalone = await self._standalone(located)
         args = ("api", "model.list", *standalone) if standalone else ("models", "--verbose")
         code, out = await self._cli(located, *args, timeout=max(self._status_timeout, 60.0))
-        if code != 0:
+        models = parse_models(out) if code == 0 else []
+        if standalone and not models:
+            models = parse_models(await self._served_catalogue(located))
+        elif code != 0:
             return ()
-        models = parse_models(out)
         self._free = frozenset(f"{m['providerID']}/{m['id']}" for m in models if free_tier(m))
         return model_options(models, credentials)
+
+    async def _served_catalogue(self, located: Located) -> str:
+        """``model.list`` of one private ``opencode serve``, read once its plugins have loaded.
+
+        Every ``opencode api`` call starts a fresh server and asks it at once, before the plugins that
+        bring the providers have loaded, so 2.4.5 lists no model there. ``opencode models`` waits for
+        ``plugin.list`` first but prints ids only, without the variants SKAZ needs as efforts.
+        The server listens on 127.0.0.1 with a one-time password and is stopped right after.
+        """
+        self.prepare()
+        password = secrets.token_urlsafe(32)
+        argv = [str(located.binary), "serve", "--hostname", "127.0.0.1", "--port", "0"]
+        refuse_sudo(argv)
+        env = {**self.environment(located), "OPENCODE_SERVER_PASSWORD": password}
+        process = await asyncio.create_subprocess_exec(
+            *argv, cwd=str(self.home), env=env,
+            start_new_session=True, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        CHILDREN.add(process, group=True)
+        loop = asyncio.get_running_loop()
+        try:
+            async with asyncio.timeout(max(self._status_timeout, 60.0)):
+                assert process.stdout is not None
+                url = None
+                while url is None:
+                    line = await process.stdout.readline()
+                    if not line:
+                        return ""
+                    match = _LISTENING.search(line.decode("utf-8", "replace"))
+                    url = match.group(0) if match else None
+                async with httpx.AsyncClient(base_url=url, auth=("opencode", password), trust_env=False,
+                                             timeout=10.0) as client:
+                    settled = loop.time() + PLUGIN_SETTLE_S
+                    while True:
+                        plugins = (await client.get("/api/plugin")).raise_for_status().json()
+                        if (isinstance(plugins, dict) and plugins.get("data")) or loop.time() >= settled:
+                            break
+                        await asyncio.sleep(PLUGIN_POLL_S)
+                    return (await client.get("/api/model")).raise_for_status().text
+        except (TimeoutError, OSError, ValueError, httpx.HTTPError) as error:
+            logger.warning("OpenCode's own server didn't list its models: %s", type(error).__name__)
+            return ""
+        finally:
+            if process.returncode is None:
+                kill_group(process.pid, signal.SIGTERM)
+                try:
+                    await asyncio.wait_for(process.wait(), 3)
+                except TimeoutError:
+                    kill_group(process.pid)
+                    await process.wait()
+            CHILDREN.discard(process)
 
     async def _is_free_tier(self, model_id: str) -> bool:
         if model_id.split("/", 1)[0] != FREE_PROVIDER:

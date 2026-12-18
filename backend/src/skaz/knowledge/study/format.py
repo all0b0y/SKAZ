@@ -280,6 +280,8 @@ def test_parts(
         attrs: list[tuple[str, str]] = [("q", draft.type)]
         if draft.basis == "agent":
             attrs.append(("role", "agent"))
+        elif draft.links and not draft.cites:
+            attrs.append(("role", "page"))
         if draft.accept:
             attrs.append(("accept", encode_list(draft.accept)))
         parts.append(

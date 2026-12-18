@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from pydantic import ValidationError
@@ -15,10 +15,23 @@ from ..ingest.checks import MIN_QUOTE_CHARS
 from ..library.layout import STUDY_KINDS
 from ..markdown.text import normalize_text, quote_in_fragment
 from ..wiki.edit import readable_text
-from .checks import CardIn, CitationIn, Refused, card_text, check_card, clean_study_title
+from .checks import (
+    CardIn,
+    CheckedQuestion,
+    CitationIn,
+    IdeaIn,
+    QuestionIn,
+    Refused,
+    card_text,
+    check_card,
+    check_question,
+    clean_study_title,
+)
 from .format import DraftCard, Question
 
 DeckKind = Literal["qa", "cloze", "mix"]
+#: What the dialog makes: a deck of cards or a test.
+StudyMake = Literal["deck", "test"]
 
 
 class InvalidDeck(KnowledgeError):
@@ -44,10 +57,19 @@ class GeneratedCard:
 
 
 @dataclass(frozen=True)
+class GeneratedQuestion:
+    source: str
+    item: CheckedQuestion
+
+
+@dataclass(frozen=True)
 class DeckRequest:
     sources: tuple[str, ...]
     count: int | None
     kind: DeckKind
+    make: StudyMake = "deck"
+    #: The user's own words for the agent ("focus on dates"); never weakens the evidence rules.
+    instruction: str = ""
 
 
 @dataclass(frozen=True)
@@ -56,11 +78,14 @@ class Preview:
     cards: tuple[GeneratedCard, ...]
     request: DeckRequest
     version: bytes
+    questions: tuple[GeneratedQuestion, ...] = ()
 
     @property
     def etag(self) -> str:
         # The title can change without changing the cards shown to the user.
-        data = (sorted(self.request.sources), self.request.count, self.request.kind, self.version, self.cards)
+        request = self.request
+        data = (sorted(request.sources), request.count, request.kind, request.make, request.instruction,
+                self.version, self.cards, self.questions)
         return f'"{hashlib.sha256(repr(data).encode()).hexdigest()}"'
 
 
@@ -157,16 +182,14 @@ def selection(reader: MaterialReader, request: DeckRequest) -> Selection:
     return Selection(titles[request.sources[0]], digest.digest(), tuple(passages))
 
 
-def checked_card(
-    reader: MaterialReader, card: CardIn, batch: Sequence[Passage], kind: DeckKind,
-) -> GeneratedCard:
-    """Require each citation to belong to this request before reading anything by agent-supplied id."""
-    if card.basis != "source" or not card.citations:
-        raise Refused("A card needs a citation from the selected sources.")
+def _in_batch(
+    refs: Sequence[CitationIn], batch: Sequence[Passage],
+) -> tuple[list[CitationIn], dict[str, None], str]:
+    """Split citations into material quotes and page links, refusing any outside this request."""
     materials: list[CitationIn] = []
     links: dict[str, None] = {}
     source = ""
-    for ref in card.citations:
+    for ref in refs:
         row = next((p for p in batch if p.cite_id == ref.material_id and p.seg == ref.seg
                     and quote_in_fragment(ref.quote, p.text)), None)
         if row is None:
@@ -178,7 +201,16 @@ def checked_card(
             if len(normalize_text(ref.quote)) < row.min_quote:
                 raise Refused("The page quote is too short.")
             links.setdefault(row.page_link, None)
+    return materials, links, source
 
+
+def checked_card(
+    reader: MaterialReader, card: CardIn, batch: Sequence[Passage], kind: DeckKind,
+) -> GeneratedCard:
+    """Require each citation to belong to this request before reading anything by agent-supplied id."""
+    if card.basis != "source" or not card.citations:
+        raise Refused("A card needs a citation from the selected sources.")
+    materials, links, source = _in_batch(card.citations, batch)
     if materials:
         checked = check_card(reader, card.model_copy(update={"citations": materials}))
         draft = DraftCard(checked.question, checked.answer, checked.cites,
@@ -196,6 +228,30 @@ def checked_card(
     ):
         raise Refused("A fill-in card needs context and a single blank.")
     return GeneratedCard(source, style, draft)
+
+
+def checked_question(reader: MaterialReader, item: QuestionIn, batch: Sequence[Passage]) -> GeneratedQuestion:
+    """The same evidence rule as a card; key ideas keep only quotes from this request."""
+    if item.basis != "source" or not item.citations:
+        raise Refused("A question needs a citation from the selected sources.")
+    materials, links, source = _in_batch(item.citations, batch)
+    ideas: list[IdeaIn] = []
+    for idea in item.ideas:
+        try:
+            cited, _links, _source = _in_batch(idea.citations, batch)
+        except Refused:
+            continue
+        if cited:
+            ideas.append(idea.model_copy(update={"citations": cited}))
+    if materials:
+        checked = check_question(reader, item.model_copy(update={"citations": materials, "ideas": ideas}))
+        return GeneratedQuestion(source, replace(checked, links=(*checked.links, *links)))
+    # Only the user's own page backs it: its exact words were checked above, so the text checks run
+    # without material citations and the page link stands for the source. Key ideas are built later.
+    checked = check_question(
+        reader, item.model_copy(update={"basis": "agent", "citations": [], "ideas": []}), allow_agent=True,
+    )
+    return GeneratedQuestion(source, replace(checked, basis="source", links=tuple(links)))
 
 
 def missed_cards(reader: MaterialReader, source: str, questions: Sequence[Question],

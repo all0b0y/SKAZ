@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..agents.engine import EngineId
 from ..study.checks import MAX_ITEMS
 from .schemas import KbCitation
 from .schemas_explore_common import KbMaterialRef
@@ -32,13 +33,21 @@ class KbDeckRequest(_Request):
     count: Annotated[int, Field(strict=True, ge=1, le=MAX_ITEMS)] | None
     kind: Literal["qa", "cloze", "mix"]
     title: str | None = Field(default=None, max_length=200)
+    #: What to make: a deck of cards (``kind`` picks their format) or a test.
+    make: Literal["deck", "test"] = "deck"
+    #: The user's extra words for the agent ("focus on dates"); the evidence rules still apply.
+    instruction: str | None = Field(default=None, max_length=1000)
 
 
 class KbPreviewCard(BaseModel):
+    """A previewed card, or a previewed test question (front: the question, back: its right answers)."""
+
     front: str
     back: str
-    kind: Literal["qa", "cloze"]
+    kind: Literal["qa", "cloze", "choice", "multi", "short", "open"]
     source: str
+    #: A choice question's wrong options.
+    wrong: list[str] = []
 
 
 class KbDeckPreview(BaseModel):
@@ -228,6 +237,11 @@ class KbStudyPile(BaseModel):
     can_back: bool
 
 
+class KbStudyChatRef(BaseModel):
+    id: str
+    title: str
+
+
 class KbStudyPart(BaseModel):
     """A deck or test block in a chat (S5, W2): lives in one place — the chat, beside it, or its window."""
 
@@ -258,6 +272,8 @@ class KbStudyPart(BaseModel):
     #: P3-b: items marked «Unclear» — for a test every question, also those a «tricky ones» retake
     #: leaves out of ``questions`` (Q1 p3 L10).
     unclear: int = 0
+    #: The chat that made this deck or test, while it exists; ``null`` for one made in Study.
+    made_in: KbStudyChatRef | None = None
 
 
 class KbStudyMove(_Request):
@@ -386,15 +402,27 @@ class KbStudyOverview(BaseModel):
     decks: list[KbStudyDeckStats]
 
 
+class KbStudyAgent(_Request):
+    """The agent, model and reasoning that make decks and tests and check the answers in tests."""
+
+    engine: EngineId
+    model: str | None = Field(default=None, min_length=1, max_length=1024)
+    effort: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 class KbStudySettings(BaseModel):
     #: New cards per day, per folder (S8, Q14); 20 by default.
     new_per_day: int
     exam_date: date | None
+    #: The Study model; ``None``: as in chats (the default agent with its last model).
+    agent: KbStudyAgent | None = None
 
 
 class KbStudySettingsPatch(_Request):
-    new_per_day: int = Field(ge=0, le=9999)
+    new_per_day: int | None = Field(default=None, ge=0, le=9999)
     exam_date: date | None = None
+    #: Sent as ``null``: back to as in chats.
+    agent: KbStudyAgent | None = None
 
 
 class KbStudyUnclearItem(BaseModel):

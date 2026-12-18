@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -573,6 +574,42 @@ def test_v2_model_variants_ignore_default_and_malformed_entries() -> None:
 ])
 def test_v2_free_tier_cost_lists(provider: str, model_id: str, cost: Any, expected: bool) -> None:
     assert free_tier({"providerID": provider, "id": model_id, "cost": cost}) is expected
+
+
+async def test_v2_reads_models_from_its_own_server_when_the_quick_list_is_empty(tmp_path: Path) -> None:
+    """OpenCode 2.4.5: each ``opencode api`` call starts a fresh server that answers ``model.list``
+    before its plugins have loaded, so the list is empty; ``opencode models`` polls ``plugin.list``
+    first. SKAZ does the same on one private ``opencode serve`` and stops it afterwards."""
+    engine, fake = engine_for(tmp_path, v2_scenario(api_model_list={"location": {}, "data": []},
+                                                    plugins_after=3))
+    assert await engine.models() == (
+        ModelOption(V2_ID, "Gemini 4 Hydrogen", ("low", "medium", "high", "xhigh")),)
+    starts = fake.records("start")
+    serve = next(item for item in starts if item["argv"][:1] == ["serve"])
+    password = serve["env"]["OPENCODE_SERVER_PASSWORD"]
+    assert len(password) >= 32 and password not in json.dumps([item["argv"] for item in starts])
+    assert serve["cwd"] == str(engine.home)
+    requests = fake.records("http")
+    assert [item["path"] for item in requests] == ["/api/plugin"] * 4 + ["/api/model"]
+    assert all(item["authorized"] for item in requests)
+    with pytest.raises(ProcessLookupError):
+        os.kill(serve["pid"], 0)
+
+
+async def test_v2_quick_list_with_models_starts_no_server(tmp_path: Path) -> None:
+    engine, fake = engine_for(tmp_path, v2_scenario())
+    assert len(await engine.models()) == 1
+    assert not [item for item in fake.records("start") if item["argv"][:1] == ["serve"]]
+
+
+@pytest.mark.parametrize("env_var", ["OPENCODE_SERVER_PASSWORD", "OPENCODE_PASSWORD"])
+async def test_v2_short_commands_never_carry_a_server_password(tmp_path: Path, env_var: str,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(env_var, "from-the-users-shell")
+    engine, fake = engine_for(tmp_path, v2_scenario(api_model_list={"location": {}, "data": []}))
+    assert len(await engine.models()) == 1
+    for item in fake.records("start"):
+        assert item["env"].get(env_var) != "from-the-users-shell"
 
 
 async def test_v2_status_models_and_run_use_standalone_and_direct_mcp(tmp_path: Path) -> None:

@@ -183,6 +183,10 @@ export function useHistory(conversation: Conversation, scan: boolean) {
     if (screen.current) {
       if (top < 60 || (user && delta < -3)) {screen.current.dataset.head = 'shown'}
       else if (user && delta > 3 && top > 140) {screen.current.dataset.head = 'hidden'}
+      // The first message is the title. The bar names the chat once that message has scrolled away.
+      const first = sc.querySelector<HTMLElement>('.msg--user[data-first]')
+      const gone = first ? first.getBoundingClientRect().bottom < sc.getBoundingClientRect().top + 56 : top > 0
+      screen.current.dataset.title = gone ? 'shown' : 'hidden'
     }
     if (top < 220 && !sticky.current) {void loadMore()}
     markPosition(dist, top + view * 0.3)

@@ -3,7 +3,7 @@
 html[data-measure=narrow] .ch { --ch-max: 680px; }
 html[data-measure=wide] .ch { --ch-max: 920px; }
 .ch :is(.ch-col, .ch-dock) { --ch-w: min(100cqi - 80px, var(--ch-max)); }
-.ch .ch-col { max-width: calc(var(--ch-w) + 80px); padding: 96px 40px 16px; }
+.ch .ch-col { max-width: calc(var(--ch-w) + 80px); padding: 84px 40px 16px; }
 .ch .ch-dock { --dock-w: var(--ch-w); grid-template-columns: minmax(0, 1fr); }
 .ch .ch-col :is(.kb-md, .s54, .b54, .x-note, .q) { max-width: 100%; }
 
