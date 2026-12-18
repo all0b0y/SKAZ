@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { Brand, Icon, invalidate, report, toast } from '../core';
+import { Brand, go, Icon, invalidate, report, toast } from '../core';
 import { AGENT_STEPS } from './paperObjects';
 import type { BbProviderStatus } from '../types';
 import { Failure, Row, State, useJob, useProgress } from './controls';
@@ -55,7 +55,8 @@ export function AgentSetup({engine,back}: {engine: Engine; back?: () => void}) {
         const response = await requestProvider({action:'install',providerId,kind:task});
         if (response.action === 'install') {setRunning(task);}
       } else if (task === 'signin') {
-        setRunning(task);
+        if (engine === 'codex') {setRunning(task);}
+        else {go('settings', {tab:'ai', account:'add'});}
       } else {refresh();}
     });
   }
@@ -90,7 +91,7 @@ export function AgentSetup({engine,back}: {engine: Engine; back?: () => void}) {
       <div className="a50__acts">
         {result && <span className="a50__ok"><Icon name="circle-check"/>{result}</span>}
         {!result && <button type="button" className="btn fill sm" disabled={busy || !!running || statuses.loading || !status} onClick={start}>
-          {kind === 'signin' ? 'Open sign-in page' : kind === 'update' ? 'Update now' : kind === 'manage' ? 'Refresh' : actionLabels[kind]}
+          {kind === 'signin' ? (engine === 'codex' ? 'Open sign-in page' : 'Add an account') : kind === 'update' ? 'Update now' : kind === 'manage' ? 'Refresh' : actionLabels[kind]}
         </button>}
         {back && <button type="button" className="btn ghost sm" onClick={back}>{result ? 'Back to agents':'Not now'}</button>}
       </div>}

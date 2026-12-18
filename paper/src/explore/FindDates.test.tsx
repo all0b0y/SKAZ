@@ -23,7 +23,8 @@ it('starts only on request and lets Stop cancel the next batch during the pause'
   await act(async () => {fireEvent.click(screen.getByText('Stop'))})
   await act(async () => {await vi.advanceTimersByTimeAsync(1000)})
   expect(send).toHaveBeenCalledTimes(1)
-  expect(invalidate).toHaveBeenCalledExactlyOnceWith('materials:explore:radar:')
+  expect(invalidate).toHaveBeenCalledWith('materials:explore:radar:')
+  expect(invalidate).toHaveBeenCalledWith('materials:paper:')
   expect(screen.getByText('Find dates')).toBeTruthy()
 })
 

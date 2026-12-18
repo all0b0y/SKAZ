@@ -170,7 +170,8 @@ export function RemovalDialog({removal, close}: {removal: Removal; close: () => 
   return <Dialog title={single ? 'Remove material' : 'Remove materials'} onClose={() => !busy && close()}>
     <p>{single ? `Remove «${single.title}»?` : `Remove ${items.length} materials and their wiki references?`} This can’t be undone.</p>
     {detail && <p>{detail.pages_removed.length} wiki pages removed · {detail.pages_changed.length} updated · {detail.user_notes_kept} user notes kept</p>}
-    {preview.error && <p role="alert">{preview.error.message}</p>}
+    {preview.error && <p role="alert">{preview.error.message}{' '}
+      <button type="button" className="btn ghost sm" onClick={preview.reload}>Retry</button></p>}
     <div className="dialog__foot">
       <button type="button" className="btn ghost" disabled={busy} onClick={close}>Cancel</button>
       <button type="button" className="btn fill" disabled={busy || (!!single && !detail)} onClick={() => void remove()}>Remove</button>

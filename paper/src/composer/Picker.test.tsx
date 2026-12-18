@@ -28,6 +28,7 @@ const prefs = { default:'hermes', last_choices:{hermes:{model:'openrouter:kimi'}
   provider_models:{}, models:{}, hidden_agents:[], favorites:[] };
 
 vi.mock('../core', () => ({
+  api: { bbChat: vi.fn(async () => ({ kind: 'done' })) },
   Brand: () => null, Icon: () => null,
   Popover: ({children}: {children:ReactNode}) => <div>{children}</div>,
   go:vi.fn(), send:vi.fn(), report:vi.fn(), invalidate:vi.fn(), toast:vi.fn(),
@@ -144,4 +145,25 @@ it('keeps the last provider on and hides the models and the failures of the othe
     expect(screen.getByRole<HTMLButtonElement>('switch',{name:'Main'}).disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('switch',{name:'Ollama'}).disabled).toBe(false);
   } finally {for (const key of Object.keys(switches)) {delete switches[key];}}
+});
+
+it('allows switching agent and model on an adoptable empty chat', async () => {
+  const { api } = await import('../core');
+  const adoptableChat = {
+    id: 'chat-empty', title: 'Empty', engine: 'hermes' as const, model: 'openrouter:kimi',
+    effort: null, state: 'idle' as const, messages: [], pinned: false, unread: false,
+    waiting_for_user: false, cursor: 0, updated_at: '2026-01-01T00:00:00.000Z',
+    created_at: '2026-01-01T00:00:00.000Z', last_preview: '', recording_material_id: null, folder_ids: [],
+  };
+  function OpenAdoptable() {
+    const picker = usePicker(adoptableChat, true, true);
+    return <Picker picker={picker} anchor={document.body} close={close} />;
+  }
+  render(<OpenAdoptable />);
+  fireEvent.click(screen.getByRole('button', { name: 'Change agent' }));
+  const opencodeBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'OpenCode' });
+  expect(opencodeBtn.disabled).toBe(false);
+  await act(async () => { fireEvent.click(opencodeBtn); });
+  expect(api.bbChat).toHaveBeenCalledWith({ op: 'configure', chatId: 'chat-empty', model: null, reasoning: null });
+  expect(send).toHaveBeenCalledWith('PUT', '/kb/agents/prefs/default', { engine: 'opencode' });
 });

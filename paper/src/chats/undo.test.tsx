@@ -17,7 +17,10 @@ vi.mock('./SaveAnswer', () => ({ AnswerFooter: () => null }))
 vi.mock('./question', () => ({ ClosedQuestion: () => null }))
 vi.mock('./dialogs', () => ({ linkTo: vi.fn() }))
 vi.mock('./answer', () => ({
-  Answer: () => null, WebLinks: () => null, AnswerSources: ({ children }: { children: ReactNode }) => <>{children}</>,
+  Answer: () => null,
+  WebLinks: ({ title, links }: { title: string; links: Array<{ url: string }> }) =>
+    <div data-testid="weblinks">{title}:{links.length}</div>,
+  AnswerSources: ({ children }: { children: ReactNode }) => <>{children}</>,
 }))
 
 afterEach(() => vi.resetAllMocks())
@@ -130,4 +133,34 @@ it('attaches the change to its permission row by exact ID and reflects the autho
   rerender(turn({...item, kind: 'wiki_edit', status:'undone', undoable: false}, false))
   expect(row.getByText('Undone')).toBeTruthy()
   expect(row.queryByRole('button', { name: 'Undo' })).toBeNull()
+})
+
+it('anchors web_search interactions to their owning turn and shows WebLinks on non-last turns', () => {
+  const webPart = {
+    type: 'web_search' as const, id: 'ws-1', engine: 'codex' as const, query: 'skaz docs',
+    allowed_domains: [], blocked_domains: [], status: 'allowed' as const, auto: false, reason: null, links: [],
+  }
+  const first: Turn = {
+    id: 'turn-1',
+    answers: [{
+      id: 'a-1', seq: 1, role: 'assistant', engine: 'codex', state: 'done', model: null,
+      failure: null, saved_page_id: null, input: null, created_at: '2026-01-01T00:00:00.000Z',
+      parts: [webPart],
+    }],
+  }
+  const second: Turn = { id: 'turn-2', answers: [] }
+  const searchRecord: BbProductInteraction = {
+    id: 'ws-1', kind: 'web_search', status: 'allowed', effect: 'applied',
+    title: 'Web search', detail: null, undoable: false, decisions: [],
+    webSearch: {
+      query: 'skaz docs', engine: 'codex', searcher: null, science: false, browser: false,
+      links: [{ title: 'Docs', url: 'https://example.com', site: 'example.com' }],
+    },
+  }
+  const rows = productsByTurn([first, second], [searchRecord])
+  expect(rows.get('turn-1')).toEqual([searchRecord])
+  expect(rows.get('turn-2')).toBeUndefined()
+  render(<TurnView index={0} last={false} chatId="chat" engine="codex" writable turn={first}
+    decisions={{ native: [], resolved: [], product: rows.get('turn-1') ?? [] }} />)
+  expect(screen.getByTestId('weblinks').textContent).toBe('Web search:1')
 })

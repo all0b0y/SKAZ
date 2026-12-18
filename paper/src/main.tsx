@@ -191,7 +191,7 @@ function App() {
     }
     if (indexing.current) {
       indexing.current = false;
-      for (const prefix of ['materials:', 'wiki:', 'folders:', 'study:', 'reader:', 'notifications:', 'chats:', 'agents:']) {
+      for (const prefix of ['materials:', 'wiki:', 'folders:', 'study:', 'reader:', 'explore:', 'notifications:', 'chats:', 'agents:']) {
         invalidate(prefix);
       }
     }

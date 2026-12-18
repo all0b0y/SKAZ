@@ -87,6 +87,7 @@ export default function Article({ material: m, back, progress, seg }: ViewerProp
   const [focus, setFocus] = useState<string>();
   const view = useRef<HTMLElement>(null);
   const nodes = useRef(new Map<number, HTMLElement>());
+  const jumped = useRef<string>();
   const clips = useClips(m.id);
   const doc = m.origin?.display_format === 'document' || m.kind === 'pdf';
   const figures = useData(doc ? 'materials:figures:' + m.id : null, () => get<KbFigures>(materialPath(m.id) + '/figures'));
@@ -127,11 +128,13 @@ export default function Article({ material: m, back, progress, seg }: ViewerProp
   }
   useEffect(() => {
     if (!seg) {return;}
+    const key = m.id + ':' + seg;
+    if (jumped.current === key) {return;}
     const fragment = m.fragments.find(f => f.id === seg || String(f.seg) === seg);
     if (!fragment) {return;}
-    const frame = requestAnimationFrame(() => jump(fragment.id));
+    const frame = requestAnimationFrame(() => { jumped.current = key; jump(fragment.id); });
     return () => cancelAnimationFrame(frame);
-  }, [seg, m.fragments, jump]);
+  }, [seg, m.id, m.fragments, jump]);
   useEffect(() => {
     const root = view.current;
     if (!root) {return;}
@@ -176,7 +179,8 @@ export default function Article({ material: m, back, progress, seg }: ViewerProp
           const Tag = f.role === 'heading' ? 'h2' : f.role === 'quote' ? 'blockquote' : f.role === 'code' ? 'pre' : 'p';
           return <div key={f.id} className={prior !== undefined ? 'rdr-b rep' : 'rdr-b'} data-mark={index === 0 ? 'p. ' + sheet.page : undefined}>
             {!index && <span className="rdr-mark">p. {sheet.page}</span>}
-            {f.role === 'table' || (/\$\$|\\\[/.test(f.text) && !marks.byFragment.has(f.id)) ? <Markdown text={f.text} />
+            {f.role === 'table' || (/\$\$|\\\[/.test(f.text) && !marks.byFragment.has(f.id))
+              ? <div data-fragment={f.id}><Markdown text={f.text} /></div>
               : <Tag data-fragment={f.id} style={{ whiteSpace:'pre-wrap', overflowWrap:'anywhere' }}>{text}</Tag>}
             {prior && <small>Already in «{prior}»</small>}
           </div>;

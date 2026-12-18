@@ -201,7 +201,7 @@ function Session({ id, conversation, entry, error, reload }: {
   if (id && !conversation && !pending) {return <div className="ch-col" role="status">Loading chat…</div>}
   return <>
     <div style={{ display: pending ? 'none' : 'contents' }}>
-      <Composer home chat={chat} busy={false} onSend={submit} onStop={handleStop} />
+      <Composer home chat={chat} adoptable={conversation?.source === 'adoptable'} busy={false} onSend={submit} onStop={handleStop} />
     </div>
     {pending && <div className="ch" data-head="shown">
       <div className="ch-scroll"><div className="ch-col"><PendingTurn pending={pending} frozen={frozen} onStop={handleStop} /></div></div>

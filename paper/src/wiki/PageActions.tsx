@@ -39,7 +39,8 @@ export function DeletePages({ ids, close, onDeleted }: {
     }
   }
   return <Dialog title={`Delete ${title}?`} onClose={() => { if (!busy) {close();} }}>
-    {preview.error && <p role="alert">{preview.error.message}</p>}
+    {preview.error && <p role="alert">{preview.error.message}{' '}
+      <button type="button" className="btn ghost sm" onClick={preview.reload}>Retry</button></p>}
     <p>{id ? `The ${noun} is deleted with its history.` : 'The pages and their notes and history are deleted.'} This can’t be undone.</p>
     <ul className="w51d">
       <li data-k="gone"><Icon name="trash-2" /><span><b>Deleted</b>{note ? 'Your note and its history' : id ? 'The page and its history' : 'The selected pages and their history'}

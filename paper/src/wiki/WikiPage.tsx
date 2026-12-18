@@ -130,7 +130,8 @@ function Content({ page, context, seg, aside, onClose }: {
         <button type="button" className="btn line sm" onClick={() => setEditing(true)}><Icon name="pencil" />{note ? 'Edit note' : 'Edit my note'}</button>
       </div>
     </header>
-    {blocks[0] && !blocks[0].citations.length && !blocks[0].section && <p className="wk-lead">{clean(blocks[0].text)}</p>}
+    {blocks[0] && !blocks[0].citations.length && !blocks[0].section && !(context?.fixes.some(f => f.block_id === blocks[0]?.id)) &&
+      <p className="wk-lead" data-block={blocks[0].id}>{clean(blocks[0].text)}</p>}
     {!!facts.length && <section className="wk-sec"><div className="wk-sec__h"><h2>At a glance</h2>
       <span className="t-meta">{facts.length} claim{facts.length === 1 ? '' : 's'} · every one cited</span></div>
       <div className="tbl-wrap"><table className="tbl wk-facts"><thead><tr><th>Claim</th><th>What the sources say</th><th>Sources</th><th>Status</th></tr></thead>
@@ -146,7 +147,8 @@ function Content({ page, context, seg, aside, onClose }: {
     <div className="wk-body t-read">{blocks.map((b, i) => {
       const fixes = context?.fixes.filter(f => f.block_id === b.id) ?? [];
       const value = clean(b.text);
-      const visible = i > 0 || !!b.citations.length || !!b.section || fixes.length > 0;
+      const lead = !blocks[0]?.citations.length && !blocks[0]?.section;
+      const visible = i > 0 || !lead || fixes.length > 0;
       const rich = /[\n`]|\*\*|^#{1,6} |^[-*>] |\[.+?\]\(|\$\$/.test(value);
       return <Fragment key={b.id}>
         {b.section && b.section !== blocks[i - 1]?.section && <h2>{b.section}</h2>}

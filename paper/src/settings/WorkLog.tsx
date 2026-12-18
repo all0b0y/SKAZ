@@ -20,6 +20,7 @@ const clock = new Intl.DateTimeFormat('en-GB', {hour:'2-digit', minute:'2-digit'
 function label(metric: string) {
   const [code, suffix] = metric.split('.');
   const stage = stages.get(code ?? '');
+  if (!stage) { return undefined; }
   const agent = agents.get(suffix ?? '');
   return agent ? stage + ', ' + agent : stage;
 }

@@ -87,7 +87,7 @@ function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
       rows.push({ icon: part.type === 'web_search' ? 'globe' : 'file-pen', label: part.type === 'web_search' ? part.query : part.title,
         state: part.type === 'web_search' && part.execution === 'error' ? 'error' : 'ok',
         ms: part.type === 'web_search' ? part.duration_ms : null, tag: part.status,
-        recordId: part.type === 'permission' ? part.id : undefined })
+        recordId: part.id })
     }
   }
   return rows
@@ -247,7 +247,7 @@ export const TurnView = memo(function TurnView({ papers, turn, index, last, chat
           chatId={chatId} writable={writable} />}
       </AnswerSources>
       {papers && <ChatPapers papers={papers} />}
-      {last && decisions?.product.map(item => item.status === 'allowed' && item.webSearch?.links?.length
+      {decisions?.product.map(item => item.status === 'allowed' && item.webSearch?.links?.length
         ? <WebLinks key={item.id} title={item.title} links={item.webSearch.links} /> : null)}
       {live && trace}
       {stopped && <div className="stopped"><Icon name="square" />Stopped — the answer above is partial.{retry && <button type="button" onClick={retry}>Retry</button>}</div>}

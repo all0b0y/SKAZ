@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { mark } from '../core'
 import { Formatted, prepareMarkdown } from '../shared/markdown'
-import { Blocks, hideTokens, LiveParagraph, markAt, settle, wholeWords, withoutMarks } from '../shared/liveMarkdown'
+import { Blocks, hideTokens, LiveParagraph, markAt, markIndex, settle, wholeWords, withoutMarks } from '../shared/liveMarkdown'
 import { useClockTick } from './activity'
 import type { BbChatMessage, BbChatSnapshot, BbLiveAssistantText, KbMessagePart } from '../types'
 
@@ -192,12 +192,23 @@ function fragmentsOf(answer: BbChatMessage | undefined, update: BbLiveAssistantT
   return [...rows.values()]
 }
 
+function sameMarks(text: string, a: ReadonlyArray<string>, b: ReadonlyArray<string>) {
+  if (!text.includes('\u2E28')) {return true}
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\u2E28' && text[i + 2] === '\u2E29') {
+      const idx = markIndex(text.slice(i, i + 3))
+      if (a[idx] !== b[idx]) {return false}
+    }
+  }
+  return true
+}
+
 type Drawn = { blocks: Blocks; paragraph: LiveParagraph; shown: string }
 const Block = memo(function Block({ text, marks, chatId, inline }: {
-  text: string; marks: ReadonlyArray<ReactNode>; chatId?: string; inline?: boolean
+  text: string; marks: ReadonlyArray<ReactNode>; markKeys: ReadonlyArray<string>; chatId?: string; inline?: boolean
 }) {
   return <Formatted text={text} marks={marks} chatId={chatId} inline={inline} />
-}, (a, b) => a.text === b.text && a.inline === b.inline)
+}, (a, b) => a.text === b.text && a.inline === b.inline && a.chatId === b.chatId && sameMarks(a.text, a.markKeys, b.markKeys))
 
 // A split can replace a selected node with two nodes. Save anchor and focus
 // independently so a backward selection stays backward after React commits.
@@ -266,15 +277,20 @@ export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText;
   const drawn = useMemo(() => ({ turn, rows: new Map<string, Drawn>() }), [turn])
   const numbers = new Map<string, number>()
   const marks: Array<ReactNode> = []
-  const put = (node: ReactNode) => markAt(marks.push(node) - 1)
+  const markKeys: Array<string> = []
+  const put = (node: ReactNode, key: string) => {
+    const idx = marks.push(node) - 1
+    markKeys[idx] = key
+    return markAt(idx)
+  }
   // Numbers follow the order of the sources, as in the finished answer. The place and the link come with the check.
   const token = (value: string) => {
-    if (value === 'knowledge') {return put(<span className="kb-cite is-own">own</span>)}
+    if (value === 'knowledge') {return put(<span className="kb-cite is-own">own</span>, 'own')}
     const id = /^(?:m:)?(mat-[\w-]{1,96}):/u.exec(value)?.[1]
     if (!id) {return ''}
     const number = numbers.get(id) ?? numbers.size + 1
     numbers.set(id, number)
-    return put(<span className="kb-cite" aria-hidden="true">{number}</span>)
+    return put(<span className="kb-cite" aria-hidden="true">{number}</span>, String(number))
   }
   const rows = fragmentsOf(answer, current)
   const body = rows.map((row, index) => {
@@ -293,11 +309,11 @@ export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText;
     const pieces = state.paragraph.pieces
     const partKey = generation + ':' + done.length
     return <Fragment key={row.id}>
-      {done.map((block, i) => <Block key={generation + ':' + i} text={block} marks={marks} chatId={chatId} />)}
+      {done.map((block, i) => <Block key={generation + ':' + i} text={block} marks={marks} markKeys={markKeys} chatId={chatId} />)}
       {pieces.length ? <p key={partKey}>
-        {pieces.map((text, i) => <Fragment key={i}><Block inline text={text} marks={marks} chatId={chatId} />{' '}</Fragment>)}
-        <Block inline text={last ? settle(tail, growing) : tail} marks={marks} chatId={chatId} />
-      </p> : <Block key={partKey} text={last ? settle(end, growing) : end} marks={marks} chatId={chatId} />}
+        {pieces.map((text, i) => <Fragment key={i}><Block inline text={text} marks={marks} markKeys={markKeys} chatId={chatId} />{' '}</Fragment>)}
+        <Block inline text={last ? settle(tail, growing) : tail} marks={marks} markKeys={markKeys} chatId={chatId} />
+      </p> : <Block key={partKey} text={last ? settle(end, growing) : end} marks={marks} markKeys={markKeys} chatId={chatId} />}
     </Fragment>
   })
 

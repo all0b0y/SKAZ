@@ -47,6 +47,8 @@ export default function Intake({folderId, files, onClose}: Props) {
   const settings = useData(items.length ? 'settings:wiki:intake' : null,
     () => get<KbWikiSettings>('/kb/settings/wiki'));
   const ready = items.filter(item => !item.error && !item.duplicate);
+  const waitingSettings = items.length > 0 && override === undefined && settings.loading;
+  const settingsError = items.length > 0 && override === undefined && !!settings.error;
   const wiki = override ?? !!(settings.data && ready.length && ready.every(item =>
     item.text ? settings.data?.auto_add_text : settings.data?.auto_add_files_links));
   const speech = ready.some(item => item.speech || item.mode && item.mode !== 'text');
@@ -105,6 +107,7 @@ export default function Intake({folderId, files, onClose}: Props) {
       stage(field.current.value);
       return;
     }
+    if (!draft && (waitingSettings || settingsError)) {return;}
     if (!ready.length) {return;}
     const controller = new AbortController();
     checking.current = controller;
@@ -191,7 +194,9 @@ export default function Intake({folderId, files, onClose}: Props) {
         <Picker label="Folder" selected={folder} caption={target?.name || 'Inbox'} onPick={setFolder} disabled={adding}/>
       </div>
       <label className="ai-opt ai-opt--sw"><button type="button" className="switch" data-act="ai-wiki" role="switch" aria-checked={wiki}
-        disabled={adding} aria-label="Add to wiki after reading" onClick={() => setOverride(!wiki)}/><span>Add to wiki after reading</span></label>
+        disabled={adding || waitingSettings} aria-label="Add to wiki after reading" onClick={() => setOverride(!wiki)}/><span>Add to wiki after reading</span></label>
+      {items.length > 0 && settings.error && <p className="t-meta" role="alert">{settings.error.message}{' '}
+        <button type="button" className="btn ghost sm" onClick={settings.reload}>Retry</button></p>}
       {speech && <label className="ai-opt"><span>Spoken language</span>
         <select data-role="ai-lang" aria-label="Spoken language" value={language} disabled={adding}
           onChange={e => setLanguage(e.target.value)}>
@@ -202,7 +207,7 @@ export default function Intake({folderId, files, onClose}: Props) {
       <span className="ai-sum">{ready.length ? total ? <><b>{bytes(total)}</b> · total size of source files</>
         : ready.length + (ready.length === 1 ? ' material' : ' materials') : 'Nothing to add yet'}</span>
       <button type="button" className="btn ghost" data-act="dialog-close" onClick={cancel}>Cancel</button>
-      <button type="button" className="btn fill" data-act="ai-add" disabled={busy || (!ready.length && !draft)}
+      <button type="button" className="btn fill" data-act="ai-add" disabled={busy || (!ready.length && !draft) || (!draft && (waitingSettings || settingsError))}
         onClick={() => void add().catch(() => toast('Couldn’t add this material.', 'error'))}>
         {draft ? 'Add' : ready.length ? 'Add ' + ready.length : 'Add'}
       </button>

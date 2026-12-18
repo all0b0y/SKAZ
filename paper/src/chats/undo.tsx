@@ -14,12 +14,12 @@ export function productsByTurn(turns: ReadonlyArray<Turn>, product: ReadonlyArra
   for (const turn of turns) {
     for (const answer of turn.answers) {
       for (const part of answer.parts) {
-        if (part.type === 'permission') {owners.set(part.id, turn.id)}
+        if (part.type === 'permission' || part.type === 'web_search') {owners.set(part.id, turn.id)}
       }
     }
   }
   for (const item of product) {
-    const anchor = item.status !== 'pending' && (item.kind === 'wiki_edit' || item.kind === 'me_edit')
+    const anchor = item.status !== 'pending' && (item.kind === 'wiki_edit' || item.kind === 'me_edit' || item.kind === 'web_search')
       ? owners.get(item.id) : undefined
     const id = anchor ?? latest.id
     const rows = byTurn.get(id)

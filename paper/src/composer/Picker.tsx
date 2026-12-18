@@ -22,20 +22,21 @@ const short = (s: string) => s.replace(/^GPT-/i, '').replace(/^Claude /i, '')
 const ready = (s?: BbProviderStatus) => s?.enabled && (s.health === 'ready' || s.health === 'detected')
 interface Choice { engine: BbProviderEngine, model: string | null, effort: string | null }
 
-export function usePicker(chat: BbChatSnapshot | undefined, open: boolean) {
+export function usePicker(chat: BbChatSnapshot | undefined, open: boolean, adoptable = false) {
   const prefs = usePrefs()
   // Re-entering Chats should not restart provider discovery for the compact label.
   const status = useStatuses(true, !open)
   const [picked, set] = useState<Choice>()
   const [saving, wait] = useState(false)
   const pending = useRef(Promise.resolve())
+  const lockedEngine = !!chat && !adoptable
   const preferred = chat?.engine ?? prefs.data?.default
   const engine = picked?.engine ?? (isEngine(preferred) ? preferred : 'codex')
   const last = prefs.data?.last_choices[engine]
   const providerId = engines[engine].id
   const selected = picked ? picked.model : chat ? chat.model : last?.model
   const available = (key: BbProviderEngine) => status.data?.find(s => s.id === engines[key].id)
-  const enabled = (!chat || isEngine(chat.engine)) && ready(available(engine))
+  const enabled = (!lockedEngine || isEngine(chat.engine)) && ready(available(engine))
   const models = useCatalog(engine, preferred || picked ? available(engine) : undefined, selected, !open)
   const list = useMemo(() => modelList(engine, models.data ?? [], prefs.data), [engine, models.data, prefs.data])
   const active = selected ? list.find(m => m.id === selected) : list.find(m => m.isDefault && m.active)
@@ -46,13 +47,18 @@ export function usePicker(chat: BbChatSnapshot | undefined, open: boolean) {
   const effort = active ? (existing && efforts.includes(existing) ? existing : active.defaultReasoning || efforts[0] || null) : existing || null
   const blocked = active?.active === false || (model && prefs.data?.providers[engine + '::' + routeName(engine, model)] === false)
   const change = (next: Choice) => {
-    if (chat && next.engine !== chat.engine) {return toast('Start a new chat to use a different agent.')}
+    if (lockedEngine && next.engine !== chat.engine) {return toast('Start a new chat to use a different agent.')}
     set(next)
     wait(true)
     const write: Promise<void> = pending.current.then(async () => {
       if (chat) {
         const response = await api.bbChat?.({op:'configure', chatId:chat.id, model:next.model, reasoning:next.effort})
         if (response?.kind !== 'done') {throw new Error(response?.kind === 'error' ? response.message : 'Unable to configure the chat.')}
+        if (adoptable && next.engine !== engine) {
+          await send('PUT', '/kb/chats/last-choice', next)
+          await send('PUT', '/kb/agents/prefs/default', {engine:next.engine})
+          if (pending.current === write) {invalidate('agents:prefs')}
+        }
       } else {
         await send('PUT', '/kb/chats/last-choice', next)
         if (next.engine !== engine) {await send('PUT','/kb/agents/prefs/default',{engine:next.engine})}
@@ -61,7 +67,7 @@ export function usePicker(chat: BbChatSnapshot | undefined, open: boolean) {
     }).catch((error: unknown) => {
       if (pending.current === write) {
         set(undefined)
-        if (!chat) {invalidate('agents:prefs')}
+        if (!lockedEngine) {invalidate('agents:prefs')}
       }
       report(error)
     }).finally(() => { if (pending.current === write) {wait(false)} })
@@ -78,7 +84,7 @@ export function usePicker(chat: BbChatSnapshot | undefined, open: boolean) {
   return { status, setProviders, via, prefs: prefs.data, error: prefs.error ?? status.error, enabled, none: !!status.data && !status.data.some(ready),
     models, available, engine, providerId, model, display, effort, efforts, change, list, saving, blocked,
     loading: prefs.loading || status.loading || models.loading,
-    existing: !!chat, ready: !!prefs.data && !!status.data }
+    existing: lockedEngine, ready: !!prefs.data && !!status.data }
 }
 type PickerState = ReturnType<typeof usePicker>
 

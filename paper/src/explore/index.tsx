@@ -127,6 +127,10 @@ export default function Explore() {
   const search = useSearch(checks.data?.find(running));
   const input = useRef<HTMLInputElement>(null);
   const [filter, show] = useState<Filter>(filters.find(([id]) => id === p.tab)?.[0] ?? 'all');
+  useEffect(() => {
+    const next = filters.find(([id]) => id === p.tab)?.[0];
+    if (next) { show(next); select(undefined); }
+  }, [p.tab]);
   const [years, setYears] = useState<Years>();
   const dates = useMemo(() => years && dateWindow(years),[years]);
   const [revisions, revise] = useState(new Map<string,KbPublicationDate>());

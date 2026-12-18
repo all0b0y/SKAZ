@@ -57,6 +57,7 @@ export function FindDates({ stats, see }: { stats?: Counts; see: () => void }) {
         active.current = undefined
       }
       invalidate('materials:explore:radar:')
+      invalidate('materials:paper:')
     }
   }
 

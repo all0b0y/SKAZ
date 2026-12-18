@@ -22,7 +22,7 @@ import { asMention, findMention, reconcile, refItem, tokenLabel } from './refere
 import type { Item, Token } from './references';
 
 type Draft = Omit<BbChatSend,'op'|'requestId'|'chatId'>
-interface Props { home: boolean, chat?: BbChatSnapshot, busy: boolean, onSend: (draft: Draft) => Promise<void>, onStop: () => void, queue?: ReactNode }
+interface Props { home: boolean, chat?: BbChatSnapshot, adoptable?: boolean, busy: boolean, onSend: (draft: Draft) => Promise<void>, onStop: () => void, queue?: ReactNode }
 interface Marked { text: string, messageId: string, chatId: string, index: number, ask?: 'explain' | 'where' | 'wrong', cite?: { kind:'material'|'wiki', id:string, seg?:string } }
 declare global {
   interface WindowEventMap {
@@ -200,7 +200,7 @@ const MessageField = memo(function MessageField({field,text,className,expanded,p
     onKeyDown={events.onKeyDown} onSelect={events.onSelect} onChange={events.onChange}/>
 })
 
-function Editor({ home, chat, busy, onSend, onStop, queue }: Props) {
+function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
   const {p} = useRoute()
   const field = useRef<HTMLTextAreaElement>(null)
   const cmp = useRef<HTMLDivElement>(null)
@@ -232,7 +232,7 @@ function Editor({ home, chat, busy, onSend, onStop, queue }: Props) {
   const keyTime = useRef(0)
   const language = useData(chat ? 'settings:answers' : null,
     async () => (await get<{output_language:string}>('/kb/paper/language')).output_language, true)
-  const picker = usePicker(chat, open?.name === 'picker')
+  const picker = usePicker(chat, open?.name === 'picker', adoptable)
   const focus = useFocus(chat?.id,p.f ? {id:p.f,kind:'folder',title:folder || 'Folder'} : undefined)
   const currentPlan = busy && chat?.plan?.ended ? undefined : chat?.plan
   const plan = usePlan(currentPlan, busy)
@@ -331,16 +331,28 @@ function Editor({ home, chat, busy, onSend, onStop, queue }: Props) {
     wait(true)
     close()
     try {
-      if (includePlan) {
-        await onSend({...request,input:emptyInput(plan.message),context:{},mode:busy ? 'steer' : 'auto'})
+      if (includePlan && message && !busy) {
+        await onSend({
+          ...request,
+          input: { ...request.input, text: plan.message + '\n\n' + request.input.text },
+        })
         plan.accepted()
-      }
-      if (message) {
-        await onSend(request)
         if (!advance) {setDraft(old => {
           if (quick) {return old.pin === value.pin ? {...old,pin:undefined} : old}
           return old === value ? blank : old
         })}
+      } else {
+        if (includePlan) {
+          await onSend({...request,input:emptyInput(plan.message),context:{},mode:busy ? 'steer' : 'auto'})
+          plan.accepted()
+        }
+        if (message) {
+          await onSend(request)
+          if (!advance) {setDraft(old => {
+            if (quick) {return old.pin === value.pin ? {...old,pin:undefined} : old}
+            return old === value ? blank : old
+          })}
+        }
       }
     } catch (error) {
       if (advance) {setDraft(fresh => restore(value,fresh))}

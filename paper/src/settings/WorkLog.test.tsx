@@ -30,3 +30,17 @@ it('keeps local stages when the backend history is unavailable', async () => {
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(screen.getByText('Preparing context')).toBeTruthy();
 });
+
+it('omits unmapped internal timing stages instead of rendering undefined', async () => {
+  vi.mocked(desktop.readTimings).mockResolvedValue([
+    { metric: 'P33.codex', ms: 5, at: 3000 },
+    { metric: 'P08.codex', ms: 10, at: 2000 },
+  ]);
+  vi.mocked(get).mockResolvedValue({ entries: [] });
+  render(<WorkLog />);
+  const log = await screen.findByRole('table', { name: 'Activity log' });
+  const rows = within(log).getAllByRole('row');
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.textContent).toContain('Sending, Codex');
+  expect(log.textContent).not.toContain('undefined');
+});
