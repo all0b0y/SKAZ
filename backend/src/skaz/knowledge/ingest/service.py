@@ -249,8 +249,10 @@ class IngestService:
         return await disk_call(self.job, job.id)
 
     def _require_notes_missing(self, material_id: str) -> None:
+        from ..sources.material_info import material_note_ids
+
         pages = [page for page in self.kb.pages() if material_id in page.sources]
-        if any(page.kind == "note" for page in pages):
+        if material_note_ids(self.kb.db, material_id):
             raise IngestBusy("This material already has Notes. Open its Notes page to read them.")
         if not any(page.kind == "concept" for page in pages):
             raise IngestBusy("Add this material to the wiki before writing Notes.")
@@ -270,7 +272,9 @@ class IngestService:
         if latest and latest[0].error_code == ENGINE_LIMIT and latest[0].state == "paused":
             return await self.continue_job(latest[0].id)
         if latest and latest[0].scope == "notes" and latest[0].state != "done":
-            return await self.request_notes(material_id)
+            pages = await disk_call(lambda: [page for page in self.kb.pages() if material_id in page.sources])
+            if any(page.kind == "concept" for page in pages):
+                return await self.request_notes(material_id)
         if self.continue_follow_ups is not None:
             def paused() -> list[JobKind]:
                 with self.kb.db.read() as connection:
@@ -304,18 +308,21 @@ class IngestService:
         await disk_call(self.jobs.reprofile, job_id, profile)
         if profile.engine is not None:
             await disk_call(self.jobs.release_engine, profile.engine)
+        target_id = job_id
         if record.state == "queued":
             self._kick()
         elif record.kind in QUEUED_KINDS:
             await disk_call(self.jobs.continue_paused, job_id)
             self._kick()
         else:
-            if not await self._continue_wiki(record):
+            resumed = await self._continue_wiki(record)
+            if resumed is None:
                 raise IngestBusy("This wiki check couldn't be restored after SKAZ closed. Start it again.")
+            target_id = resumed.id
             self._kick()
         if self._pump_task is not None:
             await asyncio.shield(self._pump_task)
-        return await disk_call(self.job, job_id)
+        return await disk_call(self.job, target_id)
 
     async def _can_continue_wiki(self, record: JobRecord) -> bool:
         if self.jobs.can_resume_wiki is not None and self.jobs.can_resume_wiki(record.id):
@@ -326,23 +333,23 @@ class IngestService:
         return (scope is not None and scope.material_id is not None
                 and await disk_call(self.kb.material_repo.get, scope.material_id) is not None)
 
-    async def _continue_wiki(self, record: JobRecord) -> bool:
+    async def _continue_wiki(self, record: JobRecord) -> JobRecord | None:
         if self._closing:
-            return False
+            return None
         if self.jobs.resume_wiki is not None and await self.jobs.resume_wiki(record.id):
-            return True
+            return record
         # After restart the Python closure is gone. Rebuild a material's follow-up work through
         # its existing continuer, inside the same root: quota resume grants no new budget portion.
         scope = await disk_call(stored_scope, self.kb.db, record.id)
         if (self._closing or record.kind not in ("connections", "folder_overview") or scope is None
                 or scope.material_id is None or self.continue_follow_ups is None):
-            return False
+            return None
         with execution_scope(scope):
             continued = await self.continue_follow_ups(scope.material_id, [record.kind])
         if continued is not None:
             await disk_call(self.jobs.cancel_waiting, record.id, "Continued in another job.")
-            return True
-        return False
+            return continued
+        return None
 
     async def _resume_ready(self) -> None:
         await disk_call(self.jobs.release_due)

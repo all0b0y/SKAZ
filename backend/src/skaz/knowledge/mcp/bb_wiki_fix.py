@@ -86,6 +86,28 @@ class BbWikiFixes:
             "Only the checked selected sources are eligible, and SKAZ asks the user before changing a page."
         )
 
+    def existing_note(
+        self, request: BbCompose, answers: tuple[Message, ...], selection: Selection,
+    ) -> str | None:
+        if selection.intent != "wrong" or not request.request_id:
+            return None
+        now = time.monotonic()
+        with self._lock:
+            for nonce, value in self._references.items():
+                if (
+                    value.chat_id == request.chat_id
+                    and value.request_id == request.request_id
+                    and value.expires > now
+                ):
+                    return (
+                        "The user marked the selected answer content as wrong. If a cited Wiki paragraph "
+                        "itself needs correction, use skaz_wiki_propose_fix with "
+                        f'review_ref="{nonce}". '
+                        "Only the checked selected sources are eligible, and SKAZ asks the user before "
+                        "changing a page."
+                    )
+        return self.note(request, answers, selection)
+
     def _plan(self, ref: RunRef, args: BbFixArgs) -> tuple[dict[str, Any], str]:
         with self._lock:
             source = self._references.get(args.review_ref)
@@ -94,17 +116,21 @@ class BbWikiFixes:
             key = hashlib.sha256(
                 "\0".join((source.request_id, args.page_id, args.block_id)).encode(),
             ).hexdigest()
-            with self.broker.store.db.read() as connection:
-                prior = connection.execute(
-                    "SELECT 1 FROM permission_requests WHERE chat_id = ? "
-                    "AND json_extract(preview, '$.bb_wiki_review_id') = ?", (ref.chat_id, key),
-                ).fetchone()
-            if prior is not None or key in self._pending:
+            if key in self._pending:
                 raise ToolInputError("You already proposed a fix for this block in this answer.")
-            part = self.existing.checked_proposal(source.pages, args)
-            del self._references[args.review_ref]
+        with self.broker.store.db.read() as connection:
+            prior = connection.execute(
+                "SELECT 1 FROM permission_requests WHERE chat_id = ? "
+                "AND json_extract(preview, '$.bb_wiki_review_id') = ?", (ref.chat_id, key),
+            ).fetchone()
+        if prior is not None:
+            raise ToolInputError("You already proposed a fix for this block in this answer.")
+        part = self.existing.checked_proposal(source.pages, args)
+        with self._lock:
+            if key in self._pending:
+                raise ToolInputError("You already proposed a fix for this block in this answer.")
             self._pending.add(key)
-            return fix_to_json(part), key
+        return fix_to_json(part), key
 
     async def _propose(self, context: ToolContext | None, args: BbFixArgs) -> dict[str, Any]:
         ref = await disk_call(self.runs, context.run_id, args.page_id) if context is not None else None

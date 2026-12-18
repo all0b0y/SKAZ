@@ -180,10 +180,10 @@ def _catalog(kb: KnowledgeService, limit: int, kind: Kind, sort: Sort, status: s
     if query:
         clauses.append("""EXISTS(
             SELECT 1 FROM search_labels l WHERE l.material_id=m.id AND instr(l.folded,:query)>0)
-            OR instr(lower(json_extract(m.origin,'$.file_name')),:query)>0
-            OR instr(lower(json_extract(m.origin,'$.author')),:query)>0
-            OR instr(lower(json_extract(m.origin,'$.authors')),:query)>0
-            OR instr(lower(json_extract(m.origin,'$.url')),:query)>0
+            OR instr(skaz_fold(json_extract(m.origin,'$.file_name')),:query)>0
+            OR instr(skaz_fold(json_extract(m.origin,'$.author')),:query)>0
+            OR instr(skaz_fold(json_extract(m.origin,'$.authors')),:query)>0
+            OR instr(skaz_fold(json_extract(m.origin,'$.url')),:query)>0
             OR instr(pub.year,:query)>0""")
     # The public publication-counts endpoint covers whole folders. Paper's
     # narrower filters need the same predicates as the list, before its cursor.

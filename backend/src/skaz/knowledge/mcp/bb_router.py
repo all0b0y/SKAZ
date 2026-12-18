@@ -161,7 +161,8 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
     app = app_request.app.state.runtime
     notes, counts = await _control(
         compose, runtime.bindings, app.kb_study, app.kb_ingest.text_layer, request,
-        review=None if request.plan_change else app.kb_bb_wiki_fixes.note, sources=app.kb_sources,
+        review=app.kb_bb_wiki_fixes.existing_note if request.plan_change else app.kb_bb_wiki_fixes.note,
+        sources=app.kb_sources,
     )
     # An edit steers the same request. Keep the selected wiki sources and the user's own words.
     if not request.plan_change:

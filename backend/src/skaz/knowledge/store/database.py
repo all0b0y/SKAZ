@@ -10,7 +10,12 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
+from ..index.keys import search_key
 from .schema import MODULES, SchemaModule, applied_versions, apply_schemas
+
+
+def _fold(value: object) -> str | None:
+    return search_key(value) if isinstance(value, str) else None
 
 KNOWLEDGE_DB_NAME = "knowledge.sqlite3"
 #: SQLite INTEGER is 64-bit signed: API cursors and numbers bound to queries stay at or under it.
@@ -24,6 +29,7 @@ class KnowledgeDatabase:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._connection = sqlite3.connect(str(path), check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
+        self._connection.create_function("skaz_fold", 1, _fold, deterministic=True)
         try:
             with self._lock:
                 self._connection.execute("PRAGMA journal_mode=WAL")

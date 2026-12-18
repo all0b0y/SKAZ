@@ -123,7 +123,20 @@ def _flag_enabled(el: etree._Element | None) -> bool:
     return val.strip().lower() not in ("0", "false", "off")
 
 
-def _run_is_hidden(run: etree._Element) -> bool:
+def _has_shading(pr: etree._Element | None) -> bool:
+    if pr is None:
+        return False
+    shd = pr.find(_w("shd"))
+    if shd is None:
+        return False
+    fill = (shd.get(_w("fill")) or "").strip().lower()
+    val = (shd.get(_w("val")) or "").strip().lower()
+    if fill and fill not in ("auto", "ffffff"):
+        return True
+    return bool(val and val not in ("clear", "nil"))
+
+
+def _run_is_hidden(run: etree._Element, *, shaded_context: bool = False) -> bool:
     rpr = run.find(_w("rPr"))
     if rpr is None:
         return False
@@ -141,14 +154,14 @@ def _run_is_hidden(run: etree._Element) -> bool:
     color = rpr.find(_w("color"))
     if color is not None:
         val = (color.get(_w("val")) or "").strip().lower()
-        if val == "ffffff" and rpr.find(_w("shd")) is None:
+        if val == "ffffff" and rpr.find(_w("shd")) is None and not shaded_context:
             return True
     return False
 
 
-def _run_text(run: etree._Element) -> tuple[str, bool]:
+def _run_text(run: etree._Element, *, shaded_context: bool = False) -> tuple[str, bool]:
     """Return ``(visible_text, was_hidden)`` for a ``w:r`` element."""
-    if _run_is_hidden(run):
+    if _run_is_hidden(run, shaded_context=shaded_context):
         hidden_parts = [t.text for t in run.findall(_w("t")) if t.text]
         return "", bool("".join(hidden_parts).strip())
     parts: list[str] = []
@@ -187,11 +200,12 @@ def _iter_runs(container: etree._Element) -> Iterable[etree._Element]:
             yield from _iter_runs(child)
 
 
-def _paragraph_text(p_el: etree._Element) -> tuple[str, int]:
+def _paragraph_text(p_el: etree._Element, *, shaded_parent: bool = False) -> tuple[str, int]:
     parts: list[str] = []
     hidden_count = 0
+    shaded = shaded_parent or _has_shading(p_el.find(_w("pPr")))
     for run in _iter_runs(p_el):
-        txt, was_hidden = _run_text(run)
+        txt, was_hidden = _run_text(run, shaded_context=shaded)
         if was_hidden:
             hidden_count += 1
         elif txt:
@@ -235,15 +249,28 @@ def _paragraph_role(p_el: etree._Element) -> tuple[FragmentRole, int | None]:
     return "paragraph", None
 
 
+def _iter_block_elements(container: etree._Element) -> Iterable[etree._Element]:
+    """Yield ``w:p`` and ``w:tbl`` elements, descending through Content Controls (``w:sdt``)."""
+    for child in container:
+        if child.tag in (_w("p"), _w("tbl")):
+            yield child
+        elif child.tag in (_w("sdt"), _w("sdtContent")):
+            yield from _iter_block_elements(child)
+
+
 def _table_text(tbl_el: etree._Element) -> tuple[str, int]:
     rows: list[list[str]] = []
     hidden_count = 0
     for tr in tbl_el.findall(_w("tr")):
         cells: list[str] = []
         for tc in tr.findall(_w("tc")):
+            cell_shaded = _has_shading(tc.find(_w("tcPr")))
             cell_parts: list[str] = []
-            for p_el in tc.findall(_w("p")):
-                txt, hidden = _paragraph_text(p_el)
+            for item in _iter_block_elements(tc):
+                if item.tag == _w("p"):
+                    txt, hidden = _paragraph_text(item, shaded_parent=cell_shaded)
+                else:
+                    txt, hidden = _table_text(item)
                 hidden_count += hidden
                 if txt:
                     cell_parts.append(txt)
@@ -311,7 +338,7 @@ def extract_docx(source: Path | bytes | BinaryIO) -> DocxExtraction:
     hidden_runs_removed = 0
     table_count = 0
 
-    for child in body:
+    for child in _iter_block_elements(body):
         if child.tag == _w("p"):
             raw_text, hidden = _paragraph_text(child)
             hidden_runs_removed += hidden

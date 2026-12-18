@@ -10,9 +10,11 @@ import hashlib
 import os
 import re
 import stat
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import BinaryIO
 
 from ..library.layout import SERVICE_DIR
@@ -91,17 +93,25 @@ class CardWindow:
 def open_card(kb: KnowledgeService, record: MaterialRecord) -> Iterator[CardWindow]:
     root = kb.require().root.resolve()
     directory = root / record.rel_dir / SERVICE_DIR
-    if directory.resolve() != directory or not directory.is_relative_to(root) or '..' in directory.parts:
+    if '..' in Path(record.rel_dir).parts or not directory.resolve().is_relative_to(root):
+        raise CardChanged('The stored material is outside its authorized folder.')
+    if sys.platform != 'win32' and directory.resolve() != directory:
         raise CardChanged('The stored material is outside its authorized folder.')
     expected = (record.origin or {}).get('stored_sha256')
     if not isinstance(expected, str) or not re.fullmatch('[a-f0-9]{64}', expected):
         raise CardChanged('The document has no verified intake revision.')
     try:
-        parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            fd = os.open(CARD_NAME, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
-        finally:
-            os.close(parent)
+        if sys.platform == 'win32':
+            card_path = directory / CARD_NAME
+            if directory.is_symlink() or card_path.is_symlink():
+                raise OSError('Symlinked card path')
+            fd = os.open(card_path, os.O_RDONLY | getattr(os, 'O_BINARY', 0))
+        else:
+            parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                fd = os.open(CARD_NAME, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+            finally:
+                os.close(parent)
     except OSError as error:
         raise CardChanged('The stored document is missing or not a regular local file.') from error
     with os.fdopen(fd, 'rb', buffering=0) as file:

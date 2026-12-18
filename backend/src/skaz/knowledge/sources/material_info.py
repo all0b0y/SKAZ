@@ -72,6 +72,26 @@ def _chunks(ids: list[str], size: int = 400) -> Iterable[list[str]]:
         yield ids[start:start + size]
 
 
+_IS_AI_NOTE_SQL = (
+    "p.kind = 'note' AND NOT ("
+    "EXISTS(SELECT 1 FROM blocks b WHERE b.page_id = p.id AND b.kind = 'user_note' AND b.owner = 'user') "
+    "AND NOT EXISTS(SELECT 1 FROM blocks b WHERE b.page_id = p.id "
+    "AND (b.kind != 'user_note' OR b.owner != 'user'))"
+    ")"
+)
+
+
+def material_note_ids(db: KnowledgeDatabase, material_id: str) -> set[str]:
+    """Page IDs of AI-written Notes for ``material_id`` (excluding personal reader notes)."""
+    with db.read() as connection:
+        rows = connection.execute(
+            "SELECT p.id FROM page_sources s JOIN pages p ON p.id = s.page_id "
+            f"WHERE s.material_id = ? AND {_IS_AI_NOTE_SQL}",
+            (material_id,),
+        ).fetchall()
+    return {str(row[0]) for row in rows}
+
+
 def wiki_states(db: KnowledgeDatabase, material_ids: Iterable[str]) -> dict[str, MaterialWiki]:
     """The wiki state of each material (one read of jobs and page sources for all of them)."""
     ids = list(dict.fromkeys(material_ids))
@@ -93,12 +113,13 @@ def wiki_states(db: KnowledgeDatabase, material_ids: Iterable[str]) -> dict[str,
                 latest.setdefault(row["target_id"],
                                   (row["id"], row["state"], row["error"], row["error_code"]))
             for row in connection.execute(
-                "SELECT s.material_id AS material_id, p.id AS page_id, p.kind AS kind "
+                "SELECT s.material_id AS material_id, p.id AS page_id, p.kind AS kind, "
+                f"{_IS_AI_NOTE_SQL} AS is_ai_note "
                 f"FROM page_sources s JOIN pages p ON p.id = s.page_id WHERE s.material_id IN ({marks}) "
                 "ORDER BY p.title",
                 chunk,
             ):
-                if row["kind"] == "note":
+                if row["is_ai_note"]:
                     notes.setdefault(row["material_id"], row["page_id"])
                 elif row["kind"] == "concept":
                     concepts[row["material_id"]] = concepts.get(row["material_id"], 0) + 1

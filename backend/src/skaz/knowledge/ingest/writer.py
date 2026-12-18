@@ -11,6 +11,7 @@ than overwrite.
 """
 from __future__ import annotations
 
+import contextlib
 import re
 import threading
 from collections import Counter
@@ -311,68 +312,79 @@ class WikiWriter:
 
         touched: list[Path] = []
         written_refs: list[PageRef] = []
-        for target, ref, path in targets:
-            draft = target.draft
-            blocks = self._statements(draft.blocks, source, resolve, result, exclude=ref.target)
-            if not any(block.kind == "from_source" for block in blocks):
-                result.dropped["concept_without_source"] += 1
-                continue
-            related = [found for found in (resolve(title) for title in draft.related)
-                       if found is not None and found.target != ref.target]
-            update = ConceptUpdate(plan.material_id, blocks, draft.all_aliases(), related)
-            page_id = self._write_concept(library, path, draft, update, plan.language, result, plan.rel_dir,
-                                          expected_id=ref.page_id)
-            if page_id is None:
-                continue
-            touched.append(path)
-            result.blocks_written += len(blocks)
-            written_refs.append(replace(ref, page_id=page_id))
-            if ref.page_id is not None:
-                result.updated.append(ref.title)
-                result.new_blocks[page_id] = [block.id for block in blocks]
-            else:
-                result.created.append(ref.title)
-
-        # Concept pages this material contributed to before but not in this run.
-        written_ids = {ref.page_id for ref in written_refs}
-        for record in prior if plan.scope != "notes" else []:
-            if record.id in written_ids:
-                continue
-            path = library.root / record.rel_path
-
-            def cleanup(document: PageDocument) -> PageDocument | None:
-                _stripped, removed = strip_material(document, plan.material_id, plan.rel_dir)
-                if not removed:
-                    return None
-                return merge_concept(document, None, material_id=plan.material_id,
-                                     folders_of=self._folders_of, folders_body=self._folders_body,
-                                     rel_dir=plan.rel_dir)
-
-            try:
-                if _rewrite(library, path, cleanup):
-                    touched.append(path)
-            except (OSError, PageFormatError, UnicodeDecodeError):
-                result.journal.append(f"“{record.title}” could not be updated; it was left as it was.")
-
-        # The Notes page.
-        sections = []
-        for section in plan.sections:
-            blocks = self._statements(section.blocks, source, resolve, result)
-            if blocks:
-                sections.append(NoteSection(section.title, tuple(blocks)))
-                result.blocks_written += len(blocks)
         note_path: Path | None = None
-        if plan.write_notes:
-            note_refs = written_refs
-            if plan.scope == "notes":
-                note_refs = [PageRef(page.rel_path.removesuffix(".md"), page.title, page.id)
-                             for page in prior]
-            note_path, created = self._write_note(library, plan, source, sections, note_refs)
-            result.note_created = created
-            touched.append(note_path)
+        completed = False
+        try:
+            for target, ref, path in targets:
+                draft = target.draft
+                blocks = self._statements(draft.blocks, source, resolve, result, exclude=ref.target)
+                if not any(block.kind == "from_source" for block in blocks):
+                    result.dropped["concept_without_source"] += 1
+                    continue
+                related = [found for found in (resolve(title) for title in draft.related)
+                           if found is not None and found.target != ref.target]
+                update = ConceptUpdate(plan.material_id, blocks, draft.all_aliases(), related)
+                page_id = self._write_concept(library, path, draft, update, plan.language, result,
+                                              plan.rel_dir, expected_id=ref.page_id)
+                if page_id is None:
+                    continue
+                touched.append(path)
+                result.blocks_written += len(blocks)
+                written_refs.append(replace(ref, page_id=page_id))
+                if ref.page_id is not None:
+                    result.updated.append(ref.title)
+                    result.new_blocks[page_id] = [block.id for block in blocks]
+                else:
+                    result.created.append(ref.title)
 
-        for path in dict.fromkeys(touched):
-            self._index_page(library, path)
+            # Concept pages this material contributed to before but not in this run.
+            written_ids = {ref.page_id for ref in written_refs}
+            for record in prior if plan.scope != "notes" else []:
+                if record.id in written_ids:
+                    continue
+                path = library.root / record.rel_path
+
+                def cleanup(document: PageDocument) -> PageDocument | None:
+                    _stripped, removed = strip_material(document, plan.material_id, plan.rel_dir)
+                    if not removed:
+                        return None
+                    return merge_concept(document, None, material_id=plan.material_id,
+                                         folders_of=self._folders_of, folders_body=self._folders_body,
+                                         rel_dir=plan.rel_dir)
+
+                try:
+                    if _rewrite(library, path, cleanup):
+                        touched.append(path)
+                except (OSError, PageFormatError, UnicodeDecodeError):
+                    result.journal.append(f"“{record.title}” could not be updated; it was left as it was.")
+
+            # The Notes page.
+            sections = []
+            for section in plan.sections:
+                blocks = self._statements(section.blocks, source, resolve, result)
+                if blocks:
+                    sections.append(NoteSection(section.title, tuple(blocks)))
+                    result.blocks_written += len(blocks)
+            if plan.write_notes:
+                note_refs = written_refs
+                if plan.scope == "notes":
+                    note_refs = [PageRef(page.rel_path.removesuffix(".md"), page.title, page.id)
+                                 for page in prior]
+                note_path, created = self._write_note(library, plan, source, sections, note_refs)
+                result.note_created = created
+                touched.append(note_path)
+            completed = True
+        finally:
+            if touched:
+                for path in dict.fromkeys(touched):
+                    try:
+                        self._index_page(library, path)
+                    except (OSError, PageFormatError, UnicodeDecodeError):
+                        if completed:
+                            raise
+                if not completed:
+                    with contextlib.suppress(OSError, PageFormatError, UnicodeDecodeError):
+                        self._write_index(library, plan.language)
         # Concept pages left with nothing — no source, no statement, no words of the user (QA C7):
         # they go, as on Delete, instead of staying as empty pages in the list and the graph.
         for record in self.kb.pages(kind="concept") if plan.scope != "notes" else []:
@@ -431,10 +443,18 @@ class WikiWriter:
         return meta.skaz_id
 
     def _note_path(self, library: Library, plan: WritePlan, source: SourceRef) -> Path | None:
+        from ..sources.material_info import material_note_ids
+
+        note_ids = material_note_ids(self.kb.db, plan.material_id)
         for record in self.kb.pages(kind="note"):
-            if plan.material_id in record.sources:
+            if record.id in note_ids and plan.material_id in record.sources:
                 path = library.root / record.rel_path
                 if path.is_file():
+                    try:
+                        if parse_page(path.read_text(encoding="utf-8")).meta.extra.get("skaz_reader_title"):
+                            continue
+                    except (OSError, PageFormatError, UnicodeDecodeError):
+                        pass
                     return path
         return None
 
@@ -455,7 +475,9 @@ class WikiWriter:
         note_dir = library.page_directory("note")
         note_dir.mkdir(parents=True, exist_ok=True)
         document = build(None)
-        for title in (source.title, f"{source.title} ({source.folder_name})"):
+        foldered = f"{source.title} ({source.folder_name})"
+        candidates = (source.title, foldered, *(numbered_name(foldered, n) for n in range(2, 101)))
+        for title in candidates:
             try:
                 created = library.create_page(replace(document, meta=replace(document.meta, title=title)))
             except NameTaken:

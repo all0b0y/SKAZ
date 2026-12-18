@@ -129,9 +129,10 @@ def _render_page(
                     vertices += sum(map(len, points))
             else:
                 complex_page = True
+        image_area = sum((b[2] - b[0]) * (b[3] - b[1]) for b in images)
         result.scan = (
-            len(images) == 1
-            and (images[0][2] - images[0][0]) * (images[0][3] - images[0][1]) > 0.70 * width * height
+            (len(images) == 1 and image_area > 0.70 * width * height)
+            or (bool(images) and not result.lines and image_area >= 0.50 * width * height)
         )
         # A chart is often drawn from individual axes, bars and strokes. Keep touching marks
         # together, including nearby labels but excluding the author's figure caption.
@@ -381,6 +382,7 @@ def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
             f' data-blocked="{int(page.blocked)}"><h2>Page {number}</h2>'
         )
         blocks: list[CardBlock] = []
+        chart_boxes = () if page.whole else tuple(page.charts)
         line_index = 0
         for index, p in enumerate(source):
             key = _key(p.text)
@@ -395,7 +397,7 @@ def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
                         break
                 elif matched:
                     break
-            if matched and all(any(_inside(b, c) for c in page.chart_boxes) for b in matched):
+            if matched and all(any(_inside(b, c) for c in chart_boxes) for b in matched):
                 continue
             pos = _union(matched) if matched else (20, 20 + index * 14, page.width - 20, 33 + index * 14)
             tag = "h3" if p.role == "heading" else "p"

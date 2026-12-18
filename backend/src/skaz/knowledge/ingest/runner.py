@@ -830,8 +830,9 @@ class IngestRun(NotesRun):
                                "finishes.")
         job = await disk_call(self.jobs.get, self.job_id)
         if not self.write_notes and job is not None and job.kind == "refresh" and self.scope == "full":
-            existing_notes = await disk_call(lambda: self.kb.pages(kind="note"))
-            if any(self.material_id in page.sources for page in existing_notes):
+            from ..sources.material_info import material_note_ids
+
+            if await disk_call(material_note_ids, self.kb.db, self.material_id):
                 # A correction may already have retracted stale citations from these Notes. The
                 # default-off setting controls creation, not silent loss of previously written work.
                 self.write_notes = True

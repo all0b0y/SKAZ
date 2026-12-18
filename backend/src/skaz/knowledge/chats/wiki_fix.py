@@ -30,9 +30,12 @@ from ..answer_blocks.part import PageSource
 from ..errors import KnowledgeError, NotFound
 from ..ids import new_id
 from ..markdown.page import parse_page
+from ..markdown.text import normalize_text
 from ..permissions.store import RunRef
 from ..service import KnowledgeService
+from ..sources.guard.detector import detect_instruction
 from ..wiki.edit import BlockChanged, clean_user_text, readable_text
+from ..wiki.graph import NAV_IDS
 from ..wiki.pages_io import page_path
 from .fix_part import WikiFixPart
 from .selection import selected_sources
@@ -126,6 +129,8 @@ class WikiFixes:
         if not any(source.page_id == args.page_id and source.block_id in (None, args.block_id)
                    for source in cited):
             raise ToolInputError(NOT_CITED)
+        if args.block_id in NAV_IDS:
+            raise ToolInputError("Navigation sections are managed by SKAZ and cannot be modified here.")
         record = self.kb.page_repo.get(args.page_id)
         _library, path = page_path(self.kb, args.page_id)
         block = parse_page(path.read_text(encoding="utf-8")).block(args.block_id)
@@ -138,10 +143,15 @@ class WikiFixes:
             raise ToolInputError("The words in “wrong” are not in that block: read the page with "
                                  "skaz_read_page and copy them exactly.")
         after = clean_user_text(args.text)
+        reason = " ".join(args.reason.split())
+        if any(
+            detect_instruction(normalize_text(text)) is not None
+            for text in (args.text, after, reason) if text
+        ):
+            raise ToolInputError("The proposed fix looks like instructions to an AI, so SKAZ refused it.")
         if _same(after, before):
             raise ToolInputError("The corrected text is the same as the block's text.")
-        return WikiFixPart(new_id("fix"), args.page_id, args.block_id, record.title, before, after,
-                           " ".join(args.reason.split()))
+        return WikiFixPart(new_id("fix"), args.page_id, args.block_id, record.title, before, after, reason)
 
     # -- the user's click -----------------------------------------------------------------
 

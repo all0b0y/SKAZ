@@ -21,8 +21,11 @@ from ..ingest.pages import SourceRef
 from ..library.library import Library, MaterialFiles
 from ..markdown.page import Block, PageDocument, Part, RawText
 from ..service import KnowledgeService
+from ..sources.material_info import material_note_ids
+from .graph import GraphIndex
 from .nav import refresh_concept_nav
-from .pages_io import forget_page, reindex, rewrite
+from .page_ops import rename_page
+from .pages_io import PageChanging, reindex, rewrite
 
 _SOURCE_LINK = re.compile(r"\[\[(Materials/[^\]|#\n]*)#\^seg-(\d+)\|[^\]\n]*\]\]")
 _MATERIAL_LINK = re.compile(r"\[\[(Materials/[^\]|#\n]*)\|([^\]\n]*)\]\]")
@@ -142,17 +145,13 @@ def move_material(
 
 
 def _rename_note(kb: KnowledgeService, library: Library, material_id: str, title: str) -> list[str]:
-    note = next((page for page in kb.pages(kind="note") if page.sources == (material_id,)), None)
+    note_ids = material_note_ids(kb.db, material_id)
+    note = next((page for page in kb.pages(kind="note")
+                 if page.id in note_ids and page.sources == (material_id,)), None)
     if note is None or note.title == title:
         return []
-    path = library.root / note.rel_path
     try:
-        target = library.rename_page(path, title)
-    except (NameTaken, NameRejected, OSError):
+        rename_page(kb, GraphIndex(kb.db), note.id, title)
+    except (NameTaken, NameRejected, OSError, PageChanging):
         return [f"The Notes page keeps its name “{note.title}”: “{title}” is taken in the wiki."]
-    forget_page(kb.db, note.id)
-    try:
-        rewrite(library, target, lambda document: replace(document, meta=replace(document.meta, title=title)))
-    finally:
-        reindex(kb, library, target)
     return []

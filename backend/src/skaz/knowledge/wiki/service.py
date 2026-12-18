@@ -806,6 +806,7 @@ class WikiService:
         with self.ctx.write_lock, manual_change():
             page_id = publish(self.kb, note)
             after_user_edit(self.kb.db, page_id, set())
+            self._refresh_index()
         return self._edited(page_id)
 
     def add_note(

@@ -6,8 +6,8 @@ from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from ..errors import KnowledgeError
-from ..ingest.jobs import CONTEXT_LIMIT, JobRecord
+from ..errors import KnowledgeError, NotFound
+from ..ingest.jobs import CONTEXT_LIMIT, UNLISTED_KINDS, JobRecord
 from ..ingest.service import IngestService
 from ..ingest.settings import WikiSettings
 from ..ingest.sources import ExclusionsUnreadable, load_source
@@ -134,6 +134,8 @@ async def list_jobs(ingest: IngestDep, material_id: str | None = None) -> list[K
 async def read_job(job_id: str, ingest: IngestDep) -> KbJob:
     def read() -> KbJob:
         record = ingest.job(job_id)
+        if record.kind in UNLISTED_KINDS:
+            raise NotFound("Job not found.")
         return job_view(record, _partial_wiki(ingest, record))
 
     return await kb_call(read)

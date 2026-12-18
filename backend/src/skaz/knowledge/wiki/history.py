@@ -43,6 +43,11 @@ def _merge(current: PageDocument, before: PageDocument, after: PageDocument) -> 
     present = set()
     for part in current.parts:
         if isinstance(part, Block) and part.id in changed:
+            expected = new.get(part.id)
+            if expected is None or (part.kind, part.body, part.owner) != (
+                expected.kind, expected.body, expected.owner
+            ):
+                raise PageChanging("A block changed since this revision. Review the newer edits first.")
             if part.id in old:
                 parts.append(old[part.id])
                 present.add(part.id)

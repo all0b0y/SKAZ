@@ -52,6 +52,7 @@ from ..sources.guard.detector import detect_instruction
 from ..wiki.edit import readable_text
 from ..wiki.graph import NAV_IDS
 from ..wiki.links import LinkResolver
+from ..wiki.nav import folders_of, refresh_concept_nav
 from ..wiki.page_ops import _linking_pages
 from ..wiki.pages_io import PageChanging, forget_page, is_user_part, page_path, reindex, rewrite, user_parts
 from ..wiki.service import WikiService
@@ -483,6 +484,7 @@ class WikiEditor:
         path, document, rel = self._page(args.page_id)
         reader = self._reader()
         language = document.meta.language or self._language()
+        cited: dict[str, None] = {}
         built: list[tuple[ChangeIn, Block | None]] = []
         targets = _page_targets(self.kb, args.changes)
         for number, change in enumerate(args.changes, start=1):
@@ -491,9 +493,9 @@ class WikiEditor:
                 built.append((change, None))
                 continue
             block_id = change.block_id if change.op == "replace" and change.block_id else new_id("c")
-            built.append((change, self._block(change, label, reader, block_id, {}, targets)))
+            built.append((change, self._block(change, label, reader, block_id, cited, targets)))
         # The same changes on the page as it is now: refused here, re-checked when applied.
-        _updated, changes = _apply_changes(document, built, language)
+        _updated, changes = _apply_changes(document, built, language, kb=self.kb)
         preview = {"summary": _summary(changes), "changes": changes, "path": rel}
         title = document.meta.title or path.stem
         page_id = args.page_id
@@ -503,7 +505,7 @@ class WikiEditor:
 
             def build(doc: PageDocument) -> PageDocument:
                 try:
-                    return _apply_changes(doc, built, language)[0]
+                    return _apply_changes(doc, built, language, kb=self.kb)[0]
                 except ToolInputError as error:
                     raise PageChanging(CHANGED.format(title=title)) from error
 
@@ -653,25 +655,33 @@ def _keep_merged(old: Block, new: Block) -> Block:
                         attrs=with_merged(new.attrs, kept))
 
 
-def _apply_changes(document: PageDocument, built: Sequence[tuple[ChangeIn, Block | None]],
-                   language: str) -> tuple[PageDocument, list[dict[str, Any]]]:
+def _apply_changes(
+    document: PageDocument, built: Sequence[tuple[ChangeIn, Block | None]],
+    language: str, *, kb: KnowledgeService | None = None,
+) -> tuple[PageDocument, list[dict[str, Any]]]:
     """The page with the agent's changes, and the card's list of them; refuses touching the user's notes."""
     parts: list[Part] = list(document.parts)
     changes: list[dict[str, Any]] = []
+    removed_sources: set[str] = set()
+    added_sources: list[str] = []
     for change, block in built:
         if change.op == "remove":
             assert change.block_id is not None
             index, old = _agent_block(parts, change.block_id)
+            removed_sources.update(cite.material_id for cite in old.cites)
             del parts[index]
             changes.append(_change("remove", old, readable_text(old.body), None))
         elif change.op == "replace":
             assert change.block_id is not None and block is not None
             index, old = _agent_block(parts, change.block_id)
+            removed_sources.update(cite.material_id for cite in old.cites)
             block = _keep_merged(old, block)
+            added_sources.extend(cite.material_id for cite in block.cites)
             parts[index] = block
             changes.append(_change("replace", block, readable_text(old.body), readable_text(block.body)))
         else:
             assert block is not None
+            added_sources.extend(cite.material_id for cite in block.cites)
             if change.after_block_id is not None:
                 after = _locate(parts, change.after_block_id)
                 if after is None:
@@ -681,4 +691,18 @@ def _apply_changes(document: PageDocument, built: Sequence[tuple[ChangeIn, Block
             else:
                 insert_into_section(parts, block.kind, language, [block])
             changes.append(_change("add", block, None, readable_text(block.body)))
-    return replace(document, parts=spaced(parts)), changes
+    still_cited = {
+        cite.material_id for part in parts if isinstance(part, Block) and part.id not in NAV_IDS
+        for cite in part.cites
+    }
+    kept_sources = [
+        source for source in document.meta.sources if source not in removed_sources or source in still_cited
+    ]
+    sources = tuple(dict.fromkeys([*kept_sources, *added_sources]))
+    updated = replace(document, parts=spaced(parts))
+    if sources != document.meta.sources:
+        folders = folders_of(kb, sources) if kb is not None else document.meta.folders
+        updated = replace(updated, meta=replace(document.meta, sources=sources, folders=folders))
+        if kb is not None and updated.meta.kind == "concept":
+            updated = refresh_concept_nav(kb, updated)
+    return updated, changes

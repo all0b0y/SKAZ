@@ -242,12 +242,14 @@ class EditRequest(BaseModel):
 def _create(wiki: WikiService, data: NoteRequest) -> KbPage:
     page_id = new_id("pg")
     title = validate_name(data.title)
+    language = wiki.ingest.settings().language
     blocks = [Block.create(new_note_id(), "user_note", text, owner="user")
               for text in note_paragraphs(data.body)]
-    meta = PageMeta(skaz_id=page_id, kind="note", title=title, language="en")
+    meta = PageMeta(skaz_id=page_id, kind="note", title=title, language=language)
     with wiki.write_lock, manual_change():
         wiki.kb.create_page(PageDocument(meta, spaced(blocks)))
         after_user_edit(wiki.kb.db, page_id, set())
+        wiki._refresh_index()
     return page_view(wiki._edited(page_id))
 
 

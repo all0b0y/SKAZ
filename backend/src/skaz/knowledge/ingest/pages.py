@@ -152,14 +152,19 @@ def spaced(parts: Iterable[Part]) -> list[Part]:
             continue
         piece = part.render()
         is_new = getattr(part, "raw", "") is None
+        out_norm = out.replace("\r\n", "\n")
+        piece_norm = piece.replace("\r\n", "\n")
         if not is_new:
-            ends_blank = out.endswith("\n\n") or (out.endswith("\n") and piece.startswith("\n"))
+            ends_blank = (
+                out_norm.endswith("\n\n")
+                or (out_norm.endswith("\n") and piece_norm.startswith("\n"))
+            )
             if not ends_blank:
-                filler = "\n" if out.endswith("\n") else "\n\n"
+                filler = "\n" if out_norm.endswith("\n") else "\n\n"
                 result.append(RawText(filler))
                 out += filler
-        elif not out.endswith("\n\n"):
-            out += "\n" if out.endswith("\n") else "\n\n"
+        elif not out_norm.endswith("\n\n"):
+            out += "\n" if out_norm.endswith("\n") else "\n\n"
         result.append(part)
         out += piece
     return result
