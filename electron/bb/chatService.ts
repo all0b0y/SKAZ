@@ -261,6 +261,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
   async function confirmDispatch(conn: BbChatSession, binding: BbChatBinding, messageId: string) {
     // Manual sends bypass message.dispatch. A queued or failed send must leave the active
     // answer's budget alone. Once BB confirms delivery, never offer to resend on an ACK failure.
+    outbox.markSent?.(binding.chat_id, messageId);
     try {
       checkCurrent(conn);
       await bindings.dispatched(binding, messageId);
@@ -638,6 +639,12 @@ export function createBbChatService(options: BbChatServiceOptions) {
         bindings.studyParts ? (ids) => bindings.studyParts?.(row, ids) ?? Promise.resolve([]) : undefined)
         .catch(() => undefined);
     }
+    if (!raw && outbox.hasPending?.(row.chat_id) && !active(thread)) {
+      const queued = await threads.queuedMessages.list({ threadId }).catch(() => null);
+      if (queued) {
+        outbox.retireMissing?.(row.chat_id, new Set(queued.map((item) => item.id)));
+      }
+    }
     const last = messages.filter((message) => message.role !== 'system' && message.parts.some((part) => part.type === 'text')).at(-1);
     const text = last?.parts.find((part) => part.type === 'text');
     if (text?.type === 'text') { summary.last_preview = text.text.slice(0, 180); }
@@ -733,6 +740,15 @@ export function createBbChatService(options: BbChatServiceOptions) {
   async function handleBound(request: BoundRequest, raw: boolean): Promise<BbChatResponse> {
     const row = await bindings.find(request.chatId);
     if (!row) {
+      if (request.op === 'configure') {
+        const adoption = await bindings.adoption?.(request.chatId);
+        if (adoption) {
+          await bindings.syncChat?.(request.chatId, {
+            configure: true, model: request.model ?? null, reasoning: request.reasoning ?? null,
+          });
+          return { kind: 'done' };
+        }
+      }
       if (request.op === 'snapshot') {
         const adoption = await bindings.adoption?.(request.chatId);
         if (adoption) { return { kind: 'adoptable', chatId: request.chatId, ...adoption }; }
@@ -798,8 +814,16 @@ export function createBbChatService(options: BbChatServiceOptions) {
         await bindings.restore(row);
         break;
       case 'markRead': await threads.markRead({ threadId }); break;
-      case 'configure': await threads.update({ threadId, model: request.model, reasoningLevel: request.reasoning }); break;
-      case 'rename': await threads.update({ threadId, title: request.title }); break;
+      case 'configure':
+        await threads.update({ threadId, model: request.model, reasoningLevel: request.reasoning });
+        await bindings.syncChat?.(row.chat_id, {
+          configure: true, model: request.model ?? null, reasoning: request.reasoning ?? null,
+        });
+        break;
+      case 'rename':
+        await threads.update({ threadId, title: request.title });
+        await bindings.syncChat?.(row.chat_id, { title: request.title });
+        break;
       case 'pin': await (request.pinned ? threads.pin({ threadId }) : threads.unpin({ threadId })); break;
       case 'queue': {
         const items = (await threads.queuedMessages.list({ threadId })).flatMap((item) => {

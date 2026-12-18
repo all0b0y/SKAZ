@@ -159,3 +159,11 @@ class BbSaveAnswer(BbTranscript):
     message_id: MessageId
     page_id: Identifier | None = None
     aliases: list[MessageId] = Field(default_factory=list, max_length=1000)
+
+
+class BbSyncChat(_Input):
+    chat_id: Identifier
+    title: str | None = Field(default=None, max_length=400)
+    configure: bool = False
+    model: str | None = Field(default=None, max_length=200)
+    effort: str | None = Field(default=None, max_length=80)

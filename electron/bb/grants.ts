@@ -128,6 +128,12 @@ export function skazMcpGrantChange(dataDir: string, record: SkazMcpGrant): SkazM
   return grantChange(readRecord(file), record);
 }
 
+export function hasLiveSkazMcpGrant(dataDir: string, threadId: string): boolean {
+  const file = grantPath(dataDir, threadId, false);
+  const existing = file ? readRecord(file) : null;
+  return Boolean(existing && typeof existing.expiresAtMs === 'number' && existing.expiresAtMs > Date.now());
+}
+
 /**
  * The grant to write while the provider session keeps running: the new access data with the rules that session
  * started with, so the change is still detected (and the session restarted) once it is idle.

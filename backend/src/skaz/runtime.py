@@ -174,6 +174,39 @@ class Runtime:
                                      text_layer=lambda: self.kb_ingest.text_layer)
         #: W-2: agents' own web searches wait for Allow once / Allow in this chat / Deny here.
         self.kb_web = WebSearchBroker(WebSearchStore(self.kb.db), self.kb_waits)
+
+        def _forget_bb_activation(activation_id: str) -> None:
+            target_loop: asyncio.AbstractEventLoop | None = None
+            try:
+                target_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                futures_maps: tuple[dict[str, asyncio.Future[Any]], ...] = (
+                    self.kb_permissions._futures,
+                    self.kb_questions._futures,
+                    self.kb_web._futures,
+                )
+                for futures_map in futures_maps:
+                    fut = next(iter(futures_map.values()), None)
+                    if fut is not None:
+                        target_loop = fut.get_loop()
+                        break
+            if target_loop is None or target_loop.is_closed():
+                return
+
+            async def _cancel_waits(run_id: str) -> None:
+                await self.kb_permissions.cancel_run(run_id)
+                await self.kb_questions.cancel_run(run_id)
+                await self.kb_web.cancel_run(run_id)
+
+            def _schedule(
+                aid: str = activation_id,
+                loop_ref: asyncio.AbstractEventLoop = target_loop,
+            ) -> None:
+                loop_ref.create_task(_cancel_waits(aid))
+
+            target_loop.call_soon_threadsafe(_schedule)
+
+        self.kb_bb_mcp.on_forget(_forget_bb_activation)
         #: N7: the user's search rules (Settings → Search, a chat's changes); every web search obeys them.
         self.kb_search_rules = SearchRulesStore(self.kb.db, self.kb.settings)
         self.kb_web.rules = self.kb_search_rules.active  # a snapshot per request (Q1 n78 L-1)

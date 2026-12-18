@@ -102,7 +102,8 @@ class WebPageReader:
         async def guard(destination: str) -> None:
             if len(destination.encode("utf-8")) > 4096:
                 raise ToolInputError("This web address is too long.")
-            if context is None or self.runs(context.run_id) != ref:
+            current_run = await disk_call(self.runs, context.run_id) if context is not None else None
+            if not ref.same_run(current_run):
                 raise ToolInputError("The chat answer has ended; page access is closed.")
             await disk_call(self._guard, ref.chat_id, record, args.url, destination)
 
@@ -157,10 +158,12 @@ class WebPageReader:
             raise ToolInputError(
                 "SKAZ couldn't use its temporary page storage. Check free disk space.") from error
         finally:
-            if document is not None and (context is None or self.runs(context.run_id) != ref):
-                if self._snapshots.get(key) is document:
-                    self._snapshots.pop(key)
-                cleanup.callback(document.text.close)
+            if document is not None:
+                current_run = await disk_call(self.runs, context.run_id) if context is not None else None
+                if not ref.same_run(current_run):
+                    if self._snapshots.get(key) is document:
+                        self._snapshots.pop(key)
+                    cleanup.callback(document.text.close)
             # One joined operation: a second cancellation must not skip any remaining owner.
             await disk_call(cleanup.close)
 

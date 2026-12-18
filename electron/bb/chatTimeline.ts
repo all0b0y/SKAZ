@@ -3,7 +3,7 @@ import type { KbFailure } from '../../frontend/src/api/kb/types.gen';
 import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import type { BbChatMessage } from '../../frontend/src/api/bbChat';
 import type { KbCitation, KbMessage, KbMessagePart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
-import { libraryAction } from './materialActivity';
+import { libraryAction, normalizeSkazToolName } from './materialActivity';
 import { record as fields, text as plainText } from './capabilityValues';
 
 export interface BbSourceRef { material_id: string; seg: number }
@@ -224,7 +224,7 @@ function searchTerm(tool: string | undefined, args: unknown) {
 
 export function isPlanCall(row: RawTimelineRow): boolean {
   return row.kind === 'work' && row.workKind === 'tool' && typeof row.toolName === 'string'
-    && /^(?:mcp__skaz__|skaz[.:]|skaz__|mcp_skaz_)?skaz_plan$/u.test(row.toolName);
+    && normalizeSkazToolName(row.toolName) === 'skaz_plan';
 }
 
 function work(row: RawTimelineRow, id: string): KbToolPart & { command?: string; note?: string } {

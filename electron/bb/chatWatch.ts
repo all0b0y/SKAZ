@@ -248,12 +248,20 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
           if (text.cursor === undefined) {
             // Find the active turn first. A long line can push its opening events out
             // of a newest page, and an idle chat requires no historical text scan.
-            const lastTurn = await session.client.threads.events.list({ threadId, types: ['turn/started', 'turn/completed'],
-              order: 'desc', limit: 1, signal: controller.signal });
-            if (!current() || !array(lastTurn) || !lastTurn.length) { return; }
-            const first = lastTurn[0];
+            const recentTurns = await session.client.threads.events.list({ threadId, types: ['turn/started', 'turn/completed'],
+              order: 'desc', limit: 10, signal: controller.signal });
+            if (!current() || !array(recentTurns) || !recentTurns.length) { return; }
+            const isRootTurn = (row: unknown): boolean => {
+              if (!row || typeof row !== 'object') { return false; }
+              const data = 'data' in row ? (row as { data?: unknown }).data : undefined;
+              const parent = data && typeof data === 'object' && 'parentToolCallId' in data
+                ? (data as { parentToolCallId?: unknown }).parentToolCallId : undefined;
+              return parent === undefined || parent === null;
+            };
+            const first = recentTurns.find(isRootTurn);
+            if (!first) { return; }
             text.accept(first);
-            if (first && typeof first === 'object' && 'type' in first && first.type === 'turn/completed') { continue; }
+            if (typeof first === 'object' && 'type' in first && first.type === 'turn/completed') { continue; }
           }
           const cursor = text.cursor;
           if (cursor === undefined) { return; }

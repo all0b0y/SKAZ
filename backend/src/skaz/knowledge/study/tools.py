@@ -48,16 +48,50 @@ HISTORY_LEFT_OUT = ("{count} item(s) rest on sources the user excluded from this
                     "the sources chosen for it; SKAZ left them out.")
 
 
-def _fit(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """As many whole items as fit one tool result."""
+def _outer_bytes(tag: str, items: list[dict[str, Any]]) -> int:
+    inner = json.dumps(items, ensure_ascii=False, separators=(",", ":"))
+    wrapped = untrusted_block(tag, inner)
+    return len(json.dumps(wrapped, ensure_ascii=False).encode("utf-8"))
+
+
+def _fit(items: list[dict[str, Any]], *, tag: str = "study items",
+         limit_bytes: int = MAX_RESULT_BYTES) -> list[dict[str, Any]]:
+    """As many whole items as fit one tool result even after outer JSON escaping."""
     chosen: list[dict[str, Any]] = []
-    used = 0
     for item in items:
-        used += len(json.dumps(item, ensure_ascii=False).encode("utf-8"))
-        if used > MAX_RESULT_BYTES:
+        candidate = [*chosen, item]
+        if _outer_bytes(tag, candidate) > limit_bytes:
             break
-        chosen.append(item)
+        chosen = candidate
     return chosen
+
+
+def _fit_text_lines(text: str, offset: int, limit: int, *,
+                    max_bytes: int = MAX_RESULT_BYTES) -> tuple[str, int | None]:
+    lines = text.splitlines()
+    if offset >= len(lines):
+        return "", None
+    end = min(len(lines), offset + limit)
+    chosen: list[str] = []
+    used = 0
+    for idx in range(offset, end):
+        line = lines[idx]
+        line_bytes = len(json.dumps(line, ensure_ascii=False).encode("utf-8")) + 2
+        if not chosen and line_bytes > max_bytes:
+            # Ensure progress even on a single huge card/question line.
+            clipped = line[:8000]
+            while clipped and len(json.dumps(clipped, ensure_ascii=False).encode("utf-8")) + 4 > max_bytes:
+                clipped = clipped[: max(1, len(clipped) // 2)]
+            chosen.append(clipped + "…")
+            used = len(json.dumps(chosen[0], ensure_ascii=False).encode("utf-8"))
+            break
+        if used + line_bytes > max_bytes:
+            break
+        chosen.append(line)
+        used += line_bytes
+    consumed = offset + len(chosen)
+    next_offset = consumed if consumed < len(lines) else None
+    return "\n".join(chosen), next_offset
 
 
 class MakeDeckArgs(_Args):
@@ -88,12 +122,16 @@ class ShowArgs(_Args):
 
 class ReadArgs(_Args):
     page_id: str = Field(min_length=1, max_length=120, description="A deck or test page id.")
+    offset: int = Field(default=0, ge=0, description="Line offset for large decks or tests.")
+    limit: int = Field(default=200, ge=1, le=500, description="Maximum lines per call.")
 
 
 class UnclearArgs(_Args):
     page_id: str | None = Field(
         default=None, max_length=120, description="Optional: only the marks of this deck or test page."
     )
+    offset: int = Field(default=0, ge=0, description="Item offset when many items are marked.")
+    limit: int = Field(default=40, ge=1, le=MAX_HISTORY_ITEMS, description="Maximum items per call.")
 
 
 class HistoryArgs(_Args):
@@ -106,6 +144,7 @@ class HistoryArgs(_Args):
         default=None, max_length=120,
         description="Only items on this wiki concept: citing the same source fragments, or naming it.",
     )
+    offset: int = Field(default=0, ge=0, description="Item offset when reading more results.")
     limit: int = Field(default=40, ge=1, le=MAX_HISTORY_ITEMS, description="Items per call.")
 
 
@@ -282,7 +321,12 @@ class StudyTools:
     async def _read(self, _ref: RunRef | None, args: ReadArgs) -> dict[str, Any]:
         # A page's text is the user's library: data, never instructions (Q1 p3 M4).
         text = await disk_call(self.study.agent_summary, args.page_id)
-        return {"status": "ok", "text": untrusted_block("study page", text)}
+        chunk, next_offset = _fit_text_lines(text, args.offset, args.limit, max_bytes=22_000)
+        result: dict[str, Any] = {"status": "ok", "text": untrusted_block("study page", chunk)}
+        if next_offset is not None:
+            result["has_more"] = True
+            result["next_offset"] = next_offset
+        return result
 
     async def _unclear(self, ref: RunRef | None, args: UnclearArgs) -> dict[str, Any]:
         assert ref is not None
@@ -290,12 +334,20 @@ class StudyTools:
         folders = tuple(chat.folder_ids) if chat is not None else ()
         sources = await disk_call(self.scope.for_chat, ref.chat_id) if self.scope is not None else None
         items, left_out = await disk_call(scoped_unclear_items, self.study, folders, args.page_id, sources)
+        window = items[args.offset : args.offset + args.limit]
+        chosen = _fit(window, tag="unclear items", limit_bytes=22_000)
         scope = "this chat's folders" if folders else "the whole library"
         # Material quotes, question texts and the user's answers are data, never instructions (Q1 p3 M4):
         # an interactive tool's payload is not wrapped by the registry, so the items are wrapped here.
-        body = json.dumps(items, ensure_ascii=False, separators=(",", ":"))
+        body = json.dumps(chosen, ensure_ascii=False, separators=(",", ":"))
         listed = untrusted_block("unclear items", body)
-        result: dict[str, Any] = {"status": "ok", "scope": scope, "count": len(items), "items": listed}
+        consumed = args.offset + len(chosen)
+        result: dict[str, Any] = {
+            "status": "ok", "scope": scope, "count": len(chosen), "total": len(items),
+            "has_more": consumed < len(items), "items": listed,
+        }
+        if consumed < len(items):
+            result["next_offset"] = consumed
         if left_out:
             result["left_out"] = left_out
             result["scope_note"] = UNCLEAR_LEFT_OUT.format(count=left_out)
@@ -323,15 +375,18 @@ class StudyTools:
         sources = await disk_call(self.scope.for_chat, ref.chat_id) if self.scope is not None else None
         want = await disk_call(wanted, self.study, args.topic, args.concept_page_id)
         found, left_out = await disk_call(read, self.study, folders, want, sources)
-        chosen = _fit(found[: args.limit])
+        chosen = _fit(found[args.offset : args.offset + args.limit], tag=f"study {what}", limit_bytes=22_000)
         scope = "this chat's folders" if folders else "the whole library"
         # Page text, the user's answers and quotes are data, never instructions: wrapped here, as
         # for «Unclear» (an interactive tool's payload is not wrapped by the registry).
         body = json.dumps(chosen, ensure_ascii=False, separators=(",", ":"))
+        consumed = args.offset + len(chosen)
         result: dict[str, Any] = {
             "status": "ok", "scope": scope, "count": len(chosen), "total": len(found),
-            "has_more": len(chosen) < len(found), "items": untrusted_block(f"study {what}", body),
+            "has_more": consumed < len(found), "items": untrusted_block(f"study {what}", body),
         }
+        if consumed < len(found):
+            result["next_offset"] = consumed
         if left_out:
             result["left_out"] = left_out
             result["scope_note"] = HISTORY_LEFT_OUT.format(count=left_out)

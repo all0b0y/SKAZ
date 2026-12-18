@@ -220,7 +220,7 @@ def science_search_tool(
         except BaseException:
             await asyncio.shield(broker.record_links(record.id, (), is_error=True))
             raise
-        if saved is None or await disk_call(runs, ref.run_id) != ref:
+        if saved is None or not ref.same_run(await disk_call(runs, ref.run_id)):
             raise ToolInputError(ENDED)
         if saved.links != tuple(links):
             raise ToolInputError(OUTSIDE)

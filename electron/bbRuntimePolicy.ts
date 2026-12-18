@@ -11,7 +11,7 @@ export function hasErrorCode(error: unknown, code: string): boolean {
 }
 
 function rejectUnsafeFile(stat: ReturnType<typeof fstatSync>): void {
-  if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.()) {
+  if (!stat.isFile() || stat.nlink !== 1 || (process.platform !== 'win32' && stat.uid !== process.getuid?.())) {
     throw new Error('The private bb profile contains an unsafe file');
   }
 }

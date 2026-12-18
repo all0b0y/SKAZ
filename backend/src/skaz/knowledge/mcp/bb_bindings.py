@@ -188,6 +188,8 @@ class BbChatBindings:
                 return actual, False
             adoption = pending_adoption(connection, request.chat_id, library_id)
             inherited = None
+            parent_chat_model: str | None = request.model
+            parent_chat_effort: str | None = None
             if request.parent_chat_id is not None:
                 if adoption is not None or request.search_rules is not None:
                     raise BbBindingConflict("BB_BINDING_MISMATCH")
@@ -204,6 +206,13 @@ class BbChatBindings:
                 prior = self.rules.chat(parent.chat_id)
                 inherited = replace(prior, everywhere_once=False,
                                     web_mode="off" if prior.web_mode == "off" else "ask")
+                parent_row_chat = connection.execute(
+                    "SELECT model, effort FROM chat_threads WHERE id = ?", (parent.chat_id,),
+                ).fetchone()
+                if parent_row_chat is not None:
+                    if parent_chat_model is None:
+                        parent_chat_model = parent_row_chat["model"]
+                    parent_chat_effort = parent_row_chat["effort"]
             if adoption is not None:
                 if request.scope != adoption.scope:
                     raise BbBindingConflict("BB_BINDING_MISMATCH")
@@ -227,10 +236,12 @@ class BbChatBindings:
                            (request.scope.folder_id,) if request.scope.kind == "group" else ())
                 ChatRepository.insert(
                     connection,
-                    Chat(id=request.chat_id, title=title or "New chat", title_auto=not title, pinned=False,
-                         engine=_ENGINES[request.provider_id], model=request.model, effort=None,
-                         recording_material_id=recording_id,
-                         folder_ids=folders, unread=False, last_preview="", created_at=now, updated_at=now),
+                    Chat(
+                        id=request.chat_id, title=title or "New chat", title_auto=not title, pinned=False,
+                        engine=_ENGINES[request.provider_id], model=parent_chat_model,
+                        effort=parent_chat_effort, recording_material_id=recording_id,
+                        folder_ids=folders, unread=False, last_preview="", created_at=now, updated_at=now,
+                    ),
                     search_rules=(request.search_rules.initial(self.rules.global_rules())
                                   if request.search_rules is not None
                                   else inherited or self.rules.defaults()),
@@ -291,3 +302,30 @@ class BbChatBindings:
             connection.execute("UPDATE bb_chat_bindings SET archived_at_ms = NULL WHERE chat_id = ?",
                                (thread.chat_id,))
             return self.resolve(connection, thread).binding
+
+    def sync_chat(
+        self, chat_id: str, *, title: str | None = None,
+        configure: bool = False, model: str | None = None, effort: str | None = None,
+    ) -> None:
+        library_id = self._library()
+        with self.kb.db.write() as connection:
+            allowed = connection.execute(
+                "SELECT 1 FROM bb_chat_bindings WHERE chat_id = ? AND library_id = ? "
+                "UNION ALL "
+                "SELECT 1 FROM bb_chat_adoptions WHERE chat_id = ? AND library_id = ? LIMIT 1",
+                (chat_id, library_id, chat_id, library_id),
+            ).fetchone()
+            if allowed is None:
+                raise NotFound("BB chat was not found.")
+            if title is not None:
+                clean = title.strip()[:200]
+                if clean:
+                    connection.execute(
+                        "UPDATE chat_threads SET title = ?, title_auto = 0 WHERE id = ?",
+                        (clean, chat_id),
+                    )
+            if configure:
+                connection.execute(
+                    "UPDATE chat_threads SET model = ?, effort = ? WHERE id = ?",
+                    (model, effort, chat_id),
+                )

@@ -14,6 +14,9 @@ export interface ChatSendRecord {
 export interface ChatSendStore {
   get(requestId: string): ChatSendRecord | null;
   save(entry: ChatSendRecord): void;
+  markSent?(chatId: string, requestId: string): void;
+  hasPending?(chatId: string): boolean;
+  retireMissing?(chatId: string, activeQueueIds: ReadonlySet<string>): void;
 }
 export interface ReleasedChatSend {
   requestId: string;
@@ -64,6 +67,11 @@ export function openBbChatOutbox(path: string): ChatSendStore & ChatActivationSt
   const released = db.prepare(`SELECT request_id AS requestId, chat_id AS chatId, thread_id AS threadId,
     queued_id AS queuedId, library_id AS libraryId FROM pending_sends
     WHERE phase IN ('sending', 'queued') AND thread_id IS NOT NULL AND queued_id IS NOT NULL`);
+  const markSentStmt = db.prepare(`UPDATE pending_sends SET phase = 'sent'
+    WHERE chat_id = ? AND request_id = ? AND phase IN ('sending', 'queued')`);
+  const hasPendingStmt = db.prepare(`SELECT 1 FROM pending_sends WHERE chat_id = ? AND phase IN ('sending', 'queued') LIMIT 1`);
+  const pendingForChatStmt = db.prepare(`SELECT request_id AS requestId, queued_id AS queuedId
+    FROM pending_sends WHERE chat_id = ? AND phase IN ('sending', 'queued')`);
   const saveActivation = db.prepare('INSERT OR IGNORE INTO activation_requests VALUES (?, ?)');
   const selectActivation = db.prepare('SELECT request_id FROM activation_requests WHERE chat_id = ?');
   const rotate = db.prepare('UPDATE activation_requests SET request_id = ? WHERE chat_id = ? AND request_id = ?');
@@ -91,6 +99,19 @@ export function openBbChatOutbox(path: string): ChatSendStore & ChatActivationSt
       return released.all().flatMap(({ requestId, chatId, threadId, queuedId, libraryId }) =>
         typeof requestId === 'string' && typeof chatId === 'string' && typeof threadId === 'string'
           && typeof queuedId === 'string' && nullableString(libraryId) ? [{ requestId, chatId, threadId, queuedId, libraryId }] : []);
+    },
+    markSent(chatId, requestId) {
+      markSentStmt.run(chatId, requestId);
+    },
+    hasPending(chatId) {
+      return Boolean(hasPendingStmt.get(chatId));
+    },
+    retireMissing(chatId, activeQueueIds) {
+      for (const { requestId, queuedId } of pendingForChatStmt.all(chatId)) {
+        if (typeof requestId === 'string' && (typeof queuedId !== 'string' || !activeQueueIds.has(queuedId))) {
+          markSentStmt.run(chatId, requestId);
+        }
+      }
     },
     activationRequest(chatId) {
       saveActivation.run(chatId, randomUUID());

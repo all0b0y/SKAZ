@@ -168,7 +168,7 @@ it('reopens an already-running turn from its lifecycle boundary and streams only
   try {
     await watch.watch('chat');
     await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(2));
-    expect(list).toHaveBeenNthCalledWith(1, expect.objectContaining({ types: ['turn/started', 'turn/completed'], limit: 1 }));
+    expect(list).toHaveBeenNthCalledWith(1, expect.objectContaining({ types: ['turn/started', 'turn/completed'], limit: 10 }));
     expect(list).toHaveBeenNthCalledWith(2, expect.objectContaining({ order: 'asc', afterSeq: 49 }));
     expect(list).toHaveBeenNthCalledWith(3, expect.objectContaining({ order: 'asc', afterSeq: 149 }));
     expect(received).toHaveBeenLastCalledWith('chat', expect.objectContaining({ items: [expect.objectContaining({ text: 'a'.repeat(99) + 'b' })] }));

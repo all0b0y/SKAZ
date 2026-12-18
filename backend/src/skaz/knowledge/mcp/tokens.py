@@ -61,6 +61,19 @@ class McpTokens:
             for key in [key for key, grant in self._grants.items() if grant.scope.run_id == run_id]:
                 del self._grants[key]
 
+    def reset_run_calls(self, run_id: str) -> None:
+        with self._lock:
+            for grant in self._grants.values():
+                if grant.scope.run_id == run_id:
+                    grant.calls = 0
+
+    def extend_run(self, run_id: str, ttl_s: float | None = None) -> None:
+        deadline = self._clock() + (self._ttl_s if ttl_s is None else ttl_s)
+        with self._lock:
+            for grant in self._grants.values():
+                if grant.scope.run_id == run_id:
+                    grant.expires_at = deadline
+
     def resolve(self, token: str) -> McpRunScope | None:
         """The scope of a live token, or None (unknown, revoked or expired)."""
         if not token:

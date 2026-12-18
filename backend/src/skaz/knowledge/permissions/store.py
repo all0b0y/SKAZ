@@ -31,6 +31,14 @@ class RunRef:
     #: User-authored chat messages delivered inside this live run while it waited for clarification.
     clarification_message_ids: tuple[str, ...] = ()
 
+    def same_run(self, other: RunRef | None) -> bool:
+        """Compare logical run identity, ignoring mid-run appended clarification message ids."""
+        return (
+            other is not None
+            and (self.run_id, self.chat_id, self.message_id, self.engine)
+            == (other.run_id, other.chat_id, other.message_id, other.engine)
+        )
+
 
 @dataclass(frozen=True)
 class PermissionRecord:

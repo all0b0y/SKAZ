@@ -340,6 +340,13 @@ class WikiEditor:
             return {"status": "cancelled", "reason": record.reason or CANCELLED}
         try:
             page_id, states = await disk_call(self._apply, plan, ref, active)
+        except asyncio.CancelledError:
+            await asyncio.shield(self.broker.settle(
+                record.id,
+                **({"status": "cancelled"} if active is None else {}),
+                reason=CANCELLED,
+            ))
+            raise
         except (KnowledgeError, ToolInputError, OSError, ValueError) as error:
             reason = CHANGED.format(title=plan.title)
             if active is None:
@@ -357,7 +364,7 @@ class WikiEditor:
                active: Callable[[str], RunRef | None] | None) -> tuple[str, list[FileState]]:
         library = self.kb.require()
         with self.wiki.write_lock:
-            if active is not None and active(ref.run_id) != ref:
+            if active is not None and not ref.same_run(active(ref.run_id)):
                 raise ToolInputError(CANCELLED)
             touched = list(dict.fromkeys(plan.touched()))
             before = {path: _read(path) for path in touched}

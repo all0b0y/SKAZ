@@ -62,6 +62,7 @@ interface Attempt {
   handle?: BbRuntimeHandle;
   ownsGrantDirectory?: boolean;
   preparingGrants?: Promise<void>;
+  codexHome?: string;
 }
 
 function reservePort() {
@@ -240,6 +241,16 @@ export class BbRuntime {
 
   getHandle(): BbRuntimeHandle | undefined { return this.attempt?.handle; }
 
+  async refreshCodexHomeIfChanged(): Promise<boolean> {
+    const attempt = this.attempt;
+    if (!attempt?.handle || attempt.codexHome === undefined) { return false; }
+    const current = await codexHostHome(path.dirname(this.options.dataDir));
+    if (current === attempt.codexHome) { return false; }
+    await this.stop();
+    await this.start();
+    return true;
+  }
+
   stop(): Promise<void> {
     return this.attempt ? this.stopAttempt(this.attempt) : Promise.resolve();
   }
@@ -291,6 +302,7 @@ export class BbRuntime {
     const tools = [bbProviderToolsPath(profile), userPath].join(path.delimiter);
     const wrappers = await prepareAccountTools(profile, tools);
     const codexHome = await codexHostHome(profile);
+    attempt.codexHome = codexHome;
     signal.throwIfAborted();
     // A private install can finish after startup. Only its account wrapper may expose it.
     const searchPath = [wrappers, userPath].join(path.delimiter);

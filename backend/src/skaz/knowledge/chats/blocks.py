@@ -60,8 +60,10 @@ class ChatWebResults:
     def _load(self) -> dict[str, WebSource]:
         # The links column of ``web_search_requests`` (permissions.web_search.WebSearchStore).
         with self.kb.db.read() as connection:
-            rows = connection.execute("SELECT links FROM web_search_requests WHERE chat_id = ?",
-                                      (self.chat_id,)).fetchall()
+            rows = connection.execute(
+                "SELECT links FROM web_search_requests WHERE chat_id = ? AND status = 'allowed'",
+                (self.chat_id,),
+            ).fetchall()
         links: dict[str, WebSource] = {}
         for row in rows:
             try:

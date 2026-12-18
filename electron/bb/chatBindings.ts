@@ -29,6 +29,7 @@ export interface BbChatBindings {
   dispatched(binding: BbChatBinding, messageId: string): Promise<void>;
   archive(binding: BbChatBinding): Promise<void>;
   restore(binding: BbChatBinding): Promise<void>;
+  syncChat?(chatId: string, update: { title?: string; configure?: boolean; model?: string | null; reasoning?: string | null }): Promise<void>;
   resolveAnswerParts?(binding: BbChatBinding, answers: Array<BbAnswerInput>): Promise<ReadonlyArray<BbAnswerPresentation>>;
   resolveSources(binding: BbChatBinding, refs: Array<BbSourceRef>): Promise<Array<KbCitation>>;
   visibleActivity?(binding: BbChatBinding, refs: Array<{ material_id: string; seg?: number }>): Promise<Array<number>>;

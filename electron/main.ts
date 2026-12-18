@@ -9,6 +9,7 @@ import { createBrowserDriver } from './browserDriver';
 import { BbRuntime } from './bbRuntime';
 import { BbBootstrap } from './bb/bootstrap';
 import { createBbBackend } from './bb/backend';
+import { invalidateSkazMcpGrants } from './bb/grants';
 import { registerIpc } from './ipc';
 import { createBbExportTarget } from './bb/exportTarget';
 import { startBbFeatures } from './bb/features';
@@ -115,6 +116,8 @@ const bb = new BbRuntime({
 // close/quit so unsent audio is never dropped without a warning.
 let captureState: CaptureProtectionState = { recorderState: 'idle', pending: 0, failed: 0 };
 
+let lastReadyBackendPort: number | undefined;
+
 const manager = new BackendManager({
   repoRoot: REPO_ROOT,
   dataDir: DATA_DIR,
@@ -122,6 +125,14 @@ const manager = new BackendManager({
   onStatus: (status: BackendStatus) => {
     mainWindow?.webContents.send(CHANNELS.statusEvent, status);
     if(status.phase==='ready') {
+      const handle = manager.getHandle();
+      if (lastReadyBackendPort !== undefined && handle && handle.port !== lastReadyBackendPort) {
+        invalidateSkazMcpGrants(path.join(app.getPath('userData'), 'bb'));
+        if (bb.getHandle()) {
+          void bb.stop().then(() => bbBootstrap.start()).catch(() => undefined);
+        }
+      }
+      if (handle) { lastReadyBackendPort = handle.port; }
       bbBootstrap.libraryChanged();
       bbBootstrap.start();
       // Prioritize the first foreground read over the background job list.

@@ -30,6 +30,7 @@ from .bb_models import (
     BbRevoke,
     BbSaveAnswer,
     BbSetScope,
+    BbSyncChat,
     BbThread,
     BbTranscript,
     Identifier,
@@ -235,4 +236,17 @@ async def activate(
 @router.post("/revoke", status_code=204)
 async def revoke(request: BbRevoke, runtime: BbRuntime) -> Response:
     await _control(runtime.revoke, request)
+    return Response(status_code=204)
+
+
+@router.post("/sync-chat", status_code=204)
+async def sync_chat(request: BbSyncChat, runtime: BbRuntime) -> Response:
+    await _control(
+        runtime.bindings.sync_chat,
+        request.chat_id,
+        title=request.title,
+        configure=request.configure,
+        model=request.model,
+        effort=request.effort,
+    )
     return Response(status_code=204)

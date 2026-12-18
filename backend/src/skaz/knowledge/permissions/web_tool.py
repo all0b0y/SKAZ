@@ -82,7 +82,7 @@ def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None
             return {"status": status, "message": verdict.message}
         if verdict.search_id and await gate.started(verdict.search_id) is None:
             return {"status": "cancelled", "message": CANCELLED}
-        if await disk_call(runs, ref.run_id) != ref:
+        if not ref.same_run(await disk_call(runs, ref.run_id)):
             await broker.cancel_run(ref.run_id)
             return {"status": "cancelled", "message": CANCELLED}
         snapshot_rules = verdict.rules if isinstance(verdict.rules, ActiveRules) else None
@@ -107,11 +107,11 @@ def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None
                         "message": "Website rules changed. Nothing was sent. Start a new search."}
         try:
             outcome = await runner.search(searcher, verdict.effective_query or query)
-        except Exception:
+        except BaseException:
             if verdict.search_id:
-                await gate.results(verdict.search_id, (), is_error=True)
+                await asyncio.shield(gate.results(verdict.search_id, (), is_error=True))
             raise  # ToolRegistry emits its safe generic failure, never the provider's raw diagnostic.
-        if await disk_call(runs, ref.run_id) != ref:
+        if not ref.same_run(await disk_call(runs, ref.run_id)):
             await broker.cancel_run(ref.run_id)
             return {"status": "cancelled", "message": CANCELLED}
         links = clean_links(outcome.links)  # http(s) only, each once, at most MAX_LINKS
@@ -125,7 +125,7 @@ def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None
                 latest = await disk_call(broker.store.get, verdict.search_id)
                 if latest is not None and latest.execution == "stopped":
                     return {"status": "cancelled", "message": CANCELLED}
-        if await disk_call(runs, ref.run_id) != ref:
+        if not ref.same_run(await disk_call(runs, ref.run_id)):
             return {"status": "cancelled", "message": CANCELLED}
         screened = screen(links, snapshot_rules, after_live)
         kept = screened.kept

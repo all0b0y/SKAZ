@@ -128,6 +128,12 @@ class PermissionBroker:
             # The waiting call was abandoned (the answer task was cancelled): nobody can apply it now.
             stopped = self.store.update_permission(base.id, expect=("pending",), status="cancelled",
                                                    reason=STOPPED, decided_at=self._clock())
+            if stopped is None and future.done() and not future.cancelled():
+                current = self.store.permission(base.id)
+                if (current is not None and current.status == "allowed"
+                        and not current.applied and current.reason is None):
+                    stopped = self.store.update_permission(base.id, expect=("allowed",), status="cancelled",
+                                                           reason=STOPPED, decided_at=self._clock())
             if stopped is not None:
                 self._notify(stopped)
             raise

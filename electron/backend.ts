@@ -113,6 +113,8 @@ export class BackendManager {
   private userPath: Promise<string | null> | null = null;
   /** Set while restart() waits for a stale process to exit. */
   private restarting = false;
+  /** Coalesces concurrent start() callers while startup is in progress. */
+  private starting: Promise<BackendHandle> | null = null;
 
   constructor(options: BackendManagerOptions) {
     this.repoRoot = options.repoRoot;
@@ -200,8 +202,17 @@ export class BackendManager {
     throw new Error(`backend did not become healthy within ${HEALTH_TIMEOUT_MS}ms (${lastError})`);
   }
 
-  async start(): Promise<BackendHandle> {
-    if (this.handle && this.status.phase === 'ready') { return this.handle; }
+  start(): Promise<BackendHandle> {
+    if (this.handle && this.status.phase === 'ready') { return Promise.resolve(this.handle); }
+    if (this.starting) { return this.starting; }
+    const attempt = this.runStart().finally(() => {
+      if (this.starting === attempt) { this.starting = null; }
+    });
+    this.starting = attempt;
+    return attempt;
+  }
+
+  private async runStart(): Promise<BackendHandle> {
     this.setStatus({ phase: 'starting' });
 
     this.userPath ??= readLoginShellPath();
@@ -287,6 +298,7 @@ export class BackendManager {
       // A process that restart() already replaced must not report over its successor.
       if (this.child !== child) { return; }
       this.child = null;
+      this.handle = null;
       if (this.status.phase !== 'stopped' && this.status.phase !== 'quitting') {
         const status: BackendStatus = {
           phase: 'error',

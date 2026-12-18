@@ -151,7 +151,13 @@ class BbWikiFixes:
                 return {"status": "cancelled"}
             if verdict.status != "allowed":
                 return {"status": verdict.status}
-            done = await disk_call(self._write, ref, preview)
+            try:
+                done = await disk_call(self._write, ref, preview)
+            except asyncio.CancelledError:
+                await asyncio.shield(self.broker.settle(
+                    verdict.permission.id, status="cancelled", reason="The answer was stopped.",
+                ))
+                raise
             if not done:
                 await self.broker.settle(verdict.permission.id, reason="The reviewed Wiki paragraph changed.")
                 return {"status": "stale"}
@@ -163,7 +169,7 @@ class BbWikiFixes:
 
     def _write(self, ref: RunRef, preview: dict[str, Any]) -> bool:
         with self.existing.kb.writing():
-            if self.runs(ref.run_id, str(preview["page_id"])) != ref:
+            if not ref.same_run(self.runs(ref.run_id, str(preview["page_id"]))):
                 return False
             return self.existing.write(fix_from_json(preview))
 

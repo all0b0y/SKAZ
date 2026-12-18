@@ -15,9 +15,16 @@ const materialTools = new Set([
 const studyTools = new Set(['skaz_study_make_deck', 'skaz_study_make_test', 'skaz_study_show']);
 
 /** Provider tool identifiers are not free-form labels, command lines or arguments. */
+export function normalizeSkazToolName(tool: string): string {
+  return tool.replace(
+    /^(?:mcp__editor_skaz_[0-9a-f]{8}__|mcp__skaz__|skaz[.:]|skaz__|mcp_skaz_|skaz_(?=skaz_))/u,
+    '',
+  );
+}
+
 export function libraryAction(tool: unknown, running = false) {
   if (typeof tool !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,127}$/u.test(tool)) { return; }
-  const name = tool.replace(/^(?:mcp__skaz__|skaz[.:]|skaz__|mcp_skaz_)/u, '');
+  const name = normalizeSkazToolName(tool);
   if (!name) { return; }
   const label = labels.get(name);
   return label ? { name, label: running ? label.running : label.done } : { name: 'tool', label: name };

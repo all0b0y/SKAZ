@@ -83,6 +83,7 @@ class BbChatMcp:
         self._me_tools: frozenset[str] = frozenset()
         self._question_tools: frozenset[str] = frozenset()
         self._study_tools: frozenset[str] = frozenset()
+        self._on_forget: list[Callable[[str], None]] = []
         #: (chat, request id) → the user's own words of that message, kept from compose to dispatch.
         self._requests: OrderedDict[tuple[str, str], str] = OrderedDict()
         registry = ToolRegistry(kb)
@@ -205,7 +206,13 @@ class BbChatMcp:
             if (prior["revoked"] or prior["expires_at_ms"] <= now
                     or prior["scope_revision"] != bound.grant_revision):
                 raise BbBindingConflict("BB_ACTIVATION_STALE")
-            return str(prior["id"]), int(prior["expires_at_ms"])
+            expires = int(prior["expires_at_ms"])
+            if expires - now < self._ttl_ms // 2:
+                expires = now + self._ttl_ms
+                connection.execute("UPDATE bb_chat_activations SET expires_at_ms = ? WHERE id = ?",
+                                   (expires, prior["id"]))
+                self._tokens.extend_run(str(prior["id"]))
+            return str(prior["id"]), expires
         active = connection.execute(
             "SELECT id, scope_revision, expires_at_ms FROM bb_chat_activations "
             "WHERE chat_id = ? AND revoked = 0", (request.chat_id,),
@@ -253,15 +260,22 @@ class BbChatMcp:
                 token = self.server.issue_mcp_token(McpRunScope(activation_id, tool_names))
                 thread = BbThread(**{name: getattr(request, name) for name in BbThread.model_fields})
                 live = _Session(thread, activation_id, expires, token, secrets.token_urlsafe(32))
-            self._sessions[activation_id] = replace(live, instruction_characters=len(prompt))
+            self._sessions[activation_id] = replace(
+                live, expires_at_ms=expires, instruction_characters=len(prompt),
+            )
             return BbGrant(
                 bound.binding, activation_id, expires, live.grant, live.dispatch_key,
                 library_wide=bound.sources is None, instructions=prompt,
             )
 
+    def on_forget(self, callback: Callable[[str], None]) -> None:
+        self._on_forget.append(callback)
+
     def _forget(self, activation_id: str) -> None:
         self._sessions.pop(activation_id, None)
         self.server.revoke_run(activation_id)
+        for callback in list(self._on_forget):
+            callback(activation_id)
 
     def forget_chat(self, chat_id: str) -> None:
         with self._lock:
@@ -380,8 +394,16 @@ class BbChatMcp:
                 add_characters(connection, chat_id, counts)
             except sqlite3.Error:
                 log.warning("Could not save BB instruction counts.")
-            connection.execute("UPDATE bb_chat_activations SET read_message_id = ? WHERE id = ?",
-                               (message_id, activation_id))
+            expires = now + self._ttl_ms
+            connection.execute(
+                "UPDATE bb_chat_activations SET read_message_id = ?, expires_at_ms = ? WHERE id = ?",
+                (message_id, expires, activation_id),
+            )
+            session = self._sessions.get(activation_id)
+            if session is not None:
+                self._sessions[activation_id] = replace(session, expires_at_ms=expires)
+            self._tokens.extend_run(activation_id)
+            self._tokens.reset_run_calls(activation_id)
             self.server.registry.research.forget(activation_id)
         return True
 

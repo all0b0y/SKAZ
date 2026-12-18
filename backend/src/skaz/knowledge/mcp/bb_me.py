@@ -119,7 +119,7 @@ class BbMeEdits:
             return turn, text
 
     def _write(self, ref: RunRef, turn: _Turn, text: str, area: Area, scoped: bool) -> str:
-        if self.runs(ref.run_id) != ref:
+        if not ref.same_run(self.runs(ref.run_id)):
             raise ToolInputError(NOT_AVAILABLE)
         return self.graph.remember(
             text=text, area=area, chat_id=ref.chat_id, source_id=turn.source_id,
@@ -145,6 +145,11 @@ class BbMeEdits:
             try:
                 edit_id = await disk_call(self._write, ref, source, text, SAVED_AREAS[args.kind],
                                           args.scope == "this_chat")
+            except asyncio.CancelledError:
+                await asyncio.shield(self.broker.settle(
+                    verdict.permission.id, status="cancelled", reason="The answer was stopped.",
+                ))
+                raise
             except (MeError, ToolInputError):
                 await self.broker.settle(verdict.permission.id, reason="The Me change could not be applied.")
                 return {"status": "failed"}

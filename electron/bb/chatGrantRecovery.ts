@@ -17,7 +17,10 @@ export function pendingNativeSends(dataDir: string, candidates: ReadonlyArray<Re
   const file = join(dataDir, 'bb.db');
   try {
     const stat = lstatSync(file);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
+    if (
+      !stat.isFile() || stat.nlink !== 1
+      || (process.platform !== 'win32' && (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0))
+    ) {
       throw new Error('SKAZ requires a private BB queue database');
     }
   } catch (error) {

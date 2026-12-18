@@ -147,7 +147,8 @@ class QuestionBroker:
                                       status="answered", answer=chosen, answered_at=self._clock())
             if updated is None:
                 raise PermissionConflict(ANSWERED, "ALREADY_ANSWERED")
-            future.set_result(Reply("answered", chosen, option_index))
+            if not future.done():
+                future.set_result(Reply("answered", chosen, option_index))
             log.info("Question %s answered", question_id)
             self._notify(updated)
             return updated

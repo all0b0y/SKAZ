@@ -60,7 +60,11 @@ def _checked_input(given: MessageInput, reader: MaterialReader, scope: SourceSco
         block = study.store.block(block_id)
         return (
             block is not None and (block.chat_id == chat_id or block.page_id is not None)
-            and (scope is None or (block.page_id is not None and scope.allows(block.page_id)))
+            and (
+                block.chat_id == chat_id
+                or scope is None
+                or (block.page_id is not None and scope.allows(block.page_id))
+            )
         )
 
     mentions = tuple(ref for ref in given.mentions if

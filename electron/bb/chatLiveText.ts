@@ -33,11 +33,17 @@ export function createLiveAssistantText(threadId: string) {
     const e = record(value);
     const sequence = e?.seq;
     if (!e || e.threadId !== threadId || typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence <= (cursor ?? -1)) { return false; }
-    cursor = sequence;
     const scope = record(e.scope);
-    if (scope?.kind !== 'turn' || !identity(scope.turnId)) { return false; }
+    if (scope?.kind !== 'turn' || !identity(scope.turnId)) {
+      if (turnId !== undefined) { cursor = sequence; }
+      return false;
+    }
     const data = record(e.data);
-    if (!data || hasParent(data)) { return false; }
+    if (!data || hasParent(data)) {
+      if (turnId !== undefined) { cursor = sequence; }
+      return false;
+    }
+    cursor = sequence;
     if (e.type === 'turn/started') {
       turnId = scope.turnId;
       items.clear();

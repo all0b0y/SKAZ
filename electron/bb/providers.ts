@@ -215,12 +215,16 @@ export function createBbProviders(options: {
           }
           forgetModels(providerId);
           const ticket = Symbol();
-          opening.set(providerId,ticket);
-          const [row] = await providerStatuses(context, providerId);
-          if (opening.get(providerId) !== ticket || shutdown.signal.aborted) {
+          opening.set(providerId, ticket);
+          let row: BbProviderStatus | undefined;
+          try {
+            [row] = await providerStatuses(context, providerId);
+          } finally {
+            if (opening.get(providerId) === ticket) { opening.delete(providerId); }
+          }
+          if (shutdown.signal.aborted) {
             return { ok: false, error: 'This sign-in is no longer active.' };
           }
-          opening.delete(providerId);
           if (!row?.enabled || (!row.canSignIn && row.health !== 'ready')) {
             return { ok: false, error: 'Install and enable the agent before signing in.' };
           }

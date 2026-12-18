@@ -19,7 +19,7 @@ export interface BbBackend {
 }
 
 function permitted(method: Method, path: string): boolean {
-  if (method === 'GET' && (path === '/kb/library' || path === '/kb/status')) { return true; }
+  if (method === 'GET' && (path === '/kb/library' || path === '/kb/status' || path === '/kb/accounts')) { return true; }
   if (/[\r\n]/u.test(path)) { return false; }
   if (method === 'GET') {
     return /^\/kb\/internal\/bb\/adoption\/[a-zA-Z0-9_-]{1,128}$/u.test(path)

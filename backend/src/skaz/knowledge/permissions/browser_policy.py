@@ -80,7 +80,7 @@ class BrowserPolicy:
     def _running(self, ref: RunRef, record: WebSearchRecord, site: str, *,
                  sending: bool = False, intermediary: bool = False) -> tuple[ActiveRules | None, ...]:
         latest = self.broker.store.get(record.id)
-        if (self.runs(ref.run_id) != ref or latest is None or latest.chat_id != ref.chat_id
+        if (not ref.same_run(self.runs(ref.run_id)) or latest is None or latest.chat_id != ref.chat_id
                 or latest.status != "allowed" or latest.execution != "running"):
             raise ToolInputError(ENDED)
         rules = self._checks(latest)

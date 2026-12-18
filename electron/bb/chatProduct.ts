@@ -16,7 +16,7 @@ import { hasBbChatSdk } from './chatSdk';
 import { BbChatError, createBbChatService } from './chatService';
 import { projectChatRows } from './chatTimeline';
 import type { BbAnswerPresentation, BbSourceRef } from './chatTimeline';
-import { keepSkazMcpInstructions, removeSkazMcpGrant, skazMcpGrantChange, writeSkazMcpGrant } from './grants';
+import { hasLiveSkazMcpGrant, keepSkazMcpInstructions, removeSkazMcpGrant, skazMcpGrantChange, writeSkazMcpGrant } from './grants';
 import type { SkazMcpGrant } from './grants';
 
 interface ProductChatOptions {
@@ -86,12 +86,15 @@ export function createProductBbChatService(options: ProductChatOptions) {
       dispatch_message_id: messageId }, signal,
   );
 
-  async function activate(binding: BbChatBinding, signal: AbortSignal): Promise<ChatActivation> {
+  async function activate(binding: BbChatBinding, signal: AbortSignal, guardRunning?: () => boolean): Promise<ChatActivation> {
     signal.throwIfAborted();
     const requestId = ledger.activationRequest(binding.chat_id);
     try { return await dispatchActivation(binding, requestId, signal); }
     catch (error) {
       if (!(error instanceof BbBackendError) || error.code !== 'BB_ACTIVATION_STALE') { throw error; }
+      if (guardRunning?.()) {
+        throw new BbChatError('BB_ACCESS_CHANGED', 'The chat’s library access changed. Stop the agent before retrying.');
+      }
       signal.throwIfAborted();
       return dispatchActivation(binding, ledger.rotateActivationRequest(binding.chat_id, requestId), signal);
     }
@@ -138,7 +141,12 @@ export function createProductBbChatService(options: ProductChatOptions) {
     if (session.hostId !== binding.host_id || session.projectId !== binding.project_id || session.libraryId !== binding.library_id) {
       throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat belongs to a different library or workspace.');
     }
-    const activation = await activate(binding, stopping.signal);
+    const thread = await session.client.threads.get({ threadId: binding.thread_id });
+    const providerRunning = thread.status === 'active' || thread.status === 'starting' || thread.status === 'stopping';
+    const activation = await activate(
+      binding, stopping.signal,
+      () => providerRunning && hasLiveSkazMcpGrant(session.dataDir, binding.thread_id),
+    );
     if (session !== bootstrap.getSession()) {
       throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat could not confirm access to the current library.');
     }
@@ -148,8 +156,6 @@ export function createProductBbChatService(options: ProductChatOptions) {
       writeSkazMcpGrant(session.dataDir, nextGrant);
       return;
     }
-    const thread = await session.client.threads.get({ threadId: binding.thread_id });
-    const providerRunning = thread.status === 'active' || thread.status === 'starting' || thread.status === 'stopping';
     if (providerRunning && change === 'instructions') {
       // Only SKAZ's session rules changed: never block the user's message for that. The running session
       // keeps its rules; the next send to an idle session restarts it with the new ones.
@@ -212,6 +218,9 @@ export function createProductBbChatService(options: ProductChatOptions) {
     },
     async restore(binding) {
       await backend.request('POST', `${BASE}/restore`, tuple(binding));
+    },
+    async syncChat(chatId, update) {
+      await backend.request('POST', `${BASE}/sync-chat`, { chat_id: chatId, ...update });
     },
     async resolveAnswerParts(binding, answers) {
       const resolved = await backend.request<{ answers: Array<BbAnswerPresentation> }>('POST', `${BASE}/project-answer-parts`, {
