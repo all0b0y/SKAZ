@@ -107,8 +107,9 @@ class MeVault:
         token = self._fernet(create=True).encrypt(json.dumps(data, ensure_ascii=False).encode("utf-8"))
         descriptor, temp_name = tempfile.mkstemp(dir=self.dir, prefix=".me-", suffix=".tmp")
         try:
-            os.fchmod(descriptor, stat.S_IRUSR | stat.S_IWUSR)
             with os.fdopen(descriptor, "wb") as handle:
+                if hasattr(os, "fchmod"):
+                    os.fchmod(handle.fileno(), stat.S_IRUSR | stat.S_IWUSR)
                 handle.write(token)
                 handle.flush()
                 os.fsync(handle.fileno())

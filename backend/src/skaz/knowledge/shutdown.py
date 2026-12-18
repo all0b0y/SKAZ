@@ -122,7 +122,7 @@ async def close_knowledge(runtime: KnowledgeRuntime, *, deadline_s: float = DEAD
                 task.cancel()
             await asyncio.wait(pending, timeout=0.2)
     finally:
-        killed = children.signal_all(signal.SIGKILL)
+        killed = children.signal_all(getattr(signal, "SIGKILL", signal.SIGTERM))
         if signalled or killed:
             logger.info("knowledge shutdown: %d child process(es) signalled, %d needed SIGKILL",
                         signalled, killed)

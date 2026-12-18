@@ -23,17 +23,20 @@ const PROVIDERS = new Set(['codex', 'acp-hermes-agent', 'acp-opencode']);
 function readGrant(directory, context) {
   const { thread, project, host, provider } = context;
   if (!host || !THREAD_ID.test(thread.id) || !PROVIDERS.has(provider.id)) { return null; }
-  const uid = process.getuid?.();
-  if (uid === undefined) { return null; }
+  const isWin = process.platform === 'win32';
+  const uid = isWin ? undefined : process.getuid?.();
+  if (!isWin && uid === undefined) { return null; }
   try {
     const folder = lstatSync(directory);
-    if (!folder.isDirectory() || folder.uid !== uid || (folder.mode & 0o077) !== 0) { return null; }
+    if (!folder.isDirectory() || (!isWin && (folder.uid !== uid || (folder.mode & 0o077) !== 0))) { return null; }
     const name = createHash('sha256').update(thread.id).digest('hex');
-    const fd = openSync(join(directory, `${name}.json`),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const filePath = join(directory, `${name}.json`);
+    if (isWin && lstatSync(filePath).isSymbolicLink()) { return null; }
+    const flags = isWin ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+    const fd = openSync(filePath, flags);
     try {
       const file = fstatSync(fd);
-      if (!file.isFile() || file.nlink !== 1 || file.uid !== uid || (file.mode & 0o077) !== 0 || file.size > GRANT_BYTES) {
+      if (!file.isFile() || file.nlink !== 1 || (!isWin && (file.uid !== uid || (file.mode & 0o077) !== 0)) || file.size > GRANT_BYTES) {
         return null;
       }
       const bytes = Buffer.alloc(GRANT_BYTES + 1);

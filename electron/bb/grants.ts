@@ -25,7 +25,10 @@ const MAX_BYTES = 36_864;
 
 function checkDirectory(directory: string): void {
   const stat = lstatSync(directory);
-  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
+  if (!stat.isDirectory()) {
+    throw new Error('SKAZ requires a private BB grant directory');
+  }
+  if (process.platform !== 'win32' && (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)) {
     throw new Error('SKAZ requires a private BB grant directory');
   }
 }
@@ -60,13 +63,22 @@ function grantPath(dataDir: string, threadId: string, create: boolean): string |
 
 function readRecord(file: string) {
   let fd: number;
-  try { fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch (error) {
+  try {
+    if (process.platform === 'win32' && lstatSync(file).isSymbolicLink()) {
+      throw new Error('Invalid SKAZ grant file');
+    }
+    const flags = process.platform === 'win32'
+      ? constants.O_RDONLY
+      : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+    fd = openSync(file, flags);
+  } catch (error) {
     if (hasErrorCode(error, 'ENOENT')) { return null; }
     throw error;
   }
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0 || stat.size > MAX_BYTES) {
+    const posixDenied = process.platform !== 'win32' && (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0);
+    if (!stat.isFile() || stat.nlink !== 1 || posixDenied || stat.size > MAX_BYTES) {
       throw new Error('Invalid SKAZ grant file');
     }
     const bytes = Buffer.alloc(MAX_BYTES + 1);

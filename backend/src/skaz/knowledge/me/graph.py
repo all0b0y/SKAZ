@@ -9,7 +9,7 @@ import hashlib
 import json
 import os
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, TypeVar
@@ -264,20 +264,33 @@ class MeGraphStore:
 
     @contextmanager
     def _locked(self) -> Iterator[None]:
-        import fcntl
-
         try:
             self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             descriptor = os.open(self.directory / "me-graph.lock", os.O_CREAT | os.O_RDWR, 0o600)
             try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX)
-                yield
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(descriptor, msvcrt.LK_LOCK, 1)
+                    try:
+                        yield
+                    finally:
+                        with suppress(OSError):
+                            os.lseek(descriptor, 0, os.SEEK_SET)
+                            msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(descriptor, fcntl.LOCK_EX)
+                    yield
             finally:
                 os.close(descriptor)
         except (OSError, MeVaultUnreadable, ValidationError) as error:
             raise GraphUnavailable() from error
 
     def _sync_dir(self) -> None:
+        if os.name == "nt":
+            return
         descriptor = os.open(self.directory, os.O_RDONLY)
         try:
             os.fsync(descriptor)

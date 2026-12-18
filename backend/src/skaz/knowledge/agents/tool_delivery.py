@@ -54,7 +54,8 @@ def _private_write(path: Path, value: bytes | None) -> None:
     file, temporary = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(file, "wb") as stream:
-            os.fchmod(stream.fileno(), 0o600)
+            if hasattr(os, "fchmod"):
+                os.fchmod(stream.fileno(), 0o600)
             stream.write(value)
             stream.flush()
             os.fsync(stream.fileno())

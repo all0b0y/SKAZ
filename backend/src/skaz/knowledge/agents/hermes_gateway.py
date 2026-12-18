@@ -29,15 +29,20 @@ daemon's process group (its MCP servers).
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import signal
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+
+if sys.platform != "win32":
+    import fcntl
+else:
+    fcntl = cast(Any, None)
 
 GATEWAY_KIND = "hermes-gateway"
 LOCK_FILE = "gateway.lock"
@@ -65,8 +70,10 @@ def _record(path: Path) -> dict[str, Any] | None:
 
 def _lock_held(path: Path) -> bool:
     """True when some process holds ``path``'s ``flock`` (a won probe is released at once)."""
+    if sys.platform == "win32" or fcntl is None:
+        return False
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except OSError:
         return False
     try:
@@ -93,6 +100,8 @@ def _alive(pid: int) -> bool:
 
 
 def _ps(pid: int, field: str) -> str | None:
+    if sys.platform == "win32":
+        return None
     try:
         result = subprocess.run(["ps", "-p", str(pid), "-o", f"{field}="], capture_output=True, text=True,
                                 timeout=2, env={"PATH": "/bin:/usr/bin", "LC_ALL": "C"}, check=False)
@@ -179,8 +188,9 @@ class GatewayDaemon:
             return False
         if sig == signal.SIGTERM:
             sig = signal.SIGINT  # Hermes' planned stop
+        sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
         try:
-            if sig == signal.SIGKILL and os.getpgid(self.pid) == self.pid:
+            if sig == sigkill and hasattr(os, "getpgid") and hasattr(os, "killpg") and os.getpgid(self.pid) == self.pid:
                 os.killpg(self.pid, sig)
             else:
                 os.kill(self.pid, sig)
