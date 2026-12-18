@@ -29,7 +29,6 @@ from skaz.knowledge.agents.engine import (
 )
 from skaz.knowledge.agents.fake import FakeEngine, Gate, ScriptItem
 from skaz.knowledge.agents.tools import TOOL_NAMES
-from skaz.knowledge.answer_blocks.registry import BLOCKS
 from skaz.knowledge.chats.model import Message, TextPart
 from skaz.knowledge.chats.service import ChatService
 from skaz.knowledge.markdown.page import Heading, parse_page, render_page
@@ -223,18 +222,15 @@ async def test_every_engine_gets_a_concrete_block_choice_guide_and_valid_example
     chat = await env.chat(engine=engine)
     await env.answered(chat["id"], "Compare two approaches")
     rules = env.agents.engines[engine].turns[-1].instructions
-    assert "Default to the matching ready-made block" in rules
-    assert "compare" in rules and "cause_chain" in rules and "definition" in rules
+    from skaz.knowledge.answer_blocks import canvas
+
+    assert "A vs B" in rules and "a Table, or Tabs" in rules and "Stat components in a Row" in rules
     assert "⟦knowledge⟧" in rules
     assert "skaz_web_read" in rules
     assert "Ask for permission to use general knowledge" not in rules
-    examples = re.findall(r"```skaz-block\n(.*?)\n```", rules, re.DOTALL)
-    assert len(examples) >= 3
-    assert {json.loads(example)["type"] for example in examples} >= {"compare", "definition", "steps"}
-    # Validate the exact input schemas, without treating illustrative source ids as issued evidence.
-    for example in examples:
-        data = json.loads(example)
-        BLOCKS[data["type"]].schema.model_validate(data)
+    [example] = re.findall(r"```skaz-canvas\n(.*?)\n```", rules, re.DOTALL)
+    # The example draws as written (its values are illustrative, it cites nothing inside).
+    assert canvas.build(example)[1] == 0
 
 
 async def test_a_knowledge_notice_alone_does_not_count_as_an_answer(env: Env) -> None:

@@ -33,6 +33,7 @@ from typing import Annotated, Any, Literal, Protocol, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
+from ..answer_blocks import canvas
 from ..answer_blocks import registry as answer_blocks
 from ..index.search import SnippetPart, search
 from ..library.layout import STUDY_KINDS
@@ -250,7 +251,7 @@ class GetFragmentArgs(_PassageArgs):
 class AnswerBlocksArgs(_Args):
     names: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(
         min_length=1, max_length=20,
-        description="Block names to look up (e.g. compare, steps, definition, timeline, pros_cons, verdict).",
+        description="What to look up: \"canvas\" (the component catalog) and/or \"self_check\".",
     )
 
 
@@ -925,16 +926,40 @@ BLOCK_RULES = (
 )
 
 
+#: The blocks the chat still offers besides the canvas (older kinds stay drawable in old answers).
+OFFERED_BLOCKS = ("self_check",)
+#: Rules of the canvas (``answer_blocks.canvas``), returned with its catalog.
+CANVAS_RULES = (
+    "Write a ```skaz-canvas fence of A2UI v1.0 messages, one JSON object per line: "
+    "{\"updateComponents\": {\"components\": [...]}}. version, surfaceId and createSurface may be left out.",
+    "The component with id \"root\" holds everything else; write it first, then its children top-down, "
+    "a few components per line, so the user sees the canvas build.",
+    "Each component is {\"id\", \"component\": <name>, ...its fields}; children are referred to by id and "
+    "each component sits in one place. At most 80 components, 8 levels deep.",
+    "A component that doesn't fit its schema is left out; a canvas whose root can't be drawn is not drawn.",
+    "Display only: no actions, links, inputs, data bindings (@path) or function calls (@call).",
+    "Text takes Markdown and $math$; other fields are plain text. No citation tokens inside: cite the "
+    "sources right after the closing fence.",
+)
+
 def _answer_blocks(_kb: KnowledgeService, args: AnswerBlocksArgs) -> dict[str, Any]:
-    specs, unknown = answer_blocks.known(args.names)
-    return {
+    wanted = [name.strip() for name in args.names]
+    specs, _unknown = answer_blocks.known([name for name in wanted if name in OFFERED_BLOCKS])
+    unknown = sorted({name for name in wanted if name != canvas.KIND and name not in OFFERED_BLOCKS})
+    result: dict[str, Any] = {
         "blocks": [{"name": spec.name, "when": spec.when, "schema": input_schema(spec.schema),
                     "example": answer_blocks.example_fence(spec)} for spec in specs],
         "unknown": unknown,
-        "available": list(answer_blocks.BLOCKS),
-        "rules": list(BLOCK_RULES),
+        "available": [canvas.KIND, *OFFERED_BLOCKS],
+        "rules": list(BLOCK_RULES[:4]) if specs else [],
     }
-
+    if canvas.KIND in wanted:
+        result["canvas"] = {**canvas.catalog(), "rules": list(CANVAS_RULES),
+                            "example": canvas.fence(canvas.EXAMPLE)}
+    if unknown:
+        result["hint"] = ("Tables, charts, key numbers, comparisons and overviews are drawn as a canvas: "
+                          "ask for \"canvas\".")
+    return result
 
 def _grep(kb: KnowledgeService, args: GrepArgs) -> dict[str, Any]:
     from .library_navigation import grep
@@ -1042,9 +1067,9 @@ TOOLS: tuple[SkazTool, ...] = (
     ),
     SkazTool(
         "skaz_answer_blocks",
-        "Fetch exact JSON schema and one example for SKAZ visual answer blocks "
-        f"({', '.join(answer_blocks.BLOCKS)}). "
-        "MUST call before writing any ```skaz-block not yet fetched in this chat — never guess JSON fields. "
+        "Fetch the canvas component catalog (\"canvas\": A2UI tables, charts, key numbers, cards, tabs) or "
+        "the self_check block schema, with rules and an example. "
+        "MUST call before the first ```skaz-canvas or ```skaz-block of a chat — never guess fields. "
         "Do NOT call for plain prose, code, greetings, or short answers.",
         AnswerBlocksArgs, _answer_blocks, own_data=True,
     ),

@@ -56,6 +56,8 @@ export const RENDERERS: Renderers = {
   moment: { name: 'Moment', View: null, items: block => [block] },
   self_check: { name: 'Self-check', View: null, items: block => [block] },
   gaps: { name: 'Gaps', View: null, items: block => block.items },
+  // A canvas has no item sources: they follow the fence as ordinary references.
+  canvas: { name: 'Canvas', View: null, items: () => [] },
 };
 
 /** The renderer of `block`, typed to it. */

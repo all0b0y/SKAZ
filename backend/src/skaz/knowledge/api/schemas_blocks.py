@@ -57,6 +57,8 @@ class KbAnswerBlockPart(BaseModel):
     #: Stable id of the block (P2 addresses blocks and their items).
     id: str
     state: Literal["drawing", "ready", "broken"]
+    #: The block type, also when it is broken (``None`` while drawing or when it was not readable).
+    kind: str | None = None
     block: KbAnswerBlock | None
     sources: list[KbBlockSource]
     #: Items left out because their data was invalid or their source doesn't exist.
@@ -103,7 +105,8 @@ def answer_block_part(part: BlockPart, citation: Callable[[str, int, str | None]
             sources.append(KbBlockWebSource(type="web", url=source.url, title=source.title,
                                             site=site_of(source.url), passage=passage))
     markdown = markdown_of(block, copy_refs(sources)) if block is not None else ""
-    return KbAnswerBlockPart(type="answer_block", id=part.block_id, state=state, block=block, sources=sources,
+    return KbAnswerBlockPart(type="answer_block", id=part.block_id, state=state, kind=part.kind, block=block,
+                             sources=sources,
                              hidden=part.hidden, error=error, raw=part.raw, beside=part.beside,
                              link=part.link, markdown=markdown or None)
 

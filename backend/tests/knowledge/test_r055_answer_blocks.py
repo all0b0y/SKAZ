@@ -1,13 +1,11 @@
 """Loose answer-block fences must survive BB projection and streamed chat in the same way."""
 from __future__ import annotations
 
-import json
 import re
 from typing import Any
 
 import httpx
 
-from skaz.knowledge.answer_blocks.registry import BLOCKS
 from skaz.knowledge.chats.context import BB_REPLY_CHECK, bb_instructions
 from skaz.knowledge.chats.parsing import BlockData, BlockStart, Output, StreamParser
 
@@ -64,9 +62,11 @@ async def test_bb_projects_only_closed_valid_blocks(client: httpx.AsyncClient) -
 
 
 def test_bb_rules_pair_questions_with_blocks_and_show_one_complete_example() -> None:
+    from skaz.knowledge.answer_blocks import canvas
+
     rules = bb_instructions(None)
-    assert "What is X?" in rules and "How do I...?" in rules and "A vs B" in rules
-    [example] = re.findall(r"^```skaz-block\n(.*?)\n```$", rules, re.M | re.S)
-    data = json.loads(example)
-    BLOCKS[data["type"]].schema.model_validate(data)
-    assert "as data" in BB_REPLY_CHECK and "```skaz-block" in BB_REPLY_CHECK
+    assert "A vs B" in rules and "Numbers that matter" in rules and "a test, an exam or a quiz" in rules
+    [example] = re.findall(r"^```skaz-canvas\n(.*?)\n```$", rules, re.M | re.S)
+    assert canvas.build(example)[1] == 0
+    assert "as data" in BB_REPLY_CHECK and "```skaz-canvas" in BB_REPLY_CHECK
+    assert "self_check with ```skaz-block" in BB_REPLY_CHECK

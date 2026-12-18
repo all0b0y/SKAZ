@@ -14,6 +14,7 @@ from pydantic import Field
 
 from . import (
     action_items,
+    canvas,
     cause_chain,
     chart,
     compare,
@@ -86,10 +87,13 @@ KbAnswerBlock = Annotated[
     | page_region.KbPageRegionBlock
     | moment.KbMomentBlock
     | self_check.KbSelfCheckBlock
-    | gaps.KbGapsBlock,
+    | gaps.KbGapsBlock
+    | canvas.KbCanvasBlock,
     Field(discriminator="kind"),
 ]
 
+#: Every kind a drawn block can have: the catalog's blocks and the A2UI canvas.
+KINDS: frozenset[str] = frozenset({*BLOCKS, canvas.KIND})
 #: The name of the fenced block in an answer.
 FENCE = "skaz-block"
 ERROR_CHARS = 300

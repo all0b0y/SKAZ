@@ -7,7 +7,11 @@ import { mark } from '../core'
 import { Formatted, prepareMarkdown } from '../shared/markdown'
 import { Blocks, hideTokens, LiveParagraph, markAt, markIndex, settle, wholeWords, withoutMarks } from '../shared/liveMarkdown'
 import { useClockTick } from './activity'
-import type { BbChatMessage, BbChatSnapshot, BbLiveAssistantText, KbMessagePart } from '../types'
+import type { BbChatMessage, BbChatSnapshot, BbLiveAssistantText, KbAnswerBlockPart, KbMessagePart } from '../types'
+import { AnswerBlock } from './blocks'
+import { LiveCanvas } from './canvas'
+import { splitCanvas } from './canvas/messages'
+import type { Piece as Written } from './canvas/messages'
 
 type TimedText = BbLiveAssistantText & { eventAt?: number; contextMs?: number; dispatchedAt?: number }
 type Shown = { started: number; shownMs?: number }
@@ -172,6 +176,29 @@ function preview(value: string): string {
 }
 
 type Row = { id: string; parts?: Array<KbMessagePart>; text: string; live: boolean }
+type Piece = Written | { kind: 'block'; part: KbAnswerBlockPart }
+
+const isCanvas = (part: KbMessagePart): part is KbAnswerBlockPart => part.type === 'answer_block' && part.kind === 'canvas'
+
+/** A fragment as prose and canvases in order: the agent's fences while it writes, the checked canvases once it is done. */
+function piecesOf(row: Row): Array<Piece> {
+  if (row.live || !row.parts) {return splitCanvas(row.text)}
+  const pieces: Array<Piece> = []
+  let text = ''
+  for (const part of row.parts) {
+    if (isCanvas(part)) {
+      if (text) {pieces.push({ kind: 'text', text })}
+      text = ''
+      pieces.push({ kind: 'block', part })
+      continue
+    }
+    text += part.type === 'text' ? part.text : part.type === 'cite' ? '⟦m:' + part.citation.material_id + ':' + part.citation.seg + '⟧'
+      : part.type === 'knowledge' ? '⟦knowledge⟧' : ''
+  }
+  if (text) {pieces.push({ kind: 'text', text })}
+  return pieces
+}
+const noRefs = () => null
 
 /** Fragments in their order on the screen. All but the last are finished and come with checked citations. */
 function fragmentsOf(answer: BbChatMessage | undefined, update: BbLiveAssistantText | undefined): Array<Row> {
@@ -181,7 +208,7 @@ function fragmentsOf(answer: BbChatMessage | undefined, update: BbLiveAssistantT
     for (const { id, partStart, partEnd } of known) {
       const parts = answer.parts.slice(partStart, partEnd)
       const text = parts.map(part => part.type === 'text' ? part.text : '').join('')
-      if (text) {rows.set(id, { id, parts, text, live: false })}
+      if (text || parts.some(isCanvas)) {rows.set(id, { id, parts, text, live: false })}
     }
   }
   const last = [...rows.keys()].at(-1)
@@ -294,27 +321,32 @@ export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText;
   }
   const rows = fragmentsOf(answer, current)
   const body = rows.map((row, index) => {
-    const last = index === rows.length - 1
-    const growing = last && !stopped
-    let state = drawn.rows.get(row.id)
-    if (!state) {drawn.rows.set(row.id, state = { blocks: new Blocks(), paragraph: new LiveParagraph(), shown: '' })}
-    const raw = row.live || !row.parts ? row.text : row.parts.map(part => part.type === 'text' ? part.text
-      : part.type === 'cite' ? '⟦m:' + part.citation.material_id + ':' + part.citation.seg + '⟧' : part.type === 'knowledge' ? '⟦knowledge⟧' : '').join('')
-    const text = hideTokens(withoutMarks(growing || row.live ? preview(raw) : raw), token)
-    const words = growing && quiet !== current ? wholeWords(text) : text
-    // A pause may have shown half a word. It never disappears again.
-    state.shown = words.length < state.shown.length && text.startsWith(state.shown) ? text : words
-    const { done, last: end, generation } = state.blocks.update(state.shown)
-    const tail = state.paragraph.update(end)
-    const pieces = state.paragraph.pieces
-    const partKey = generation + ':' + done.length
-    return <Fragment key={row.id}>
-      {done.map((block, i) => <Block key={generation + ':' + i} text={block} marks={marks} markKeys={markKeys} chatId={chatId} />)}
-      {pieces.length ? <p key={partKey}>
-        {pieces.map((text, i) => <Fragment key={i}><Block inline text={text} marks={marks} markKeys={markKeys} chatId={chatId} />{' '}</Fragment>)}
-        <Block inline text={last ? settle(tail, growing) : tail} marks={marks} markKeys={markKeys} chatId={chatId} />
-      </p> : <Block key={partKey} text={last ? settle(end, growing) : end} marks={marks} markKeys={markKeys} chatId={chatId} />}
-    </Fragment>
+    const pieces = piecesOf(row)
+    return <Fragment key={row.id}>{pieces.map((piece, k) => {
+      const key = row.id + '#' + k
+      if (piece.kind === 'canvas') {return <LiveCanvas key={key} body={piece.body} closed={piece.closed} />}
+      if (piece.kind === 'block') {return <AnswerBlock key={key} part={piece.part} refs={noRefs} chatId={chatId} />}
+      const last = index === rows.length - 1 && k === pieces.length - 1
+      const growing = last && !stopped
+      let state = drawn.rows.get(key)
+      if (!state) {drawn.rows.set(key, state = { blocks: new Blocks(), paragraph: new LiveParagraph(), shown: '' })}
+      const raw = piece.text
+      const text = hideTokens(withoutMarks(growing || row.live ? preview(raw) : raw), token)
+      const words = growing && quiet !== current ? wholeWords(text) : text
+      // A pause may have shown half a word. It never disappears again.
+      state.shown = words.length < state.shown.length && text.startsWith(state.shown) ? text : words
+      const { done, last: end, generation } = state.blocks.update(state.shown)
+      const tail = state.paragraph.update(end)
+      const parts = state.paragraph.pieces
+      const partKey = generation + ':' + done.length
+      return <Fragment key={key}>
+        {done.map((block, i) => <Block key={generation + ':' + i} text={block} marks={marks} markKeys={markKeys} chatId={chatId} />)}
+        {parts.length ? <p key={partKey}>
+          {parts.map((text, i) => <Fragment key={i}><Block inline text={text} marks={marks} markKeys={markKeys} chatId={chatId} />{' '}</Fragment>)}
+          <Block inline text={last ? settle(tail, growing) : tail} marks={marks} markKeys={markKeys} chatId={chatId} />
+        </p> : <Block key={partKey} text={last ? settle(end, growing) : end} marks={marks} markKeys={markKeys} chatId={chatId} />}
+      </Fragment>
+    })}</Fragment>
   })
 
   const length = rows.reduce((total, row) => total + row.text.length, 0)

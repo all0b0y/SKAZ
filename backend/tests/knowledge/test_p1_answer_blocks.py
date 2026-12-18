@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from typing import Any
@@ -421,27 +422,26 @@ async def test_a_web_result_counts_only_when_this_chat_searched_it(env: Env) -> 
 # -- the agent's side: the block index, the tool, the rules ---------------------------------
 
 
-def test_instructions_list_the_blocks_and_leave_timelines_to_blocks_not_mermaid() -> None:
+def test_instructions_offer_the_canvas_and_self_check_and_leave_values_to_the_canvas() -> None:
+    from skaz.knowledge.answer_blocks import canvas
     from skaz.knowledge.chats.context import instructions
 
     text = instructions(None)
-    rules = text[text.index("Answer blocks:"):]
-    for spec in BLOCKS.values():
-        assert f"- {spec.name}: {spec.when}" in rules  # decision 3: name + one line, no schemas
-    assert "skaz_answer_blocks" in rules and "```skaz-block" in rules and "basis" in rules
-    assert "about 3 blocks" in rules  # default cap remains, unless the user asks for more
-    assert "Ordinary short answers" in rules and "stay plain" in rules
-    assert "Do not force a block" in rules and "Default to the matching ready-made block" in rules
-    # The later A1 requirement adds compact data examples, not every full JSON schema.
-    examples = [json.loads(part.split("\n```", 1)[0])
-                for part in rules.split("```skaz-block\n")[1:]]
-    assert {example["type"] for example in examples} == {"compare", "definition", "steps"}
-    assert len(examples) == 3
-    for example in examples:
-        BLOCKS[example["type"]].schema.model_validate(example)
-    assert '"properties"' not in rules and '"$defs"' not in rules  # full schemas stay on demand
-    assert "fictitious ids" in rules and "never copy an example id" in rules
-    mermaid = text[text.index("Diagrams:"):text.index("Answer blocks:")]
+    rules = text[text.index("<canvas>"):]
+    assert "skaz_answer_blocks" in rules and "```skaz-canvas" in rules and "self_check" in rules
+    assert "At most 2 canvases" in rules  # default cap
+    assert "Keep short answers, greetings, code and plain-text requests plain" in rules
+    assert "only shows information" in rules and "skaz_ask_user" in rules
+    for name in canvas.COMPONENTS:
+        assert name in rules
+    # One compact example that SKAZ draws as written, and its sources after the fence.
+    [example] = re.findall(r"```skaz-canvas\n(.*?)\n```\n⟦m:", rules, re.S)
+    assert canvas.build(example)[1] == 0
+    assert '"properties"' not in rules and '"$defs"' not in rules  # the catalog stays on demand
+    assert "fictitious values and ids" in rules and "never copy them" in rules
+    for old in ("cause_chain", "concept_cards", "key_numbers", "```skaz-block\n"):
+        assert old not in text
+    mermaid = text[text.index("Diagrams:"):text.index("<canvas>")]
     assert "- mindmap" not in mermaid and "- timeline" not in mermaid  # decision 9
     purposes = {
         "flowchart": "a process or algorithm with transitions and branches",
@@ -456,24 +456,33 @@ def test_instructions_list_the_blocks_and_leave_timelines_to_blocks_not_mermaid(
     }
     for diagram, purpose in purposes.items():
         assert f"- {diagram}: {purpose}" in mermaid
-    assert "showData" in mermaid and "prefer the chart answer block" in mermaid
+    assert "showData" in mermaid and "Values and measured series go in a canvas Chart" in mermaid
 
 
-async def test_the_answer_blocks_tool_returns_full_schemas_and_one_example(ready: Any) -> None:
+async def test_the_answer_blocks_tool_returns_the_canvas_catalog_and_self_check(ready: Any) -> None:
     from skaz.knowledge.agents.tools import TOOL_NAMES, ToolRegistry
+    from skaz.knowledge.answer_blocks import canvas
 
     assert "skaz_answer_blocks" in TOOL_NAMES  # every engine gets it: MCP and Codex dynamicTools
     tools = ToolRegistry(ready)
-    outcome = await tools.call("skaz_answer_blocks", {"names": ["timeline", "nope", "compare"]})
+    outcome = await tools.call("skaz_answer_blocks", {"names": ["canvas", "self_check", "compare", "nope"]})
     assert not outcome.is_error
     data = json.loads(outcome.text)  # SKAZ's own catalog: plain JSON, not wrapped as library data
-    assert [block["name"] for block in data["blocks"]] == ["compare", "timeline"]
-    assert data["unknown"] == ["nope"] and "steps" in data["available"]
-    compare = data["blocks"][0]
-    assert compare["schema"]["properties"]["type"] == {"const": "compare", "type": "string"}
-    cell = compare["schema"]["properties"]["rows"]["items"]["properties"]["cells"]["items"]
-    assert {"cite", "basis", "text"} <= set(cell["properties"])
-    assert compare["example"].startswith("```skaz-block\n") and compare["example"].endswith("\n```")
-    assert "rules" in data and any("hidden" in rule for rule in data["rules"])
+    assert data["available"] == ["canvas", "self_check"]
+    assert data["unknown"] == ["compare", "nope"] and "canvas" in data["hint"]  # older kinds: a canvas now
+    assert [block["name"] for block in data["blocks"]] == ["self_check"]
+    check = data["blocks"][0]
+    assert check["schema"]["properties"]["type"] == {"const": "self_check", "type": "string"}
+    assert check["example"].startswith("```skaz-block\n") and check["example"].endswith("\n```")
+    assert any("hidden" in rule for rule in data["rules"])
+    catalog = data["canvas"]
+    assert catalog["catalogId"] == "skaz:canvas/v1" and set(catalog["components"]) == set(canvas.COMPONENTS)
+    chart = catalog["components"]["Chart"]["properties"]
+    assert chart["component"] == {"const": "Chart", "type": "string"} and "title" not in chart["labels"]
+    assert any("@call" in rule for rule in catalog["rules"])
+    example = catalog["example"].removeprefix("```skaz-canvas\n").removesuffix("\n```")
+    assert canvas.build(example)[1] == 0
+    only = json.loads((await tools.call("skaz_answer_blocks", {"names": ["canvas"]})).text)
+    assert only["blocks"] == [] and only["rules"] == [] and "hint" not in only
     refused = await tools.call("skaz_answer_blocks", {"names": []})
     assert refused.is_error

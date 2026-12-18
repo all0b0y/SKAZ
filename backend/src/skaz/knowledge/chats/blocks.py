@@ -11,6 +11,8 @@ import logging
 from collections.abc import Sequence
 from typing import Any
 
+from ..answer_blocks import canvas
+from ..answer_blocks.base import BlockError
 from ..answer_blocks.part import (
     MAX_RAW_CHARS,
     TOO_LONG,
@@ -181,6 +183,8 @@ class AnswerBlocks:
 
     def from_fence(self, output: BlockData, block_id: str) -> BlockPart | TextPart:
         """Only promote an ordinary code fence when the actual block and source checks pass."""
+        if output.canvas:
+            return self.canvas(output.payload, block_id, output.cut)
         part = self.resolve(output.payload, block_id, output.cut)
         if output.fallback is not None and part.state != "ready":
             return TextPart(output.fallback)
@@ -204,6 +208,23 @@ class AnswerBlocks:
         return BlockPart(block_id, "ready", kind=built.kind,
                          data=json.dumps(data, ensure_ascii=False, sort_keys=True),
                          sources=tuple(sources), hidden=built.hidden, beside=built.beside, link=built.link)
+
+    def canvas(self, payload: str, block_id: str, cut: str = "") -> BlockPart:
+        """An A2UI canvas: display-only components, no item sources (they follow the fence as text)."""
+        if cut:
+            return BlockPart(block_id, "broken", kind=canvas.KIND,
+                             error=TOO_LONG if cut == "too_long" else UNFINISHED, raw=payload[:MAX_RAW_CHARS])
+        try:
+            block, hidden = canvas.build(payload)
+        except BlockError as error:
+            return BlockPart(block_id, "broken", kind=canvas.KIND, error=str(error)[:300],
+                             raw=payload[:MAX_RAW_CHARS])
+        except Exception as error:  # one odd canvas never fails the whole answer
+            log.warning("Canvas %s couldn't be built: %s", block_id, type(error).__name__)
+            return BlockPart(block_id, "broken", kind=canvas.KIND, error=UNEXPECTED,
+                             raw=payload[:MAX_RAW_CHARS])
+        return BlockPart(block_id, "ready", kind=canvas.KIND, hidden=hidden,
+                         data=json.dumps(block.model_dump(mode="json"), ensure_ascii=False, sort_keys=True))
 
 
 def _used_only(data: Any, sources: Sequence[BlockSource]) -> tuple[Any, list[BlockSource]]:

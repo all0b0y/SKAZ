@@ -380,11 +380,9 @@ def test_hierarchies_and_cause_chains_are_blocks_and_the_layout_rule_is_in_the_t
     from skaz.knowledge.chats.context import instructions
 
     full = instructions(None)
-    mermaid = full[full.index("Diagrams:"):full.index("Answer blocks:")]
+    mermaid = full[full.index("Diagrams:"):full.index("<canvas>")]
     assert "- hierarchy" not in mermaid  # decision 9: not a Mermaid type
-    assert "not plain steps" in mermaid and "a hierarchy (those are answer blocks)" in mermaid
-    rules = full[full.index("Answer blocks:"):]
-    assert "a timeline, steps, a hierarchy or a cause chain is a block" in rules
+    assert "not plain steps" in mermaid and "a hierarchy (those are text or a canvas)" in mermaid
     layout = next(rule for rule in BLOCK_RULES if rule.startswith("Layout"))
     assert '"beside": true' in layout and '"link"' in layout and "no text between" in layout
 

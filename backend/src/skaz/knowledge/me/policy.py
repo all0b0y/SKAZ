@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from html import escape
 from typing import Literal
 
-from ..answer_blocks.registry import BLOCKS
+from ..answer_blocks.registry import KINDS
 from .experience import ResponseEvidence, ranked_evidence
 from .graph import Area, GraphEntry, GraphState
 from .observations import FAMILIES, SHARED_CHAT, Family, Hypothesis, pattern_id
@@ -81,7 +81,9 @@ _FORMATS = {
     "calculation": "a worked calculation",
     "prose": "ordinary prose",
     "question": "a relevant follow-up question",
-    **{"block " + kind: "SKAZ " + kind + " block" for kind in BLOCKS},
+    # Older block kinds are drawn as a canvas now (prompt chat-v2).
+    **{"block " + kind: "SKAZ self_check block" if kind == "self_check" else "SKAZ canvas"
+       for kind in sorted(KINDS)},
 }
 
 

@@ -300,7 +300,8 @@ export interface KbAnswerBlockPart {
   type: "answer_block";
   id: string;
   state: "drawing" | "ready" | "broken";
-  block: KbCompareBlock | KbProsConsBlock | KbVerdictBlock | KbTimelineBlock | KbStepsBlock | KbCauseChainBlock | KbDefinitionBlock | KbConceptCardsBlock | KbHierarchyBlock | KbGlossaryBlock | KbKeyNumbersBlock | KbChartBlock | KbQuoteBlock | KbDisagreementBlock | KbActionItemsBlock | KbLineChartBlock | KbFormulaBlock | KbDataTableBlock | KbPageRegionBlock | KbMomentBlock | KbSelfCheckBlock | KbGapsBlock | null;
+  kind?: string | null;
+  block: KbCompareBlock | KbProsConsBlock | KbVerdictBlock | KbTimelineBlock | KbStepsBlock | KbCauseChainBlock | KbDefinitionBlock | KbConceptCardsBlock | KbHierarchyBlock | KbGlossaryBlock | KbKeyNumbersBlock | KbChartBlock | KbQuoteBlock | KbDisagreementBlock | KbActionItemsBlock | KbLineChartBlock | KbFormulaBlock | KbDataTableBlock | KbPageRegionBlock | KbMomentBlock | KbSelfCheckBlock | KbGapsBlock | KbCanvasBlock | null;
   sources: Array<KbBlockCiteSource | KbBlockPageSource | KbBlockWebSource>;
   hidden: number;
   error: string | null;
@@ -505,6 +506,99 @@ export interface KbBranchParent {
   id: string;
   title: string;
   seq: number;
+}
+
+/** A checked canvas: its components in reading order, ``root`` first. */
+export interface KbCanvasBlock {
+  kind: "canvas";
+  title: string | null;
+  components: Array<KbCanvasColumn | KbCanvasRow | KbCanvasCard | KbCanvasTabs | KbCanvasDivider | KbCanvasText | KbCanvasList | KbCanvasTable | KbCanvasChart | KbCanvasStat>;
+}
+
+/** One child in a card, with an optional heading. */
+export interface KbCanvasCard {
+  id: string;
+  component: "Card";
+  title?: string | null;
+  child: string;
+}
+
+/** Numbers per label as bars or lines; the user hovers for values and hides a series. */
+export interface KbCanvasChart {
+  id: string;
+  component: "Chart";
+  variant?: "bar" | "line";
+  labels: Array<string>;
+  series: Array<KbCanvasSeries>;
+  unit?: string | null;
+}
+
+/** Children one under another. */
+export interface KbCanvasColumn {
+  id: string;
+  component: "Column";
+  children: Array<string>;
+}
+
+export interface KbCanvasDivider {
+  id: string;
+  component: "Divider";
+}
+
+export interface KbCanvasList {
+  id: string;
+  component: "List";
+  items: Array<string>;
+  ordered?: boolean;
+}
+
+/** A few short children side by side (they stack on a narrow screen). */
+export interface KbCanvasRow {
+  id: string;
+  component: "Row";
+  children: Array<string>;
+}
+
+export interface KbCanvasSeries {
+  name: string;
+  values: Array<number | null>;
+}
+
+/** One key number with what it is. */
+export interface KbCanvasStat {
+  id: string;
+  component: "Stat";
+  value: string;
+  label: string;
+  note?: string | null;
+}
+
+export interface KbCanvasTab {
+  title: string;
+  child: string;
+}
+
+/** Rows of values under column headings; the user sorts it by a column. */
+export interface KbCanvasTable {
+  id: string;
+  component: "Table";
+  columns: Array<string>;
+  rows: Array<Array<string | number | null>>;
+}
+
+/** Views of the same subject the user switches between. */
+export interface KbCanvasTabs {
+  id: string;
+  component: "Tabs";
+  tabs: Array<KbCanvasTab>;
+}
+
+/** Markdown with math (``$…$``); ``title``/``subtitle``/``caption`` are one line. */
+export interface KbCanvasText {
+  id: string;
+  component: "Text";
+  text: string;
+  variant?: "title" | "subtitle" | "body" | "caption";
 }
 
 export interface KbCauseChainBlock {

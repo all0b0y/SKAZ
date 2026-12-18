@@ -8,8 +8,9 @@ The agent writes plain Markdown plus:
 * ``⟦w:<passage_id>⟧`` for a complete passage issued by SKAZ's web reader;
 * ``⟦frame:<visual_id>⟧`` for a linked frame supplied to this turn;
 * a fenced block ```` ```skaz-connection ```` holding JSON;
-* a fenced answer block ```` ```skaz-block ```` holding JSON (P1): its opening is reported at once
-  (``BlockStart``: the chat shows a placeholder while it streams), its data when it closes.
+* a fenced answer block ```` ```skaz-block ```` holding JSON (P1), or a canvas ```` ```skaz-canvas ````
+  holding A2UI JSON lines: its opening is reported at once (``BlockStart``: the chat shows a
+  placeholder while it streams), its data when it closes.
   Objects in JSON or unlabelled fences keep their original Markdown until validation succeeds.
 
 Text arrives in arbitrary deltas, so the parser holds back only what could
@@ -25,6 +26,8 @@ from typing import Literal
 OPEN, CLOSE = "⟦", "⟧"
 FENCE_INFO = "skaz-connection"
 BLOCK_FENCE_INFO = "skaz-block"
+#: A2UI canvas (``answer_blocks.canvas``): JSON lines of display-only components.
+CANVAS_FENCE_INFO = "skaz-canvas"
 MAX_TOKEN_CHARS = 1200
 MAX_FENCE_CHARS = 20_000
 _LIST_MARKER = r"(?:[-+*]|[0-9]{1,9}[.)])"
@@ -32,7 +35,7 @@ _FENCE_PREFIX = rf"[ \t]{{0,12}}(?:{_LIST_MARKER}[ \t]{{1,4}})?"
 _FENCE_OPEN = re.compile(rf"^{_FENCE_PREFIX}(`{{3,}})([^`\r\n]*)\r?\n", re.MULTILINE)
 _FENCE_TAIL = re.compile(_FENCE_PREFIX + r"(?:[-+*]|[0-9]{1,9}[.)]?|`{1,2}|`{3,}[^`\n]*)?")
 _FENCE_CLOSE = re.compile(r"^[ \t]{0,12}`{3,}[ \t]*\r?$", re.MULTILINE)
-_Fence = Literal["connection", "block", "possible", "candidate", "code"]
+_Fence = Literal["connection", "block", "canvas", "possible", "candidate", "code"]
 _MATERIAL = re.compile(r"(mat-[A-Za-z0-9-]{1,80}):(?:seg-)?([1-9]\d{0,8})(?:\|(.*))?", re.DOTALL)
 _PAGE = re.compile(r"(pg-[A-Za-z0-9-]{1,80})(?:#(c-[A-Za-z0-9-]{1,120}))?")
 _FRAME = re.compile(r"vis-[A-Za-z0-9-]{1,192}")
@@ -92,6 +95,8 @@ class BlockData:
     payload: str
     cut: Cut = ""
     fallback: str | None = None  # A tentative block stays code on any validation failure.
+    #: A ``skaz-canvas`` fence (A2UI JSON lines), not a ``skaz-block`` object.
+    canvas: bool = False
 
 
 Output = (KnowledgeOut | TextOut | CiteToken | WebCiteToken | PageToken | FrameToken | ConnectionOut
@@ -192,8 +197,8 @@ class StreamParser:
             self._line_start = True
             opened = self._emit_text(before)
             label = info.strip().lower()
-            if label == BLOCK_FENCE_INFO:
-                self._fence = "block"
+            if label in (BLOCK_FENCE_INFO, CANVAS_FENCE_INFO):
+                self._fence = "block" if label == BLOCK_FENCE_INFO else "canvas"
                 opened.append(BlockStart())
             elif label == FENCE_INFO:
                 self._fence = "connection"
@@ -284,8 +289,8 @@ class StreamParser:
     def _fenced(self, payload: str, cut: Cut = "", closing: str = "") -> ConnectionOut | BlockData | TextOut:
         if self._fence == "connection":
             return ConnectionOut(payload)
-        if self._fence == "block":
-            return BlockData(payload, cut)
+        if self._fence in ("block", "canvas"):
+            return BlockData(payload, cut, canvas=self._fence == "canvas")
         if self._fence == "candidate":
             return BlockData(payload, cut, self._opening + payload + closing)
         return TextOut(self._opening + payload + closing)

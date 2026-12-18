@@ -28,6 +28,8 @@
     "dist:mac": "npm run icon && npm run build:media && npm run build:backend && npm run build:bb && npm run build && electron-builder --mac --config electron-builder.yml"
   },
   "dependencies": {
+    "@a2ui/react": "^0.17.1",
+    "@a2ui/web_core": "^0.18.0",
     "@animateicons/react": "0.12.1",
     "@lezer/markdown": "^1.8.0",
     "katex": "^0.19.0",
@@ -37,6 +39,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "ws": "^8.22.0",
+    "zod": "^3.25.76",
     "zustand": "^5.0.15"
   },
   "devDependencies": {

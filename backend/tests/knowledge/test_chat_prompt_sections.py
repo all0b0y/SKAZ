@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from skaz.knowledge.agents.engine import EngineId
-from skaz.knowledge.chats.context import instructions
+from skaz.knowledge.chats.context import VERSION_MARKER, instructions
 from skaz.knowledge.me import MeSkill
 from skaz.knowledge.me.prompt import MeSnapshot, me_block
 from skaz.knowledge.permissions.search_rules import ActiveRules, rules_instructions
@@ -35,8 +35,7 @@ SECTIONS = {
     "formatting": "LaTeX",
     "diagrams": "```mermaid",
     "me_response_policy": "current request first",
-    "answer_blocks": "skaz_answer_blocks",
-    "block_examples": "```skaz-block",
+    "canvas": "```skaz-canvas",
     "language": "language of the user's question",
 }
 
@@ -54,7 +53,7 @@ def test_each_piece_of_the_core_chat_prompt_has_a_named_boundary() -> None:
         assert marker in section(prompt, tag)
     # All top-level instructions are covered, in their original precedence order.
     blocks = [f"<{tag}>\n{section(prompt, tag)}\n</{tag}>" for tag in SECTIONS]
-    assert prompt == "\n\n".join(blocks)
+    assert prompt == "\n\n".join([VERSION_MARKER, *blocks])
     assert "⟦knowledge⟧" in section(section(prompt, "evidence"), "general_knowledge_notice")
 
 

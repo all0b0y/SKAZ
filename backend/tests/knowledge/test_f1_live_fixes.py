@@ -371,7 +371,7 @@ async def test_the_end_of_a_deleted_chats_answer_runs_the_deletions(env: Env) ->
 def test_the_fixed_instructions_hash_covers_the_expanded_texts(monkeypatch: pytest.MonkeyPatch) -> None:
     base = live_module.base_instructions()
     assert base == live_module.BASE_INSTRUCTIONS
-    monkeypatch.setattr(context_module, "block_index", lambda: "- a new block")
+    monkeypatch.setattr(context_module, "_CANVAS_CHOICES", "- a new choice")
     assert live_module.base_instructions() != base
     monkeypatch.undo()
     monkeypatch.setattr(codex_module, "BASE_INSTRUCTIONS", "Other Codex base text.")

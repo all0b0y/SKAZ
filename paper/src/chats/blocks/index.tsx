@@ -25,6 +25,7 @@ import PageRegion from './page_region'
 import Moment from './moment'
 import SelfCheck from './self_check'
 import Gaps from './gaps'
+import { ReadyCanvas } from '../canvas'
 import './blocks.css'
 
 type Props = {
@@ -58,6 +59,7 @@ function Content({ block, part, refs }: Props & { block: Block }) {
     case 'moment': return <Moment block={block} {...shared} />
     case 'self_check': return <SelfCheck block={block} {...shared} />
     case 'gaps': return <Gaps block={block} {...shared} />
+    case 'canvas': return <ReadyCanvas block={block} />
   }
 }
 
