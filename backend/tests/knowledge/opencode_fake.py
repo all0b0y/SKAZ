@@ -61,8 +61,49 @@ if args == ["models", "--verbose"]:
     sys.exit(SCENARIO.get("models_exit", 0))
 if args == ["api", "model.list", "--standalone"]:
     assert v2, args
-    print(json.dumps(SCENARIO["model_list"]))
+    print(json.dumps(SCENARIO.get("api_model_list", SCENARIO["model_list"])))
     sys.exit(SCENARIO.get("models_exit", 0))
+if args[:1] == ["serve"]:
+    # 2.4.5 `opencode serve`: Basic auth `opencode:$OPENCODE_SERVER_PASSWORD`; `plugin.list` stays
+    # empty until the plugins have loaded, and `model.list` is filled only after that.
+    assert v2 and args == ["serve", "--hostname", "127.0.0.1", "--port", "0"], args
+    import base64
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    expected = "Basic " + base64.b64encode(
+        ("opencode:" + os.environ["OPENCODE_SERVER_PASSWORD"]).encode()).decode()
+    asked = {"plugins": 0}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            authorized = self.headers.get("Authorization") == expected
+            record("http", path=self.path, authorized=authorized)
+            if not authorized:
+                self.send_response(401)
+                self.end_headers()
+                return
+            settled = asked["plugins"] >= SCENARIO.get("plugins_after", 0)
+            if self.path == "/api/plugin":
+                asked["plugins"] += 1
+                body = {"location": {}, "data": [{"id": "opencode.agent"}] if settled else []}
+            elif self.path == "/api/model":
+                body = SCENARIO["model_list"] if settled else {"location": {}, "data": []}
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            data = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    print("server listening on http://127.0.0.1:" + str(server.server_address[1]), flush=True)
+    server.serve_forever()
 if args[:2] == ["session", "delete"]:
     assert (args[-1] == "--standalone") == v2, args
     record("session_delete", id=args[2], data=os.environ.get("XDG_DATA_HOME"))
