@@ -173,13 +173,13 @@ async def test_exam_date_survives_budget_changes_and_can_be_cleared(
 ) -> None:
     path = "/kb/study/settings"
     settings = {"new_per_day": 8, "exam_date": "2028-02-29"}
-    assert (await kb_client.patch(path, json=settings)).json() == settings
+    assert (await kb_client.patch(path, json=settings)).json() == {**settings, "agent": None}
     await kb_client.patch(path, json={"new_per_day": 1})
-    assert (await kb_client.get(path)).json() == {**settings, "new_per_day": 1}
+    assert (await kb_client.get(path)).json() == {**settings, "new_per_day": 1, "agent": None}
     invalid = await kb_client.patch(path, json={**settings, "exam_date": "2027-02-29"})
     assert invalid.status_code == 422
     await kb_client.patch(path, json={"new_per_day": 2, "exam_date": None})
-    assert (await kb_client.get(path)).json() == {"new_per_day": 2, "exam_date": None}
+    assert (await kb_client.get(path)).json() == {"new_per_day": 2, "exam_date": None, "agent": None}
 
 
 def test_study_review_index_on_new_and_upgraded_libraries() -> None:

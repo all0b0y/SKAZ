@@ -73,6 +73,8 @@ export default function Study() {
   const id = p.d;
   const unclear = p.tab === 'unclear';
   const picked = all.find(item => item.page_id === id);
+  // An open test is the side list's current row, like an open chat in Chats.
+  const taking = session?.block.kind === 'test' ? session.block.save.page_id : null;
   if (session && id) {show(undefined);}
   const overview = () => { show(undefined); go('study'); };
 
@@ -124,7 +126,7 @@ export default function Study() {
   function sideEntry(item:Entry) {
     const stat = byPage.get(item.page_id);
     const style = STUDY_KIND[item.kind];
-    return <button type="button" className="sd-row" key={item.page_id} data-act={item.kind === 'deck' ? 'sm-deck' : 'sm-test'} data-id={item.page_id} {...side.row(item.page_id)} aria-current={p.d === item.page_id || undefined}>
+    return <button type="button" className="sd-row" key={item.page_id} data-act={item.kind === 'deck' ? 'sm-deck' : 'sm-test'} data-id={item.page_id} {...side.row(item.page_id)} aria-current={p.d === item.page_id || taking === item.page_id || undefined}>
       <Icon name={item.archived_at ? 'archive' : style?.[0] ?? 'layers'}/>
       <span className="t">{item.title}</span>
       {!!stat?.due && <span className="st st-side-due" data-tone="accent">{stat.due}</span>}
@@ -134,10 +136,10 @@ export default function Study() {
   return <>
     <Side>
       <div className="sd-head"><h2>Study</h2>
-        <button type="button" className="ib" data-act="w51-deck" data-tip="New deck" data-tip-pos="below" aria-label="New deck" onClick={newDeck}><Icon name="plus"/></button>
+        <button type="button" className="ib" data-act="w51-deck" data-tip="New deck or test" data-tip-pos="below" aria-label="New" onClick={newDeck}><Icon name="plus"/></button>
       </div>
       <div className="sd-list" onFocusCapture={main.clear} onMouseDownCapture={main.clear}>
-        <button type="button" className="sd-row" aria-current={!p.d && !unclear || undefined} onClick={overview}><Icon name="gauge"/><span className="t">Overview</span></button>
+        <button type="button" className="sd-row" aria-current={!p.d && !unclear && !taking || undefined} onClick={overview}><Icon name="gauge"/><span className="t">Overview</span></button>
         <button type="button" className="sd-row" data-act="study-unclear" aria-current={unclear || undefined}
           onClick={() => {side.clear(); go('study',{tab:'unclear'});}}><Icon name="circle-help"/><span className="t">Unclear</span></button>
         <div className="sd-group">Decks</div>{deckShelf.rows.map(sideEntry)}{deckShelf.tail}
@@ -148,7 +150,7 @@ export default function Study() {
     <div className="pg" onFocusCapture={side.clear} onMouseDownCapture={side.clear}><div className="pg-in sm-pg">
       <header className="pg-head"><h1 className="pg-title">Study</h1>
         <div className="pg-meta"><Exam date={settings.data?.exam_date} today={stats?.forecast[0]?.day}/><span>{look.animals && look.zoo.length ? 'Your animals keep you company' : 'A little every day keeps the curve flat'}</span></div>
-        <div className="pg-actions"><button type="button" className="btn line sm" data-act="w51-deck" onClick={newDeck}><Icon name="plus"/>New deck</button></div>
+        <div className="pg-actions"><button type="button" className="btn line sm" data-act="w51-deck" data-tip="A deck of cards or a test" data-tip-pos="below" onClick={newDeck}><Icon name="plus"/>New</button></div>
       </header>
       {unclear ? <Unclear/> : <>
       {error && <p role="alert">{error.message}<button type="button" className="btn ghost sm" onClick={reload}>Retry</button></p>}

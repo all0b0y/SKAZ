@@ -14,7 +14,7 @@ import type {
   KbDeckPreview, KbDeckRequest, KbDictation, KbEndpoints, KbFolder, KbFragment, KbGraph, KbInstallTask, KbJob, KbKeys, KbLibrary, KbLinkInfo,
   KbMaterial, KbMaterialAdded, KbMaterialGuard, KbMaterialSummary, KbMessage, KbNotification, KbPage, KbPageRef,
   KbPageSummary, KbPrivacy, KbRef, KbRoute, KbSearchResults, KbSettingsHealth, KbSkillEngine, KbSkills, KbSpeechMaterial, KbSpeechSettings,
-  KbWikiSettings, KbRecognitionSettings, KbBlockLink, KbHermesProviders, KbAgent, KbDeckView, KbStudyPart, KbStudyCard, KbStudyQuestion, KbStudyReview,
+  KbWikiSettings, KbRecognitionSettings, KbBlockLink, KbHermesProviders, KbAgent, KbDeckView, KbStudyPart, KbStudyCard, KbStudyQuestion, KbStudyReview, KbStudyAgent, KbStudySettings,
   KbWebSearchPart, KbSearchSettings, KbJsonValue, KbExternalItem,
   KbBookmark, KbMaterialSavedFrame, KbRetainedAnswerFrame,
   KbPlayback, KbClip,
@@ -158,6 +158,8 @@ export interface FakeWorld {
   /** 0.3.1 S: new cards per day and folder (absent = 20, the backend's default). */
   studyNewPerDay?: number;
   studyExamDate?: string | null;
+  /** Study model (absent = same as chats). */
+  studyAgent?: KbStudyAgent | null;
   studyReviews?: Array<FakeStudyReview>;
   /** 0.3.1 S: what the agent says of an open answer (absent = "partly"); `hold` keeps it checking. */
   judge?: { verdict: 'right' | 'partly' | 'wrong'; missing: string; comment: string; hold?: boolean; checked_by?: string };
@@ -994,6 +996,10 @@ function openSavedStudy(w: FakeWorld, ids: Array<string>, mode: KbStudyPart['mod
   return { chat_id: chat.id, study: structuredClone(part) };
 }
 
+const studySettings = (w: FakeWorld): KbStudySettings => ({
+  new_per_day: w.studyNewPerDay ?? 20, exam_date: w.studyExamDate ?? null, agent: w.studyAgent ?? null,
+});
+
 const STUDY_ROUTES: FakeRoutes = {
   'POST /kb/study/decks/preview': [200, (w, { body }) => deckPreview(w, body)],
   'POST /kb/study/decks': [202, (w, { body }) => {
@@ -1013,9 +1019,10 @@ const STUDY_ROUTES: FakeRoutes = {
     job.progress.blocks_written = cards.length;
     return job;
   }],
-  'GET /kb/study/settings': [200, (w) => ({ new_per_day: w.studyNewPerDay ?? 20, exam_date: w.studyExamDate ?? null })],
+  'GET /kb/study/settings': [200, studySettings],
   'PATCH /kb/study/settings': [200, (w, { body }) => {
-    if (!Number.isInteger(body.new_per_day) || body.new_per_day < 0 || body.new_per_day > 9999) {
+    const perDay = body.new_per_day;
+    if (perDay != null && (!Number.isInteger(perDay) || perDay < 0 || perDay > 9999)) {
       fail(422, 'New cards per day is a number from 0 to 9999.');
     }
     const exam = body.exam_date;
@@ -1026,8 +1033,9 @@ const STUDY_ROUTES: FakeRoutes = {
       }
       w.studyExamDate = exam;
     }
-    w.studyNewPerDay = body.new_per_day;
-    return { new_per_day: body.new_per_day, exam_date: w.studyExamDate ?? null };
+    if (perDay != null) { w.studyNewPerDay = perDay; }
+    if (body.agent !== undefined) { w.studyAgent = body.agent; }
+    return studySettings(w);
   }],
   'GET /kb/study/overview': [200, studyOverview],
   'POST /kb/study/review': [200, (w, { body }) => {

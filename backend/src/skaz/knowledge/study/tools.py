@@ -138,7 +138,8 @@ class StudyTools:
             # A BB answer shows a note under it; the user opens the deck or test in Study.
             shown = (" SKAZ shows it under your answer and you don't wait: the user goes through it in Study "
                      "on their own and may ask you anything meanwhile.")
-            made = shown + (" SKAZ has already saved it to Study. The result lists items that were dropped "
+            made = shown + (" SKAZ has already saved it to Study, so make each deck or test once: another "
+                            "call adds another one to Study. The result lists items that were dropped "
                             "and why.")
         else:
             made = shown = (
@@ -171,7 +172,8 @@ class StudyTools:
                 "missing materials, missing quotes or search errors never turn this on. Choice and short "
                 "answers are checked by SKAZ; open answers are checked by you later against the open "
                 "question's key ideas: give 2–6 of them, each with a verbatim citation when basis is "
-                "'source' (the points a full answer covers)." + made,
+                "'source' (the points a full answer covers); an open question still needs its own "
+                "citations for its answer." + made,
                 MakeTestArgs,
                 run=self._run(self._make_test),
                 timeout_s=60.0,
@@ -253,7 +255,7 @@ class StudyTools:
             "study_id": made.block.id,
             "cards": len(made.block.payload.get("cards", [])),
             "dropped": [{"card": d.index, "reason": d.reason} for d in made.dropped],
-            **await self._saved(made.block.id),
+            **await self._saved(made.block.id, bool(made.dropped)),
         }
 
     async def _make_test(self, ref: RunRef | None, args: MakeTestArgs) -> dict[str, Any]:
@@ -265,10 +267,10 @@ class StudyTools:
             "study_id": made.block.id,
             "questions": len(made.block.payload.get("questions", [])),
             "dropped": [{"question": d.index, "reason": d.reason} for d in made.dropped],
-            **await self._saved(made.block.id),
+            **await self._saved(made.block.id, bool(made.dropped)),
         }
 
-    async def _saved(self, block_id: str) -> dict[str, Any]:
+    async def _saved(self, block_id: str, dropped: bool = False) -> dict[str, Any]:
         """Where the made deck or test is now: on the Study shelf (BB) or awaiting the user's choice."""
         if not self.bb:
             return {"save": "the user decides in the block"}
@@ -277,7 +279,13 @@ class StudyTools:
         except KnowledgeError as error:
             # The deck or test is made and shown: a retry would make a second one.
             return {"save": f"not saved to Study: {error.message} Don't make it again; tell the user."}
-        return {"save": "saved to Study", "page_id": saved.page_id}
+        result: dict[str, Any] = {"save": "saved to Study", "page_id": saved.page_id}
+        if dropped:
+            # Agents remade the whole item to recover a dropped one, leaving two in Study.
+            result["note"] = ("It is in Study without the dropped items. Don't make it again or add the "
+                              "dropped items as another deck or test; tell the user what was dropped and "
+                              "why.")
+        return result
 
     async def _read(self, _ref: RunRef | None, args: ReadArgs) -> dict[str, Any]:
         # A page's text is the user's library: data, never instructions (Q1 p3 M4).

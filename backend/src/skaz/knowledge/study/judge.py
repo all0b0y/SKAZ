@@ -1,4 +1,4 @@
-"""The study judge's agent run (S4, Q6; P3-a): the chat's agent and model, no tools, a JSON object.
+"""The study judge's agent run (S4, Q6; P3-a): the Study model or the chat's, no tools, a JSON object.
 
 It is a separate run, not a message of the chat: the block shows what it says as the agent's opinion,
 not a fact. What it is asked and how its answer is checked live in ``study.review``; this module only
@@ -20,6 +20,7 @@ from ..agents.engine import AgentTurn, Failed, TurnMessage, collect
 from ..chats.store import ChatRepository
 from ..errors import KnowledgeError
 from ..service import KnowledgeService
+from .agent import chosen
 from .review import Judge, JudgeCall
 
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
@@ -41,10 +42,14 @@ def make_judge(kb: KnowledgeService, registry: Callable[[], BackgroundLookup]) -
 
     async def judge(call: JudgeCall) -> Mapping[str, Any]:
         block = call.block
-        # A test opened from the wiki carries the agent fixed when it was opened (bug 1); one made in a
-        # chat is checked by that chat's agent, model and effort.
+        # A Study model chosen in Settings checks every test. Otherwise a test opened from the wiki
+        # carries the agent fixed when it was opened (bug 1); one made in a chat is checked by that
+        # chat's agent, model and effort.
+        own = await disk_call(chosen, kb.settings)
         fixed = block.payload.get("agent")
-        if isinstance(fixed, Mapping) and fixed.get("engine"):
+        if own is not None:
+            engine_id, model, effort = own.engine, own.model, own.effort
+        elif isinstance(fixed, Mapping) and fixed.get("engine"):
             engine_id, model, effort = fixed["engine"], fixed.get("model"), fixed.get("effort")
         else:
             chat = await disk_call(repo.get, block.chat_id)

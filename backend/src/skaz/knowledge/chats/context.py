@@ -107,7 +107,8 @@ _BLOCK_CHOICES = """\
 - "How do I...?", an ordered procedure -> steps; "Why did this happen?", a causal explanation -> cause_chain.
 - Events over time -> timeline; parts/levels -> hierarchy; a term list -> glossary.
 - Trade-offs -> pros_cons; choosing an option -> verdict; conflicting sources -> disagreement.
-- Quantities -> key_numbers; comparable measured series -> chart; recorded commitments -> action_items."""
+- Quantities -> key_numbers; comparable measured series -> chart; recorded commitments -> action_items.
+- Flashcards, cards to memorize, a test or a quiz -> the study tools, not concept_cards or self_check."""
 
 INSTRUCTIONS = """\
 <role>

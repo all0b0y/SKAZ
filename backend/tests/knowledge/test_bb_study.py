@@ -7,10 +7,12 @@ the agent's own knowledge are allowed only by the words of the message BB dispat
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 
+from skaz.knowledge.agents.last_choice import LastChoice
 from skaz.knowledge.study.checks import allows_agent_knowledge
 from skaz.knowledge.study.tools import STUDY_TOOL_NAMES
 
@@ -137,3 +139,75 @@ async def test_own_knowledge_items_follow_the_words_of_the_dispatched_message(
     )
     later = await _call(kb_client, grant, fields["thread_id"], "skaz_study_make_test", questions)
     assert later["questions"] == 1 and [item["question"] for item in later["dropped"]] == [2]
+
+
+async def test_a_dropped_open_question_says_what_to_fix_and_not_to_make_the_test_again(
+    kb_client: httpx.AsyncClient, kb_app: Any,
+) -> None:
+    library = await connect(kb_client, kb_app.state.runtime)
+    fields = _tuple()
+    grant = await _bound(kb_client, fields, "grant-open")
+    tools = {tool["name"]: tool for tool in
+             (await _mcp(kb_client, grant, fields["thread_id"], "tools/list"))["tools"]}
+    # Live DeepSeek runs cited an open question only inside its key ideas, then remade the whole test.
+    question = tools["skaz_study_make_test"]["inputSchema"]["properties"]["questions"]["items"]
+    assert "open" in question["properties"]["citations"]["description"]
+    assert "once" in tools["skaz_study_make_test"]["description"]
+    ideas_only = {"type": "open", "question": "Что связано с энтропией?", "answers": ["Необратимость"],
+                  "ideas": [{"text": idea, "citations": [
+                      {"material_id": library.lecture, "seg": 1, "quote": ENTROPY}]}
+                      for idea in ("Энтропия растёт.", "Процессы необратимы.")]}
+
+    made = await _call(kb_client, grant, fields["thread_id"], "skaz_study_make_test",
+                       {"title": "Открытый", "questions": [_source_question(library), ideas_only]})
+
+    assert made["questions"] == 1 and made["save"] == "saved to Study"
+    (dropped,) = made["dropped"]
+    assert dropped["question"] == 2 and "citations" in dropped["reason"] and "ideas" in dropped["reason"]
+    assert "again" in made["note"]
+async def test_a_chat_made_test_opens_when_the_default_agent_lists_no_models(
+    kb_client: httpx.AsyncClient, kb_app: Any, monkeypatch: Any,
+) -> None:
+    runtime = kb_app.state.runtime
+    library = await connect(kb_client, runtime)
+    fields = _tuple()
+    grant = await _bound(kb_client, fields, "grant-open-test")
+    made = await _call(kb_client, grant, fields["thread_id"], "skaz_study_make_test",
+                       {"title": "Энтропия", "questions": [_source_question(library)]})
+    registry = runtime.kb_chats.registry
+    engine = registry.default()
+    LastChoice(registry.settings).remember(engine, "deepseek-v4.1-flash", None)
+
+    async def no_models(_engine: str) -> Any:
+        # OpenCode in BB mode: SKAZ's own OpenCode folder lists no models, BB's does.
+        return SimpleNamespace(models=(), state="ready", status=SimpleNamespace(reason=None), action=None)
+
+    monkeypatch.setattr(registry, "known_view", no_models)
+
+    opened = await kb_client.post(f"/kb/study/decks/{made['page_id']}/study", json={"mode": "all"})
+
+    assert opened.status_code == 200, opened.text
+    block = runtime.kb_study.store.block(opened.json()["study"]["id"])
+    assert block is not None and block.page_id == made["page_id"]
+    # The chats' choice stands: BB's picker offered it, SKAZ's own OpenCode can't list it.
+    assert block.payload["agent"] == {"engine": engine, "model": "deepseek-v4.1-flash", "effort": None}
+    made_in = opened.json()["study"]["made_in"]
+    assert made_in is not None and made_in["id"] == fields["chat_id"]
+
+
+async def test_a_test_forgets_its_chat_once_the_chat_is_gone(
+    kb_client: httpx.AsyncClient, kb_app: Any,
+) -> None:
+    runtime = kb_app.state.runtime
+    library = await connect(kb_client, runtime)
+    fields = _tuple()
+    grant = await _bound(kb_client, fields, "grant-gone")
+    made = await _call(kb_client, grant, fields["thread_id"], "skaz_study_make_test",
+                       {"title": "Энтропия", "questions": [_source_question(library)]})
+    with runtime.kb.db.write() as connection:
+        connection.execute("DELETE FROM chat_threads WHERE id = ?", (fields["chat_id"],))
+
+    opened = await kb_client.post(f"/kb/study/decks/{made['page_id']}/study", json={"mode": "all"})
+
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["study"]["made_in"] is None

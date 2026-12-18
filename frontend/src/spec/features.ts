@@ -269,7 +269,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
       legacy('GET /kb/study-library/{page_id}/delete-warning')] },
   { id: 'wiki.history', screen: 'wiki', does: 'See who changed a page or note and what; restore a version',
     acts: ['w51-hv', 'w51-hf', 'w51-restore', 'wk-history'], mockup: 's=wiki&p=w-forgetting&whist=1', needs: [r('GET /kb/wiki/pages/{page_id}/history'), r('POST /kb/wiki/pages/{page_id}/history/{version}/restore')] },
-  { id: 'wiki.deck', screen: 'wiki', does: 'New deck: sources by @, how many and which kind of cards, preview',
+  { id: 'wiki.deck', screen: 'wiki', does: 'New deck or test: sources by @, how many, which kind of cards, a wish for the agent, preview',
     acts: ['w51-deck', 'w51-nd-add', 'w51-nd-go', 'w51-nd-k', 'w51-nd-n', 'w51-nd-rm'], mockup: 's=study&deck=1',
     needs: [r('POST /kb/study/decks/preview'), r('POST /kb/study/decks'), r('GET /kb/jobs/{job_id}'), legacy('GET /kb/study-library'), legacy('GET /kb/mentions'),
       paper('GET /kb/paper/mentions'), paper('GET /kb/paper/study/section')] },

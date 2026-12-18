@@ -249,6 +249,11 @@
 
 /* ---------------------------------------------------------------- Study · a test */
 .tst-prog { display: flex; align-items: center; gap: 6px; }
+/* The numbers own the header: a long test scrolls them instead of crowding the title (owner, 17 Dec). */
+.rvw-top.tst-top { grid-template-columns: 1fr minmax(0, max-content) 1fr; }
+.tst-top .tst-prog { grid-column: 2; min-width: 0; overflow-x: auto; padding: 2px; scrollbar-width: thin; }
+.tst-prog button { flex: none; }
+.tst-top__acts { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 6px; }
 .tst-prog button { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; color: var(--kb-muted); font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums;
   box-shadow: inset 0 0 0 1px var(--kb-line); transition: background-color 140ms, color 140ms; }
 .tst-prog button:hover { color: var(--kb-text); box-shadow: inset 0 0 0 1px var(--kb-line-strong); }

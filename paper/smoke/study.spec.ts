@@ -14,9 +14,14 @@ test.beforeEach(async ({ page }) => {
 test('overview, preview source chips, controls and archive', async ({ page }) => {
   await expect(page.locator('.s50w__d')).toHaveCount(7);
   await expect(page.locator('.sm-fc__c')).toHaveCount(14);
-  await page.locator('.sm-pg').getByText('New deck').click();
+  await page.locator('.sm-pg').getByRole('button', { name: 'New', exact: true }).click();
   const dialog = page.locator('.w51nd');
   await expect(dialog.getByText('Make 20 cards')).toBeDisabled();
+  await dialog.getByRole('radio', { name: 'Test' }).click();
+  await expect(dialog.getByText('Make 20 questions')).toBeDisabled();
+  await expect(dialog.getByRole('radiogroup', { name: 'Kind' })).toHaveCount(0);
+  await expect(dialog.getByLabel(/For the agent/)).toBeVisible();
+  await dialog.getByRole('radio', { name: 'Cards' }).click();
   await dialog.getByRole('radio', { name: '10' }).click();
   await dialog.getByRole('radio', { name: 'Fill the gap' }).click();
   await dialog.getByRole('radio', { name: 'Both' }).click();
@@ -25,8 +30,8 @@ test('overview, preview source chips, controls and archive', async ({ page }) =>
   const source = dialog.getByLabel('Add a source');
   await source.fill('Botany');
   await dialog.getByRole('option', { name: /Botany/ }).click();
-  await expect(dialog.getByLabel('Deck name')).toHaveValue('Botany notebook');
-  await dialog.getByLabel('Deck name').fill('Edited');
+  await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue('Botany notebook');
+  await dialog.getByLabel('Name', { exact: true }).fill('Edited');
   await dialog.getByLabel('Remove Botany notebook').click();
   await source.fill('Field notes');
   await expect(dialog.getByRole('option', { name: /Field notes/ })).toBeVisible();
@@ -35,7 +40,7 @@ test('overview, preview source chips, controls and archive', async ({ page }) =>
   await source.press('Backspace');
   await expect(dialog.getByText('Make the cards')).toBeDisabled();
   await dialog.getByText('Cancel').click();
-  await page.locator('.sd-head').getByLabel('New deck').click();
+  await page.locator('.sd-head').getByLabel('New', { exact: true }).click();
   await dialog.getByLabel('Close').click();
   await page.locator('.sm-table').getByText('Archive cards').click();
   await page.getByText('Restore', { exact: true }).click();
@@ -118,14 +123,17 @@ test('quiz handles choices, skipped answers, result, review and a real deck made
   await page.locator('.tst-acts button').first().click();
   await page.getByText('Make cards from the misses').click();
   await expect(page.locator('.w51nd__c').first()).toContainText('Choose a colour');
-  await page.getByLabel('Deck name').fill('Corrections deck');
+  await page.getByLabel('Name', { exact: true }).fill('Corrections deck');
   await page.locator('[data-act=w51-nd-go]').click();
   await expect(page.locator('.sm-table')).toContainText('Corrections deck');
   await page.locator('.tst-res').getByText('Done').click();
   await expect(page.locator('.sm-tests')).toContainText('2 of 4');
   await expect(page.locator('.sm-tests')).toContainText('Retake in 3 days');
   await page.locator('.sd-list').getByText('Garden quiz').click();
+  await expect(page.locator('.sd-list [data-act=sm-test]').filter({ hasText: 'Garden quiz' })).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('.tst-top')).not.toContainText('Garden quiz');
   await page.getByLabel('Close test').click();
+  await expect(page.locator('.sd-list [data-act=sm-test]').filter({ hasText: 'Garden quiz' })).not.toHaveAttribute('aria-current', 'true');
 });
 
 test('manual card entry and its persisted count', async ({page}) => {
