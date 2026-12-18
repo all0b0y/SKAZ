@@ -61,9 +61,13 @@
 .m50-field::selection { background: color-mix(in srgb, var(--kb-accent) 24%, transparent); }
 .ch-dock[data-compact=true] .m50-mirror { display: none; }
 .ch-dock[data-compact=true] .m50-field { color: var(--kb-text) !important; -webkit-text-fill-color: var(--kb-text); }
-.m50-tok { border-radius: 5px; color: var(--kb-accent); background: var(--kb-accent-soft); box-shadow: 0 0 0 2px var(--kb-accent-soft); }
-.m50-tok[data-type=wiki] { color: color-mix(in srgb, var(--kb-accent) 60%, var(--kb-text)); }
-.m50-tok[data-type=study], .m50-tok[data-type=folder], .m50-tok[data-type=chat] { color: var(--kb-muted-strong); background: var(--kb-hover); box-shadow: 0 0 0 2px var(--kb-hover); }
+/* A chip, not a selection: the accent ring gives the shape. The mirror sits under a transparent
+   textarea, so nothing here may change the text metrics (no padding, border or weight). It must
+   also outrank the search-hit tint of `.kb-app mark`, which made it look like a text selection. */
+.kb-app .m50-tok, .m50-tok { border-radius: 5px; color: var(--kb-accent); background: var(--kb-accent-soft); box-shadow: 0 0 0 2px var(--kb-accent-soft);
+  outline: 1px solid var(--kb-accent-line); outline-offset: 2px; }
+.m50-tok[data-type=wiki] { color: color-mix(in srgb, var(--kb-accent) 72%, var(--kb-text)); }
+.m50-tok[data-type=folder], .m50-tok[data-type=chat] { outline-style: dashed; }
 .m50-tok--sent { display: inline; border: 0; padding: 0 1px; margin: 0 1px; font: inherit; cursor: pointer; }
 .m50-tok--sent:hover { text-decoration: underline; text-underline-offset: 3px; }
 .m50-anchor { position: fixed; width: 2px; pointer-events: none; }
@@ -246,6 +250,7 @@
 .r50p__txt .rdr-b > p { max-width: none; font-family: var(--rdr-serif); font-size: 1em; line-height: 1.55; text-align: justify; hyphens: auto; }
 .r50p__txt .rdr-b > h2 { max-width: none; font-size: 1.1em; }
 .r50p__txt .rdr-mark { left: auto; right: calc(100% + 18px * var(--r50-zoom)); width: auto; font-size: 10.5px; }
+.rdr-time small { display: block; font-size: 1em; font-weight: 500; }
 .r50p__sheet > footer { margin-top: 26px; text-align: center; font-size: 10.5px; color: var(--kb-muted); letter-spacing: .03em; }
 .r50p__h { display: flex; align-items: center; justify-content: space-between; margin: 4px 2px 8px; font-size: 11.5px; font-weight: 600; color: var(--kb-muted); }
 .r50p__h:not(:first-child) { margin-top: 20px; }

@@ -47,7 +47,8 @@
 .cmp__mentions { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px 8px; }
 .cmp__mentions:empty { display: none; }
 .cmp-mention { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; height: 26px; padding: 0 7px 0 9px; border-radius: 999px;
-  background: var(--kb-accent-soft); color: var(--kb-accent); font-size: 12.5px; font-weight: 560; --is: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  background: var(--kb-accent-soft); color: var(--kb-accent); box-shadow: inset 0 0 0 1px var(--kb-accent-line);
+  font-size: 12.5px; font-weight: 560; --is: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .cmp-mention button { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 99px; --is: 11px; flex: none; }
 .cmp-mention button:hover { background: color-mix(in oklab, var(--kb-accent) 18%, transparent); }
 .pk-btn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 6px 0 9px; border-radius: 999px; flex: none;

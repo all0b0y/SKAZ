@@ -89,6 +89,9 @@ mark.fd { background: none; text-decoration: underline dotted var(--kb-muted); t
 .x-note__was, .x-note__now { margin: 8px 0 0 62px; max-width: 54ch; line-height: 1.5; }
 .x-note__was { color: var(--kb-muted); text-decoration: line-through; text-decoration-color: var(--kb-line-strong); text-decoration-thickness: 1px; }
 .x-note__now { margin-top: 4px; color: var(--kb-text); }
+.x-study .x-note__l { align-items: center; }
+.x-study b { color: var(--kb-text); font-weight: 600; }
+.x-study .btn { flex: none; }
 .x-note__acts { display: flex; align-items: center; gap: 14px; margin: 10px 0 0 62px; }
 .x-note__done { margin: 8px 0 0 62px; color: var(--kb-muted); font-size: 12.5px; }
 

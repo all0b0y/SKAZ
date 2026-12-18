@@ -409,7 +409,18 @@ async def project_completed_answers(body: AnswerPresentationRequest,
 
 
 class StudyPartsRequest(BbThread):
-    study_ids: list[Identifier] = Field(min_length=1, max_length=64)
+    study_ids: list[Identifier] = Field(default_factory=list, max_length=64)
+    #: A code-mode agent (OpenCode's `execute`) keeps no tool result in BB's timeline, only the call's
+    #: input: such a deck or test is found by the title it was made with.
+    study_titles: list[str] = Field(default_factory=list, max_length=64)
+
+    @model_validator(mode="after")
+    def _asks_something(self) -> StudyPartsRequest:
+        if not self.study_ids and not self.study_titles:
+            raise ValueError("Name at least one deck or test.")
+        if any(not 0 < len(title) <= 300 for title in self.study_titles):
+            raise ValueError("A title is 1–300 characters.")
+        return self
 
 
 def _study_parts(runtime: Runtime, request: StudyPartsRequest) -> list[KbMessagePart]:
@@ -418,10 +429,17 @@ def _study_parts(runtime: Runtime, request: StudyPartsRequest) -> list[KbMessage
     with runtime.kb.db.read() as connection:
         runtime.kb_bb_mcp.bindings.resolve(connection, request, allow_archived=True)
     presenter = Presenter(runtime.kb, runtime.kb_study)
+    store = runtime.kb_study.store
+    blocks = [store.block(study_id) for study_id in dict.fromkeys(request.study_ids)]
+    if request.study_titles:
+        made = [block for block in store.blocks_of_chat(request.chat_id) if block.origin != "show"]
+        for title in dict.fromkeys(title.strip() for title in request.study_titles):
+            blocks.append(next((block for block in reversed(made) if block.title.strip() == title), None))
     parts: list[KbMessagePart] = []
-    for study_id in dict.fromkeys(request.study_ids):
-        block = runtime.kb_study.store.block(study_id)
-        if block is not None and block.chat_id == request.chat_id:
+    seen: set[str] = set()
+    for block in blocks:
+        if block is not None and block.chat_id == request.chat_id and block.id not in seen:
+            seen.add(block.id)
             parts.append(presenter.part(StudyPart(block.id, block.kind, block.title)))
     return parts
 

@@ -636,7 +636,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
       // Activity metadata is optional. A failed lookup must not block the answer.
       await projectMaterialActivity(threads, threadId, timeline.maxSeq, messages,
         (refs) => bindings.visibleActivity?.(row, refs) ?? Promise.resolve([]),
-        bindings.studyParts ? (ids) => bindings.studyParts?.(row, ids) ?? Promise.resolve([]) : undefined)
+        bindings.studyParts ? (ids, titles) => bindings.studyParts?.(row, ids, titles) ?? Promise.resolve([]) : undefined)
         .catch(() => undefined);
     }
     if (!raw && outbox.hasPending?.(row.chat_id) && !active(thread)) {

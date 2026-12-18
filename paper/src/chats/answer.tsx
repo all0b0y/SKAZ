@@ -7,7 +7,7 @@ import { chatPath, engineNames } from './model'
 import { citationRows, citedLocations, groupCitations, locationLabel, sameLocation } from './citations'
 import type { CitationGroup } from './citations'
 import { AnswerBlock } from './blocks'
-import { studyRoute } from '../study/route'
+import { studyRoute, studyStart } from '../study/route'
 import type { Evidence } from './blocks/types'
 import { ClosedQuestion } from './question'
 import type { FollowUp } from './question'
@@ -229,9 +229,11 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
         body.push(<AnswerBlock key={part.id} part={part} refs={evidenceFor(part, cite)} chatId={writable ? chatId : undefined} />)
         break
       case 'study':
-        notes.push(<div className="x-note" key={index}><div className="x-note__l"><span className="x-note__k">Study</span>
-          <span>{part.kind === 'deck' ? 'Deck' : 'Test'} «{part.title}» · {part.total} {part.kind === 'deck' ? 'cards' : 'questions'}</span>
-          <button type="button" className="x-note__a" onClick={() => go('study', studyRoute(part))}>Open</button>
+        notes.push(<div className="x-note x-study" key={index} data-kind={part.kind}><div className="x-note__l"><span className="x-note__k">Study</span>
+          <span><b>{part.title}</b> · {part.total} {part.kind === 'deck' ? 'cards' : 'questions'}</span>
+          {part.kind === 'deck' && part.save.page_id && <button type="button" className="x-note__a" onClick={() => go('study', studyRoute(part))}>Open deck</button>}
+          <button type="button" className="btn fill sm" data-act="study-start" onClick={() => go('study', studyStart(part))}>
+            {part.kind === 'deck' ? 'Study the cards' : 'Take the test'}</button>
         </div></div>)
         break
       case 'wiki_fix': notes.push(<Change key={part.id} part={part} path={path} writable={writable} />); break

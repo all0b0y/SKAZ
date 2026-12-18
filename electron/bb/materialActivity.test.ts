@@ -146,3 +146,21 @@ it('puts the Study note of a deck or test made in the turn under its answer, onl
   ]);
   expect(JSON.stringify(messages)).not.toContain('PRIVATE');
 });
+
+it('finds a deck or test by title when a code-mode call keeps only its input', async () => {
+  const messages = await projectChatRows([work(1)], options);
+  const routed = (tool: string, input: unknown) => ({ tool: 'skaz.' + tool, status: 'completed', input });
+  const events = [event(1, { tool: 'execute', result: { metadata: { toolCalls: [
+    routed('skaz_study_make_test', { title: ' Entropy ', questions: [] }),
+    routed('skaz_study_show', { title: 'PRIVATE_SHOW' }),
+    routed('skaz_study_make_deck', { title: 'x'.repeat(301) }),
+    { ...routed('skaz_study_make_deck', { title: 'PRIVATE_FAILED' }), status: 'failed' },
+  ] } } })];
+  const asked: Array<[Array<string>, Array<string>]> = [];
+  const note = { type: 'study', id: 'st-0123456789ab', kind: 'test', title: 'Entropy', total: 3 };
+  await projectMaterialActivity({ events: { list: async () => events } }, threadId, 1, messages, async () => [],
+    async (ids, titles) => { asked.push([ids, titles]); return [note as never]; });
+  expect(asked).toEqual([[[], ['Entropy']]]);
+  expect(messages[0]?.parts.filter((part) => part.type === 'study')).toEqual([note]);
+  expect(JSON.stringify(messages)).not.toContain('PRIVATE');
+});

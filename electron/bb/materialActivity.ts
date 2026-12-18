@@ -48,12 +48,20 @@ function payload(name: string, value: unknown) {
   catch { return null; }
 }
 
-/** A study tool answers with SKAZ's own JSON (`status: shown`, `study_id`); the backend rechecks the chat. */
-function studyBlock(value: unknown): Array<string> {
+type StudyRef = { id: string } | { title: string };
+
+/** A study tool answers with SKAZ's own JSON (`status: shown`, `study_id`); the backend rechecks the chat.
+ * A code-mode agent's routed call keeps only its input: a made deck or test is then named by its title. */
+function studyBlock(value: unknown): Array<StudyRef> {
   const call = record(value);
   const name = call?.status === 'completed' ? libraryAction(call.tool)?.name : undefined;
   const result = record(call?.result);
   if (!name || !studyTools.has(name) || result?.isError || result?.is_error) { return []; }
+  if (call?.result === undefined) {
+    const title = record(call?.input)?.title;
+    return name !== 'skaz_study_show' && typeof title === 'string' && title.trim() && title.length <= 300
+      ? [{ title: title.trim() }] : [];
+  }
   const content = result?.content ?? call?.result;
   const block = Array.isArray(content) ? record(content[0]) : result;
   const text = typeof content === 'string' ? content : block?.text;
@@ -61,7 +69,7 @@ function studyBlock(value: unknown): Array<string> {
   try {
     const data = record(JSON.parse(text));
     const id = data?.study_id;
-    return data?.status === 'shown' && typeof id === 'string' && /^st-[0-9a-f]{12}$/u.test(id) ? [id] : [];
+    return data?.status === 'shown' && typeof id === 'string' && /^st-[0-9a-f]{12}$/u.test(id) ? [{ id }] : [];
   } catch { return []; }
 }
 
@@ -102,7 +110,7 @@ function action(value: unknown): Array<Action> {
 export async function projectMaterialActivity(
   threads: Pick<BbChatSdk['threads'], 'events'>, threadId: string, maxSeq: number, messages: Array<BbChatMessage>,
   visible: (refs: Array<Reference>) => Promise<Array<number>>,
-  study?: (ids: Array<string>) => Promise<Array<KbStudyPart>>,
+  study?: (ids: Array<string>, titles: Array<string>) => Promise<Array<KbStudyPart>>,
 ) {
   const turns = new Map<string, BbChatMessage>();
   let first = maxSeq + 1;
@@ -113,7 +121,7 @@ export async function projectMaterialActivity(
   }
   if (!turns.size) { return; }
   const calls = new Map<KbToolPart, Array<Action>>();
-  const made = new Map<BbChatMessage, Array<string>>();
+  const made = new Map<BbChatMessage, Array<StudyRef>>();
   let beforeSeq = maxSeq + 1;
   for (let page = 0; page < 10; page += 1) {
     const events = await threads.events.list({ threadId, order: 'desc', types: ['item/completed'],
@@ -170,14 +178,18 @@ export async function projectMaterialActivity(
       }
     }
   }
-  const ids = [...new Set([...made.values()].flat())];
-  if (!study || !ids.length) { return; }
+  const refs_ = [...made.values()].flat();
+  const ids = [...new Set(refs_.flatMap((ref) => 'id' in ref ? [ref.id] : []))].slice(0, 64);
+  const titles = [...new Set(refs_.flatMap((ref) => 'title' in ref ? [ref.title] : []))].slice(0, 64);
+  if (!study || (!ids.length && !titles.length)) { return; }
   // A deck or test made in this chat is a Study item: the answer shows its note, never the SDK payload.
-  const found = new Map((await study(ids.slice(0, 64))).map((part) => [part.id, part]));
+  const parts = await study(ids, titles);
+  const byId = new Map(parts.map((part) => [part.id, part]));
+  const byTitle = new Map(parts.map((part) => [part.title.trim(), part]));
   for (const [message, blocks] of made) {
-    for (const id of new Set(blocks)) {
-      const part = found.get(id);
-      if (part && !message.parts.some((item) => item.type === 'study' && item.id === id)) { message.parts.push(part); }
+    for (const ref of blocks) {
+      const part = 'id' in ref ? byId.get(ref.id) : byTitle.get(ref.title);
+      if (part && !message.parts.some((item) => item.type === 'study' && item.id === part.id)) { message.parts.push(part); }
     }
   }
 }

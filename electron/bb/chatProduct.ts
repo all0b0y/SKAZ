@@ -234,9 +234,9 @@ export function createProductBbChatService(options: ProductChatOptions) {
     visibleActivity(binding, refs) {
       return backend.request<Array<number>>('POST', `${BASE}/material-activity`, { ...tuple(binding), refs });
     },
-    async studyParts(binding, studyIds) {
+    async studyParts(binding, studyIds, titles = []) {
       const { parts } = await backend.request<{ parts: Array<KbMessagePart> }>('POST', `${BASE}/study-parts`, {
-        ...tuple(binding), study_ids: studyIds,
+        ...tuple(binding), study_ids: studyIds, study_titles: titles,
       });
       return parts.filter((part): part is KbStudyPart => part.type === 'study');
     },

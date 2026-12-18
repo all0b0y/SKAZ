@@ -34,7 +34,7 @@ export interface BbChatBindings {
   resolveSources(binding: BbChatBinding, refs: Array<BbSourceRef>): Promise<Array<KbCitation>>;
   visibleActivity?(binding: BbChatBinding, refs: Array<{ material_id: string; seg?: number }>): Promise<Array<number>>;
   /** Study notes for decks and tests this chat's agent made or showed; another chat's ids are left out. */
-  studyParts?(binding: BbChatBinding, studyIds: Array<string>): Promise<Array<KbStudyPart>>;
+  studyParts?(binding: BbChatBinding, studyIds: Array<string>, titles?: Array<string>): Promise<Array<KbStudyPart>>;
   legacySnapshot?(chatId: string): Promise<KbChat | null>;
   /** Returns scoped SKAZ context as data for the provider. */
   compose?(binding: BbChatBinding, request: BbChatSend): Promise<string | null>;

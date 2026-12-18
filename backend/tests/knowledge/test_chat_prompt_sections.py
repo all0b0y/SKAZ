@@ -142,3 +142,20 @@ async def test_chat_bound_to_recording_supplies_the_actual_speech(env: Env) -> N
     assert "Плавление льда поглощает теплоту." in user
     assert "recording_status" not in user
     assert "latest transcribed speech" in section(user, "recording_transcript")
+
+
+def test_both_prompts_send_study_requests_to_the_study_tools_not_to_text() -> None:
+    from skaz.knowledge.agents.library_reads import READ_LIMIT_NOTE
+    from skaz.knowledge.chats.context import BB_REPLY_CHECK, bb_instructions
+
+    bb = bb_instructions("ru", has_me=True)
+    desktop = instructions("ru")
+    for prompt in (bb, desktop):
+        assert "never imitate it in" in " ".join(prompt.split())
+        assert "a test, an exam or a quiz" in " ".join(prompt.split())
+    assert "never write test questions or cards as" in " ".join(desktop.split()).lower()
+    assert "Never write test questions or cards as Markdown" in " ".join(bb.split())
+    assert "study tools, never written as text" in " ".join(BB_REPLY_CHECK.split())
+    # The DeepSeek chat that wrote its test as text read the limit note as "stop with words".
+    assert "skaz_study_make_test" in READ_LIMIT_NOTE
+    assert len(bb) < 32_768  # the BB plugin cuts longer instructions

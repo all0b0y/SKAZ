@@ -105,6 +105,28 @@ async def test_a_test_made_in_a_bb_chat_is_a_study_test_shown_only_in_its_chat(
     assert foreign.status_code == 200 and foreign.json() == {"parts": []}
 
 
+async def test_a_code_mode_test_is_found_by_its_title_only_in_its_own_chat(
+    kb_client: httpx.AsyncClient, kb_app: Any,
+) -> None:
+    """OpenCode's `execute` keeps no tool result in BB's timeline, only the input it was called with."""
+    library = await connect(kb_client, kb_app.state.runtime)
+    fields = _tuple()
+    grant = await _bound(kb_client, fields, "grant-titled")
+    made = await _call(kb_client, grant, fields["thread_id"], "skaz_study_make_test",
+                       {"title": "Энтропия", "questions": [_source_question(library)]})
+
+    asked = {**fields, "study_titles": [" Энтропия ", "Энтропия", "Unknown"]}
+    parts = (await kb_client.post(f"{CONTROL}/study-parts", json=asked)).json()["parts"]
+    assert [(part["id"], part["kind"]) for part in parts] == [(made["study_id"], "test")]
+
+    other = _tuple("chat-other", "thread-other")
+    await _bound(kb_client, other, "grant-other-titled")
+    foreign = await kb_client.post(f"{CONTROL}/study-parts", json={**other, "study_titles": ["Энтропия"]})
+    assert foreign.status_code == 200 and foreign.json() == {"parts": []}
+    empty = await kb_client.post(f"{CONTROL}/study-parts", json=fields)
+    assert empty.status_code == 422
+
+
 async def test_own_knowledge_items_follow_the_words_of_the_dispatched_message(
     kb_client: httpx.AsyncClient, kb_app: Any,
 ) -> None:

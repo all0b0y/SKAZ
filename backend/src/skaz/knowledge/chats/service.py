@@ -488,17 +488,10 @@ class ChatService:
                           mode: Mode, card_ids: Sequence[str] | None, *, decks_only: bool = False,
                           limit: int | None = None) -> tuple[str, StudyBlock]:
         agent = await disk_call(study_agent, self.registry.settings)
+        # The choice only picks the judge of open answers, so opening never waits for the agent to
+        # list its models (a cold OpenCode check takes seconds); the judge drops a model it no
+        # longer offers when it runs.
         engine, model, effort = agent.engine, agent.model, agent.effort
-        try:
-            await self._check_model(engine, model, effort)
-        except ChatInvalid:
-            # A remembered model the agent no longer offers: its own default. The choice only picks
-            # the judge of open answers.
-            model, effort = None, None
-        except EngineUnavailable:
-            # The agent can't list its models now (BB mode: SKAZ's own OpenCode lists none, BB's
-            # does): the choice made in BB's picker stands.
-            pass
         message_id = new_id("msg")
         ref = RunRef(run_id="", chat_id=chat.id, message_id=message_id, engine=engine)
         block = await disk_call(study.show_saved, ref, page_ids, mode, card_ids, notify=False,

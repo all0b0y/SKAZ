@@ -50,7 +50,7 @@ def test_a_listed_catalogue_refuses_what_it_lacks_and_an_empty_one_trusts_the_pi
 
 
 async def test_the_chosen_study_model_checks_a_test_fixed_to_another_agent(ready: KnowledgeService) -> None:
-    codex = FakeEngine("codex", script=_covered)
+    codex = FakeEngine("codex", script=_covered, models=(ModelOption("fixed", "Fixed model"),))
     offered = (ModelOption("study-model", "Study model", ("high",)),)
     hermes = FakeEngine("hermes", script=_covered, models=offered)
     engines: dict[EngineId, FakeEngine] = {"codex": codex, "hermes": hermes,

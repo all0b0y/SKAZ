@@ -17,6 +17,7 @@ import { Slash, Tools } from './Tools'
 import { Usage } from './Usage'
 import { scramble, stopScramble, flyTitle, flyInto } from './reference.js';
 import type { Flight } from './reference.js';
+import { keepDraft, keptDraft } from './drafts'
 import { GO, modes, modeOrder } from './paper'
 import { asMention, findMention, reconcile, refItem, tokenLabel } from './references';
 import type { Item, Token } from './references';
@@ -210,7 +211,16 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
   const [mention, point] = useState<{at:number,q:string,input:HTMLTextAreaElement} | null>(null)
   const [slash, setSlash] = useState<{q:string,anchor:HTMLElement,input:HTMLTextAreaElement}>()
   const [folder, nameFolder] = useState(p.title)
-  const [draft, setDraft] = useState<Content>({...blank,text:p.prompt ?? ''})
+  const draftKey = chat?.id ?? 'new'
+  const [draft, setDraft] = useState<Content>(() => p.prompt ? {...blank,text:p.prompt} : keptDraft<Content>(draftKey) ?? blank)
+  const latestDraft = useRef(draft)
+  useEffect(() => {
+    latestDraft.current = draft
+    const kept = {...draft,pin:undefined}
+    keepDraft(draftKey,kept,!draft.text.trim() && !draft.refs.length && !draft.tokens.length)
+  }, [draftKey,draft])
+  // A first message moves to its new chat and unmounts this editor before its state can clear.
+  const forgetSent = (value: Content) => { if (latestDraft.current === value) {keepDraft(draftKey,undefined,true)} }
   const [sending, wait] = useState(false)
   const inflight = useRef(false)
   const palette = useRef<string>()
@@ -337,6 +347,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
           input: { ...request.input, text: plan.message + '\n\n' + request.input.text },
         })
         plan.accepted()
+        if (!quick) {forgetSent(value)}
         if (!advance) {setDraft(old => {
           if (quick) {return old.pin === value.pin ? {...old,pin:undefined} : old}
           return old === value ? blank : old
@@ -348,6 +359,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
         }
         if (message) {
           await onSend(request)
+          if (!quick) {forgetSent(value)}
           if (!advance) {setDraft(old => {
             if (quick) {return old.pin === value.pin ? {...old,pin:undefined} : old}
             return old === value ? blank : old

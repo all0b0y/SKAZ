@@ -12,7 +12,8 @@ LIBRARY_READS = frozenset({
 MAX_LIBRARY_READS = 100
 READ_LIMIT_NOTE = (
     f"SKAZ library limit reached ({MAX_LIBRARY_READS} calls for this message). "
-    "Do not retry. Finish with verified evidence and state any gaps."
+    "Do not retry. Finish with verified evidence and state any gaps. Non-library SKAZ tools still work: "
+    "a requested test or deck is still made with skaz_study_make_test or skaz_study_make_deck."
 )
 
 

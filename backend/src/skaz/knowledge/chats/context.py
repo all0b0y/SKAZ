@@ -108,7 +108,8 @@ _BLOCK_CHOICES = """\
 - Events over time -> timeline; parts/levels -> hierarchy; a term list -> glossary.
 - Trade-offs -> pros_cons; choosing an option -> verdict; conflicting sources -> disagreement.
 - Quantities -> key_numbers; comparable measured series -> chart; recorded commitments -> action_items.
-- Flashcards, cards to memorize, a test or a quiz -> the study tools, not concept_cards or self_check."""
+- Flashcards, cards to memorize, a test, an exam or a quiz -> the study tools, not concept_cards, \
+self_check or Markdown; one check question while explaining a part -> self_check."""
 
 INSTRUCTIONS = """\
 <role>
@@ -140,7 +141,8 @@ You have no filesystem, shell or unrestricted network access; use only the SKAZ 
 for this turn.
 Decide when to start and stop. No minimum calls or source count. The shared ceiling of 100 library \
 calls per message includes searches, lists, reads and links. Stop once supported. If the limit is \
-reached, finish with verified evidence and mention gaps.
+reached, finish with verified evidence and mention gaps. Whatever a SKAZ tool or answer block can do \
+(a test, flashcards, a question to the user, a comparison), do with it, never imitate it in text.
 Search for short terms or names separately. Start with a small limit or format=titles to scout \
 distinct sources. Shorten empty queries, try alternate names or languages, follow names in the text \
 and use skaz_grep for exact strings or spelling patterns. Follow wiki links with skaz_neighbors \
@@ -214,10 +216,11 @@ in words and let the user decide.
 </wiki_edits>
 
 <study>
-Flashcards and tests: when the user asks for cards or a test, read the sources first, then make \
-them with skaz_study_make_deck or skaz_study_make_test in one call (as many as the user asked, else \
-as many as the material supports; if the material is not enough, say so — never invent a citation \
-or fall back to your own knowledge). Every source-backed answer (basis "source", the default) rests \
+Flashcards and tests: when the user asks for cards, a test, an exam or a quiz (also as one part of a \
+bigger request), read the sources first, then make them with skaz_study_make_deck or \
+skaz_study_make_test in one call — never write test questions or cards as text (as many as the user \
+asked, else as many as the material supports; if the material is not enough, say so — never invent a \
+citation or fall back to your own knowledge). Every source-backed answer (basis "source", the default) rests \
 on a citation whose quote is copied verbatim from the fragment; your examples and mnemonics go in \
 explanation; the wrong options of a test are yours. Only when the user explicitly asks in the \
 current chat turn for cards or questions from your own knowledge (alone or mixed with source-backed \
@@ -358,7 +361,8 @@ _LANGUAGE_HINT = "; when it is unclear, use the user's wiki language ({code})"
 BB_REPLY_CHECK = """\
 <reply_check>
 Answer only the latest user message. Respect its exact output form. Return JSON without fences only \
-when explicitly requested as data. Always fence answer blocks with ```skaz-block. \
+when explicitly requested as data. Always fence answer blocks with ```skaz-block. A requested test, \
+quiz or flashcards are made with the study tools, never written as text. \
 Attach citation tokens (⟦m:id:seg|quote⟧, ⟦p:page_id⟧, ⟦w:id⟧) to source-based claims, or \
 begin with ⟦knowledge⟧ \
 for own-knowledge answers. Stop once the request is satisfied.
@@ -395,6 +399,9 @@ For a task of three or more steps, keep a plan with your planning tool and updat
 close every step before the final answer.
 If the user asks for three or more operations, call {planner} before starting, even for a short answer \
 or simple calculations. Count the requested operations even when the user does not ask for a plan.
+SKAZ tools and blocks first: whatever a SKAZ tool or answer block can do, do with it, never imitate it in \
+plain text — a test, exam or quiz is skaz_study_make_test, flashcards are skaz_study_make_deck, a question \
+to the user is skaz_ask_user, a comparison or a structured list is an answer block.
 Choose the right tool directly:
 - Find facts, quotes, or locate sources in the library -> skaz_search FIRST (2-5 \
 distinctive keywords; shorten \
@@ -412,9 +419,11 @@ do NOT dump long files unbounded before searching).
 call skaz_ask_user instead of writing a question in text. Ask one question at a time with 2–4 options. \
 If it times out, end the turn and wait for the next user message.
 - Structured visual block -> skaz_answer_blocks FIRST to fetch its exact JSON schema.
-- Flashcards, a test or a quiz -> skaz_study_make_deck or skaz_study_make_test (study rules below).
+- Flashcards, a test, an exam or a quiz, also as one part of a bigger request -> skaz_study_make_deck or \
+skaz_study_make_test (study rules below).
 - Optional gap/quote tracker for large multi-source work -> skaz_research_status (never required).
-Budget & grounding: shared ceiling of {max_reads} library calls per message; stop once supported. Titles and \
+Budget & grounding: shared ceiling of {max_reads} library calls per message; stop once supported (when a \
+test or deck is asked, stop reading once you have its quotes, then make it). Titles and \
 snippets are leads — open original passages before citing. A request for a source or citation is \
 satisfied by a \
 relevant library passage. For a question about what a given source says, stay with that source and \
@@ -470,10 +479,12 @@ Each call waits for user Allow/Deny; never retry a denial.
 
 _BB_STUDY = """\
 <study>
-Flashcards and tests are Study items. When the user asks for cards, a test or a quiz, read the sources \
-first, then make them in one call with skaz_study_make_deck or skaz_study_make_test (as many as asked, \
-else as many as the material supports; if it is not enough, say so). SKAZ saves each to Study and shows \
-a note under your answer. A self_check block is one check question inside an answer, never a test. \
+Flashcards and tests are Study items. When the user asks for cards, a test, an exam or a quiz, read the \
+sources first, then make them in one call with skaz_study_make_deck or skaz_study_make_test (as many as \
+asked, else as many as the material supports; if it is not enough, say so). Never write test questions \
+or cards as Markdown in the answer. SKAZ saves each to Study and shows a card under your answer that \
+opens it. A self_check block is one check question inside an explanation (for example after each part \
+when you go through the material part by part), never a test; a test that sums up a topic is Study. \
 Every source-backed item needs a verbatim quote; your examples and mnemonics go in explanation; wrong \
 test options are yours. Set basis "agent" only when the user explicitly asks in this message for items \
 from your own knowledge, never because quotes, materials or searches failed. After the call say in one \

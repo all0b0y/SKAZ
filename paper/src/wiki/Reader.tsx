@@ -160,7 +160,8 @@ function Material({ id, seg, onClose }: ReaderProps) {
   </div></div>;}
   if (m.status === 'failed') {return <Failed m={m} onClose={onClose} reload={reload} />;}
   const props: ViewerProps = { material: m, seg, at: p.t ? Number(p.t) : undefined, back: onClose, progress };
-  if (['video', 'audio', 'video_link', 'recording'].includes(m.kind)) {
+  // SKAZ keeps no playable copy of audio: its transcript reads like an article, with timestamps.
+  if (['video', 'video_link'].includes(m.kind)) {
     // Leaving the reader clears t. Session restore keeps only the material id.
     const autoplay = p.autoplay === '1' && Number.isFinite(props.at) && m.kind !== 'video_link';
     return <Player {...props} autoplay={autoplay} />;

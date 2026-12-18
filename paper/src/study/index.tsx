@@ -83,13 +83,13 @@ export default function Study() {
     starting.current = true;
     void fetchStudy(args).then(study => {
       if (!study.total) {toast('No cards or questions are ready.'); return;}
-      if (p.d || p.review || p.test || p.block || unclear) {go('study');}
+      if (p.d || p.review || p.test || p.block || p.cards || unclear) {go('study');}
       show({block:study, five:!!args.five});
     }).catch(report).finally(() => {
       starting.current = false;
       setBusy(false);
     });
-  }, [p.d,p.review,p.test,p.block,unclear]);
+  }, [p.d,p.review,p.test,p.block,p.cards,unclear]);
   const start = useCallback((args:Start = {}) => {
     setBusy(true);
     begin(args);
@@ -111,7 +111,8 @@ export default function Study() {
   }
   useEffect(() => {
     if (p.review || p.test || p.block) {begin({five:p.review === '5', test:p.test, block:p.block});}
-  }, [p.review, p.test, p.block, begin]);
+    else if (p.cards) {begin({ids:[p.cards]});}
+  }, [p.review, p.test, p.block, p.cards, begin]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (unclear || e.key !== 'Enter' || e.defaultPrevented || !stats?.ready || e.isComposing || e.repeat || session || p.d ||
