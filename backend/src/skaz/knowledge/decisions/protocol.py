@@ -71,6 +71,7 @@ class Undecided:
     """Below the calibrated threshold, unavailable, or failed — with a plain reason."""
 
     reason: str
+    transient: bool = field(default=False, compare=False, repr=False)
 
 
 Answer = ChoiceAnswer | YesNoAnswer | ScoreAnswer | Undecided

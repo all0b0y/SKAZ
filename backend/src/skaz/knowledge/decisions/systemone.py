@@ -237,11 +237,15 @@ class OpenRouterJevDecider:
 
     async def _ask_group(self, questions: list[Question]) -> list[Answer]:
         if not self._consent():
-            return [Undecided("Cloud decisions are off: allow sending wiki text to OpenRouter first.")
-                    for _ in questions]
+            return [
+                Undecided("Cloud decisions are off: allow sending wiki text to OpenRouter first.",
+                          transient=True)
+                for _ in questions
+            ]
         key = self._api_key()
         if not key:
-            return [Undecided("Add an OpenRouter API key to use cloud decisions.") for _ in questions]
+            return [Undecided("Add an OpenRouter API key to use cloud decisions.", transient=True)
+                    for _ in questions]
         try:
             request = build_request(questions, model=self.model)
         except ValueError as error:
@@ -252,17 +256,19 @@ class OpenRouterJevDecider:
                 headers={"Authorization": f"Bearer {key}", "X-Title": "SKAZ"},
             )
         except httpx.TimeoutException:
-            return [Undecided("OpenRouter did not answer in time.") for _ in questions]
+            return [Undecided("OpenRouter did not answer in time.", transient=True) for _ in questions]
         except httpx.HTTPError:
-            return [Undecided("SKAZ couldn't reach OpenRouter. Check the internet connection.")
-                    for _ in questions]
+            return [
+                Undecided("SKAZ couldn't reach OpenRouter. Check the internet connection.", transient=True)
+                for _ in questions
+            ]
         if response.status_code != 200:
             reason = _http_reason(response.status_code)
-            return [Undecided(reason) for _ in questions]
+            return [Undecided(reason, transient=True) for _ in questions]
         try:
             body = response.json()
         except ValueError:
-            return [Undecided(UNREADABLE) for _ in questions]
+            return [Undecided(UNREADABLE, transient=True) for _ in questions]
         return [apply_thresholds(question, answer, self.thresholds)
                 for question, answer in zip(questions, parse_response(request, body), strict=True)]
 

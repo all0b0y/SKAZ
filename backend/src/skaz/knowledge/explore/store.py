@@ -349,7 +349,11 @@ class ExploreStore:
         ``area_ids`` is the whole scope of an area (itself and below, or what a custom area collects), the
         same set its tile counts (review R1-06)."""
         where, params = self._scope(area_ids, task_id)
-        shown = where + ("" if include_covered else " AND label != 'covered'")
+        shown = (
+            where
+            + " AND coalesce(json_extract(details_json, '$.no_text'), 0) = 0"
+            + ("" if include_covered else " AND label != 'covered'")
+        )
         rank = _FOR_YOU if for_you else ""
         with self.db.read() as connection:
             rows = connection.execute(
@@ -463,6 +467,14 @@ class ExploreStore:
 
     def dismissed_work_ids(self, work_ids: Sequence[str]) -> set[str]:
         return {wid for wid, (_, dismissed) in self.work_states(work_ids).items() if dismissed}
+
+    def clear_stale_importing(self) -> None:
+        with self.db.write() as connection:
+            connection.execute(
+                "UPDATE explore_findings "
+                "SET details_json = json_set(details_json, '$.importing', json('false')) "
+                "WHERE coalesce(json_extract(details_json, '$.importing'), 0) = 1",
+            )
 
     def materials_of_works(self, work_ids: Sequence[str]) -> dict[str, str]:
         """work id → the material it became through any search (added once, «In materials» everywhere)."""

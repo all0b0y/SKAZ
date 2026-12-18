@@ -172,7 +172,8 @@ def _begin_bb_discussion(kb: KnowledgeService, finding_id: str, title: str, engi
         chat_id = row.details.get("bb_discuss_chat_id")
         if isinstance(chat_id, str):
             bound = connection.execute(
-                "SELECT 1 FROM bb_chat_bindings WHERE chat_id = ? AND library_id = ? AND "
+                "SELECT 1 FROM bb_chat_bindings WHERE chat_id = ? AND library_id = ? "
+                "AND archived_at_ms IS NULL AND "
                 "json_extract(scope, '$.kind') = 'finding' AND json_extract(scope, '$.finding_id') = ?",
                 (chat_id, library_id, finding_id),
             ).fetchone()
@@ -201,6 +202,20 @@ async def discuss_finding(desk: Any, finding: KbFinding) -> KbDiscussion:
     """
     if bb_desktop_mode():
         engine = desk.chats.registry.default()
+        if engine not in ("codex", "hermes", "opencode"):
+            views = {v.engine: v for v in await desk.chats.registry.views()}
+            engine = (
+                next(
+                    (cand for cand in ("codex", "hermes", "opencode")
+                     if cand in views and views[cand].state == "ready"),
+                    None,
+                )
+                or next(
+                    (cand for cand in ("codex", "hermes", "opencode")
+                     if cand in views and views[cand].status.installed),
+                    "codex",
+                )
+            )
         return await disk_call(
             _begin_bb_discussion, desk.kb, finding.id, finding.work.title[:120], engine,
         )

@@ -77,7 +77,7 @@ from ..api.schemas_explore_common import (
 )
 from ..api.schemas_science import KbSciencePayload, KbScienceResults, KbScienceSearch, KbScienceWork
 from ..areas.protocols import AreaDirectory, SignalRecorder
-from ..decisions.protocol import ChoiceAnswer, ChoiceQuestion, DecisionLayer
+from ..decisions.protocol import ChoiceAnswer, ChoiceQuestion, DecisionLayer, Undecided
 from ..errors import KnowledgeError, NotFound
 from ..freshness.protocols import PublicationDates
 from ..freshness.store import FreshnessStore
@@ -276,6 +276,9 @@ class ExploreFunnel:
         """Continue the approved chat search locally. Paid work requires a separate Continue."""
         if not works or not await self._science_enabled():
             return
+        science_store = getattr(self._client(), "store", None)
+        if science_store is not None:
+            await disk_call(science_store.save_works, works, datetime.now(UTC))
         await self._start(
             "explore", None, None, KbFunnelStart(query=query, channels=["search"]),
             free_only=False, chat=_ChatCandidates(chat_id, search_id, works),
@@ -465,6 +468,7 @@ class ExploreFunnel:
         pauses again with ``app_exit`` and waits for Continue."""
         if self.science is None or self.kb.view().state == "not_configured":
             return []
+        await disk_call(self.store.clear_stale_importing)
         resumed: list[str] = []
         for job in await disk_call(self.job_store.active):
             if (
@@ -732,8 +736,8 @@ class ExploreFunnel:
         except ScienceStop as stop:
             retry = stop.retry_at.isoformat() if stop.retry_at is not None else None
             await self._stop(run_id, stop.stop_reason, retry_at=retry)
-        except NoveltyUnavailable:
-            await self._stop(run_id, "provider_unavailable")
+        except NoveltyUnavailable as error:
+            await self._stop(run_id, error.reason)
         except Exception as error:
             logger.error("Explore run %s failed: %s", run_id, type(error).__name__)
             with contextlib.suppress(Exception):
@@ -950,6 +954,16 @@ class ExploreFunnel:
             results = await self._science(run.id, self._client().search(search, run_id=run.id))
             await disk_call(self._record_works, run.id, "search", results.works, [], done)
             _raise_partial(results)
+        else:
+            if not await self._science_enabled():
+                gate = self._gates.get(run.id)
+                if gate is not None and not gate.done():
+                    gate.set_result(False)
+                    raise _Refused()
+                raise ScienceConsentRequired()
+            gate = self._gates.get(run.id)
+            if gate is not None and not gate.done():
+                gate.set_result(True)
 
     async def _seeds(self, run: RunRow, done: set[str]) -> list[tuple[Seed, KbScienceWork]]:
         seeds = await disk_call(self._seed_sources, run)
@@ -1028,6 +1042,7 @@ class ExploreFunnel:
         if not pending:
             return
         found_before = self.store.found_work_ids(pending, task_id=run.task_id)
+        dismissed = self.store.dismissed_work_ids(pending)
         explicit = run.request.get("dates") is not None
         window = _window(run.request)
         today = date.fromisoformat(str(run.request.get("today") or self._today().isoformat()))
@@ -1039,7 +1054,7 @@ class ExploreFunnel:
             reason: str | None = None
             if data.get("override"):
                 pass  # The user's explicit override is carried by a Check novelty click.
-            elif cid in found_before:
+            elif cid in found_before or cid in dismissed:
                 reason = "found_before"
             elif (material_id := in_library(self.kb, work)) is not None:
                 reason = "in_library"
@@ -1087,7 +1102,11 @@ class ExploreFunnel:
                     self.job_store.earlier_result, cid, "decision", owners=_RUN_OWNERS, exclude_job=run.id
                 )
                 reused = json.loads(earlier) if earlier else None
-                if reused is not None and reused.get("scope") == scope:
+                if (
+                    reused is not None
+                    and reused.get("reason") != "undecided"
+                    and reused.get("scope") == scope
+                ):
                     await disk_call(
                         self.job_store.complete, run.id, cid, "decision", _json({**reused, "reused": True})
                     )
@@ -1114,7 +1133,11 @@ class ExploreFunnel:
                     for work in works
                 ]
                 answers = await layer.ask_many(questions)
+                transient_hit = False
                 for cid, answer in zip(asked, answers, strict=True):
+                    if isinstance(answer, Undecided) and answer.transient:
+                        transient_hit = True
+                        continue
                     areas = list(run.request.get("area_options") or [])
                     area_id = (
                         collected[cid].get("area_id")
@@ -1134,6 +1157,9 @@ class ExploreFunnel:
                     await disk_call(
                         self.job_store.complete, run.id, cid, "decision", _json({**verdict, "scope": scope})
                     )
+                if transient_hit:
+                    await self._stop(run.id, "provider_unavailable")
+                    return False
             await self._progress(run, "decision")
         return True
 
@@ -1486,21 +1512,30 @@ class ExploreFunnel:
 
     def _findings_of(self, rows: Sequence[FindingRow]) -> list[KbFinding]:
         origins = self.store.origins(list(dict.fromkeys(row.run_id for row in rows)))
-        material_marks = self.directory.read_marks([row.material_id for row in rows if row.material_id])
-        states = self.store.work_states(list(dict.fromkeys(row.work_id for row in rows)))
-        added = self.store.materials_of_works(list(dict.fromkeys(row.work_id for row in rows)))
+        existing_row_mids = {
+            row.material_id: row.material_id
+            for row in rows
+            if row.material_id and self.kb.material_repo.get(row.material_id) is not None
+        }
+        material_marks = self.directory.read_marks(list(existing_row_mids.values()))
+        row_work_ids = list(dict.fromkeys(row.work_id for row in rows))
+        states = self.store.work_states(row_work_ids)
+        added = {
+            wid: mid
+            for wid, mid in self.store.materials_of_works(row_work_ids).items()
+            if self.kb.material_repo.get(mid) is not None
+        }
         publications = FreshnessStore(self.kb.db).get_publications(
-            [*added.values(), *(row.material_id for row in rows if row.material_id)]
+            [*added.values(), *existing_row_mids.values()]
         )
         findings = []
         for row in rows:
-            mark: KbReadMarkValue | None
-            if row.material_id is not None:
-                mark = material_marks.get(row.material_id)
-            else:
-                mark = self._finding_mark(row.id).value
+            row_mid = existing_row_mids.get(row.material_id or "") if row.material_id else None
+            mark: KbReadMarkValue | None = (
+                material_marks.get(row_mid) if row_mid is not None else self._finding_mark(row.id).value
+            )
             details = row.details
-            material_id = row.material_id or added.get(row.work_id)
+            material_id = row_mid or added.get(row.work_id)
             work = details["work"]
             publication = publications.get(material_id) if material_id else None
             if publication and (
@@ -1531,7 +1566,12 @@ class ExploreFunnel:
                         "material_id": material_id,
                         "text_available": details.get("text_available") or "unchecked",
                         "created_at": row.created_at,
-                        **_reading_facts(row, states.get(row.work_id), added.get(row.work_id)),
+                        **_reading_facts(
+                            row,
+                            states.get(row.work_id),
+                            material_id,
+                            has_material_override=material_id is not None,
+                        ),
                     }
                 )
             )
@@ -1739,12 +1779,20 @@ def _read_url(work: KbScienceWork, checked: str | None) -> str | None:
 
 
 def _reading_facts(
-    row: FindingRow, state: tuple[str | None, str | None] | None, material_id: str | None
+    row: FindingRow,
+    state: tuple[str | None, str | None] | None,
+    material_id: str | None,
+    *,
+    has_material_override: bool | None = None,
 ) -> dict[str, Any]:
     details = row.details
     work = KbScienceWork.model_validate(details["work"])
     seen_at, dismissed_at = state or (None, None)
-    has_material = bool(row.material_id or material_id)
+    has_material = (
+        bool(row.material_id or material_id)
+        if has_material_override is None
+        else has_material_override
+    )
     importing = bool(details.get("importing")) and not has_material
     finding_state: KbFindingState
     if has_material:

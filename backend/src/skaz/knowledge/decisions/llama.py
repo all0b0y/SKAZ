@@ -81,11 +81,12 @@ class LlamaClient:
         try:
             body = await self._post(f"{base_url}/v1/systemone", request.body, headers)
         except _Failure as failure:
-            return [Undecided(failure.reason) for _ in questions]
+            return [Undecided(failure.reason, transient=True) for _ in questions]
         except httpx.TimeoutException:
-            return [Undecided("The local decision model did not answer in time.") for _ in questions]
+            return [Undecided("The local decision model did not answer in time.", transient=True)
+                    for _ in questions]
         except httpx.HTTPError:
-            return [Undecided(SERVER_GONE) for _ in questions]
+            return [Undecided(SERVER_GONE, transient=True) for _ in questions]
         return parse_response(request, body)
 
     async def _labels(self, base_url: str, question: Question, headers: dict[str, str]) -> Answer:
@@ -100,20 +101,20 @@ class LlamaClient:
             }, headers)
             text = rendered.get("prompt") if isinstance(rendered, dict) else None
             if not isinstance(text, str):
-                return Undecided(UNREADABLE)
+                return Undecided(UNREADABLE, transient=True)
             body = await self._post(f"{base_url}/completion", {
                 "prompt": text, "n_predict": 1, "n_probs": N_PROBS, "temperature": 0,
                 "cache_prompt": True,
             }, headers)
         except _Failure as failure:
-            return Undecided(failure.reason)
+            return Undecided(failure.reason, transient=True)
         except httpx.TimeoutException:
-            return Undecided("The local decision model did not answer in time.")
+            return Undecided("The local decision model did not answer in time.", transient=True)
         except httpx.HTTPError:
-            return Undecided(SERVER_GONE)
+            return Undecided(SERVER_GONE, transient=True)
         top = next_token_probabilities(body)
         if top is None:
-            return Undecided(UNREADABLE)
+            return Undecided(UNREADABLE, transient=True)
         distribution = label_distribution(top, prompt.labels)
         if distribution is None:
             return Undecided(NO_LABEL)

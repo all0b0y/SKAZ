@@ -85,6 +85,8 @@ def forget_material(db: KnowledgeDatabase, material_id: str, *, library_id: str 
         connection.execute("DELETE FROM card_diagrams WHERE material_id = ?", (material_id,))
         connection.execute("DELETE FROM wiki_checkpoints WHERE material_id = ?", (material_id,))
         connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?", (material_id,))
+        connection.execute("UPDATE explore_findings SET material_id = NULL WHERE material_id = ?",
+                           (material_id,))
 
 
 def is_user_part(part: object) -> bool:

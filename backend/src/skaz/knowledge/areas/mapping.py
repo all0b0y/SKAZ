@@ -203,6 +203,9 @@ class TopicMapper:
             await self._waits([topic], "decision_failed")
             return False
         if isinstance(answer, Undecided):
+            if answer.transient:
+                await self._waits([topic], "decision_failed")
+                return False
             return await disk_call(self.topics.store_mapping, topic.id, topic.name, None, "undecided")
         if not isinstance(answer, ChoiceAnswer):
             await self._waits([topic], "undecided")

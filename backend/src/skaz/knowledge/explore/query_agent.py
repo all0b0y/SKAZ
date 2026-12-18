@@ -70,11 +70,11 @@ def _term(value: object) -> str:
     words = term.split()
     if not 2 <= len(words) <= 5 or len(term) > TERM_CHARS:
         return ""
-    # Word parts may be hyphenated, but punctuation, digits and non-Latin characters never leave.
+    # Word parts may be hyphenated alphanumerics containing at least one ASCII letter (e.g. GPT-4, 3D).
     if any(
-        not part or not part.isascii() or not part.isalpha()
+        not part or not part.isascii() or not part.isalnum()
         for word in words for part in word.split("-")
-    ):
+    ) or any(not any(ch.isalpha() for ch in word) for word in words):
         return ""
     return term if detect_instruction(term) is None else ""
 

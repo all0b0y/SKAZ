@@ -20,9 +20,11 @@ from typing import Any, cast, get_args
 from ...native_io import disk_call
 from ..agents.background_registry import BackgroundLookup
 from ..agents.engine import AgentTurn, Failed, TurnMessage, collect
+from ..agents.last_choice import LastChoice
 from ..agents.prompting import untrusted_block
+from ..agents.registry import EngineUnavailable
 from ..api.schemas_explore import KbFindingChannel, KbFindingLabel, KbThesis
-from ..api.schemas_explore_common import KbExplorePageRef
+from ..api.schemas_explore_common import KbExplorePageRef, KbStopReason
 from ..api.schemas_science import KbScienceWork
 from ..errors import KnowledgeError
 from ..index.search import WIKI_PAGES_ONLY
@@ -168,6 +170,10 @@ class NoveltyUnavailable(KnowledgeError):
 
     status_code = 502
 
+    def __init__(self, message: str, *, reason: KbStopReason = "provider_unavailable") -> None:
+        super().__init__(message)
+        self.reason: KbStopReason = reason
+
 
 @dataclass(frozen=True)
 class Claim:
@@ -260,7 +266,7 @@ def parse_answer(answer: Mapping[str, Any], claims: Sequence[Sequence[Claim]]) -
     by_work: dict[int, Any] = {}
     for item in answer.get("works") or ():
         if isinstance(item, Mapping):
-            match = re.fullmatch(r"W?(\d+)", str(item.get("work", "")).strip())
+            match = re.fullmatch(r"(?:work\s+)?W?(\d+)", str(item.get("work", "")).strip(), re.IGNORECASE)
             if match:
                 by_work.setdefault(int(match.group(1)), item.get("theses"))
     results: list[list[KbThesis]] = []
@@ -274,7 +280,7 @@ def parse_answer(answer: Mapping[str, Any], claims: Sequence[Sequence[Claim]]) -
                 continue
             refs: list[KbExplorePageRef] = []
             for ref in raw.get("refs") or ():
-                match = re.fullmatch(rf"c?{index}\.(\d+)", str(ref).strip())
+                match = re.fullmatch(rf"\[?c?{index}\.(\d+)\]?", str(ref).strip(), re.IGNORECASE)
                 number = int(match.group(1)) if match else 0
                 if 1 <= number <= len(found):
                     claim = found[number - 1]
@@ -337,15 +343,37 @@ class AgentNoveltyChecker:
             await disk_call(self.claims.for_text, f"{work.title} {work.abstract or ''}") for work in works
         ]
         registry = self._registry()
-        engine = await registry.require_known(await disk_call(registry.default))
+        try:
+            engine_id = await disk_call(registry.default)
+            settings = getattr(registry, "settings", None)
+            choice = await disk_call(LastChoice(settings).get, engine_id) if settings is not None else None
+            engine = await registry.require_known(engine_id)
+        except EngineUnavailable as error:
+            raise NoveltyUnavailable(
+                str(error) or "Choose a chat agent before checking novelty.",
+                reason="agent_required",
+            ) from error
+        except KnowledgeError as error:
+            raise NoveltyUnavailable(str(error), reason="provider_unavailable") from error
+        model, effort = choice or (None, None)
         turn = AgentTurn(
             run_id=f"novelty-{uuid.uuid4().hex[:12]}",
             messages=(TurnMessage("user", build_prompt(works, found)),),
             instructions=INSTRUCTIONS,
             tools=None,
+            model=model,
+            effort=effort,
             response_schema=SCHEMA,
         )
-        result = await collect(engine.run(turn))
+        try:
+            result = await collect(engine.run(turn))
+        except EngineUnavailable as error:
+            raise NoveltyUnavailable(
+                str(error) or "Choose a chat agent before checking novelty.",
+                reason="agent_required",
+            ) from error
+        except KnowledgeError as error:
+            raise NoveltyUnavailable(str(error), reason="provider_unavailable") from error
         if isinstance(result.terminal, Failed):
             logger.warning("Novelty check failed for %d works", len(works))
             raise NoveltyUnavailable("The agent couldn't compare these works with your wiki.")
@@ -353,4 +381,7 @@ class AgentNoveltyChecker:
             answer = parse_object(result.text)
         except ValueError as error:
             raise NoveltyUnavailable("The agent's answer wasn't the expected comparison.") from error
-        return parse_answer(answer, found)
+        parsed = parse_answer(answer, found)
+        if not any(parsed):
+            raise NoveltyUnavailable("The agent's answer did not contain any valid novelty theses.")
+        return parsed

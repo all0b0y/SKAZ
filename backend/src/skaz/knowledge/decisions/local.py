@@ -563,7 +563,7 @@ class LocalDecider:
         try:
             base_url, api_key = await self.manager.ensure_running()
         except LocalUnavailable as error:
-            answers: list[Answer] = [Undecided(error.message) for _ in questions]
+            answers: list[Answer] = [Undecided(error.message, transient=True) for _ in questions]
         else:
             raw = await self.client.answer(base_url, questions, mode=self.manager.model.mode, api_key=api_key)
             self.manager.touch()

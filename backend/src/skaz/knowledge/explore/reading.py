@@ -111,6 +111,8 @@ class ReadingDesk:
             # The request's snapshot can predate another click's completed import.
             row = await disk_call(self.store.finding, finding.id)
             material_id = (row.material_id if row is not None else None) or finding.material_id
+            if material_id is not None and await disk_call(self.kb.material_repo.get, material_id) is None:
+                material_id = None
             if material_id is not None:
                 content = (row.details.get("imported_content") if row else None) or finding.imported_content
                 if content not in ("pdf", "full_text", "abstract_only", "link_only"):
