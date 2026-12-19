@@ -388,3 +388,45 @@ async def test_spatial_captions_and_hidden_segs_preserve_reading_order(
     assert table_fig["caption"] == "Table 1: Ablation results."
     assert table_fig["hidden_segs"] == [5]
     assert table_fig["after_seg"] == 4  # right AFTER Table 1 caption (above table)
+
+
+def test_match_paragraph_boxes_skips_stray_tokens_and_preserves_order() -> None:
+    lines = [
+        ((10.0, 10.0, 50.0, 20.0), "1"),
+        ((40.0, 60.0, 300.0, 74.0), "Introduction to the method."),
+        ((40.0, 80.0, 300.0, 94.0), "Second sentence continues."),
+        ((40.0, 200.0, 300.0, 214.0), "Table 1: Main results."),
+    ]
+    matched_noise, idx = document_card._match_paragraph_boxes(
+        "Unrelated paragraph mentioning 1 somewhere inside.", lines, 0
+    )
+    assert matched_noise == [] and idx == 0
+    matched_intro, idx = document_card._match_paragraph_boxes(
+        "Introduction to the method. Second sentence continues.", lines, idx
+    )
+    assert matched_intro == [lines[1][0], lines[2][0]] and idx == 3
+    matched_cap, idx = document_card._match_paragraph_boxes("Table 1: Main results.", lines, idx)
+    assert matched_cap == [lines[3][0]] and idx == 4
+
+
+def test_hidden_inside_hides_sandwiched_form_xobject_labels_only() -> None:
+    def _frag(seg: int, text: str) -> Any:
+        return type("F", (), {"seg": seg, "text": text})()
+
+    f1 = _frag(1, "Attention Visualizations")
+    f2 = _frag(2, "<EOS> <pad> <pad> <pad>")
+    f3 = _frag(3, "This is a real multi-sentence paragraph. It must stay visible.")
+    f4 = _frag(4, "Figure 3: Attention weights.")
+    positioned = [
+        (KbClipRect(x=0.1, y=0.08, w=0.4, h=0.03), f1),
+        (KbClipRect(x=0.1, y=0.40, w=0.6, h=0.05), f4),
+    ]
+    fig_rect = KbClipRect(x=0.15, y=0.12, w=0.7, h=0.25)
+    hidden = figures._hidden_inside(
+        fig_rect,
+        positioned,
+        "Figure 3: Attention weights.",
+        page_fragments=[f1, f2, f3, f4],
+        kind="picture",
+    )
+    assert hidden == [2]

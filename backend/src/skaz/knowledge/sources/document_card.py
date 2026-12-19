@@ -484,6 +484,56 @@ def _in_reading_order(blocks: list[CardBlock], width: float) -> list[CardBlock]:
     return result
 
 
+def _match_paragraph_boxes(
+    text: str, lines: Sequence[tuple[Box, str]], start: int
+) -> tuple[list[Box], int]:
+    """Match one guarded paragraph sequentially to PDF drawing lines without corrupting `start`."""
+    key = _key(text)
+    if not key:
+        return [], start
+    matched: list[Box] = []
+    cursor = 0
+    matched_chars = 0
+    end_j = start
+    anchor_limit = max(12, len(key) // 4)
+    single_exact = False
+    for j in range(start, len(lines)):
+        pos, line = lines[j]
+        lkey = _key(line)
+        if not lkey:
+            continue
+        if not matched:
+            if len(lkey) < 4 and lkey != key:
+                continue
+            found_at = key.find(lkey)
+            if 0 <= found_at <= anchor_limit:
+                matched.append(pos)
+                cursor = found_at + len(lkey)
+                matched_chars = len(lkey)
+                end_j = j + 1
+                single_exact = lkey == key
+                if cursor >= len(key):
+                    break
+        else:
+            prev = matched[-1]
+            if abs(pos[1] - prev[3]) > 24 or pos[1] < prev[1] - 12:
+                break
+            search_from = max(0, cursor - 4) if len(lkey) >= 4 else cursor
+            found_at = key.find(lkey, search_from)
+            if found_at != -1 and found_at - cursor <= 25:
+                matched.append(pos)
+                cursor = max(cursor, found_at + len(lkey))
+                matched_chars += len(lkey)
+                end_j = j + 1
+                if cursor >= len(key):
+                    break
+            else:
+                break
+    if matched and (matched_chars >= 0.35 * len(key) or matched_chars >= 16 or single_exact):
+        return matched, end_j
+    return [], start
+
+
 def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="skaz-pdf-text") as work:
         text_task = work.submit(extract_pdf, data)
@@ -514,18 +564,8 @@ def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
         chart_boxes = () if page.whole else tuple(page.charts)
         line_index = 0
         for index, p in enumerate(source):
-            key = _key(p.text)
             # Match guarded paragraphs to drawing positions. Geometry never introduces new text.
-            matched: list[Box] = []
-            for j in range(line_index, len(page.lines)):
-                pos, line = page.lines[j]
-                if _key(line) and _key(line) in key:
-                    matched.append(pos)
-                    line_index = j + 1
-                    if _key(line) == key:
-                        break
-                elif matched:
-                    break
+            matched, line_index = _match_paragraph_boxes(p.text, page.lines, line_index)
             if matched and all(any(_inside(b, c) for c in chart_boxes) for b in matched):
                 continue
             pos = _union(matched) if matched else (20, 20 + index * 14, page.width - 20, 33 + index * 14)

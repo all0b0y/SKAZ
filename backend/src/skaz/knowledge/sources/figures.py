@@ -310,7 +310,7 @@ def _inspect_image(card: CardWindow, n: int, box: KbClipRect, *, whole: bool,
 def _pad_visual_rect(
     box: KbClipRect,
     *,
-    top: float = 0.015,
+    top: float = 0.010,
     side: float = 0.01,
     bottom: float = 0.01,
     text_boxes: Sequence[KbClipRect] = (),
@@ -323,10 +323,10 @@ def _pad_visual_rect(
     for tb in text_boxes:
         if min(tb.x + tb.w, right) <= max(tb.x, left):
             continue
-        if tb.y + tb.h <= box.y + 0.002:
-            upper = max(upper, tb.y + tb.h + 0.002)
-        elif tb.y >= box.y + box.h - 0.002:
-            lower = min(lower, tb.y - 0.002)
+        if tb.y + tb.h <= box.y + 0.004:
+            upper = max(upper, tb.y + tb.h + 0.004)
+        elif tb.y >= box.y + box.h - 0.004:
+            lower = min(lower, tb.y - 0.004)
     upper = min(upper, box.y)
     lower = max(lower, box.y + box.h)
     return KbClipRect(x=left, y=upper, w=max(1e-6, right - left), h=max(1e-6, lower - upper))
@@ -459,6 +459,9 @@ def _hidden_inside(
     rect: KbClipRect,
     positioned: Sequence[tuple[KbClipRect, Any]],
     cap_text: str | None,
+    *,
+    page_fragments: Sequence[Any] = (),
+    kind: RegionKind | None = None,
 ) -> list[int]:
     hidden: list[int] = []
     seen: set[int] = set()
@@ -469,6 +472,29 @@ def _hidden_inside(
         if tb_area > 0.0 and (_intersection(tb, rect) / tb_area) >= 0.55:
             hidden.append(int(frag.seg))
             seen.add(int(frag.seg))
+    # On native PDFs where Form XObjects omit top-level text boxes (data-flow="1"),
+    # short sandwiched label/tick fragments between positioned text above and below
+    # a chart/picture belong inside that figure crop rather than body prose.
+    if kind in ("chart", "picture") and len(positioned) >= 2 and page_fragments:
+        pos_by_seg = {int(frag.seg): tb for tb, frag in positioned}
+        above_segs = [seg for seg, tb in pos_by_seg.items() if (tb.y + tb.h / 2) < rect.y + 0.02]
+        below_segs = [seg for seg, tb in pos_by_seg.items() if (tb.y + tb.h / 2) > rect.y + rect.h - 0.02]
+        lo_seg = max(above_segs) if above_segs else -1
+        hi_seg = min(below_segs) if below_segs else 10**9
+        for frag in page_fragments:
+            seg = int(frag.seg)
+            if (
+                seg in seen
+                or seg in pos_by_seg
+                or not (lo_seg < seg < hi_seg)
+                or _CAPTION.match(frag.text)
+                or (cap_text and frag.text == cap_text)
+            ):
+                continue
+            text = frag.text.strip()
+            if len(text) < 160 and len(text.split()) <= 20 and ". " not in text:
+                hidden.append(seg)
+                seen.add(seg)
     return hidden
 
 
@@ -554,9 +580,11 @@ def _on_page(
             data: KbChartData | None = None
             if requested == fid and region.kind == "chart":
                 _, data = _inspect_image(card, n, padded, whole=False, read=True)
-            cap_match = _match_caption(padded, region.kind, captions, used_captions, len(visual))
+            cap_match = _match_caption(region.rect, region.kind, captions, used_captions, len(visual))
             cap_text = cap_match[1] if cap_match is not None else None
-            hidden = _hidden_inside(padded, positioned, cap_text)
+            hidden = _hidden_inside(
+                padded, positioned, cap_text, page_fragments=page_fragments, kind=region.kind
+            )
             results.append(
                 KbFigure(
                     id=fid,
@@ -599,7 +627,11 @@ def _on_page(
             else _match_caption(box, None, captions, used_captions, len(raw_figures))
         )
         cap_text = cap_match[1] if cap_match is not None else None
-        hidden = [] if source == "page" else _hidden_inside(box, positioned, cap_text)
+        hidden = (
+            []
+            if source == "page"
+            else _hidden_inside(box, positioned, cap_text, page_fragments=page_fragments)
+        )
         results.append(
             KbFigure(
                 id=fid,
