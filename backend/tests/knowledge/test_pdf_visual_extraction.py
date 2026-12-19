@@ -430,3 +430,59 @@ def test_hidden_inside_hides_sandwiched_form_xobject_labels_only() -> None:
         kind="picture",
     )
     assert hidden == [2]
+
+
+def test_pipe_captions_match_and_prose_does_not() -> None:
+    assert figures._FIGURE_CAPTION.match("Figure 1 | AIME accuracy during training")
+    assert figures._TABLE_CAPTION.match("Table 2 | An interesting aha moment")
+    assert figures._TABLE_CAPTION.match("Таблица 1 | Результаты")
+    assert figures._FIGURE_CAPTION.match("Figure 1 shows the trend") is None
+    assert figures._TABLE_CAPTION.match("Table 2 shows that LoRA matches") is None
+
+
+async def test_after_seg_never_references_sibling_hidden_seg(
+    kb_app: FastAPI, kb_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+    import io
+
+    await connect(kb_client, kb_app.state.runtime)
+    kb: KnowledgeService = kb_app.state.runtime.kb
+    img = Image.new("RGB", (400, 600), "white")
+    buf = io.BytesIO()
+    img.save(buf, "WEBP")
+    webp = buf.getvalue()
+    asset_id = hashlib.sha256(webp).hexdigest()
+    b64 = base64.b64encode(webp).decode("ascii")
+    html = (
+        '<!doctype html><html><body>'
+        '<section data-page="1" data-width="400" data-height="600" data-blocked="0">'
+        f'<figure data-asset="{asset_id}" data-box="0.00,0.00,400.00,600.00">'
+        f'<svg width="400" height="600"><use href="#asset-{asset_id}"/></svg></figure>'
+        '<p data-text="1" data-box="40.00,120.00,360.00,144.00">0 1 2 3 axis ticks inside fig1</p>'
+        '<p data-text="1" data-box="40.00,420.00,360.00,444.00">Figure 2 | Bottom plot.</p>'
+        '</section>'
+        '<svg width="0" height="0"><defs>'
+        f'<image id="asset-{asset_id}" width="400" height="600" href="data:image/webp;base64,{b64}"/>'
+        '</defs></svg></body></html>'
+    ).encode()
+    origin = Origin.model_validate({
+        "type": "file",
+        "display_format": "document",
+        "stored_sha256": hashlib.sha256(html).hexdigest(),
+        "page_count": 1,
+    })
+    frags = [
+        FragmentInput("0 1 2 3 axis ticks inside fig1", page=1),
+        FragmentInput("Figure 2 | Bottom plot.", page=1),
+    ]
+    doc = kb.create_material(kb.create_folder("Sibling").id, "TwoFigs", "pdf", frags, origin=origin)
+    (doc.directory / SERVICE_DIR / document_card.CARD_NAME).write_bytes(html)
+    monkeypatch.setattr(figures, "_layout", lambda _: [
+        figures.KbPageRegion(kind="chart", rect=KbClipRect(x=0.1, y=0.10, w=0.8, h=0.20), label=None),
+        figures.KbPageRegion(kind="table", rect=KbClipRect(x=0.1, y=0.45, w=0.8, h=0.20), label=None),
+    ])
+    items = (await kb_client.get(f"/kb/materials/{doc.manifest.id}/figures")).json()["figures"]
+    all_hidden = {s for item in items for s in item["hidden_segs"]}
+    assert 1 in all_hidden
+    assert all(item["after_seg"] not in all_hidden for item in items)

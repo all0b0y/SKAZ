@@ -27,9 +27,9 @@ FigureSource = Literal["vector", "raster", "page"]
 _REGION_KINDS: dict[int, RegionKind] = {1: "picture", 8: "table", 18: "chart"}
 _VISUAL_KINDS: frozenset[RegionKind] = frozenset({"chart", "picture", "table"})
 _KIND_PRIORITY: dict[RegionKind, int] = {"table": 3, "chart": 2, "picture": 1, "text": 0}
-_TABLE_CAPTION = re.compile(r"^(?:table|таблица)\s*[\dIVX]+(?:\.\d+)*\s*(?:[:.\-—–]|$)", re.I)
+_TABLE_CAPTION = re.compile(r"^(?:table|таблица)\s*[\dIVX]+(?:\.\d+)*\s*(?:[:.\-—–|]|$)", re.I)
 _FIGURE_CAPTION = re.compile(
-    r"^(?:fig(?:ure)?\.?|рис(?:унок)?\.?)\s*[\dIVX]+(?:\.\d+)*\s*(?:[:.\-—–]|$)", re.I
+    r"^(?:fig(?:ure)?\.?|рис(?:унок)?\.?)\s*[\dIVX]+(?:\.\d+)*\s*(?:[:.\-—–|]|$)", re.I
 )
 
 
@@ -312,7 +312,7 @@ def _pad_visual_rect(
     *,
     top: float = 0.010,
     side: float = 0.01,
-    bottom: float = 0.01,
+    bottom: float = 0.006,
     text_boxes: Sequence[KbClipRect] = (),
 ) -> KbClipRect:
     """Pad cropped visual bounds slightly without swallowing adjacent text lines."""
@@ -571,11 +571,16 @@ def _on_page(
         visual = _dedupe_visual_scored([(1.0, r) for r in regions if r.kind in _VISUAL_KINDS])
         if not visual:
             return []
-        results: list[KbFigure] = []
+        pending: list[tuple[
+            str,
+            KbClipRect,
+            KbPageRegion,
+            KbChartData | None,
+            tuple[KbClipRect | None, str, Any | None] | None,
+            list[int],
+        ]] = []
         for idx, region in enumerate(visual, 1):
             fid = f"fig-{n}-{idx}"
-            if requested and requested != fid:
-                continue
             padded = _pad_visual_rect(region.rect, text_boxes=text_boxes)
             data: KbChartData | None = None
             if requested == fid and region.kind == "chart":
@@ -585,26 +590,35 @@ def _on_page(
             hidden = _hidden_inside(
                 padded, positioned, cap_text, page_fragments=page_fragments, kind=region.kind
             )
-            results.append(
-                KbFigure(
-                    id=fid,
-                    page=n,
-                    rect=padded,
-                    caption=cap_text,
-                    source="raster",
-                    regions=[region],
-                    data=data,
-                    after_seg=_place_figure(padded, cap_match, positioned, page_fragments, hidden),
-                    hidden_segs=hidden,
-                )
+            pending.append((fid, padded, region, data, cap_match, hidden))
+        page_hidden = [s for item in pending for s in item[5]]
+        return [
+            KbFigure(
+                id=fid,
+                page=n,
+                rect=padded,
+                caption=cap_match[1] if cap_match is not None else None,
+                source="raster",
+                regions=[region],
+                data=data,
+                after_seg=_place_figure(padded, cap_match, positioned, page_fragments, page_hidden),
+                hidden_segs=hidden,
             )
-        return results
+            for fid, padded, region, data, cap_match, hidden in pending
+            if not requested or requested == fid
+        ]
     raw_figures = page.findall("figure")
-    results = []
+    pending_native: list[tuple[
+        str,
+        KbClipRect,
+        FigureSource,
+        list[KbPageRegion],
+        KbChartData | None,
+        tuple[KbClipRect | None, str, Any | None] | None,
+        list[int],
+    ]] = []
     for i, figure in enumerate(raw_figures, 1):
         fid = f"fig-{n}-{i}"
-        if requested and requested != fid:
-            continue
         box = pdf_rect(figure.attrib["data-box"], width, height)
         if not box:
             continue
@@ -617,9 +631,9 @@ def _on_page(
             data.check.passed = False
             data.check.marks = 0
             data.check.max_offset = 0
-        if whole or (source == "raster" and requested and not data):
-            regions, readout = _inspect_image(card, n, box, whole=whole, read=requested is not None)
-            if requested:
+        if whole or (source == "raster" and requested == fid and not data):
+            regions, readout = _inspect_image(card, n, box, whole=whole, read=requested == fid)
+            if requested == fid:
                 data = readout
         cap_match = (
             None
@@ -632,22 +646,25 @@ def _on_page(
             if source == "page"
             else _hidden_inside(box, positioned, cap_text, page_fragments=page_fragments)
         )
-        results.append(
-            KbFigure(
-                id=fid,
-                page=n,
-                rect=box,
-                caption=cap_text,
-                source=source,
-                regions=regions,
-                data=data,
-                after_seg=None
-                if source == "page"
-                else _place_figure(box, cap_match, positioned, page_fragments, hidden),
-                hidden_segs=hidden,
-            )
+        pending_native.append((fid, box, source, regions, data, cap_match, hidden))
+    page_hidden_native = [s for item in pending_native for s in item[6]]
+    return [
+        KbFigure(
+            id=fid,
+            page=n,
+            rect=box,
+            caption=cap_match[1] if cap_match is not None else None,
+            source=source,
+            regions=regions,
+            data=data,
+            after_seg=None
+            if source == "page"
+            else _place_figure(box, cap_match, positioned, page_fragments, page_hidden_native),
+            hidden_segs=hidden,
         )
-    return results
+        for fid, box, source, regions, data, cap_match, hidden in pending_native
+        if not requested or requested == fid
+    ]
 
 
 def diagram_checksum(card: CardWindow, figure_id: str, region: int, box: KbClipRect,
