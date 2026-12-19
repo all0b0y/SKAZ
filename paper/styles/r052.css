@@ -113,8 +113,8 @@ html[data-glass] .sd-row:is([aria-current=true], [aria-current=page]):hover,
 .m52s { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; padding: 18px 24px 16px; }
 /* the slide's size comes from whatever holds it (the stage, a thumbnail, a saved crop), so its type scales with it */
 .m52s__wrap { container-type: size; display: grid; place-items: center; min-height: 0; }
-.m52s__stage { position: relative; width: min(100cqw, 100cqh * 1.7778); container-type: inline-size; }
-.m52s__stage[data-turned=true] { width: min(100cqh, 100cqw * 1.7778); }
+.m52s__stage { position: relative; width: min(100cqw, calc(100cqh * var(--slide-ar, 1.7778))); container-type: inline-size; }
+.m52s__stage[data-turned=true] { width: min(100cqh, calc(100cqw * var(--slide-ar, 1.7778))); }
 .m52s__mini, .m52-crop__in { container-type: inline-size; }
 .m52s__sl { position: relative; width: 100%; aspect-ratio: 16 / 9; box-sizing: border-box; padding: 6.5cqw 7cqw 5cqw; overflow: hidden; background: var(--kb-pane); color: var(--kb-text);
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--kb-text) 8%, transparent), 0 6px 22px rgb(0 0 0 / .08); border-radius: 1.2cqw; }
@@ -179,7 +179,12 @@ html[data-glass] .sd-row:is([aria-current=true], [aria-current=page]):hover,
 .f52 { position: relative; }
 .f52__pic { position: relative; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px var(--kb-line); }
 .f52-svg { display: block; width: 100%; height: auto; }
-.f52-svg[data-transformed=true] { max-height: 78vh; }
+.f52-svg[data-transformed=true] { width: min(100%, calc(78vh * var(--f52-ar, 1))); aspect-ratio: var(--f52-ar, auto); height: auto; margin-inline: auto; }
+.f52w__pg .f52-svg[data-transformed=true],
+.f52-sel__stage .f52-svg[data-transformed=true] { width: 100%; max-height: none; }
+.f52-sel { display: grid; gap: 8px; }
+.f52-sel__bar { display: flex; justify-content: flex-end; }
+.f52-sel__stage { position: relative; }
 .f52__r { position: absolute; inset: 0; }
 .f52[data-view=orig] .f52__r { visibility: hidden; }
 .f52[data-view=ours] .f52__o { visibility: hidden; }
@@ -195,6 +200,7 @@ html[data-glass] .sd-row:is([aria-current=true], [aria-current=page]):hover,
 .f52__bar--big .f52__seg--big { margin: 0; }
 .f52__orient { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .f52__orient .r50-ib[aria-pressed=true] { background: color-mix(in oklab, var(--kb-accent) 16%, transparent); color: var(--kb-accent); }
+.f52__sep { width: 1px; height: 16px; margin: 0 2px; background: var(--kb-line); flex: none; }
 .f52__diagram { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-right: auto; font: 13px var(--kb-font); }
 .f52__bar .f52__diagram { flex: 1 1 240px; }
 .f52__seg { padding: 2px; }

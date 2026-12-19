@@ -16,7 +16,19 @@ vi.mock('../core', () => ({
     if (key?.startsWith('reader:photo:')) {
       return { data: { format: 'image', content: 'AA==' }, error: null, loading: false };
     }
-    if (key?.startsWith('reader:ocr:')) {
+    if (key?.startsWith('reader:slides:')) {
+      return {
+        data: {
+          slides: [
+            { n: 1, title: 'Slide One', text: 'One', notes: '', image: 'data:image/png;base64,AA==' },
+            { n: 2, title: 'Slide Two', text: 'Two', notes: '', image: 'data:image/png;base64,AA==' },
+          ],
+        },
+        error: null,
+        loading: false,
+      };
+    }
+    if (key?.startsWith('reader:ocr:') || key?.startsWith('reader:regions:')) {
       return { data: { regions: [] }, error: null, loading: false };
     }
     return { data: { clips: [] }, error: null, loading: false };
@@ -37,6 +49,8 @@ vi.mock('./MediaShell', () => ({
     </div>
   ),
 }));
+vi.mock('./Tools', () => ({ Tools: () => null }));
+vi.mock('./ScanGap', () => ({ storedDocument: () => true }));
 vi.mock('./Clips', () => ({
   Area: () => null,
   ClipCards: () => null,
@@ -69,6 +83,7 @@ beforeAll(() => {
     observe() {}
     disconnect() {}
   });
+  Element.prototype.scrollIntoView = () => {};
 });
 afterAll(() => vi.unstubAllGlobals());
 afterEach(() => {
@@ -85,6 +100,7 @@ it('persists rotate and flip orientation for standalone images across remounts',
 
   fireEvent.click(screen.getByLabelText('Rotate right'));
   fireEvent.click(screen.getByLabelText('Flip horizontal'));
+  expect(screen.getByLabelText('Rotate right').getAttribute('data-tip-pos')).toBe('below');
   expect(wrapper()?.style.transform).toBe('scale(-1, 1) rotate(90deg)');
 
   unmount();
@@ -95,4 +111,37 @@ it('persists rotate and flip orientation for standalone images across remounts',
   fireEvent.click(screen.getByLabelText('Reset orientation'));
   expect(wrapper()?.style.transform).toBe('');
   expect(localStorage.getItem('paper.imageTransforms')).toBeNull();
+});
+
+it('persists orientation per slide across slide switching and remounts', () => {
+  const slideMaterial: KbMaterial = { ...imageMaterial, id: 'deck-1', kind: 'pdf' };
+  const { container, unmount } = render(
+    <Picture material={slideMaterial} seg={undefined} back={vi.fn()} progress={vi.fn()} />,
+  );
+  const stage = () => container.querySelector('.m52s__stage') as HTMLElement | null;
+  expect(screen.getByLabelText('Rotate right').getAttribute('data-tip-pos')).toBe('below');
+  fireEvent.click(screen.getByLabelText('Rotate right'));
+  expect(stage()?.dataset.turned).toBe('true');
+  expect(stage()?.style.transform).toBe('rotate(90deg)');
+
+  // Thumbnail for slide 1 mirrors the transform live while slide 2 stays untouched.
+  const thumbs = container.querySelectorAll('.m52s__mini img');
+  expect((thumbs[0] as HTMLElement).style.transform).toBe('rotate(90deg)');
+  expect((thumbs[1] as HTMLElement).style.transform).toBe('');
+
+  // Switching to slide 2 shows default orientation; switching back keeps slide 1 rotated.
+  fireEvent.click(screen.getByLabelText('Slide 2: Slide Two'));
+  expect(stage()?.dataset.turned).toBeUndefined();
+  expect(stage()?.style.transform).toBe('');
+  fireEvent.click(screen.getByLabelText('Slide 1: Slide One'));
+  expect(stage()?.dataset.turned).toBe('true');
+  expect(stage()?.style.transform).toBe('rotate(90deg)');
+
+  unmount();
+  const remounted = render(
+    <Picture material={slideMaterial} seg={undefined} back={vi.fn()} progress={vi.fn()} />,
+  );
+  const restored = remounted.container.querySelector('.m52s__stage') as HTMLElement | null;
+  expect(restored?.dataset.turned).toBe('true');
+  expect(restored?.style.transform).toBe('rotate(90deg)');
 });

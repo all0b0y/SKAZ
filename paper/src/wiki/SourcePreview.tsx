@@ -6,6 +6,8 @@ import { position } from '../chats/model';
 import type { ReaderTarget } from '../shared/state';
 import type { KbCitation, KbEndpoints, KbPassage } from '../types';
 import { copy, materialPath } from './data';
+import { pageTransformKey, useImageTransform } from './imageTransform';
+import { OrientationControls } from './OrientationControls';
 import './sourcePreview.css';
 
 const PageCrop = lazy(async () => ({default:(await import('./Figure')).PageCrop}));
@@ -102,6 +104,7 @@ function Passage({ group, citation, open, sources, onClose }: Props & {
   const result = active?.result;
   const poor = page !== null && (result?.poorly_read ?? data?.poorly_read);
   const snapshot = poor && data?.illustrated;
+  const orient = useImageTransform(snapshot && page !== null ? pageTransformKey(id, page) : undefined);
   const description = page === null ? citation.by : poor ? 'page ' + page :
     'cited on ' + locations.length + (locations.length === 1 ? ' page' : ' pages');
   const by = [citation.year,description].filter(Boolean).join(' · ');
@@ -154,7 +157,10 @@ function Passage({ group, citation, open, sources, onClose }: Props & {
           ? 'The text of this page was read without spaces, so the page itself is shown.'
           : 'The text of this page was read without spaces.'}</p>}
         {snapshot && page !== null
-          ? <div className="b54-pgf"><div className="crop"><Suspense fallback={null}><PageCrop id={id} page={page} full /></Suspense></div></div>
+          ? <div className="b54-pgf">
+              <div className="b54-pgf__bar" role="toolbar" aria-label="Page orientation"><OrientationControls small state={orient} /></div>
+              <div className="crop"><Suspense fallback={null}><PageCrop id={id} page={page} full transform={orient.transform} /></Suspense></div>
+            </div>
           : <>
             <span className="pg-n">{page === null ? at : 'Page ' + page}</span>
             {result ? <p className="is-cited">{highlighted(result.text,quote)}</p>

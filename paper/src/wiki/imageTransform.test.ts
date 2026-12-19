@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   cssImageTransform,
   DEFAULT_IMAGE_TRANSFORM,
+  describeTransform,
   flipTransformX,
   flipTransformY,
   getImageTransform,
   IMAGE_TRANSFORMS_STORAGE_KEY,
   isDefaultTransform,
+  normalizeTransform,
   rotateTransform,
   setImageTransform,
   svgCropTransform,
@@ -56,8 +58,26 @@ describe('pure orientation transforms', () => {
     const turned = svgCropTransform(400, 200, rect, { rotate: 90, flipX: true, flipY: false });
     expect(turned.transformed).toBe(true);
     expect(turned.viewBox).toBe('0 0 50 200');
+    expect(turned.width).toBe(50);
+    expect(turned.height).toBe(200);
     expect(turned.crop).toEqual({ x: 40, y: 40, w: 200, h: 50 });
     expect(turned.groupTransform).toBe('translate(25 100) scale(-1 1) rotate(90) translate(-140 -65)');
+  });
+
+  it('normalizes flipX + flipY + rotate(180) to identity and describes active transforms', () => {
+    const redundant: ImageTransform = { rotate: 180, flipX: true, flipY: true };
+    expect(normalizeTransform(redundant)).toBe(DEFAULT_IMAGE_TRANSFORM);
+
+    const step1 = flipTransformX(DEFAULT_IMAGE_TRANSFORM);
+    const step2 = flipTransformY(step1);
+    const step3 = rotateTransform(rotateTransform(step2, 90), 90);
+    expect(step3).toBe(DEFAULT_IMAGE_TRANSFORM);
+
+    setImageTransform('doc:photo', { rotate: 90, flipX: true, flipY: false });
+    expect(describeTransform(getImageTransform('doc:photo'))).toBe('90° · flipped H');
+    setImageTransform('doc:photo', redundant);
+    expect(getImageTransform('doc:photo')).toBe(DEFAULT_IMAGE_TRANSFORM);
+    expect(localStorage.getItem(IMAGE_TRANSFORMS_STORAGE_KEY)).toBeNull();
   });
 
   it('keeps transformRect and untransformPoint consistent across all 8 symmetries', () => {

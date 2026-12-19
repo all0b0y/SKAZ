@@ -1,11 +1,17 @@
 import { elementOf } from './data';
 import { KIND_LABEL, areaButtons, redrawButton, textInside } from './r053.js';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent, ReactNode } from 'react';
 import { get, Icon, invalidate, Popover, report, send, toast, useData } from '../core';
 import type { KbClip, KbClipCreate, KbClipRect, KbClips, KbMaterial, KbRetainedAnswerFrame } from '../types';
-import { untransformPoint } from './imageTransform';
-import type { QuarterTurn } from './imageTransform';
+import {
+  cssImageTransform,
+  isDefaultTransform,
+  svgCropTransform,
+  transformRect,
+  untransformPoint,
+} from './imageTransform';
+import type { ImageTransform, QuarterTurn } from './imageTransform';
 import { copy, materialPath, time } from './data';
 import { ask } from './Reader';
 
@@ -99,17 +105,47 @@ export function ClipCards({ clips, show, thumbnail, empty }: {
   </div>;
 }
 
-export function Crop({ image, rect }: { image: string; rect?: KbClipRect }) {
-  const [ratio, resize] = useState(1);
-  if (!rect) {return <img alt="" loading="lazy" src={image} style={{width:'100%'}} />;}
+export function Crop({ image, rect, transform }: { image: string; rect?: KbClipRect; transform?: ImageTransform }) {
+  const clipId = useId();
+  const [size, setSize] = useState<{ w: number; h: number }>();
+  const onLoad = (e: { currentTarget: HTMLImageElement }) => {
+    const { naturalWidth, naturalHeight } = e.currentTarget;
+    if (naturalWidth > 0 && naturalHeight > 0) {
+      setSize({ w: naturalWidth, h: naturalHeight });
+    }
+  };
+  if (!isDefaultTransform(transform) && transform) {
+    if (size && size.w > 0 && size.h > 0) {
+      const layout = svgCropTransform(size.w, size.h, rect ?? { x: 0, y: 0, w: 1, h: 1 }, transform);
+      return <svg className="f52-svg" viewBox={layout.viewBox} aria-hidden="true">
+        <defs>
+          <clipPath id={clipId}>
+            <rect x={layout.crop.x} y={layout.crop.y} width={layout.crop.w} height={layout.crop.h} />
+          </clipPath>
+        </defs>
+        <g transform={layout.groupTransform}>
+          <image width={size.w} height={size.h} href={image} clipPath={`url(#${clipId})`} />
+        </g>
+      </svg>;
+    }
+    const css = cssImageTransform(transform);
+    if (!rect) {return <img alt="" loading="lazy" src={image} onLoad={onLoad} style={{width:'100%', transform: css}} />;}
+    return <span className="m52-crop" style={{width:'100%', aspectRatio:'1', transform: css}}>
+      <img alt="" loading="lazy" src={image} onLoad={onLoad} style={{position:'absolute', maxWidth:'none', width:percent(1 / rect.w),
+        height:percent(1 / rect.h), left:percent(-rect.x / rect.w), top:percent(-rect.y / rect.h)}} />
+    </span>;
+  }
+  const ratio = size ? size.w / size.h : 1;
+  if (!rect) {return <img alt="" loading="lazy" src={image} onLoad={onLoad} style={{width:'100%'}} />;}
   return <span className="m52-crop" style={{width:'100%', aspectRatio:String(rect.w / rect.h * ratio)}}>
-    <img alt="" loading="lazy" src={image} onLoad={e => resize(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)} style={{position:'absolute', maxWidth:'none', width:percent(1 / rect.w),
+    <img alt="" loading="lazy" src={image} onLoad={onLoad} style={{position:'absolute', maxWidth:'none', width:percent(1 / rect.w),
       height:percent(1 / rect.h), left:percent(-rect.x / rect.w), top:percent(-rect.y / rect.h)}} />
   </span>;
 }
 
-export function Area({ material, clips, page = null, slide = null, rotation = 0, flipX = false, flipY = false, text, redraw, onSaveText }: {
+export function Area({ material, clips, page = null, slide = null, rotation = 0, flipX = false, flipY = false, space = 'local', text, redraw, onSaveText }: {
   material: KbMaterial; clips: Clips; page?: number | null; slide?: number | null; rotation?: number; flipX?: boolean; flipY?: boolean;
+  space?: 'local' | 'screen';
   text?: (rect: KbClipRect) => string; redraw?: (rect: KbClipRect) => (()=>void) | undefined;
   onSaveText?: (root: HTMLElement, selection: HTMLElement) => Promise<boolean>;
 }) {
@@ -119,11 +155,16 @@ export function Area({ material, clips, page = null, slide = null, rotation = 0,
   const box = useRef<HTMLDivElement>(null);
   const clear = () => { setRect(undefined); setAnchor(undefined); };
   const inspect = rect && anchor ? redraw?.(rect) : undefined;
+  const activeTransform: ImageTransform = {
+    rotate: (((rotation % 360) + 360) % 360) as QuarterTurn,
+    flipX,
+    flipY,
+  };
+  const displayRect = rect ? (space === 'screen' ? transformRect(rect, activeTransform) : rect) : undefined;
   function position(event: PointerEvent<HTMLDivElement>): [number, number] {
     const b = event.currentTarget.getBoundingClientRect();
     const x = clamp((event.clientX - b.left) / b.width), y = clamp((event.clientY - b.top) / b.height);
-    const rotate = (((rotation % 360) + 360) % 360) as QuarterTurn;
-    return untransformPoint(x, y, { rotate, flipX, flipY });
+    return untransformPoint(x, y, activeTransform);
   }
   function content() {
     if (!rect || !anchor) {return '';}
@@ -161,7 +202,7 @@ export function Area({ material, clips, page = null, slide = null, rotation = 0,
       if (box.current && rect && box.current.offsetWidth >= 10 && box.current.offsetHeight >= 10) {setAnchor(box.current);}
       else {clear();}
     }}>
-    {rect && <div ref={box} className={anchor ? 'm52-area is-set' : 'm52-area'} style={rectStyle(rect)} />}
+    {displayRect && <div ref={box} className={anchor ? 'm52-area is-set' : 'm52-area'} style={rectStyle(displayRect)} />}
     {rect && anchor && <Popover className="m52-amw" align="center" label="Area" anchor={anchor} onClose={clear}>
       <div className="m52-am" dangerouslySetInnerHTML={{__html: inspect ? redrawButton + areaButtons : areaButtons}} onClick={e => {
         switch (elementOf(e.target)?.closest('button')?.dataset.act) {

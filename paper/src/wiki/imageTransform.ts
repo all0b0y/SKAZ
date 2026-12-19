@@ -21,12 +21,39 @@ const MAX_ENTRIES = 500;
 
 export const figureTransformKey = (materialId: string, figureId: string) =>
   `${materialId}:figure:${figureId}`;
+export const pageTransformKey = (materialId: string, page: number) =>
+  `${materialId}:page:${page}`;
 export const photoTransformKey = (materialId: string) => `${materialId}:photo`;
 export const slideTransformKey = (materialId: string, slideNumber: number) =>
   `${materialId}:slide:${slideNumber}`;
 
 export function isDefaultTransform(t?: ImageTransform): boolean {
   return !t || (t.rotate === 0 && !t.flipX && !t.flipY);
+}
+
+export function normalizeTransform(t: ImageTransform): ImageTransform {
+  // Rotating 180° combined with both horizontal and vertical flips is identical to the original image.
+  if (t.rotate === 180 && t.flipX && t.flipY) {
+    return DEFAULT_IMAGE_TRANSFORM;
+  }
+  if (isDefaultTransform(t)) {
+    return DEFAULT_IMAGE_TRANSFORM;
+  }
+  return t;
+}
+
+export function describeTransform(t: ImageTransform): string {
+  const parts: Array<string> = [];
+  if (t.rotate !== 0) {
+    parts.push(`${t.rotate}°`);
+  }
+  if (t.flipX) {
+    parts.push('flipped H');
+  }
+  if (t.flipY) {
+    parts.push('flipped V');
+  }
+  return parts.join(' · ');
 }
 
 function normalizeQuarter(value: unknown): QuarterTurn | undefined {
@@ -40,15 +67,15 @@ export function rotateTransform(t: ImageTransform, delta: 90 | -90): ImageTransf
   // With an odd number of flips (det = -1), reverse the angle delta so rotation matches screen direction.
   const step = t.flipX === t.flipY ? delta : -delta;
   const rotate = (((t.rotate + step) % 360) + 360) % 360 as QuarterTurn;
-  return { rotate, flipX: t.flipX, flipY: t.flipY };
+  return normalizeTransform({ rotate, flipX: t.flipX, flipY: t.flipY });
 }
 
 export function flipTransformX(t: ImageTransform): ImageTransform {
-  return { rotate: t.rotate, flipX: !t.flipX, flipY: t.flipY };
+  return normalizeTransform({ rotate: t.rotate, flipX: !t.flipX, flipY: t.flipY });
 }
 
 export function flipTransformY(t: ImageTransform): ImageTransform {
-  return { rotate: t.rotate, flipX: t.flipX, flipY: !t.flipY };
+  return normalizeTransform({ rotate: t.rotate, flipX: t.flipX, flipY: !t.flipY });
 }
 
 export function cssImageTransform(t?: ImageTransform): string | undefined {
@@ -73,6 +100,8 @@ export function svgCropTransform(
 ): {
   transformed: boolean;
   viewBox: string;
+  width: number;
+  height: number;
   crop: { x: number; y: number; w: number; h: number };
   groupTransform: string | undefined;
 } {
@@ -81,26 +110,31 @@ export function svgCropTransform(
   const rw = rect.w * width;
   const rh = rect.h * height;
   const crop = { x: rx, y: ry, w: rw, h: rh };
-  if (isDefaultTransform(t) || !t) {
+  const norm = t ? normalizeTransform(t) : DEFAULT_IMAGE_TRANSFORM;
+  if (isDefaultTransform(norm)) {
     return {
       transformed: false,
       viewBox: `${rx} ${ry} ${rw} ${rh}`,
+      width: rw,
+      height: rh,
       crop,
       groupTransform: undefined,
     };
   }
-  const turned = t.rotate === 90 || t.rotate === 270;
+  const turned = norm.rotate === 90 || norm.rotate === 270;
   const vw = turned ? rh : rw;
   const vh = turned ? rw : rh;
   const cx = rx + rw / 2;
   const cy = ry + rh / 2;
-  const sx = t.flipX ? -1 : 1;
-  const sy = t.flipY ? -1 : 1;
+  const sx = norm.flipX ? -1 : 1;
+  const sy = norm.flipY ? -1 : 1;
   return {
     transformed: true,
     viewBox: `0 0 ${vw} ${vh}`,
+    width: vw,
+    height: vh,
     crop,
-    groupTransform: `translate(${vw / 2} ${vh / 2}) scale(${sx} ${sy}) rotate(${t.rotate}) translate(${-cx} ${-cy})`,
+    groupTransform: `translate(${vw / 2} ${vh / 2}) scale(${sx} ${sy}) rotate(${norm.rotate}) translate(${-cx} ${-cy})`,
   };
 }
 
@@ -196,9 +230,9 @@ function hydrate(raw: string | null): Map<string, ImageTransform> {
       }
       const flipX = entry.x === 1 || entry.x === true;
       const flipY = entry.y === 1 || entry.y === true;
-      const item: ImageTransform = Object.freeze({ rotate, flipX, flipY });
+      const item = normalizeTransform({ rotate, flipX, flipY });
       if (!isDefaultTransform(item)) {
-        next.set(key, item);
+        next.set(key, Object.freeze(item));
       }
     }
   } catch {
@@ -276,18 +310,23 @@ export function getImageTransform(key: string): ImageTransform {
 
 export function setImageTransform(key: string, next: ImageTransform): void {
   ensureSynced();
+  const normalized = normalizeTransform(next);
   const prev = cache.get(key) ?? DEFAULT_IMAGE_TRANSFORM;
   if (
-    prev.rotate === next.rotate &&
-    prev.flipX === next.flipX &&
-    prev.flipY === next.flipY
+    prev.rotate === normalized.rotate &&
+    prev.flipX === normalized.flipX &&
+    prev.flipY === normalized.flipY
   ) {
     return;
   }
   // Delete before re-inserting so insertion order reflects recency for eviction.
   cache.delete(key);
-  if (!isDefaultTransform(next)) {
-    cache.set(key, Object.freeze({ rotate: next.rotate, flipX: next.flipX, flipY: next.flipY }));
+  if (!isDefaultTransform(normalized)) {
+    cache.set(key, Object.freeze({
+      rotate: normalized.rotate,
+      flipX: normalized.flipX,
+      flipY: normalized.flipY,
+    }));
   }
   persist();
   emit();

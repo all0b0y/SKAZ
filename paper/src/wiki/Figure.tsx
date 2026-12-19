@@ -8,12 +8,16 @@ import type { Clips } from './Clips';
 import { copy, materialPath } from './data';
 import {
   figureTransformKey,
+  pageTransformKey,
   svgCropTransform,
   transformRect,
   useImageTransform,
 } from './imageTransform';
 import type { ImageTransform } from './imageTransform';
+import { OrientationControls } from './OrientationControls';
 import { ask } from './Reader';
+
+export { OrientationControls };
 
 const Diagram = lazy(async () => ({ default: (await import('../shared/diagram')).Diagram }));
 
@@ -36,7 +40,10 @@ export function PageCrop({ id, page, rect, full = false, transform }: {
       <image width={data.width} height={data.height} href={data.image} />
     </svg>;
   }
-  return <svg className="f52-svg" data-transformed="true" viewBox={layout.viewBox}
+  const svgStyle: CSSProperties & { '--f52-ar': string } = {
+    '--f52-ar': String(layout.width / Math.max(1, layout.height)),
+  };
+  return <svg className="f52-svg" data-transformed="true" viewBox={layout.viewBox} style={svgStyle}
     role="img" aria-label={'Original · p. ' + page}>
     <defs>
       <clipPath id={clipId}>
@@ -47,23 +54,6 @@ export function PageCrop({ id, page, rect, full = false, transform }: {
       <image width={data.width} height={data.height} href={data.image} clipPath={`url(#${clipId})`} />
     </g>
   </svg>;
-}
-
-export function OrientationControls({ state, small = false, disabled = false, onChange }: {
-  state: ReturnType<typeof useImageTransform>;
-  small?: boolean;
-  disabled?: boolean;
-  onChange?: () => void;
-}) {
-  const cls = small ? 'r50-ib sm' : 'r50-ib';
-  const run = (fn: () => void) => () => { fn(); onChange?.(); };
-  return <span className="f52__orient">
-    <button type="button" className={cls} aria-label="Rotate left" data-tip="Rotate left" disabled={disabled} onClick={run(state.rotateLeft)}><Icon name="rotate-ccw" /></button>
-    <button type="button" className={cls} aria-label="Rotate right" data-tip="Rotate right" disabled={disabled} onClick={run(state.rotateRight)}><Icon name="rotate-cw" /></button>
-    <button type="button" className={cls} aria-label="Flip horizontal" data-tip="Flip horizontal" aria-pressed={state.transform.flipX} disabled={disabled} onClick={run(state.flipX)}><Icon name="flip-horizontal-2" /></button>
-    <button type="button" className={cls} aria-label="Flip vertical" data-tip="Flip vertical" aria-pressed={state.transform.flipY} disabled={disabled} onClick={run(state.flipY)}><Icon name="flip-vertical-2" /></button>
-    {state.isTransformed && <button type="button" className={cls} aria-label="Reset orientation" data-tip="Reset orientation" disabled={disabled} onClick={run(state.reset)}><Icon name="undo-2" /></button>}
-  </span>;
 }
 
 function transform(axis: KbAxis, values: Array<number|string>, zero = false) {
@@ -140,9 +130,9 @@ function captionText(value: string) {
   return ' ' + text + ' ';
 }
 
-function Compare({ figure, id, big, actions, extract, caption, orient: externalOrient }: {
+function Compare({ figure, id, big, lead, actions, extract, caption, orient: externalOrient }: {
   caption?: string;
-  figure: KbFigure; id: string; big?: boolean; actions?: ReactNode; extract?: () => Promise<KbFigure | undefined>;
+  figure: KbFigure; id: string; big?: boolean; lead?: ReactNode; actions?: ReactNode; extract?: () => Promise<KbFigure | undefined>;
   orient?: ReturnType<typeof useImageTransform>;
 }) {
   const localOrient = useImageTransform(externalOrient ? undefined : figureTransformKey(id, figure.id));
@@ -163,7 +153,7 @@ function Compare({ figure, id, big, actions, extract, caption, orient: externalO
       <button type="button" className="f52__wipe" hidden={view !== 'cmp'} aria-label="Drag to compare"><i /></button>
     </div>
     {big ? <div className="f52__bar f52__bar--big" role="toolbar" aria-label="Figure">{tabs}{orientControls}</div>
-      : <><div className="f52__bar" role="toolbar" aria-label="Figure">{tabs}{orientControls}{actions}</div>
+      : <><div className="f52__bar" role="toolbar" aria-label="Figure">{tabs}{lead}{orientControls}<span className="f52__sep" aria-hidden />{actions}</div>
         {caption && <figcaption>{caption}</figcaption>}</>}
   </figure>;
 }
@@ -259,7 +249,7 @@ export default function Figure({ material: m, figure, clips, pageText }: Props &
   const [loading,setLoading] = useState(false);
   const busy = useRef(false);
   const f = extracted ?? figure;
-  const orient = useImageTransform(figureTransformKey(m.id, f.id));
+  const orient = useImageTransform(f.source === 'page' ? pageTransformKey(m.id, f.page) : figureTransformKey(m.id, f.id));
   const diagram = useFigureDiagram(m.id, f);
   const isTable = f.regions.some(region => region.kind === 'table') && !chartAt(f);
   const diagramEligible = f.source !== 'page' && !chartAt(f) && !isTable;
@@ -278,15 +268,15 @@ export default function Figure({ material: m, figure, clips, pageText }: Props &
   }
   const showData = async () => { if ((await extract())?.data) {setOpen(true);} };
   const save = async () => { if (await clips.add({target:{kind:'figure', figure_id:f.id}, title:title.slice(0,240)})) {setOpen(false);} };
+  const lead = diagramEligible ? diagram.control : undefined;
   const actions = <>
-    {diagramEligible && diagram.control}
     {/* A raster is measured only on a manual read. The initial list has no chart data or regions for it. */}
     {((f.source === 'raster' && !isTable) || chartAt(f)) && <button type="button" className="r50-ib sm" aria-label="The numbers"
       data-tip={f.data ? 'The numbers' : 'Read chart values'} disabled={loading} onClick={() => void showData()}><Icon name="table" /></button>}
     <button type="button" className="r50-ib sm" aria-label="Save this figure" onClick={() => void save()}><Icon name="bookmark-plus" /></button>
   </>;
   return <>
-    {f.source !== 'page' ? <Compare figure={f} id={m.id} extract={extract} actions={actions} caption={caption} orient={orient} /> :
+    {f.source !== 'page' ? <Compare figure={f} id={m.id} extract={extract} lead={lead} actions={actions} caption={caption} orient={orient} /> :
       <div className="f52w" data-hits={showHits ? 'on' : 'off'}>
         <div className="f52w__note"><Icon name="image" /><div><b>This page was kept as one image</b>
           <p>Save a region on its own, or select any area.</p></div>
@@ -347,6 +337,7 @@ function intersects(a: KbClipRect, b: KbClipRect) {
 export function PageSelection({ m, page, figures, clips, focus, clear }: {
   m:KbMaterial; page:number; figures:Array<KbFigure>; clips:Clips; focus?:KbClip; clear:()=>void;
 }) {
+  const orient = useImageTransform(pageTransformKey(m.id, page));
   const regions = useData('reader:regions:' + m.id + ':' + page,
     () => get<KbTextRegions>(materialPath(m.id) + '/text-regions', {page}));
   const [selected, select] = useState<KbFigure>();
@@ -361,12 +352,21 @@ export function PageSelection({ m, page, figures, clips, focus, clear }: {
       void readFigure(m.id, chart).then(select,report).finally(()=>setReading(undefined));
     };
   }
-  return <div style={{position:'relative'}} onPointerDownCapture={clear}>
-    <PageCrop id={m.id} page={page} full />
-    {focus?.target.kind === 'area' && focus.target.page === page && <div className="m52-area" style={rectStyle(focus.target.rect)} />}
-    <Area material={m} clips={clips} page={page} redraw={redraw}
-      text={r => regions.data?.regions.flatMap(hit => intersects(hit.rect,r) ? [hit.text] : []).join(' ') ?? ''} />
-    {reading && <p className="t-meta" style={{position:'absolute', top:0}} data-extract={reading} role="status">Reading figure…</p>}
-    {selected?.data && <Numbers material={m} figure={selected} clips={clips} close={()=>select(undefined)} />}
+  return <div className="f52-sel">
+    <div className="f52-sel__bar" role="toolbar" aria-label="Page orientation">
+      <OrientationControls small state={orient} />
+    </div>
+    <div className="f52-sel__stage" style={{position:'relative'}} onPointerDownCapture={clear}>
+      <PageCrop id={m.id} page={page} full transform={orient.transform} />
+      {focus?.target.kind === 'area' && focus.target.page === page && (
+        <div className="m52-area" style={rectStyle(transformRect(focus.target.rect, orient.transform))} />
+      )}
+      <Area material={m} clips={clips} page={page}
+        rotation={orient.transform.rotate} flipX={orient.transform.flipX} flipY={orient.transform.flipY} space="screen"
+        redraw={redraw}
+        text={r => regions.data?.regions.flatMap(hit => intersects(hit.rect,r) ? [hit.text] : []).join(' ') ?? ''} />
+      {reading && <p className="t-meta" style={{position:'absolute', top:0}} data-extract={reading} role="status">Reading figure…</p>}
+      {selected?.data && <Numbers material={m} figure={selected} clips={clips} close={()=>select(undefined)} />}
+    </div>
   </div>;
 }

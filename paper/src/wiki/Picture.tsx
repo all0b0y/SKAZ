@@ -1,10 +1,11 @@
 import { elementOf } from './data';
-import { lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { get, Icon, useData } from '../core';
 import type { KbClip, KbClipRect, KbMaterialDisplay, KbSlides, KbTextRegion, KbTextRegions } from '../types';
 import { Area, ClipCards, Crop, rectStyle, useClips } from './Clips';
 import { materialPath } from './data';
-import { OrientationControls } from './Figure';
+import { OrientationControls } from './OrientationControls';
 import { cssImageTransform, photoTransformKey, slideTransformKey, useImageTransform } from './imageTransform';
 import { MediaShell } from './MediaShell';
 import { IMAGE_TOOLS, SLIDE_TOOLS, photoFit, photoZoom } from './r053.js';
@@ -12,7 +13,20 @@ import type { ViewerProps } from './Reader';
 import { storedDocument } from './ScanGap';
 import { Tools } from './Tools';
 
+import { lazy } from 'react';
 const Article = lazy(() => import('./Article'));
+
+function SlideThumb({ materialId, slideNumber, image }: { materialId: string; slideNumber: number; image: string }) {
+  const { transform } = useImageTransform(slideTransformKey(materialId, slideNumber));
+  return <img style={{ width:'100%', transform: cssImageTransform(transform) }} src={image} alt="" loading="lazy" />;
+}
+
+function SlideClipCrop({ materialId, slideNumber, image, rect }: {
+  materialId: string; slideNumber: number; image: string; rect?: KbClipRect;
+}) {
+  const { transform } = useImageTransform(slideTransformKey(materialId, slideNumber));
+  return <Crop image={image} rect={rect} transform={transform} />;
+}
 
 function regionText(regions: Array<KbTextRegion>, r: KbClipRect) {
   return regions.flatMap(({ rect, text }) => {
@@ -46,6 +60,7 @@ function Slides({ material: m, seg, back, progress, slides, loading }: ViewerPro
   const [tool, set] = useState<'text' | 'area'>('text');
   const [number, choose] = useState(m.fragments.find(f => f.id === seg || String(f.seg) === seg)?.page ?? 1);
   const [focus, setFocus] = useState<KbClipRect>();
+  const [slideRatio, setSlideRatio] = useState<{ n: number; ratio: number }>();
   const nav = useRef<HTMLElement>(null);
   const clips = useClips(m.id);
   const slide = slides.find(s => s.n === number) ?? slides[0];
@@ -79,24 +94,35 @@ function Slides({ material: m, seg, back, progress, slides, loading }: ViewerPro
     <button type="button" className="r50-ib" aria-label="Save this slide" disabled={!slide} onClick={() => { if (slide) {void clips.add({
       title: (slide.title || 'Slide ' + number).slice(0,240), target:{kind:'slide', slide: slide.n},
     });} }}><Icon name="bookmark-plus" /></button>
-    <span className="r50p__sep" /><OrientationControls state={orient} disabled={!slide} />
+    <span className="r50p__sep" /><OrientationControls state={orient} disabled={!slide} tipPos="below" />
   </>;
   const pane = tab === 'fr' ? <ClipCards clips={clips} show={show} empty="Draw an area on a slide, or save the whole slide."
     thumbnail={({target:t}) => {
       if (t.kind !== 'slide' && t.kind !== 'area') {return null;}
-      const image = slides.find(s => s.n === t.slide)?.image;
-      return image ? <Crop image={image} rect={t.kind === 'area' ? t.rect : undefined} /> : null;
+      const slideNumber = t.slide;
+      if (!slideNumber) {return null;}
+      const image = slides.find(s => s.n === slideNumber)?.image;
+      return image ? <SlideClipCrop materialId={m.id} slideNumber={slideNumber} image={image} rect={t.kind === 'area' ? t.rect : undefined} /> : null;
     }} /> : <ol className="m52s__outline">{slides.map(s => <li key={s.n}><button type="button" onClick={() => jump(s.n)}>
       <b><span className="tnum">{s.n}</span> {s.title}</b><span>{s.text}</span></button></li>)}</ol>;
   return <MediaShell kind="slides" material={m} back={back} tools={tools} tabs={[['fr','Fragments',clips.rows.length],['tx','Text']]} tab={tab} select={select} pane={pane}>
     <nav ref={nav} className="m52s__thumbs" aria-label="Slides">{slides.map(s => <button type="button" key={s.n} className="m52s__th" aria-label={`Slide ${s.n}: ${s.title ?? ''}`}
       aria-current={slide?.n === s.n} onClick={() => jump(s.n)}>
-      <span className="m52s__tn tnum">{s.n}</span><span className="m52s__mini" aria-hidden><img style={{ width:'100%' }} src={s.image} alt="" loading="lazy" /></span></button>)}</nav>
+      <span className="m52s__tn tnum">{s.n}</span><span className="m52s__mini" aria-hidden><SlideThumb materialId={m.id} slideNumber={s.n} image={s.image} /></span></button>)}</nav>
     <main className="m52__stage m52s" data-tool={tool}>
       {slide ? <><div className="m52s__wrap"><div className="m52s__stage" key={slide.n}
         data-turned={(orient.transform.rotate % 180 !== 0) || undefined}
-        style={{ transform: cssImageTransform(orient.transform) }}>
-        <img style={{ display:'block', width:'100%' }} src={slide.image} alt={slide.title ?? 'Slide ' + slide.n} draggable={false} />
+        style={{
+          '--slide-ar': String(slideRatio?.n === slide.n ? slideRatio.ratio : 16 / 9),
+          transform: cssImageTransform(orient.transform),
+        } as CSSProperties}>
+        <img style={{ display:'block', width:'100%' }} src={slide.image} alt={slide.title ?? 'Slide ' + slide.n} draggable={false}
+          onLoad={e => {
+            const { naturalWidth, naturalHeight } = e.currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              setSlideRatio({ n: slide.n, ratio: naturalWidth / naturalHeight });
+            }
+          }} />
         {tool === 'area' ? <Area material={m} clips={clips} slide={slide.n}
           rotation={orient.transform.rotate} flipX={orient.transform.flipX} flipY={orient.transform.flipY}
           text={r => regionText(regions.data?.regions ?? [],r)} /> :
@@ -156,7 +182,7 @@ function Photo({ material:m, back, progress }: ViewerProps) {
       <button type="button" className="r50-ib" aria-label="Zoom in" onClick={() => zoom(.25)}><Icon name="plus" /></button>
     </div>
     <button type="button" className="btn ghost sm" onClick={fit}>Fit</button>
-    <OrientationControls state={orient} />
+    <OrientationControls state={orient} tipPos="below" />
     <span className="r50p__sep" /><Tools tools={IMAGE_TOOLS} value={tool} set={value => {set(value); setFocus(undefined);}} />
     <button type="button" className="r50-ib" aria-label="Show the text SKAZ found" aria-pressed={ocr} onClick={() => setOcr(!ocr)}><Icon name="scan-text" /></button>
   </>;
@@ -168,7 +194,7 @@ function Photo({ material:m, back, progress }: ViewerProps) {
     </div>
   </> : <ClipCards clips={clips} empty="Choose «Select an area» and draw over the picture."
     show={({target:t}) => { if (t.kind === 'area') {fit(); set('hand'); setFocus(t.rect);} }}
-    thumbnail={({target:t}) => url && t.kind === 'area' ? <Crop image={url} rect={t.rect} /> : null} />;
+    thumbnail={({target:t}) => url && t.kind === 'area' ? <Crop image={url} rect={t.rect} transform={orient.transform} /> : null} />;
   return <MediaShell kind="image" material={m} back={back} tools={tools} tab={tab} select={select} pane={pane} tabs={[['tx','Text'],['fr','Fragments',clips.rows.length]]}>
     <main className="m52__stage m52i" data-tool={tool} data-ocr={ocr}>
       <div className="m52i__view" ref={viewport} onPointerDown={e => {

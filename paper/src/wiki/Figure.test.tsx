@@ -16,9 +16,18 @@ vi.mock('./data', () => ({ materialPath: (id: string) => '/kb/materials/' + id, 
 vi.mock('./Clips', () => ({
   clamp: (v: number, min = 0, max = 1) => Math.min(max, Math.max(v, min)),
   rectStyle: () => ({}),
-  Area: ({ redraw }: { redraw: (rect: KbClipRect) => (() => void) | undefined }) => {
+  Area: ({ redraw, space, rotation, flipX, flipY }: {
+    redraw: (rect: KbClipRect) => (() => void) | undefined;
+    space?: 'local' | 'screen';
+    rotation?: number;
+    flipX?: boolean;
+    flipY?: boolean;
+  }) => {
     const inspect = redraw({ x: 0, y: 0, w: .25, h: .25 });
-    return inspect && <button type="button" onClick={inspect}>Redraw chart</button>;
+    return <div data-area-space={space ?? 'local'} data-area-rot={String(rotation ?? 0)}
+      data-area-fx={String(!!flipX)} data-area-fy={String(!!flipY)}>
+      {inspect && <button type="button" onClick={inspect}>Redraw chart</button>}
+    </div>;
   },
 }));
 
@@ -243,8 +252,9 @@ it('rotates, flips, persists, restores, and resets PDF figure orientation', () =
   fireEvent.click(screen.getByLabelText('Rotate right'));
   expect(svg()?.getAttribute('viewBox')).toBe('0 0 270 360');
   expect(svg()?.getAttribute('data-transformed')).toBe('true');
+  expect((svg() as SVGElement | null)?.style.getPropertyValue('--f52-ar')).toBe('0.75');
   expect(svg()?.querySelector('g')?.getAttribute('transform')).toContain('rotate(90)');
-  expect(screen.getByLabelText('Reset orientation')).toBeTruthy();
+  expect(screen.getByLabelText('Reset orientation').getAttribute('data-tip')).toContain('90°');
 
   fireEvent.click(screen.getByLabelText('Flip horizontal'));
   expect(screen.getByLabelText('Flip horizontal').getAttribute('aria-pressed')).toBe('true');
@@ -293,4 +303,37 @@ it('transforms whole-page overlay boxes visually while saving the canonical rect
     target: { kind: 'area', page: 1, slide: null, rect: regionRect },
     title: 'Diagram',
   });
+});
+
+it('keeps the diagram control ahead of orientation controls and icon actions', () => {
+  render(<Figure material={material} figure={{ ...figure, source: 'raster' }} clips={clips} pageText="" />);
+  const bar = screen.getByRole('toolbar', { name: 'Figure' });
+  const children = [...bar.children];
+  const diagIdx = children.findIndex(el => el.classList.contains('f52__diagram'));
+  const orientIdx = children.findIndex(el => el.classList.contains('f52__orient'));
+  const sepIdx = children.findIndex(el => el.classList.contains('f52__sep'));
+  const saveIdx = children.findIndex(el => el.getAttribute('aria-label') === 'Save this figure');
+  expect(diagIdx).toBeGreaterThanOrEqual(0);
+  expect(orientIdx).toBeGreaterThan(diagIdx);
+  expect(sepIdx).toBeGreaterThan(orientIdx);
+  expect(saveIdx).toBeGreaterThan(sepIdx);
+});
+
+it('shares orientation between whole-page scans and PageSelection using screen-space Area', () => {
+  const scan: KbFigure = {
+    ...figure,
+    source: 'page',
+    regions: [{ kind: 'picture', rect: { x: 0.1, y: 0.2, w: 0.4, h: 0.3 }, label: 'Scan fig' }],
+  };
+  const { unmount } = render(<Figure material={material} figure={scan} clips={clips} pageText="" />);
+  fireEvent.click(screen.getByLabelText('Rotate right'));
+  unmount();
+
+  const { container } = render(
+    <PageSelection m={material} page={1} figures={[scan]} clips={clips} clear={vi.fn()} />,
+  );
+  expect(container.querySelector('.f52-sel__stage svg')?.getAttribute('viewBox')).toBe('0 0 300 400');
+  const area = container.querySelector('[data-area-space]');
+  expect(area?.getAttribute('data-area-space')).toBe('screen');
+  expect(area?.getAttribute('data-area-rot')).toBe('90');
 });

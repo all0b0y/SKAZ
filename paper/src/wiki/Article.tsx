@@ -8,7 +8,7 @@ import type { Material, Page } from '../materials/catalog';
 import type { KbAnnotation, KbClip, KbFigure, KbFigures, KbFragment, KbMaterial } from '../types';
 import { AnnotationList, markedText, useAnnotations } from './Annotations';
 import { Area, ClipCards, useClips } from './Clips';
-import { figureTransformKey, useImageTransform } from './imageTransform';
+import { figureTransformKey, pageTransformKey, useImageTransform } from './imageTransform';
 import { materialLabel, materialPath, time, useCatalog } from './data';
 import { ReaderActions } from './Reader';
 import { Freshness, useRepeats } from './ReadingNotices';
@@ -19,10 +19,10 @@ const Figure = lazy(() => import('./Figure'));
 const PageCrop = lazy(() => import('./Figure').then(module => ({ default: module.PageCrop })));
 const PageSelection = lazy(() => import('./Figure').then(module => ({ default: module.PageSelection })));
 
-function SavedFigureCrop({ materialId, figureId, page, rect }: {
-  materialId: string; figureId: string; page: number; rect?: KbFigure['rect'];
+function SavedPageCrop({ materialId, transformKey, page, rect }: {
+  materialId: string; transformKey: string; page: number; rect?: KbFigure['rect'];
 }) {
-  const { transform } = useImageTransform(figureTransformKey(materialId, figureId));
+  const { transform } = useImageTransform(transformKey);
   return <PageCrop id={materialId} page={page} rect={rect} transform={transform} />;
 }
 type PositionedFigure = KbFigure & { after_seg?: number | null; hidden_segs?: ReadonlyArray<number> };
@@ -283,10 +283,11 @@ export default function Article({ material: m, back, progress, seg, at }: Viewer
                 const t = clip.target;
                 const f = t.kind === 'figure' ? figures.data?.figures.find(x => x.id === t.figure_id) : undefined;
                 const page = t.kind === 'area' ? t.page : f?.page;
-                return page ? <Suspense fallback={null}>
-                  {t.kind === 'figure'
-                    ? <SavedFigureCrop materialId={m.id} figureId={t.figure_id} page={page} rect={f?.rect} />
-                    : <PageCrop id={m.id} page={page} rect={t.kind === 'area' ? t.rect : undefined} />}
+                const transformKey = t.kind === 'figure'
+                  ? (f?.source === 'page' && page ? pageTransformKey(m.id, page) : figureTransformKey(m.id, t.figure_id))
+                  : (page ? pageTransformKey(m.id, page) : undefined);
+                return page && transformKey ? <Suspense fallback={null}>
+                  <SavedPageCrop materialId={m.id} transformKey={transformKey} page={page} rect={t.kind === 'area' ? t.rect : f?.rect} />
                 </Suspense> : null;
               }} />
           </section>
