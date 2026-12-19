@@ -282,8 +282,8 @@ function Slider({ props }: Parameters<View<'Slider'>>[0]) {
   const span = max - min
   const step = typeof props.step === 'number' && props.step > 0 ? props.step
     : span <= 2 ? 0.05 : span <= 20 ? 0.1 : 1
-  const setValue = props.setValue as (v: number) => void
-  const unit = props.unit as string | null | undefined
+  const setValue = typeof props.setValue === 'function' ? props.setValue : undefined
+  const unit = props.unit
   const suffix = unit ? (unit === '%' ? '' : '\u00a0') + oneLine(unit) : ''
   return <label className="cv-slider">
     <span className="cv-slider-top">
@@ -291,7 +291,7 @@ function Slider({ props }: Parameters<View<'Slider'>>[0]) {
       <output className="num">{number.format(val)}{suffix}</output>
     </span>
     <input type="range" min={min} max={max} step={step} value={val}
-      onChange={e => setValue(Number(e.target.value))} />
+      onChange={e => { if (setValue) {setValue(Number(e.target.value))} }} />
   </label>
 }
 
@@ -299,12 +299,12 @@ function Choice({ props }: Parameters<View<'Choice'>>[0]) {
   const options = props.options as Array<{ label: string; value: string }>
   const raw = typeof props.value === 'string' ? props.value : ''
   const current = options.some(o => o.value === raw) ? raw : (options[0]?.value ?? '')
-  const setValue = props.setValue as (v: string) => void
+  const setValue = typeof props.setValue === 'function' ? props.setValue : undefined
   return <div className="cv-choice">
     {props.label != null && oneLine(props.label) && <span className="cv-ctl-lbl"><Formatted inline text={oneLine(props.label)} /></span>}
     <div role="radiogroup" className="cv-choice-grp">
       {options.map(opt => <button key={opt.value} type="button" role="radio"
-        aria-checked={current === opt.value} onClick={() => setValue(opt.value)}>
+        aria-checked={current === opt.value} onClick={() => { if (setValue) {setValue(opt.value)} }}>
         <Formatted inline text={oneLine(opt.label)} />
       </button>)}
     </div>
@@ -313,12 +313,12 @@ function Choice({ props }: Parameters<View<'Choice'>>[0]) {
 
 function Toggle({ props }: Parameters<View<'Toggle'>>[0]) {
   const on = Boolean(props.value)
-  const setValue = props.setValue as (v: boolean) => void
+  const setValue = typeof props.setValue === 'function' ? props.setValue : undefined
   const label = oneLine(props.label)
   return <label className="cv-toggle" data-checked={on ? 'true' : undefined}>
     <span className="cv-ctl-lbl"><Formatted inline text={label} /></span>
     <button type="button" role="switch" aria-checked={on} className="cv-switch"
-      aria-label={label} onClick={() => setValue(!on)}>
+      aria-label={label} onClick={() => { if (setValue) {setValue(!on)} }}>
       <span className="cv-switch-thumb" aria-hidden="true" />
     </button>
   </label>
@@ -440,13 +440,14 @@ function Bars({ labels, series, unit }: { labels: Array<string>; series: Array<S
 
 const W = 680, T = 18, B = 220
 
-function Lines({ labels, series, unit, yRange, xLabel, dense }: {
+function Lines({ labels, series, unit, yRange, xLabel, dense, xDomain }: {
   labels: Array<string>
   series: Array<Series>
   unit?: string | null
   yRange?: ReadonlyArray<number> | null
   xLabel?: string | null
   dense?: boolean
+  xDomain?: readonly [number, number]
 }) {
   const [hover, point] = useState<number>()
   const [focus, select] = useState<number>()
@@ -463,6 +464,22 @@ function Lines({ labels, series, unit, yRange, xLabel, dense }: {
   const x = (i: number) => last ? left + i * step : (left + W - 24) / 2
   const y = (v: number) => B - (v - lo) / (hi - lo) * (B - T)
   const yBase = y(Math.max(lo, Math.min(hi, 0)))
+  const niceXTicks = useMemo(() => {
+    if (!xDomain || !(xDomain[1] > xDomain[0])) {return null}
+    const [x0, x1] = xDomain
+    const stepX = niceStep(x1 - x0, 5)
+    const first = Math.ceil((x0 - 1e-9) / stepX) * stepX
+    const out: Array<{ value: number; label: string }> = []
+    for (let v = first; v <= x1 + 1e-9; v += stepX) {
+      const cleanVal = Math.abs(v) < 1e-9 ? 0 : Number(v.toPrecision(10))
+      out.push({ value: cleanVal, label: number.format(cleanVal) })
+    }
+    return out.length >= 2 ? out : null
+  }, [xDomain])
+  const xTickPos = (value: number) => {
+    if (!xDomain || !(xDomain[1] > xDomain[0])) {return left}
+    return left + ((value - xDomain[0]) / (xDomain[1] - xDomain[0])) * (W - left - 24)
+  }
   const index = hover ?? focus
   const suffix = unit ? (unit === '%' ? '' : '\u00a0') + oneLine(unit) : ''
   const fit = Math.max(3, Math.floor((step - 6) / 7))
@@ -498,11 +515,11 @@ function Lines({ labels, series, unit, yRange, xLabel, dense }: {
           {drawArea && <path className="cv-area" d={areaD} />}
           <path className="l" strokeDasharray={DASHES[s.index]} d={d} />
           {showMarker && s.values.map((v, i) => v === null ? null : <Marker key={i} shape={s.index} x={x(i)} y={y(v)} />)}
-          {!showMarker && index !== undefined && s.values[index] != null && <Marker shape={s.index} x={x(index)} y={y(s.values[index]!)} />}
+          {!showMarker && index !== undefined && typeof s.values[index] === 'number' && <Marker shape={s.index} x={x(index)} y={y(s.values[index])} />}
         </g>
       })}
       {labels.map((label, i) => {
-        const showTick = labelStep === 1 || i === 0 || i === last || (i % labelStep === 0 && last - i >= Math.ceil(labelStep * 0.6))
+        const showTick = !niceXTicks && (labelStep === 1 || i === 0 || i === last || (i % labelStep === 0 && last - i >= Math.ceil(labelStep * 0.6)))
         return <g key={i} data-current={index === i ? '' : undefined}
           onMouseEnter={() => point(i)} onMouseLeave={() => point(undefined)}>
           <rect className="hit" x={x(i) - (last ? step / 2 : 40)} y={T} width={last ? step : 80} height={B - T} />
@@ -510,6 +527,9 @@ function Lines({ labels, series, unit, yRange, xLabel, dense }: {
           {showTick && <text x={x(i)} y={B + 18} textAnchor="middle">{dense ? label : short(oneLine(label))}</text>}
         </g>
       })}
+      {niceXTicks && niceXTicks.map(t => (
+        <text key={'xt-' + t.value} x={xTickPos(t.value)} y={B + 18} textAnchor="middle">{t.label}</text>
+      ))}
       {xLabel && <text x={(left + W - 10) / 2} y={H - 6} textAnchor="middle" className="cv-xlbl">{oneLine(xLabel)}</text>}
     </svg>
     {tip && index !== undefined && <div className={'cv-tip' + (tipValue !== undefined && y(tipValue) < T + 58 ? ' cv-tip--below' : '')} role="presentation"
@@ -537,10 +557,10 @@ function readDataVars(vars: ReadonlyArray<string>, context: ComponentContext): R
 function Chart({ props, context }: Parameters<View<'Chart'>>[0]) {
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set())
   const rawSeries = props.series as Array<RawSeries>
-  const xRange = props.xRange as Array<number> | null | undefined
-  const yRange = props.yRange as Array<number> | null | undefined
-  const xLabel = props.xLabel as string | null | undefined
-  const samples = (props.samples as number | undefined) ?? 60
+  const xRange = props.xRange
+  const yRange = props.yRange
+  const xLabel = props.xLabel
+  const samples = typeof props.samples === 'number' ? props.samples : 60
   const hasFormula = rawSeries.some(s => typeof s.expr === 'string' && s.expr.length > 0)
 
   const formulaVars = useMemo(() => {
@@ -560,8 +580,9 @@ function Chart({ props, context }: Parameters<View<'Chart'>>[0]) {
   const env = useSignalValue(envSignal)
 
   const { labels, all } = useMemo(() => {
-    if (hasFormula && xRange && xRange.length === 2) {
-      const [x0, x1] = xRange as [number, number]
+    if (hasFormula && Array.isArray(xRange) && xRange.length === 2) {
+      const x0 = Number(xRange[0])
+      const x1 = Number(xRange[1])
       const count = Math.max(10, Math.min(200, samples))
       const xs = Array.from({ length: count }, (_, i) => x0 + (x1 - x0) * i / (count - 1))
       const lbls = xs.map(xv => Math.abs(xv - Math.round(xv)) < 1e-4 ? String(Math.round(xv)) : number.format(Number(xv.toPrecision(3))))
@@ -576,7 +597,7 @@ function Chart({ props, context }: Parameters<View<'Chart'>>[0]) {
       return { labels: lbls, all: computedSeries }
     }
     return {
-      labels: (props.labels as Array<string> | undefined) ?? [],
+      labels: Array.isArray(props.labels) ? props.labels.map(String) : [],
       all: rawSeries.map((s, index) => ({ name: s.name, values: s.values ?? [], index })),
     }
   }, [hasFormula, xRange, samples, rawSeries, env, props.labels])
@@ -590,6 +611,8 @@ function Chart({ props, context }: Parameters<View<'Chart'>>[0]) {
       return next
     })
   }
+  const xDomain = hasFormula && Array.isArray(xRange) && xRange.length === 2 && Number(xRange[1]) > Number(xRange[0])
+    ? [Number(xRange[0]), Number(xRange[1])] as const : undefined
   return <figure className="cv-chart">
     {(all.length > 1 || props.unit) && <figcaption className="cv-chart-head">
       <div className="b54-leg cv-leg">
@@ -601,7 +624,7 @@ function Chart({ props, context }: Parameters<View<'Chart'>>[0]) {
         {props.unit != null && <span className="cv-chart-unit">{oneLine(props.unit)}</span>}
       </div>
     </figcaption>}
-    {line ? <Lines labels={labels} series={shown} unit={props.unit as string | null | undefined} yRange={yRange} xLabel={xLabel} dense={hasFormula} />
+    {line ? <Lines labels={labels} series={shown} unit={props.unit as string | null | undefined} yRange={yRange} xLabel={xLabel} dense={hasFormula} xDomain={xDomain} />
       : <Bars labels={labels} series={shown} unit={props.unit as string | null | undefined} />}
   </figure>
 }

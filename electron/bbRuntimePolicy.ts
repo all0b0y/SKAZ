@@ -80,7 +80,7 @@ function checkProfile(dataDir: string): void {
     if (!hasErrorCode(error, 'EEXIST')) { throw error; }
   }
   const stat = lstatSync(dataDir);
-  if (!stat.isDirectory() || (process.platform !== 'win32' && (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0))) {
+  if (stat.isSymbolicLink() || !stat.isDirectory() || (process.platform !== 'win32' && (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0))) {
     throw new Error('The private bb profile must be a user-owned directory with mode 0700');
   }
   const marker = bbRuntimeMarker(dataDir);

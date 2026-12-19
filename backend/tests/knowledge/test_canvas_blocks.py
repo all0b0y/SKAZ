@@ -293,3 +293,21 @@ def test_locate_opencode_runs_without_name_error(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(opencode.sys, "platform", "darwin")
     assert opencode.locate_opencode(home=tmp_path) is None
 
+
+def test_midline_brace_miscount_in_nested_call_components_is_recovered() -> None:
+    bad_line = (
+        '{"updateComponents":{"components":['
+        '{"id":"s1","component":"Stat","label":"Сложный","value":{"@call":"format","args":'
+        '{"template":"{v:.0f} ₽","v":{"@call":"calc","args":{"expr":"P * (1 + r/100)^25"}}}}}},'
+        '{"id":"s2","component":"Stat","label":"Простой","value":{"@call":"format","args":'
+        '{"template":"{v:.0f} ₽","v":{"@call":"calc","args":{"expr":"P * (1 + r*25/100)"}}}}}]}}'
+    )
+    payload = "\n".join([
+        json.dumps({"updateDataModel": {"path": "/", "value": {"P": 100_000, "r": 8}}}),
+        _lines({"id": "root", "component": "Row", "children": ["s1", "s2"]}),
+        bad_line,
+    ])
+    block, hidden = canvas.build(payload)
+    assert hidden == 0
+    assert [c.id for c in block.components] == ["root", "s1", "s2"]
+

@@ -747,6 +747,113 @@ def _repair_closing_brackets(line: str) -> dict[str, Any] | None:
     return parsed
 
 
+_COMPONENTS_HEAD = re.compile(r'^\{\s*"updateComponents"\s*:\s*\{\s*"components"\s*:\s*\[')
+_COMPONENT_SEP = re.compile(r',\s*\{\s*"id"\s*:')
+
+
+def _balance_component(raw: str) -> dict[str, Any] | None:
+    """Fix up to 2 excess or missing closing brackets on one serialized component object."""
+    stack: list[str] = []
+    out: list[str] = []
+    in_str = False
+    escape = False
+    dropped = 0
+    for ch in raw:
+        if in_str:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+        elif ch in "{[":
+            stack.append(ch)
+            out.append(ch)
+        elif ch in "}]":
+            expected = "{" if ch == "}" else "["
+            if not stack:
+                if dropped >= 2:
+                    break
+                dropped += 1
+                continue
+            if stack[-1] != expected:
+                return None
+            stack.pop()
+            out.append(ch)
+        else:
+            out.append(ch)
+    if in_str or len(stack) > 2:
+        return None
+    if stack:
+        out.extend("}" if c == "{" else "]" for c in reversed(stack))
+    try:
+        parsed = json.loads("".join(out))
+    except ValueError:
+        return None
+    if (
+        isinstance(parsed, dict)
+        and isinstance(parsed.get("id"), str)
+        and isinstance(parsed.get("component"), str)
+    ):
+        return parsed
+    return None
+
+
+def _repair_components_line(line: str) -> dict[str, Any] | None:
+    """Recover valid components when one nested @call object miscounts braces mid-line."""
+    head = _COMPONENTS_HEAD.match(line)
+    if head is None:
+        return None
+    body = line[head.end() :].strip()
+    if not body.startswith("{"):
+        return None
+    starts = [0]
+    in_str = False
+    escape = False
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if in_str:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        if ch == ",":
+            sep = _COMPONENT_SEP.match(body, i)
+            if sep is not None:
+                starts.append(body.index("{", i + 1))
+                i = sep.end()
+                continue
+        i += 1
+    recovered: list[dict[str, Any]] = []
+    for idx, start in enumerate(starts):
+        stop = starts[idx + 1] if idx + 1 < len(starts) else len(body)
+        chunk = body[start:stop].rstrip()
+        if idx + 1 < len(starts):
+            chunk = chunk.rstrip(",").rstrip()
+        else:
+            chunk = re.sub(r"\]\s*\}\s*\}\s*$", "", chunk).rstrip()
+        item = _balance_component(chunk)
+        if item is not None:
+            recovered.append(item)
+    if not recovered:
+        return None
+    return {"updateComponents": {"components": recovered}}
+
+
 def _values(payload: str) -> Iterator[Any]:
     """The JSON values of the fence: one per line as written, or pretty-printed, or in a list."""
     decoder = json.JSONDecoder()
@@ -764,7 +871,8 @@ def _values(payload: str) -> Iterator[Any]:
             line_end = payload.find("\n", at)
             if line_end < 0:
                 line_end = end
-            repaired = _repair_closing_brackets(payload[at:line_end].strip())
+            raw_line = payload[at:line_end].strip()
+            repaired = _repair_closing_brackets(raw_line) or _repair_components_line(raw_line)
             if repaired is not None:
                 yield repaired
                 at = line_end

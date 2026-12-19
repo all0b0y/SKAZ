@@ -308,10 +308,10 @@ export function check(raw: Record<string, unknown>): Component | undefined {
   const component: Component = result.data
   if (component.component === 'Table' && component.rows.some(row => row.length !== component.columns.length)) {return undefined}
   if (component.component === 'Chart') {
-    const hasExpr = component.series.some(s => s.expr != null)
-    const hasVals = component.series.some(s => s.values != null)
+    const hasExpr = component.series.some(s => s.expr !== null && s.expr !== undefined)
+    const hasVals = component.series.some(s => s.values !== null && s.values !== undefined)
     if (hasExpr && hasVals) {return undefined}
-    if (component.series.some(s => (s.values != null) === (s.expr != null))) {return undefined}
+    if (component.series.some(s => (s.values !== null && s.values !== undefined) === (s.expr !== null && s.expr !== undefined))) {return undefined}
     if (component.yRange && component.yRange[1] <= component.yRange[0]) {return undefined}
     if (hasExpr) {
       if (component.variant === 'bar') {return undefined}

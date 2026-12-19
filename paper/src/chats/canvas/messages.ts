@@ -29,11 +29,108 @@ function valueEnd(text: string, start: number) {
 
 const MSG_KEYS = new Set(['createSurface', 'updateDataModel', 'updateComponents'])
 
-function isMsgRecord(value: unknown): value is Record<string, unknown> {
+type JsonObj = { [key: string]: unknown }
+
+function isMsgRecord(value: unknown): value is JsonObj {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-function repairClosingBrackets(line: string) {
+const COMPONENTS_HEAD = /^\{\s*"updateComponents"\s*:\s*\{\s*"components"\s*:\s*\[/u
+const COMPONENT_SEP = /,\s*\{\s*"id"\s*:/uy
+
+function balanceComponent(raw: string): JsonObj | null {
+  const stack: Array<string> = []
+  let out = ''
+  let inStr = false
+  let escape = false
+  let dropped = 0
+  for (const ch of raw) {
+    if (inStr) {
+      out += ch
+      if (escape) {escape = false}
+      else if (ch === '\\') {escape = true}
+      else if (ch === '"') {inStr = false}
+      continue
+    }
+    if (ch === '"') {
+      inStr = true
+      out += ch
+    } else if (ch === '{' || ch === '[') {
+      stack.push(ch)
+      out += ch
+    } else if (ch === '}' || ch === ']') {
+      const expected = ch === '}' ? '{' : '['
+      if (!stack.length) {
+        if (dropped >= 2) {break}
+        dropped++
+        continue
+      }
+      if (stack.at(-1) !== expected) {return null}
+      stack.pop()
+      out += ch
+    } else {
+      out += ch
+    }
+  }
+  if (inStr || stack.length > 2) {return null}
+  if (stack.length) {
+    out += stack.reverse().map(c => (c === '{' ? '}' : ']')).join('')
+  }
+  try {
+    const parsed: unknown = JSON.parse(out)
+    if (isMsgRecord(parsed) && typeof parsed.id === 'string' && typeof parsed.component === 'string') {
+      return parsed
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function repairComponentsLine(line: string): JsonObj | null {
+  const head = COMPONENTS_HEAD.exec(line)
+  if (!head) {return null}
+  const body = line.slice(head[0].length).trim()
+  if (!body.startsWith('{')) {return null}
+  const starts: Array<number> = [0]
+  let inStr = false
+  let escape = false
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]
+    if (inStr) {
+      if (escape) {escape = false}
+      else if (ch === '\\') {escape = true}
+      else if (ch === '"') {inStr = false}
+      continue
+    }
+    if (ch === '"') {inStr = true; continue}
+    if (ch === ',') {
+      COMPONENT_SEP.lastIndex = i
+      const sep = COMPONENT_SEP.exec(body)
+      if (sep) {
+        const braceIdx = body.indexOf('{', i + 1)
+        if (braceIdx > i) {starts.push(braceIdx)}
+        i += sep[0].length - 1
+      }
+    }
+  }
+  const recovered: Array<JsonObj> = []
+  for (let idx = 0; idx < starts.length; idx++) {
+    const start = starts[idx] ?? 0
+    const stop = starts[idx + 1] ?? body.length
+    let chunk = body.slice(start, stop).trimEnd()
+    if (idx + 1 < starts.length) {
+      chunk = chunk.replace(/,\s*$/u, '').trimEnd()
+    } else {
+      chunk = chunk.replace(/\]\s*\}\s*\}\s*$/u, '').trimEnd()
+    }
+    const item = balanceComponent(chunk)
+    if (item) {recovered.push(item)}
+  }
+  return recovered.length ? { updateComponents: { components: recovered } } : null
+}
+
+function repairClosingBrackets(line: string): JsonObj | null {
   if (!line.startsWith('{')) {return null}
   const match = /[}\]]{2,}$/u.exec(line)
   if (!match) {return null}
@@ -86,7 +183,8 @@ export function readValues(text: string, from = 0) {
     const end = valueEnd(text, at)
     if (end < 0) {
       if (nl >= 0) {
-        const repaired = repairClosingBrackets(text.slice(at, nl).trim())
+        const rawLine = text.slice(at, nl).trim()
+        const repaired = repairClosingBrackets(rawLine) ?? repairComponentsLine(rawLine)
         if (repaired) {
           values.push(repaired)
           at = nl + 1
@@ -97,11 +195,15 @@ export function readValues(text: string, from = 0) {
     }
     try {
       const value: unknown = JSON.parse(text.slice(at, end))
-      if (Array.isArray(value)) {values.push(...value)}
-      else {values.push(value)}
+      if (Array.isArray(value)) {
+        for (const item of value) {values.push(item)}
+      } else {
+        values.push(value)
+      }
       at = end
     } catch {
-      const repaired = nl >= 0 ? repairClosingBrackets(text.slice(at, nl).trim()) : null
+      const rawLine = nl >= 0 ? text.slice(at, nl).trim() : ''
+      const repaired = rawLine ? (repairClosingBrackets(rawLine) ?? repairComponentsLine(rawLine)) : null
       if (repaired) {
         values.push(repaired)
         at = nl + 1

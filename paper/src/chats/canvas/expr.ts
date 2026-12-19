@@ -7,13 +7,22 @@ const MAX_TOKENS = 200
 const MAX_DEPTH = 16
 const MAX_STEPS = 500
 
-const CONSTANTS: Record<string, number | boolean> = {
+const CONSTANTS = {
   pi: Math.PI,
   PI: Math.PI,
   e: Math.E,
   E: Math.E,
   true: true,
   false: false,
+} satisfies { [key: string]: number | boolean }
+
+type ExprScalar = number | boolean | string
+type ExprVal = ExprScalar | null | undefined
+type ExprRecord = { [key: string]: unknown }
+type ParsedExpr = { ast: Node; vars: Set<string> }
+
+function isExprRecord(v: unknown): v is ExprRecord {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 }
 
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype'])
@@ -86,7 +95,7 @@ function tokenize(expr: string): Array<Tok> {
   const tokens: Array<Tok> = []
   let i = 0
   while (i < expr.length) {
-    const ch = expr[i]!
+    const ch = expr[i] ?? ''
     if (/\s/u.test(ch)) {i++; continue}
     if (ch === '(') {tokens.push({ kind: 'lpar', val: ch }); i++}
     else if (ch === ')') {tokens.push({ kind: 'rpar', val: ch }); i++}
@@ -103,7 +112,7 @@ function tokenize(expr: string): Array<Tok> {
       let out = ''
       while (i < expr.length && expr[i] !== q) {
         if (expr[i] === '\\' && i + 1 < expr.length) {
-          const nxt = expr[i + 1]!
+          const nxt = expr[i + 1] ?? ''
           out += nxt === 'n' ? '\n' : nxt === 't' ? '\t' : nxt
           i += 2
         } else {
@@ -114,7 +123,7 @@ function tokenize(expr: string): Array<Tok> {
       if (i >= expr.length || expr[i] !== q) {throw new Error('Unterminated string')}
       i++
       tokens.push({ kind: 'str', val: out })
-    } else if (/\d/u.test(ch) || (ch === '.' && i + 1 < expr.length && /\d/u.test(expr[i + 1]!))) {
+    } else if (/\d/u.test(ch) || (ch === '.' && i + 1 < expr.length && /\d/u.test(expr[i + 1] ?? ''))) {
       const m = NUMBER_RE.exec(expr.slice(i))
       if (!m) {throw new Error('Invalid number')}
       const n = Number(m[0])
@@ -149,7 +158,7 @@ function depthCheck(d: number) {
   if (d > MAX_DEPTH) {throw new Error('Nesting too deep')}
 }
 
-function parse(expr: string): { ast: Node; vars: Set<string> } {
+function parse(expr: string): ParsedExpr {
   const tokens = tokenize(expr)
   if (tokens.length <= 1) {throw new Error('Empty expression')}
   let pos = 0
@@ -252,7 +261,9 @@ function parse(expr: string): { ast: Node; vars: Set<string> } {
         }
         return { t: 'call', name, args }
       }
-      const constant = Object.hasOwn(CONSTANTS, name) ? CONSTANTS[name] : undefined
+      const constant = Object.hasOwn(CONSTANTS, name)
+        ? (CONSTANTS as { [key: string]: number | boolean })[name]
+        : undefined
       if (constant !== undefined) {return { t: 'lit', v: constant }}
       vars.add(name)
       return { t: 'var', name }
@@ -301,17 +312,22 @@ function num(v: unknown): number {
   throw new Error('expected finite number')
 }
 
-function lookup(env: Record<string, unknown>, name: string): unknown {
-  if (Object.hasOwn(env, name)) {return env[name]}
+function lookup(env: ExprRecord, name: string): ExprVal {
+  if (Object.hasOwn(env, name)) {
+    const direct = env[name]
+    return typeof direct === 'number' || typeof direct === 'boolean' || typeof direct === 'string' || direct === null
+      ? direct : undefined
+  }
   let cur: unknown = env
   for (const part of name.split('.')) {
-    if (!cur || typeof cur !== 'object' || Array.isArray(cur) || FORBIDDEN.has(part)) {return undefined}
-    cur = (cur as Record<string, unknown>)[part]
+    if (!isExprRecord(cur) || FORBIDDEN.has(part)) {return undefined}
+    cur = cur[part]
   }
-  return cur
+  return typeof cur === 'number' || typeof cur === 'boolean' || typeof cur === 'string' || cur === null
+    ? cur : undefined
 }
 
-function evalNode(node: Node, env: Record<string, unknown>, steps: { count: number }): unknown {
+function evalNode(node: Node, env: ExprRecord, steps: { count: number }): ExprVal {
   steps.count++
   if (steps.count > MAX_STEPS) {throw new Error('step limit')}
   switch (node.t) {
@@ -372,7 +388,7 @@ function evalNode(node: Node, env: Record<string, unknown>, steps: { count: numb
   }
 }
 
-export function evaluateExpr(expr: string, env: Record<string, unknown>): number | boolean | string | undefined {
+export function evaluateExpr(expr: string, env: ExprRecord): ExprScalar | undefined {
   const compiled = compile(expr)
   if (!compiled) {return undefined}
   try {
@@ -388,11 +404,11 @@ export function evaluateExpr(expr: string, env: Record<string, unknown>): number
 /** Read ``vars`` reactively from ``DataContext`` (explicit args win over DataModel signals). */
 function readEnv(
   vars: ReadonlyArray<string>,
-  args: Record<string, unknown>,
+  args: ExprRecord,
   context: DataContext,
   reserved: ReadonlySet<string>,
-): Record<string, unknown> {
-  const env: Record<string, unknown> = {}
+): ExprRecord {
+  const env: ExprRecord = {}
   for (const name of vars) {
     if (!reserved.has(name) && Object.hasOwn(args, name)) {
       env[name] = args[name]

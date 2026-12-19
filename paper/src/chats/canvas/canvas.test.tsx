@@ -97,7 +97,9 @@ it('draws a checked canvas with the official renderer: tabs, a sortable table, a
   expect(container.querySelector('table')).toBeNull()
   expect(container.querySelectorAll('.cv-bar')).toHaveLength(4)
   expect(container.querySelector('.cv-bar[data-s="1"] i[hidden]')).not.toBeNull()
-  const legend = container.querySelector('.cv-leg') as HTMLElement
+  const legend = container.querySelector<HTMLElement>('.cv-leg')
+  expect(legend).not.toBeNull()
+  if (!legend) {return}
   fireEvent.click(within(legend).getByRole('button', { name: 'p99' }))
   expect(within(legend).getByRole('button', { name: 'p99' }).getAttribute('aria-pressed')).toBe('false')
   expect(container.querySelectorAll('.cv-bar')).toHaveLength(2)
@@ -108,7 +110,9 @@ it('draws a checked canvas with the official renderer: tabs, a sortable table, a
   const slider = screen.getByRole('slider')
   // A missing value breaks the line instead of dropping it to zero.
   expect(container.querySelector('.cv-ln path.l')?.getAttribute('d')).toMatch(/^M[\d.]+ [\d.]+M[\d.]+ [\d.]+$/u)
-  fireEvent.mouseEnter(container.querySelectorAll('.cv-ln g[data-current], .cv-ln svg > g')[7] as Element)
+  const tickNode = container.querySelectorAll('.cv-ln g[data-current], .cv-ln svg > g')[7]
+  expect(tickNode).toBeDefined()
+  if (tickNode) {fireEvent.mouseEnter(tickNode)}
   fireEvent.focus(slider)
   fireEvent.keyDown(slider, { key: 'End' })
   expect(container.querySelector('.cv-tip')?.textContent).toContain('Wed')
@@ -425,9 +429,11 @@ it('anchors positive-only growth line charts at zero without negative ticks and 
   const yTicks = [...container.querySelectorAll('.cv-ln svg > g > text')].map(el => el.textContent ?? '')
   expect(yTicks.some(t => t.startsWith('-'))).toBe(false)
   expect(yTicks[0]).toBe('0')
-  const xLabel = container.querySelector('.cv-ln .cv-xlbl') as SVGTextElement
-  const xTick = [...container.querySelectorAll('.cv-ln svg g[data-current] text, .cv-ln svg > g text')].find(el => el.textContent === '10') as SVGTextElement
-  expect(Number(xLabel.getAttribute('y')) - Number(xTick.getAttribute('y'))).toBeGreaterThanOrEqual(20)
+  const xLabel = container.querySelector<SVGTextElement>('.cv-ln .cv-xlbl')
+  const xTick = [...container.querySelectorAll<SVGTextElement>('.cv-ln svg g[data-current] text, .cv-ln svg > g text')].find(el => el.textContent === '10')
+  expect(xLabel).not.toBeNull()
+  expect(xTick).toBeDefined()
+  expect(Number(xLabel?.getAttribute('y')) - Number(xTick?.getAttribute('y'))).toBeGreaterThanOrEqual(20)
 })
 
 it('formats raw floating-point @call calc results in Stat cleanly', () => {
@@ -493,4 +499,69 @@ it('moves a Card wrapping controls into the bottom .cv-deck below Scene and rend
   const deck = container.querySelector('.cv-deck')!
   expect(scene.compareDocumentPosition(deck) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(container.querySelector('label.cv-toggle')).not.toBeNull()
+})
+
+it('recovers valid components from a multi-component line with a mid-line brace miscount', () => {
+  const badLine =
+    '{"updateComponents":{"components":[' +
+    '{"id":"s1","component":"Stat","label":"Сложный","value":{"@call":"format","args":' +
+    '{"template":"{v:.0f} ₽","v":{"@call":"calc","args":{"expr":"P * (1 + r/100)^25"}}}}}},' +
+    '{"id":"s2","component":"Stat","label":"Простой","value":{"@call":"format","args":' +
+    '{"template":"{v:.0f} ₽","v":{"@call":"calc","args":{"expr":"P * (1 + r*25/100)"}}}}}]}}'
+  const { values } = readValues(badLine + '\n')
+  const comps = componentsOf(values)
+  expect(comps).toHaveLength(2)
+  expect(comps.map(c => (c as { id?: string }).id)).toEqual(['s1', 's2'])
+})
+
+it('preserves user slider changes across the LiveCanvas to ReadyCanvas handoff', async () => {
+  const dm = JSON.stringify({ updateDataModel: { path: '/', value: { k: 2 } } })
+  const body = dm + '\n' + line(
+    { id: 'root', component: 'Column', children: ['sl', 'st'] },
+    { id: 'sl', component: 'Slider', label: 'Gain', value: { '@path': '/k' }, min: 1, max: 10, step: 1 },
+    { id: 'st', component: 'Stat', value: { '@call': 'format', args: { template: '{k}x' } }, label: 'Factor' },
+  ) + '\n'
+  const live = render(<LiveCanvas body={body} closed={false} />)
+  const slider = live.container.querySelector<HTMLInputElement>('input[type="range"]')
+  expect(slider).not.toBeNull()
+  await act(async () => {
+    if (slider) {fireEvent.change(slider, { target: { value: '8' } })}
+  })
+  expect(live.container.querySelector('.cv-stat strong')?.textContent).toBe('8x')
+  live.unmount()
+
+  const readyBlock: KbCanvasBlock = {
+    kind: 'canvas',
+    title: null,
+    data_model: { k: 2 },
+    components: [
+      { id: 'root', component: 'Column', children: ['sl', 'st'] },
+      { id: 'sl', component: 'Slider', label: 'Gain', value: { '@path': '/k' }, min: 1, max: 10, step: 1 },
+      { id: 'st', component: 'Stat', value: { '@call': 'format', args: { template: '{k}x' } }, label: 'Factor' },
+    ],
+  } as unknown as KbCanvasBlock
+  const ready = render(<ReadyCanvas block={readyBlock} />)
+  expect(ready.container.querySelector('.cv-stat strong')?.textContent).toBe('8x')
+})
+
+it('renders clean nice-step X-axis ticks on formula line plots instead of arbitrary sample indices', () => {
+  const plotBlock = {
+    kind: 'canvas',
+    title: null,
+    data_model: { P: 100_000, r: 8 },
+    components: [
+      { id: 'root', component: 'Column', children: ['ch'] },
+      {
+        id: 'ch',
+        component: 'Chart',
+        variant: 'line',
+        xRange: [0, 25],
+        xLabel: 'Годы',
+        series: [{ name: 'Compound', expr: 'P * (1 + r/100)^x' }],
+      },
+    ],
+  } as unknown as KbCanvasBlock
+  const { container } = render(<ReadyCanvas block={plotBlock} />)
+  const xTickTexts = [...container.querySelectorAll('.cv-ln svg > text:not(.cv-xlbl)')].map(el => el.textContent)
+  expect(xTickTexts).toEqual(['0', '5', '10', '15', '20', '25'])
 })

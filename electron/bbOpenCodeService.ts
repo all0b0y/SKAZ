@@ -47,10 +47,15 @@ async function ownsService(env: Environment, port: number) {
     const { stdout } = await run('netstat.exe', ['-ano', '-p', 'tcp'], { timeout: 2000, windowsHide: true })
       .catch(() => ({ stdout: '' }));
     const target = `${host}:${port}`;
-    return stdout.split(/\r?\n/u).some((line) => {
+    const listening = stdout.split(/\r?\n/u).some((line) => {
       const m = /^\s*TCP\s+([^\s]+)\s+\S+\s+LISTENING\s+(\d+)\s*$/iu.exec(line);
       return m?.[1] === target && Number(m[2]) === pid;
     });
+    if (!listening) { return false; }
+    const task = await run('tasklist.exe', ['/fi', `PID eq ${pid}`, '/fo', 'csv', '/nh'], { timeout: 2000, windowsHide: true })
+      .catch(() => ({ stdout: '' }));
+    const image = /^"([^"]+)"/u.exec(task.stdout.trim())?.[1] ?? '';
+    return image.toLowerCase().includes('opencode');
   }
   const lsof = process.platform === 'linux' ? '/usr/bin/lsof' : '/usr/sbin/lsof';
   const check = async (...args: Array<string>) => (await run(lsof, ['-nP', '-a', '-p', String(pid), '-Fn', ...args],
