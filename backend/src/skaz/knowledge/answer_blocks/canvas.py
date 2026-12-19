@@ -23,7 +23,15 @@ import unicodedata
 from collections.abc import Callable, Iterator, Mapping
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from . import canvas_expr, md
 from .base import BlockError, Strict, clean, describe
@@ -260,10 +268,17 @@ class KbCanvasDivider(KbCanvasComponentBase):
 
 
 class KbCanvasText(KbCanvasComponentBase):
-    """Markdown with math (``$…$``); ``title``/``subtitle``/``caption`` are one line. May bind via ``@path`` or ``@call``."""
+    """Markdown with math (``$…$``); ``title``/``subtitle``/``caption`` are one line.
+
+    May bind via ``@path`` or ``@call``.
+    """
 
     component: Literal["Text"]
-    text: Annotated[str, Field(min_length=1, max_length=4000), AfterValidator(_markdown)] | KbCanvasDataPath | KbCanvasCall
+    text: (
+        Annotated[str, Field(min_length=1, max_length=4000), AfterValidator(_markdown)]
+        | KbCanvasDataPath
+        | KbCanvasCall
+    )
     variant: Literal["title", "subtitle", "body", "caption"] = "body"
 
     @model_validator(mode="after")
@@ -485,7 +500,11 @@ class KbCanvasScenePolygon(_SceneStyled):
 
 class KbCanvasScenePath(_SceneStyled):
     shape: Literal["path"]
-    d: Annotated[str, Field(min_length=1, max_length=2000), AfterValidator(_svg_path)] | KbCanvasDataPath | KbCanvasCall
+    d: (
+        Annotated[str, Field(min_length=1, max_length=2000), AfterValidator(_svg_path)]
+        | KbCanvasDataPath
+        | KbCanvasCall
+    )
 
 
 class KbCanvasSceneCurve(_SceneStyled):
@@ -519,8 +538,15 @@ class KbCanvasSceneText(Strict):
 
 
 KbCanvasSceneLeaf = Annotated[
-    KbCanvasSceneCircle | KbCanvasSceneEllipse | KbCanvasSceneRect | KbCanvasSceneLine
-    | KbCanvasScenePolyline | KbCanvasScenePolygon | KbCanvasScenePath | KbCanvasSceneCurve | KbCanvasSceneText,
+    KbCanvasSceneCircle
+    | KbCanvasSceneEllipse
+    | KbCanvasSceneRect
+    | KbCanvasSceneLine
+    | KbCanvasScenePolyline
+    | KbCanvasScenePolygon
+    | KbCanvasScenePath
+    | KbCanvasSceneCurve
+    | KbCanvasSceneText,
     Field(discriminator="shape"),
 ]
 
@@ -561,7 +587,7 @@ def _count_scene(elements: list[Any], depth: int) -> int:
 
 
 class KbCanvasScene(KbCanvasComponentBase):
-    """Universal declarative vector canvas (shapes, arrows, paths, parametric curves, groups, click selection)."""
+    """Universal declarative vector canvas (shapes, arrows, paths, curves, groups, selection)."""
 
     component: Literal["Scene"]
     width: Annotated[float, Field(ge=100, le=1200, allow_inf_nan=False)] = 600.0
@@ -577,8 +603,20 @@ class KbCanvasScene(KbCanvasComponentBase):
 
 
 KbCanvasComponent = Annotated[
-    KbCanvasColumn | KbCanvasRow | KbCanvasCard | KbCanvasTabs | KbCanvasDivider | KbCanvasText | KbCanvasList
-    | KbCanvasTable | KbCanvasChart | KbCanvasStat | KbCanvasSlider | KbCanvasChoice | KbCanvasToggle | KbCanvasScene,
+    KbCanvasColumn
+    | KbCanvasRow
+    | KbCanvasCard
+    | KbCanvasTabs
+    | KbCanvasDivider
+    | KbCanvasText
+    | KbCanvasList
+    | KbCanvasTable
+    | KbCanvasChart
+    | KbCanvasStat
+    | KbCanvasSlider
+    | KbCanvasChoice
+    | KbCanvasToggle
+    | KbCanvasScene,
     Field(discriminator="component"),
 ]
 _COMPONENT: TypeAdapter[KbCanvasComponent] = TypeAdapter(KbCanvasComponent)
@@ -788,9 +826,48 @@ def _messages(payload: str) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     return components, cleaned_data
 
 
+_CONTAINERS = frozenset({"Column", "Row", "Tabs", "Card"})
+
+
+def _promote_single_root(raw: dict[str, dict[str, Any]]) -> None:
+    """When a 2nd/3rd canvas omits id='root' (e.g. 'root2'), safely promote the sole top-level container."""
+    referenced: set[str] = set()
+    candidates: list[str] = []
+    for cid, data in raw.items():
+        comp = data.get("component")
+        child_ids: list[str] = []
+        if comp in ("Column", "Row") and isinstance(data.get("children"), list):
+            child_ids = [c for c in data["children"] if isinstance(c, str)]
+        elif comp == "Card" and isinstance(data.get("child"), str):
+            child_ids = [data["child"]]
+        elif comp == "Tabs" and isinstance(data.get("tabs"), list):
+            child_ids = [
+                t["child"] for t in data["tabs"] if isinstance(t, dict) and isinstance(t.get("child"), str)
+            ]
+        referenced.update(child_ids)
+        if comp in _CONTAINERS and any(c in raw for c in child_ids):
+            candidates.append(cid)
+    roots = [cid for cid in candidates if cid not in referenced]
+    if len(roots) != 1:
+        return
+    old_id = roots[0]
+    raw[ROOT] = {**raw.pop(old_id), "id": ROOT}
+    for data in raw.values():
+        if data.get("component") in ("Column", "Row") and isinstance(data.get("children"), list):
+            data["children"] = [ROOT if c == old_id else c for c in data["children"]]
+        elif data.get("component") == "Card" and data.get("child") == old_id:
+            data["child"] = ROOT
+        elif data.get("component") == "Tabs" and isinstance(data.get("tabs"), list):
+            for tab in data["tabs"]:
+                if isinstance(tab, dict) and tab.get("child") == old_id:
+                    tab["child"] = ROOT
+
+
 def build(payload: str) -> tuple[KbCanvasBlock, int]:
     """The checked canvas and how many components were left out; raises ``BlockError``."""
     raw, data_model = _messages(payload)
+    if ROOT not in raw:
+        _promote_single_root(raw)
     if ROOT not in raw:
         raise BlockError(f"The canvas needs a component with id \"{ROOT}\": the one everything else sits in.")
     valid: dict[str, KbCanvasComponentBase] = {}
@@ -910,13 +987,23 @@ def markdown(block: KbCanvasBlock) -> list[str]:
             unit = f", {md.cell(component.unit)}" if component.unit else ""
             if component.labels is not None:
                 header = ["", *(md.cell(series.name) + unit for series in component.series)]
-                rows = [md.row([md.cell(label), *(_cell(_eval(series.values[n], dm) if series.values else None)
-                                                 for series in component.series)])
-                        for n, label in enumerate(component.labels)]
+                rows = [
+                    md.row([
+                        md.cell(label),
+                        *(
+                            _cell(_eval(series.values[n], dm) if series.values else None)
+                            for series in component.series
+                        ),
+                    ])
+                    for n, label in enumerate(component.labels)
+                ]
                 put(*md.table(header, rows))
             elif component.xRange is not None:
                 rng = f"[{_number(component.xRange[0])}, {_number(component.xRange[1])}]"
-                put(*(f"- {md.text(series.name)}{unit}: `{series.expr}` on {rng}" for series in component.series))
+                put(*(
+                    f"- {md.text(series.name)}{unit}: `{series.expr}` on {rng}"
+                    for series in component.series
+                ))
         elif isinstance(component, KbCanvasStat):
             val = _eval_str(component.value, dm)
             lbl = _eval_str(component.label, dm)
@@ -1002,7 +1089,8 @@ def agent_fence(block: KbCanvasBlock) -> str:
     """The canvas as the agent wrote it, for the chat history."""
     lines: list[str] = []
     if block.data_model:
-        lines.append(json.dumps({"updateDataModel": {"path": "/", "value": block.data_model}}, ensure_ascii=False))
+        payload = {"updateDataModel": {"path": "/", "value": block.data_model}}
+        lines.append(json.dumps(payload, ensure_ascii=False))
     components = [
         {"id": component.id, "component": component.component,
          **component.model_dump(mode="json", exclude_defaults=True, by_alias=True)}
@@ -1023,10 +1111,21 @@ def catalog() -> dict[str, Any]:
         "functions": {
             "calc": {"args": {"expr": "math/logic expression string (e.g. 'pi * r^2')"},
                      "returns": "number | boolean | string"},
-            "format": {"args": {"template": "string with {var} or {var:.2f} placeholders", "digits": "0..6 (optional)"},
-                       "returns": "string"},
-            "when": {"args": {"cond": "boolean | @path | expr string", "then": "any", "else": "any (optional)"},
-                     "returns": "any"},
+            "format": {
+                "args": {
+                    "template": "string with {var} or {var:.2f} placeholders",
+                    "digits": "0..6 (optional)",
+                },
+                "returns": "string",
+            },
+            "when": {
+                "args": {
+                    "cond": "boolean | @path | expr string",
+                    "then": "any",
+                    "else": "any (optional)",
+                },
+                "returns": "any",
+            },
         },
         "scene": {
             "tones": ["ink", "muted", "accent", "positive", "negative", "caution", "info"],

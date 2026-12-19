@@ -13,6 +13,7 @@ const internalLabels = new Map<string, { name: string; running: string; done: st
   ['search', { name: 'tool-search', running: 'Selecting tools', done: 'Selected tools' }],
   ['codemode', { name: 'tool', running: 'Running tools', done: 'Ran tools' }],
   ['bash', { name: 'command', running: 'Running a step', done: 'Completed a step' }],
+  ['skaz_plan', { name: 'skaz_plan', running: 'Updating plan', done: 'Update plan' }],
 ]);
 const materialTools = new Set([
   'skaz_search', 'skaz_grep', 'skaz_list_materials', 'skaz_get_fragment', 'skaz_read_material', 'skaz_recent_speech',
@@ -55,11 +56,11 @@ export function codeModeAction(toolArgs: unknown, running = false): { name: stri
     }
   }
   if (!seen.length) { return undefined; }
-  const phrase = joinActionLabels(seen.map((id) => {
-    const entry = labels.get(id)!;
-    return running ? entry.running : entry.done;
+  const phrase = joinActionLabels(seen.flatMap((id) => {
+    const entry = labels.get(id);
+    return entry ? [running ? entry.running : entry.done] : [];
   }));
-  const primary = seen.includes('skaz_answer_blocks') ? 'skaz_answer_blocks' : seen[0]!;
+  const primary = seen.includes('skaz_answer_blocks') ? 'skaz_answer_blocks' : (seen[0] ?? 'tool');
   return { name: primary, label: phrase };
 }
 
@@ -206,8 +207,11 @@ export async function projectMaterialActivity(
         part.name = concrete[0].name;
         part.label = concrete[0].label;
       } else if (concrete.length > 1) {
-        part.name = concrete.find((c) => c.name === 'skaz_answer_blocks')?.name ?? concrete[0]!.name;
-        part.label = joinActionLabels(concrete.map((c) => c.label));
+        const first = concrete[0];
+        if (first) {
+          part.name = concrete.find((c) => c.name === 'skaz_answer_blocks')?.name ?? first.name;
+          part.label = joinActionLabels(concrete.map((c) => c.label));
+        }
       } else if (actions.length === 1 && actions[0] && part.name === 'tool') {
         part.name = actions[0].name;
         part.label = actions[0].label;

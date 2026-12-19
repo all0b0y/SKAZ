@@ -256,3 +256,40 @@ def test_transposed_trailing_brackets_on_complete_line_are_repaired_while_garbag
     assert "Line 1" in _broken('{"updateComponents"')
     assert "Line 1" in _broken("{not json")
 
+
+def test_single_top_level_container_is_promoted_to_root_while_bare_leaf_still_fails() -> None:
+    block, hidden = canvas.build(_lines(
+        {"id": "root2", "component": "Column", "children": ["t", "s"]},
+        TITLE,
+        STAT,
+    ))
+    assert hidden == 0
+    assert [c.id for c in block.components] == ["root", "t", "s"]
+    assert "id \"root\"" in _broken(_lines(TITLE))
+    # Two disconnected top-level containers are ambiguous and must not be guessed.
+    assert "id \"root\"" in _broken(_lines(
+        {"id": "a", "component": "Column", "children": ["t"]},
+        {"id": "b", "component": "Column", "children": ["s"]},
+        TITLE,
+        STAT,
+    ))
+
+
+def test_canvas_expr_matches_js_round_and_mod_semantics() -> None:
+    from skaz.knowledge.answer_blocks.canvas_expr import eval_expr
+
+    assert eval_expr("round(2.5)", {}) == 3.0
+    assert eval_expr("round(3.5)", {}) == 4.0
+    assert eval_expr("mod(-7, 3)", {}) == -1.0
+
+
+def test_locate_opencode_runs_without_name_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    from skaz.knowledge.agents import opencode
+
+    monkeypatch.setattr(opencode, "locate", lambda _name: None)
+    monkeypatch.setattr(opencode.sys, "platform", "win32")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    assert opencode.locate_opencode(home=tmp_path) is None
+    monkeypatch.setattr(opencode.sys, "platform", "darwin")
+    assert opencode.locate_opencode(home=tmp_path) is None
+

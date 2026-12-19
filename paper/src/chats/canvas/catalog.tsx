@@ -72,7 +72,7 @@ function isControlId(context: ComponentContext, id: unknown, depth = 0): boolean
   const type = kindOfId(context, id)
   if (!type) {return false}
   if (CONTROL_TYPES.has(type)) {return true}
-  if (type === 'Row' || type === 'Column') {
+  if (type === 'Row' || type === 'Column' || type === 'Card') {
     const kids = payloadChildIds(context, id)
     return kids.length > 0 && kids.every(kid => isControlId(context, kid, depth + 1))
   }
@@ -95,28 +95,54 @@ function Column({ props, build, context }: Parameters<View<'Column'>>[0]) {
   const modelChildren = context.componentModel.properties?.children
   const rawIds = Array.isArray(modelChildren) && modelChildren.length === children.length ? modelChildren : null
   if (rawIds) {
-    const entries = children.map((ref, index) => ({ ref, rawId: rawIds[index], index }))
-    const hasVisual = entries.some(entry => isVisualId(context, entry.rawId))
-    const hasControl = entries.some(entry => isControlId(context, entry.rawId))
-    if (hasVisual && hasControl) {
-      const content = entries.filter(entry => !isControlId(context, entry.rawId))
-      const controls = entries.filter(entry => isControlId(context, entry.rawId))
-      let lastVisualIdx = -1
-      for (let i = content.length - 1; i >= 0; i--) {
-        if (isVisualId(context, content[i]!.rawId)) {
-          lastVisualIdx = i
-          break
-        }
-      }
-      if (lastVisualIdx >= 0) {
+    const entries = children.map((ref, index) => ({
+      ref,
+      rawId: rawIds[index],
+      index,
+      visual: isVisualId(context, rawIds[index]),
+      control: isControlId(context, rawIds[index]),
+    }))
+    const visualCount = entries.filter(e => e.visual).length
+    const hasControl = entries.some(e => e.control)
+    if (visualCount === 1 && hasControl) {
+      const content = entries.filter(e => !e.control)
+      const controls = entries.filter(e => e.control)
+      const visualIdx = content.findIndex(e => e.visual)
+      if (visualIdx >= 0) {
         return <div className="cv-col">
-          {content.slice(0, lastVisualIdx + 1).map(entry => <div key={refKey(entry.ref, entry.index)}>{child(build, entry.ref)}</div>)}
+          {content.slice(0, visualIdx + 1).map(e => <div key={refKey(e.ref, e.index)}>{child(build, e.ref)}</div>)}
           <div key="__cv_deck" className="cv-deck">
-            {controls.map(entry => <div key={refKey(entry.ref, entry.index)}>{child(build, entry.ref)}</div>)}
+            {controls.map(e => <div key={refKey(e.ref, e.index)}>{child(build, e.ref)}</div>)}
           </div>
-          {content.slice(lastVisualIdx + 1).map(entry => <div key={refKey(entry.ref, entry.index)}>{child(build, entry.ref)}</div>)}
+          {content.slice(visualIdx + 1).map(e => <div key={refKey(e.ref, e.index)}>{child(build, e.ref)}</div>)}
         </div>
       }
+    }
+    if (visualCount > 1 && hasControl) {
+      const out: Array<ReactNode> = []
+      let pendingControls: Array<(typeof entries)[number]> = []
+      let seenVisual = false
+      const flushDeck = (deckKey: string) => {
+        if (!pendingControls.length) {return}
+        out.push(<div key={deckKey} className="cv-deck">
+          {pendingControls.map(e => <div key={refKey(e.ref, e.index)}>{child(build, e.ref)}</div>)}
+        </div>)
+        pendingControls = []
+      }
+      for (const e of entries) {
+        if (e.control) {
+          pendingControls.push(e)
+        } else {
+          if (seenVisual && e.visual) {flushDeck('__cv_deck_' + e.index)}
+          out.push(<div key={refKey(e.ref, e.index)}>{child(build, e.ref)}</div>)
+          if (e.visual) {
+            seenVisual = true
+            flushDeck('__cv_deck_after_' + e.index)
+          }
+        }
+      }
+      flushDeck('__cv_deck_end')
+      return <div className="cv-col">{out}</div>
     }
   }
   return <div className="cv-col">{children.map((ref, i) => <div key={refKey(ref, i)}>{child(build, ref)}</div>)}</div>
@@ -289,14 +315,13 @@ function Toggle({ props }: Parameters<View<'Toggle'>>[0]) {
   const on = Boolean(props.value)
   const setValue = props.setValue as (v: boolean) => void
   const label = oneLine(props.label)
-  return <div className="cv-toggle" data-checked={on ? 'true' : undefined}
-    onClick={e => { if (!(e.target as HTMLElement).closest('button')) {setValue(!on)} }}>
+  return <label className="cv-toggle" data-checked={on ? 'true' : undefined}>
     <span className="cv-ctl-lbl"><Formatted inline text={label} /></span>
     <button type="button" role="switch" aria-checked={on} className="cv-switch"
       aria-label={label} onClick={() => setValue(!on)}>
       <span className="cv-switch-thumb" aria-hidden="true" />
     </button>
-  </div>
+  </label>
 }
 
 // Series differ by shape, not colour: a fill pattern for bars, a dash and a marker for lines.
@@ -391,6 +416,7 @@ function formatAxisTick(value: number, absMax: number): string {
 
 function Bars({ labels, series, unit }: { labels: Array<string>; series: Array<Series>; unit?: string | null }) {
   const { lo, hi } = barRange(series)
+  const hasZeroLine = lo < 0 && hi > 0
   const at = (v: number) => (v - lo) / (hi - lo) * 100
   const suffix = unit ? (unit === '%' ? '' : '\u00a0') + oneLine(unit) : ''
   return <div className="cv-bars">
@@ -402,6 +428,7 @@ function Bars({ labels, series, unit }: { labels: Array<string>; series: Array<S
         const width = value === null ? 0 : Math.abs(at(value) - at(0))
         return <div key={s.index} className="cv-bar" data-s={s.index} title={oneLine(label) + ' · ' + oneLine(s.name) + ': ' + show(value) + suffix}>
           <span className="cv-bar-track" aria-hidden="true">
+            {hasZeroLine && <b className="cv-bar-zero" style={{ left: at(0) + '%' }} />}
             <i style={{ marginLeft: start + '%', width: width + '%' }} hidden={value === null} />
           </span>
           <span className="num">{show(value)}{value !== null && suffix}</span>
@@ -485,7 +512,7 @@ function Lines({ labels, series, unit, yRange, xLabel, dense }: {
       })}
       {xLabel && <text x={(left + W - 10) / 2} y={H - 6} textAnchor="middle" className="cv-xlbl">{oneLine(xLabel)}</text>}
     </svg>
-    {tip && index !== undefined && <div className="cv-tip" role="presentation"
+    {tip && index !== undefined && <div className={'cv-tip' + (tipValue !== undefined && y(tipValue) < T + 58 ? ' cv-tip--below' : '')} role="presentation"
       style={{ left: Math.max(12, Math.min(88, x(index) / W * 100)) + '%', top: (tipValue === undefined ? T : y(tipValue)) / H * 100 + '%' }}>
       {tip.map((line, i) => <span key={i}>{line}</span>)}
     </div>}
@@ -581,20 +608,31 @@ function Chart({ props, context }: Parameters<View<'Chart'>>[0]) {
 
 // -- declarative vector Scene ---------------------------------------------------------------
 
-const CHAR_WIDTH_FACTOR = 0.57
+const CHAR_WIDTH_FACTOR = 0.64
 
 /** Word-wraps and scales an SVG shape label using pure geometry so text fits cleanly without DOM reflows. */
 function wrapSvgText(text: string, maxWidth: number, maxHeight: number): { lines: Array<string>; fontSize: number } {
   const words = text.trim().split(/\s+/u).filter(Boolean)
   if (!words.length) {return { lines: [], fontSize: 13 }}
   const maxLines = maxHeight >= 52 ? 3 : maxHeight >= 34 ? 2 : 1
+  const splitLong = (word: string, limit: number): Array<string> => {
+    const chars = Array.from(word)
+    if (chars.length <= limit) {return [word]}
+    const chunks: Array<string> = []
+    for (let i = 0; i < chars.length; i += Math.max(2, limit)) {
+      chunks.push(chars.slice(i, i + Math.max(2, limit)).join(''))
+    }
+    return chunks
+  }
   const build = (limitChars: number): Array<string> => {
     const out: Array<string> = []
     let cur = ''
-    for (const w of words) {
-      const candidate = cur ? cur + ' ' + w : w
-      if (candidate.length <= limitChars || !cur) {cur = candidate}
-      else {out.push(cur); cur = w}
+    for (const rawWord of words) {
+      for (const w of splitLong(rawWord, limitChars)) {
+        const candidate = cur ? cur + ' ' + w : w
+        if (candidate.length <= limitChars || !cur) {cur = candidate}
+        else {out.push(cur); cur = w}
+      }
     }
     if (cur) {out.push(cur)}
     return out
@@ -823,7 +861,7 @@ function renderSceneElements(
       if (!lbl) {return <Fragment key={key}>{lineEl}</Fragment>}
       return <g key={key} opacity={op}>
         {lineEl}
-        <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 6} textAnchor="middle" className="cv-scene-lbl">{lbl}</text>
+        <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 6} textAnchor="middle" className="cv-scene-lbl cv-scene-line-lbl">{lbl}</text>
       </g>
     }
 

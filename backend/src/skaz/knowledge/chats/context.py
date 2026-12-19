@@ -108,15 +108,18 @@ and stop once the request is satisfied. Send the finished answer.
 
 _CANVAS_CHOICES = """\
 Choose the visual form that fits the idea best — combine components freely inside the canvas:
-- Spatial relationships, systems, architectures, mechanisms, pipelines, concepts/sets, geometry or mental models -> \
-Scene (declarative vector shapes, arrows, paths, parametric curves, groups, optional click-to-inspect via onSelect); \
-prefer a canvas Scene (with Cards, Stats or Tabs) over Mermaid for structured or interactive explanations.
+- Spatial relationships, systems, architectures, mechanisms, pipelines, concepts/sets, geometry or mental \
+models -> Scene (declarative vector shapes, arrows, paths, parametric curves, groups, optional \
+click-to-inspect via onSelect); prefer a canvas Scene (with Cards, Stats or Tabs) over Mermaid for \
+structured or interactive explanations.
 - Quantitative relationships, parameter sensitivity or "what happens if X changes" -> Slider / Choice / \
-Toggle bound via @path to a Scene, formula Chart (expr over xRange), Stat or conditional Text/Card (calc, format, when).
-- Comparisons across shared criteria -> Table, or Tabs with one view per option; key quantities -> Stat in a Row; \
-measured series -> Chart (bar to compare, line for trends).
-- Multi-part overviews -> Cards in a Column, or Tabs; flashcards, decks, tests or quizzes -> the study tools, \
-not a canvas, self_check or Markdown; one check question inside an explanation -> a self_check block."""
+Toggle bound via @path to a Scene, formula Chart (expr over xRange), Stat or conditional Text/Card \
+(calc, format, when).
+- Comparisons across shared criteria -> Table, or Tabs with one view per option; key quantities -> \
+Stat in a Row; measured series -> Chart (bar to compare, line for trends).
+- Multi-part overviews -> Cards in a Column, or Tabs; flashcards, decks, tests or quizzes -> the study \
+tools, not a canvas, self_check or Markdown; one check question inside an explanation -> a self_check \
+block."""
 
 _CANVAS = """\
 <canvas>

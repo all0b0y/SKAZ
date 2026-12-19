@@ -255,19 +255,46 @@ function fields<C extends z.ZodTypeAny, R extends z.ZodTypeAny, H extends z.ZodT
 const plain = fields(z.array(id).min(1).max(MAX_CHILDREN), z.array(id).min(1).max(MAX_ROW), id, false)
 export const api = fields(ChildListSchema, ChildListSchema, ChildSchema, true)
 export type Name = keyof typeof plain
-export const NAMES = Object.keys(plain) as Array<Name>
+export const NAMES: Array<Name> = [
+  'Column', 'Row', 'Card', 'Tabs', 'Divider', 'Text', 'List',
+  'Table', 'Chart', 'Stat', 'Slider', 'Choice', 'Toggle', 'Scene',
+]
+const NAME_SET = new Set<string>(NAMES)
+const CONTAINERS = new Set(['Column', 'Row', 'Tabs', 'Card'])
+
+function isName(value: unknown): value is Name {
+  return typeof value === 'string' && NAME_SET.has(value)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
 
 type Checked = { [K in Name]: z.infer<z.ZodObject<(typeof plain)[K]>> & { id: string; component: K } }
 export type Component = Checked[Name]
 
-const checks = Object.fromEntries(NAMES.map(name => [name,
-  z.object({ ...plain[name], id, component: z.literal(name) }).strict()])) as unknown as Record<Name, z.ZodTypeAny>
+const checks: Record<Name, z.ZodTypeAny> = {
+  Column: z.object({ ...plain.Column, id, component: z.literal('Column') }).strict(),
+  Row: z.object({ ...plain.Row, id, component: z.literal('Row') }).strict(),
+  Card: z.object({ ...plain.Card, id, component: z.literal('Card') }).strict(),
+  Tabs: z.object({ ...plain.Tabs, id, component: z.literal('Tabs') }).strict(),
+  Divider: z.object({ ...plain.Divider, id, component: z.literal('Divider') }).strict(),
+  Text: z.object({ ...plain.Text, id, component: z.literal('Text') }).strict(),
+  List: z.object({ ...plain.List, id, component: z.literal('List') }).strict(),
+  Table: z.object({ ...plain.Table, id, component: z.literal('Table') }).strict(),
+  Chart: z.object({ ...plain.Chart, id, component: z.literal('Chart') }).strict(),
+  Stat: z.object({ ...plain.Stat, id, component: z.literal('Stat') }).strict(),
+  Slider: z.object({ ...plain.Slider, id, component: z.literal('Slider') }).strict(),
+  Choice: z.object({ ...plain.Choice, id, component: z.literal('Choice') }).strict(),
+  Toggle: z.object({ ...plain.Toggle, id, component: z.literal('Toggle') }).strict(),
+  Scene: z.object({ ...plain.Scene, id, component: z.literal('Scene') }).strict(),
+}
 
 /** The component if it fits its schema, else undefined (it is left out, as the backend does). */
 export function check(raw: Record<string, unknown>): Component | undefined {
   const name = raw.component
-  if (typeof name !== 'string' || !(NAMES as Array<string>).includes(name)) {return undefined}
-  let result = checks[name as Name].safeParse(raw)
+  if (!isName(name)) {return undefined}
+  let result = checks[name].safeParse(raw)
   if (!result.success && name === 'Scene' && Array.isArray(raw.elements)) {
     const validElements = raw.elements.flatMap(el => {
       const parsed = sceneElementSchema.safeParse(el)
@@ -278,7 +305,7 @@ export function check(raw: Record<string, unknown>): Component | undefined {
     }
   }
   if (!result.success) {return undefined}
-  const component = result.data as Component
+  const component: Component = result.data
   if (component.component === 'Table' && component.rows.some(row => row.length !== component.columns.length)) {return undefined}
   if (component.component === 'Chart') {
     const hasExpr = component.series.some(s => s.expr != null)
@@ -290,8 +317,9 @@ export function check(raw: Record<string, unknown>): Component | undefined {
       if (component.variant === 'bar') {return undefined}
       if (!component.xRange || component.xRange[1] <= component.xRange[0]) {return undefined}
     } else {
-      if (!component.labels?.length) {return undefined}
-      if (component.series.some(s => !s.values || s.values.length !== component.labels!.length)) {return undefined}
+      const labelCount = component.labels?.length ?? 0
+      if (!labelCount) {return undefined}
+      if (component.series.some(s => !s.values || s.values.length !== labelCount)) {return undefined}
     }
   }
   if (component.component === 'Slider' && component.max <= component.min) {return undefined}
@@ -304,7 +332,7 @@ export function refs(component: Component): Array<string> {
   switch (component.component) {
     case 'Column': case 'Row': return component.children
     case 'Card': return [component.child]
-    case 'Tabs': return component.tabs.map(item => item.child)
+    case 'Tabs': return component.tabs.map(item => String(item.child))
     default: return []
   }
 }
@@ -318,7 +346,7 @@ function keep(component: Component, drawn: (id: string) => boolean): Component |
     }
     case 'Card': return drawn(component.child) ? component : undefined
     case 'Tabs': {
-      const tabs = component.tabs.filter(item => drawn(item.child))
+      const tabs = component.tabs.filter(item => drawn(String(item.child)))
       return tabs.length ? { ...component, tabs } : undefined
     }
     default: return component
@@ -342,19 +370,58 @@ export class Draft {
   }
   add(components: ReadonlyArray<unknown>) {
     for (const item of components) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) {continue}
-      const entry = item as Record<string, unknown>
-      if (typeof entry.id !== 'string' || (!this.raw.has(entry.id) && this.raw.size >= MAX_COMPONENTS)) {continue}
-      this.raw.set(entry.id, Object.fromEntries(Object.entries(entry).filter(([key]) => !IGNORED.has(key))))
+      if (!isRecord(item)) {continue}
+      if (typeof item.id !== 'string' || (!this.raw.has(item.id) && this.raw.size >= MAX_COMPONENTS)) {continue}
+      this.raw.set(item.id, Object.fromEntries(Object.entries(item).filter(([key]) => !IGNORED.has(key))))
     }
   }
+  private resolveRaw(): Map<string, Record<string, unknown>> {
+    if (this.raw.has(ROOT)) {return this.raw}
+    const referenced = new Set<string>()
+    const candidates: Array<string> = []
+    for (const [cid, data] of this.raw) {
+      const comp = data.component
+      let childIds: Array<string> = []
+      if ((comp === 'Column' || comp === 'Row') && Array.isArray(data.children)) {
+        childIds = data.children.filter((c): c is string => typeof c === 'string')
+      } else if (comp === 'Card' && typeof data.child === 'string') {
+        childIds = [data.child]
+      } else if (comp === 'Tabs' && Array.isArray(data.tabs)) {
+        childIds = data.tabs.flatMap(t => isRecord(t) && typeof t.child === 'string' ? [t.child] : [])
+      }
+      for (const c of childIds) {referenced.add(c)}
+      if (typeof comp === 'string' && CONTAINERS.has(comp) && childIds.some(c => this.raw.has(c))) {
+        candidates.push(cid)
+      }
+    }
+    const roots = candidates.filter(cid => !referenced.has(cid))
+    if (roots.length !== 1) {return this.raw}
+    const oldId = roots[0]
+    if (!oldId) {return this.raw}
+    const promoted = new Map<string, Record<string, unknown>>()
+    for (const [cid, data] of this.raw) {
+      if (cid === oldId) {
+        promoted.set(ROOT, { ...data, id: ROOT })
+      } else if ((data.component === 'Column' || data.component === 'Row') && Array.isArray(data.children)) {
+        promoted.set(cid, { ...data, children: data.children.map(c => c === oldId ? ROOT : c) })
+      } else if (data.component === 'Card' && data.child === oldId) {
+        promoted.set(cid, { ...data, child: ROOT })
+      } else if (data.component === 'Tabs' && Array.isArray(data.tabs)) {
+        promoted.set(cid, { ...data, tabs: data.tabs.map(t => isRecord(t) && t.child === oldId ? { ...t, child: ROOT } : t) })
+      } else {
+        promoted.set(cid, data)
+      }
+    }
+    return promoted
+  }
   tree(): Array<Component> {
+    const source = this.resolveRaw()
     const valid = new Map<string, Component>()
     const kept = new Map<string, Component>()
     const placed = new Set<string>()
     const valid_ = (cid: string) => {
       if (!valid.has(cid)) {
-        const raw = this.raw.get(cid)
+        const raw = source.get(cid)
         const component = raw && check(raw)
         if (component) {valid.set(cid, component)}
       }

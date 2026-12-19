@@ -92,6 +92,7 @@ const TOOL_ICON: ReadonlyArray<[string, string]> = [
   ['skaz_recent_speech', 'mic'],
   ['skaz_get_fragment', 'quote'],
   ['skaz_answer_blocks', 'layout-grid'],
+  ['skaz_plan', 'list-checks'],
   ['skaz_study_make_deck', 'graduation-cap'],
   ['skaz_study_make_test', 'graduation-cap'],
   ['skaz_study_show', 'graduation-cap'],

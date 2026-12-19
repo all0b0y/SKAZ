@@ -26,8 +26,20 @@ export function providerLoginEnv(profile:string, id:Agent): NodeJS.ProcessEnv {
 }
 
 const quote = (value:string) => "'" + value.replaceAll("'", String.raw`'\''`) + "'";
-const cmdSet = (name:string, value:string) => `set "${name}=${value.replaceAll('%', '%%')}"`;
-const cmdQuote = (value:string) => `"${value.replaceAll('"', '\\"')}"`;
+const cmdSet = (name:string, value:string) => {
+  const escaped = value
+    .replaceAll('^', '^^')
+    .replaceAll('%', '%%')
+    .replaceAll('&', '^&')
+    .replaceAll('|', '^|')
+    .replaceAll('<', '^<')
+    .replaceAll('>', '^>')
+    .replaceAll('(', '^(')
+    .replaceAll(')', '^)')
+    .replaceAll('"', '^"');
+  return `set ${name}=${escaped}`;
+};
+const cmdQuote = (value:string) => `"${value.replaceAll('"', String.raw`\"`)}"`;
 
 // BB checks auth.json in its own process before spawning the CLI. Its health check
 // must see the same SKAZ account as a new command, even without a shell profile.
@@ -108,7 +120,7 @@ async function script(profile:string, id:Agent, binary:string) {
 async function winScript(profile:string, id:Agent, binary:string, ready:boolean) {
   if (!ready) { return '@echo off\r\nexit /b 1\r\n'; }
   const env = providerLoginEnv(profile, id);
-  const lines = ['@echo off', 'setlocal'];
+  const lines = ['@echo off', 'setlocal disabledelayedexpansion'];
   for (const [name, value] of Object.entries(env)) {
     if (typeof value === 'string') { lines.push(cmdSet(name, value)); }
   }
@@ -117,7 +129,7 @@ async function winScript(profile:string, id:Agent, binary:string, ready:boolean)
     lines.push(
       'if /i not "%~1"=="login" if /i not "%~1"=="logout" if exist "' + join(key, 'auth.json') + '" ' + cmdSet('CODEX_HOME', key),
     );
-    const plan = (await planSetting(binary)).replace(/'/g, '').trim();
+    const plan = (await planSetting(binary)).replaceAll("'", '').trim();
     lines.push(
       `if "%~1"=="app-server" (`,
       `  ${cmdQuote(binary)} %* -c web_search="disabled"${plan ? ' ' + plan : ''}`,

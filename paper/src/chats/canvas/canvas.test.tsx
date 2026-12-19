@@ -417,7 +417,7 @@ it('anchors positive-only growth line charts at zero without negative ticks and 
         variant: 'line',
         xLabel: 'Годы',
         labels: ['0', '10', '20'],
-        series: [{ name: 'Balance', values: [100000, 500000, 2338000] }],
+        series: [{ name: 'Balance', values: [100_000, 500_000, 2_338_000] }],
       },
     ],
   } as unknown as KbCanvasBlock
@@ -434,7 +434,7 @@ it('formats raw floating-point @call calc results in Stat cleanly', () => {
   const block: KbCanvasBlock = {
     kind: 'canvas',
     title: null,
-    data_model: { p: 100000, r: 0.08, n: 10 },
+    data_model: { p: 100_000, r: 0.08, n: 10 },
     components: [
       { id: 'root', component: 'Column', children: ['st'] },
       {
@@ -450,4 +450,47 @@ it('formats raw floating-point @call calc results in Stat cleanly', () => {
   expect(text).not.toContain('215892.4997')
   expect(text).not.toMatch(/\.\d{5,}/u)
   expect(text).toMatch(/215[.,\s\u00a0\u202f]?892/u)
+})
+
+it('promotes a sole alternate root container in Draft, flips peak tooltips below, draws bar zero lines, and halos line labels', async () => {
+  const draft = new Draft()
+  draft.add([
+    { id: 'root2', component: 'Column', children: ['bar', 'ln', 'sc'] },
+    { id: 'bar', component: 'Chart', variant: 'bar', labels: ['A', 'B'], series: [{ name: 'Delta', values: [-20, 40] }] },
+    { id: 'ln', component: 'Chart', variant: 'line', labels: ['1', '2'], series: [{ name: 'Peak', values: [100, 10] }] },
+    {
+      id: 'sc',
+      component: 'Scene',
+      width: 300,
+      height: 120,
+      elements: [{ shape: 'line', x1: 20, y1: 60, x2: 280, y2: 60, arrow: 'end', label: 'Потеря' }],
+    },
+  ])
+  const components = draft.tree()
+  expect(components[0]?.id).toBe('root')
+  const { container } = render(<ReadyCanvas block={{ kind: 'canvas', title: null, components } as unknown as KbCanvasBlock} />)
+  expect(container.querySelectorAll('.cv-bar-zero')).toHaveLength(2)
+  expect(container.querySelector('.cv-scene-line-lbl')?.textContent).toBe('Потеря')
+  const slider = screen.getByRole('slider', { name: 'Peak' })
+  await act(async () => { fireEvent.focus(slider) })
+  expect(container.querySelector('.cv-tip')?.classList.contains('cv-tip--below')).toBe(true)
+})
+
+it('moves a Card wrapping controls into the bottom .cv-deck below Scene and renders Toggle as a label', () => {
+  const block: KbCanvasBlock = {
+    kind: 'canvas',
+    title: null,
+    data_model: { on: true },
+    components: [
+      { id: 'root', component: 'Column', children: ['cardCtl', 'sc'] },
+      { id: 'cardCtl', component: 'Card', title: 'Controls', child: 'tg' },
+      { id: 'tg', component: 'Toggle', label: 'Active', value: { '@path': '/on' } },
+      { id: 'sc', component: 'Scene', width: 200, height: 100, elements: [{ shape: 'circle', cx: 100, cy: 50, r: 20 }] },
+    ],
+  } as unknown as KbCanvasBlock
+  const { container } = render(<ReadyCanvas block={block} />)
+  const scene = container.querySelector('.cv-scene')!
+  const deck = container.querySelector('.cv-deck')!
+  expect(scene.compareDocumentPosition(deck) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(container.querySelector('label.cv-toggle')).not.toBeNull()
 })

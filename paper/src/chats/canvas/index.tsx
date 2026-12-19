@@ -25,21 +25,25 @@ function Surface({ components, dataUpdates }: {
       { version: 'v1.0' as never, reportErrorsOnly: true, errorHandler: () => undefined })
     processor.processMessages([{ version: '1.0', createSurface: { surfaceId: SURFACE, catalogId: CATALOG_ID } }] as never)
     const surface = [...processor.model.surfacesMap.values()][0]
-    return { processor, surface, sent: new Map<string, string>(), appliedData: 0 }
+    return { processor, surface }
   }, [])
+  const sentRef = useRef(new Map<string, string>())
+  const appliedDataRef = useRef(0)
   useLayoutEffect(() => {
     const messages: Array<unknown> = []
-    if (dataUpdates && dataUpdates.length > state.appliedData) {
-      for (let i = state.appliedData; i < dataUpdates.length; i++) {
-        const upd = dataUpdates[i]!
-        messages.push({ version: '1.0', updateDataModel: { surfaceId: SURFACE, path: upd.path, value: upd.value } })
+    if (dataUpdates && dataUpdates.length > appliedDataRef.current) {
+      for (let i = appliedDataRef.current; i < dataUpdates.length; i++) {
+        const upd = dataUpdates[i]
+        if (upd) {
+          messages.push({ version: '1.0', updateDataModel: { surfaceId: SURFACE, path: upd.path, value: upd.value } })
+        }
       }
-      state.appliedData = dataUpdates.length
+      appliedDataRef.current = dataUpdates.length
     }
     const changed = components.filter(component => {
       const json = JSON.stringify(component)
-      if (state.sent.get(component.id) === json) {return false}
-      state.sent.set(component.id, json)
+      if (sentRef.current.get(component.id) === json) {return false}
+      sentRef.current.set(component.id, json)
       return true
     })
     if (changed.length) {

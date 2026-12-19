@@ -109,8 +109,8 @@ const PROVIDERS = ['OPENROUTER', 'OPENAI', 'ANTHROPIC', 'GEMINI', 'GOOGLE', 'LM'
   'KIMI_CN', 'STEPFUN', 'ARCEEAI', 'ARCEE', 'GMI', 'ACTUAL', 'MINIMAX', 'MINIMAX_CN', 'DASHSCOPE', 'ALIBABA_CODING_PLAN',
   'DEEPSEEK', 'XAI', 'NVIDIA', 'AI_GATEWAY', 'OPENCODE_ZEN', 'OPENCODE_GO', 'KILOCODE', 'HF', 'XIAOMI', 'TOKENHUB',
   'TOKENPLAN', 'OLLAMA', 'AZURE_FOUNDRY'];
-const PROVIDER_LINE = new RegExp('^\\s*(?:export\\s+)?((?:' + PROVIDERS.join('|')
-  + ')_(?:API_KEY|BASE_URL)|ANTHROPIC_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|HF_TOKEN)\\s*=\\s*[^\\s#]', 'u');
+const PROVIDER_LINE = new RegExp(String.raw`^\s*(?:export\s+)?((?:` + PROVIDERS.join('|')
+  + String.raw`)_(?:API_KEY|BASE_URL)|ANTHROPIC_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|HF_TOKEN)\s*=\s*[^\s#]`, 'u');
 
 const providerName = (line: string) => PROVIDER_LINE.exec(line)?.[1];
 
@@ -124,10 +124,11 @@ async function droppedKeys(path: string): Promise<Set<string>> {
   return new Set(names.flatMap((name) => [name, name.replace(/_API_KEY$/u, '_BASE_URL')]));
 }
 
+const readLines = async (source: string) => (await readFile(source, 'utf8').catch(() => '')).split(/\r?\n/u);
+
 export async function copyKeys(root: string, path: string) {
   const file = join(path, '.env');
-  const read = async (source: string) => (await readFile(source, 'utf8').catch(() => '')).split(/\r?\n/u);
-  const [main, own] = [await read(join(root, '.env')), await read(file)];
+  const [main, own] = [await readLines(join(root, '.env')), await readLines(file)];
   const dropped = await droppedKeys(path).catch(() => new Set<string>());
   const wanted = new Map(main.flatMap((line) => {
     const name = providerName(line);
@@ -213,18 +214,19 @@ async function shareOpenCode(search: Search, before: SharedAgent | undefined): P
   return { binary, path };
 }
 
+const attemptShared = (name: string, work: Promise<SharedAgent | undefined>) => work.catch(() => {
+  process.stderr.write('[bb] Could not use the ' + name + ' sign-ins of this computer.\n');
+  return undefined;
+});
+
 // Runs before BB starts. Any failure leaves the agent on SKAZ's own folder, with its own sign-in.
 export async function prepareSharedAgents(profile: string, searchPath: string, home: string,
   environment: NodeJS.ProcessEnv = process.env): Promise<SharedAgents> {
   const before = sharedAgents(profile);
   const search = { profile, home, searchPath, environment };
-  const attempt = (name: string, work: Promise<SharedAgent | undefined>) => work.catch(() => {
-    process.stderr.write('[bb] Could not use the ' + name + ' sign-ins of this computer.\n');
-    return undefined;
-  });
   const [hermes, opencode] = await Promise.all([
-    attempt('Hermes', shareHermes(search, before.hermes)),
-    attempt('OpenCode', shareOpenCode(search, before.opencode)),
+    attemptShared('Hermes', shareHermes(search, before.hermes)),
+    attemptShared('OpenCode', shareOpenCode(search, before.opencode)),
   ]);
   const shared = { hermes, opencode };
   if (JSON.stringify(shared) !== JSON.stringify(before)) {

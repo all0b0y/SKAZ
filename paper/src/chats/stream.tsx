@@ -22,7 +22,12 @@ type Shown = { started: number; shownMs?: number }
  * never from a transient delta. React owns the containing elements only.
  */
 function hasOpenCanvas(text: string): boolean {
-  return text.includes('```') && splitCanvas(text).some(piece => piece.kind === 'canvas' && !piece.closed)
+  const open = text.lastIndexOf('```skaz-canvas')
+  if (open < 0) {return false}
+  if (open > 0 && text[open - 1] !== '\n') {return false}
+  const afterInfo = text.indexOf('\n', open)
+  if (afterInfo < 0) {return true}
+  return !/\n[ \t]{0,3}```[ \t]*(?:\n|$)/u.test(text.slice(afterInfo))
 }
 
 export function liveActivityPhase(update?: BbLiveAssistantText): 'canvas' | 'writing' | undefined {

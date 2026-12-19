@@ -49,13 +49,17 @@ def _round(x: float, digits: float = 0.0) -> float:
     d = int(digits)
     if d < 0 or d > 10:
         raise ValueError("digits out of range")
-    return round(x, d) if d else float(round(x))
+    factor = 10.0 ** d
+    # Match JS Math.round(x * f) / f (half toward +infinity) for frontend/backend parity.
+    rounded = math.floor(x * factor + 0.5)
+    return rounded / factor if d else float(rounded)
 
 
 def _mod(a: float, b: float) -> float:
     if b == 0:
         raise ZeroDivisionError("modulo by zero")
-    return a % b
+    # Match JS remainder semantics (sign follows dividend).
+    return math.fmod(a, b)
 
 
 # (fn, min_args, max_args) — max_args=None means variadic >= min_args
@@ -520,7 +524,13 @@ def eval_dynamic(value: Any, data_model: Mapping[str, Any], depth: int = 0) -> A
         if not isinstance(template, str):
             return None
         raw_digits = args.get("digits")
-        default_digits = int(raw_digits) if isinstance(raw_digits, (int, float)) and not isinstance(raw_digits, bool) and 0 <= raw_digits <= 6 else None
+        default_digits = (
+            int(raw_digits)
+            if isinstance(raw_digits, (int, float))
+            and not isinstance(raw_digits, bool)
+            and 0 <= raw_digits <= 6
+            else None
+        )
 
         def replace(match: re.Match[str]) -> str:
             var_name = match.group(1)

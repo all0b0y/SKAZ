@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -163,4 +163,32 @@ it.skipIf(process.platform === 'win32')('does not configure OpenCode through a r
   expect(existsSync(join(base, 'bb-config', 'opencode', 'service.json'))).toBe(false);
   expect(() => execFileSync(join(wrappers, 'opencode'), ['acp'])).toThrow();
   expect(existsSync(join(other, 'opencode'))).toBe(false);
+});
+
+it.skipIf(process.platform !== 'win32')('generates Windows opencode.cmd with intact JSON OPENCODE_CONFIG_CONTENT', async () => {
+  root = mkdtempSync(join(tmpdir(), 'skaz win! & (test)-'));
+  const bin = join(root, 'tools');
+  mkdirSync(bin);
+  const probe = join(bin, 'opencode.cmd');
+  const scriptBody = [
+    '@echo off',
+    `if "%~1 %~2 %~3"=="service set port" ("${process.execPath}" -e "require('node:fs').writeFileSync(process.env.XDG_CONFIG_HOME + '/opencode/service.json', JSON.stringify({port: Number(process.argv[1])}))" "%~4" & exit /b 0)`,
+    'if "%~1 %~2"=="service stop" exit /b 0',
+    `"${process.execPath}" -e "process.stdout.write(process.env.OPENCODE_CONFIG_CONTENT || '')"`,
+    '',
+  ].join('\r\n');
+  writeFileSync(probe, scriptBody, 'utf8');
+  const wrappers = await prepareAccountTools(root, bin, 'acp-opencode');
+  const wrapper = join(wrappers, 'opencode.cmd');
+  const res = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `""${wrapper}" acp"`], {
+    env: { ...process.env, PATH: bin },
+    encoding: 'utf8',
+    windowsHide: true,
+    windowsVerbatimArguments: true,
+  });
+  expect(res.status).toBe(0);
+  const parsed: unknown = JSON.parse(res.stdout.trim());
+  expect(parsed).toEqual({
+    permission: { websearch: 'deny', webfetch: 'deny', codesearch: 'deny', browser: 'deny' },
+  });
 });

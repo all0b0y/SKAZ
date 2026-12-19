@@ -29,7 +29,11 @@ function valueEnd(text: string, start: number) {
 
 const MSG_KEYS = new Set(['createSurface', 'updateDataModel', 'updateComponents'])
 
-function repairClosingBrackets(line: string): Record<string, unknown> | null {
+function isMsgRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function repairClosingBrackets(line: string) {
   if (!line.startsWith('{')) {return null}
   const match = /[}\]]{2,}$/u.exec(line)
   if (!match) {return null}
@@ -48,7 +52,7 @@ function repairClosingBrackets(line: string): Record<string, unknown> | null {
     else if (ch === '{' || ch === '[') {stack.push(ch)}
     else if (ch === '}' || ch === ']') {
       const expected = ch === '}' ? '{' : '['
-      if (!stack.length || stack[stack.length - 1] !== expected) {return null}
+      if (!stack.length || stack.at(-1) !== expected) {return null}
       stack.pop()
     }
   }
@@ -56,17 +60,17 @@ function repairClosingBrackets(line: string): Record<string, unknown> | null {
   const closing = stack.reverse().map(c => (c === '{' ? '}' : ']')).join('')
   try {
     const parsed: unknown = JSON.parse(prefix + closing)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {return null}
+    if (!isMsgRecord(parsed)) {return null}
     const keys = Object.keys(parsed).filter(k => k !== 'version')
     if (!keys.length || !keys.every(k => MSG_KEYS.has(k))) {return null}
-    return parsed as Record<string, unknown>
+    return parsed
   } catch {
     return null
   }
 }
 
 /** The complete JSON values from `from` on and where reading stopped. Text that isn't JSON is skipped by line. */
-export function readValues(text: string, from = 0): { values: Array<unknown>; next: number } {
+export function readValues(text: string, from = 0) {
   const values: Array<unknown> = []
   let at = from
   while (at < text.length) {
@@ -93,7 +97,8 @@ export function readValues(text: string, from = 0): { values: Array<unknown>; ne
     }
     try {
       const value: unknown = JSON.parse(text.slice(at, end))
-      values.push(...(Array.isArray(value) ? value : [value]))
+      if (Array.isArray(value)) {values.push(...value)}
+      else {values.push(value)}
       at = end
     } catch {
       const repaired = nl >= 0 ? repairClosingBrackets(text.slice(at, nl).trim()) : null

@@ -73,7 +73,8 @@ async function service(binary: string, env: Environment, ...args: Array<string>)
     }
     const opts = { cwd: env.HOME, env: { ...winEnv, ...env, OPENCODE_DISABLE_PROJECT_CONFIG: '1' }, timeout: 5000, windowsHide: true };
     if (binary.toLowerCase().endsWith('.cmd')) {
-      return run(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', binary, 'service', ...args], opts);
+      const cmdLine = `""${binary}" ${['service', ...args].map((a) => (/[ \t&()^|<>]/u.test(a) ? `"${a}"` : a)).join(' ')}"`;
+      return run(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine], { ...opts, windowsVerbatimArguments: true });
     }
     return run(binary, ['service', ...args], opts);
   }

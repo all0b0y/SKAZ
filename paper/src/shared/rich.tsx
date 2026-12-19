@@ -26,9 +26,11 @@ const MATH_OPEN = '\uE001';
 const MATH_CLOSE = '\uE002';
 const MATH_TOKEN = /\uE001(\d+)\uE002/gu;
 
+type ShieldedMath = { text: string; formulas: Array<string> };
+
 /** Protects TeX delimiters outside code blocks/spans so @lezer/markdown never splits `_`, `\!`, `{}` inside formulas. */
-function shieldMath(source: string): { text: string; formulas: Array<string> } {
-  if (!source.includes('$') && !source.includes('\\')) {return { text: source, formulas: [] };}
+function shieldMath(source: string): ShieldedMath {
+  if (!source.includes('$') && !source.includes('\\')) {return { text: source, formulas: [] } satisfies ShieldedMath;}
   const clean = source.includes(MATH_OPEN) || source.includes(MATH_CLOSE)
     ? source.replaceAll(MATH_OPEN, '').replaceAll(MATH_CLOSE, '')
     : source;
@@ -115,7 +117,11 @@ function shieldMath(source: string): { text: string; formulas: Array<string> } {
             if (clean[j] === '$') {
               const beforeClose = clean[j - 1] ?? '';
               const afterClose = clean[j + 1] ?? '';
-              if (!/\s/u.test(beforeClose) && !/\d/u.test(afterClose)) {end = j; break;}
+              // A `$` right after whitespace opens a new token/price (e.g. "Cost $5 and $x+1$").
+              if (/\s/u.test(beforeClose)) {break;}
+              // Avoid treating currency ranges like "$5-$10" as inline TeX.
+              if (/[-(/]$/u.test(beforeClose) && /\d/u.test(afterClose)) {break;}
+              if (!/\d/u.test(afterClose)) {end = j; break;}
             }
           }
           if (end > i + 1) {
@@ -129,13 +135,13 @@ function shieldMath(source: string): { text: string; formulas: Array<string> } {
     out += ch;
     i++;
   }
-  return { text: out, formulas };
+  return { text: out, formulas } satisfies ShieldedMath;
 }
 
 /** `marks` are the nodes behind the marks of liveMarkdown.ts. */
 export default function Rich({text:source,inline,chatId,marks}:{text:string;inline:boolean;chatId?:string;marks?:ReadonlyArray<ReactNode>}) {
-  const repaired = inline ? source : repair(source);
-  const { text, formulas } = shieldMath(repaired);
+  const { text: shielded, formulas } = shieldMath(source);
+  const text = inline ? shielded : repair(shielded);
   const raw = (node:Node) => text.slice(node.from,node.to);
   function words(value:string):ReactNode {
     if (!MARK.test(value)) {return value;}
@@ -231,8 +237,8 @@ export default function Rich({text:source,inline,chatId,marks}:{text:string;inli
     if (inline && !['em','strong','del'].includes(tag)) {return content(node,depth);}
     return createElement(tag,null,content(node,depth));
   }
-  if (repaired.endsWith(CARET) && plainProse(repaired.slice(0, -CARET.length))) {
-    return inline ? <>{words(repaired)}</> : <p>{words(repaired)}</p>;
+  if (!formulas.length && text.endsWith(CARET) && plainProse(text.slice(0, -CARET.length))) {
+    return inline ? <>{words(text)}</> : <p>{words(text)}</p>;
   }
   return <>{content(gfm.parse(text).topNode,0)}</>;
 }

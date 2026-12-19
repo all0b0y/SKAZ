@@ -145,20 +145,21 @@ type Node =
   | { t: 'cond'; c: Node; y: Node; n: Node }
   | { t: 'call'; name: string; args: Array<Node> }
 
+function depthCheck(d: number) {
+  if (d > MAX_DEPTH) {throw new Error('Nesting too deep')}
+}
+
 function parse(expr: string): { ast: Node; vars: Set<string> } {
   const tokens = tokenize(expr)
   if (tokens.length <= 1) {throw new Error('Empty expression')}
   let pos = 0
   const vars = new Set<string>()
-  const cur = () => tokens[pos]!
+  const cur = (): Tok => tokens[pos] ?? { kind: 'eof', val: '' }
   const eat = (kind: Tok['kind']) => {
     const t = cur()
     if (t.kind !== kind) {throw new Error(`Expected ${kind}`)}
     pos++
     return t
-  }
-  const depthCheck = (d: number) => {
-    if (d > MAX_DEPTH) {throw new Error('Nesting too deep')}
   }
 
   function ternary(d: number): Node {
@@ -185,36 +186,41 @@ function parse(expr: string): { ast: Node; vars: Set<string> } {
   }
   function eq(d: number): Node {
     let n = cmp(d)
-    while (cur().kind === 'op' && (cur().val === '==' || cur().val === '!=')) {
-      const op = cur().val as string; pos++; n = { t: 'bin', op, l: n, r: cmp(d) }
+    let tok = cur()
+    while (tok.kind === 'op' && (tok.val === '==' || tok.val === '!=')) {
+      const op = tok.val; pos++; n = { t: 'bin', op, l: n, r: cmp(d) }; tok = cur()
     }
     return n
   }
   function cmp(d: number): Node {
     let n = add(d)
-    while (cur().kind === 'op' && ['<', '<=', '>', '>='].includes(String(cur().val))) {
-      const op = cur().val as string; pos++; n = { t: 'bin', op, l: n, r: add(d) }
+    let tok = cur()
+    while (tok.kind === 'op' && ['<', '<=', '>', '>='].includes(tok.val)) {
+      const op = tok.val; pos++; n = { t: 'bin', op, l: n, r: add(d) }; tok = cur()
     }
     return n
   }
   function add(d: number): Node {
     let n = mul(d)
-    while (cur().kind === 'op' && (cur().val === '+' || cur().val === '-')) {
-      const op = cur().val as string; pos++; n = { t: 'bin', op, l: n, r: mul(d) }
+    let tok = cur()
+    while (tok.kind === 'op' && (tok.val === '+' || tok.val === '-')) {
+      const op = tok.val; pos++; n = { t: 'bin', op, l: n, r: mul(d) }; tok = cur()
     }
     return n
   }
   function mul(d: number): Node {
     let n = unary(d)
-    while (cur().kind === 'op' && (cur().val === '*' || cur().val === '/' || cur().val === '%')) {
-      const op = cur().val as string; pos++; n = { t: 'bin', op, l: n, r: unary(d) }
+    let tok = cur()
+    while (tok.kind === 'op' && (tok.val === '*' || tok.val === '/' || tok.val === '%')) {
+      const op = tok.val; pos++; n = { t: 'bin', op, l: n, r: unary(d) }; tok = cur()
     }
     return n
   }
   function unary(d: number): Node {
     depthCheck(d)
-    if (cur().kind === 'op' && ['+', '-', '!'].includes(String(cur().val))) {
-      const op = cur().val as string; pos++; return { t: 'un', op, arg: unary(d + 1) }
+    const tok = cur()
+    if (tok.kind === 'op' && ['+', '-', '!'].includes(tok.val)) {
+      const op = tok.val; pos++; return { t: 'un', op, arg: unary(d + 1) }
     }
     return pow(d)
   }
@@ -246,7 +252,8 @@ function parse(expr: string): { ast: Node; vars: Set<string> } {
         }
         return { t: 'call', name, args }
       }
-      if (Object.hasOwn(CONSTANTS, name)) {return { t: 'lit', v: CONSTANTS[name]! }}
+      const constant = Object.hasOwn(CONSTANTS, name) ? CONSTANTS[name] : undefined
+      if (constant !== undefined) {return { t: 'lit', v: constant }}
       vars.add(name)
       return { t: 'var', name }
     }
@@ -438,7 +445,7 @@ export const formatFn = createFunctionImplementation(
     }
     return computed(() => {
       const env = readEnv(vars, args, context, RESERVED_FORMAT)
-      return args.template.replace(FORMAT_FIELD_RE, (_full, name: string, d?: string) => {
+      return args.template.replaceAll(FORMAT_FIELD_RE, (_full, name: string, d?: string) => {
         const val = lookup(env, name)
         if (val === undefined || val === null) {return '—'}
         if (typeof val === 'boolean') {return val ? 'true' : 'false'}
