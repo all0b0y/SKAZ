@@ -25,6 +25,7 @@ from ..permissions.web_read import WEB_READ_TOOL
 from ..permissions.web_tool import WEB_TOOL
 from ..permissions.wiki_tools import WIKI_TOOL_NAMES
 from ..service import KnowledgeService
+from ..skills import SKILL_READER
 from ..study.tools import STUDY_TOOL_NAMES
 from .bb_bindings import _ENGINES, BbBindingConflict, BbChatBindings, ResolvedBinding
 from .bb_models import BbActivate, BbBinding, BbRevoke, BbThread
@@ -83,6 +84,7 @@ class BbChatMcp:
         self._me_tools: frozenset[str] = frozenset()
         self._question_tools: frozenset[str] = frozenset()
         self._study_tools: frozenset[str] = frozenset()
+        self._external_tools: frozenset[str] = frozenset()
         self._on_forget: list[Callable[[str], None]] = []
         #: (chat, request id) → the user's own words of that message, kept from compose to dispatch.
         self._requests: OrderedDict[tuple[str, str], str] = OrderedDict()
@@ -166,10 +168,17 @@ class BbChatMcp:
             return self._requests.get((ref.chat_id, str(row["read_message_id"]).lower()))
 
     def register_me_tool(self, tool: SkazTool) -> None:
-        if tool.name != EDIT_TOOL:
+        if tool.name not in (EDIT_TOOL, "skaz_me_search"):
             raise ValueError("The BB Me tool does not match its consent contract.")
         self.server.registry.add((tool,))
-        self._me_tools = frozenset({tool.name})
+        self._me_tools = self._me_tools | {tool.name}
+
+    def register_external_tools(self, tools: tuple[SkazTool, ...]) -> None:
+        names = frozenset(tool.name for tool in tools)
+        if names != frozenset({"skaz_mcp_list", "skaz_mcp_call", SKILL_READER}):
+            raise ValueError("The BB external tool set does not match the approved tools.")
+        self.server.registry.add(tools)
+        self._external_tools = names
 
     def owns_activation(self, activation_id: str, chat_id: str) -> bool:
         with self.bindings.kb.db.read() as connection:
@@ -218,7 +227,11 @@ class BbChatMcp:
             "WHERE chat_id = ? AND revoked = 0", (request.chat_id,),
         ).fetchone()
         if active is not None:
-            if active["scope_revision"] == bound.grant_revision and active["expires_at_ms"] > now:
+            if (
+                not request.replace_active
+                and active["scope_revision"] == bound.grant_revision
+                and active["expires_at_ms"] > now
+            ):
                 raise BbBindingConflict("BB_ACTIVATION_ACTIVE")
             connection.execute("UPDATE bb_chat_activations SET revoked = 1 WHERE id = ?", (active["id"],))
         activation_id = secrets.token_urlsafe(24)
@@ -248,7 +261,8 @@ class BbChatMcp:
             if live is None or self._tokens.resolve(live.grant) is None:
                 self.server.revoke_run(activation_id)
                 tool_names = (frozenset(TOOL_NAMES) | self._web_tools | self._me_tools
-                              | self._wiki_fix_tools | self._question_tools | self._study_tools)
+                              | self._wiki_fix_tools | self._question_tools | self._study_tools
+                              | self._external_tools)
                 if PLANNERS[bound.binding.provider_id] == PLAN.name:
                     tool_names |= {PLAN.name}
                 # The existing folder inventory is library-wide metadata. Restricted

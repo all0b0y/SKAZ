@@ -274,7 +274,7 @@ export const TurnView = memo(function TurnView({ papers, turn, index, first, las
       const index = steps.findIndex(step => step.recordId === item.id)
       if (!last && index < 0) {continue}
       const change = canUndo(item) || item.status === 'undone'
-      const row: Step = { recordId: item.id, icon: item.kind === 'web_search' ? 'globe' : 'file-pen',
+      const row: Step = { recordId: item.id, icon: item.kind === 'web_search' ? 'globe' : item.kind === 'mcp_call' ? 'wrench' : 'file-pen',
         label: change ? changeLabel(item) + ' · ' + item.title : item.title,
         state: item.effect === 'failed' ? 'error' : 'ok', tag: item.status === 'undone' ? 'Undone' : item.status,
         note: item.kind === 'web_search' && item.effect === 'failed' ? item.detail ?? undefined : undefined,

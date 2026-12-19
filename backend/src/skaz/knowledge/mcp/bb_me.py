@@ -14,10 +14,18 @@ from typing import Any
 from ...native_io import disk_call
 from ..agents.tools import SkazTool, ToolContext, ToolInputError
 from ..me import MeError, MeNotFound
+from ..me.experience import ranked
 from ..me.graph import Area, GraphEdit, MeGraphStore
 from ..me.policy import NotOwnWords, own_span, profile_block, saved_text
 from ..me.prompt import EDIT_TOOL
-from ..me.tools import OWN_MESSAGE_ONLY, SAVE_DESCRIPTION, SAVED_AREAS, SaveToMeArgs
+from ..me.tools import (
+    ME_OFF,
+    OWN_MESSAGE_ONLY,
+    SAVE_DESCRIPTION,
+    SAVED_AREAS,
+    SaveToMeArgs,
+    SearchExperienceArgs,
+)
 from ..permissions.broker import PermissionBroker
 from ..permissions.store import PermissionRecord, RunRef
 from .bb_models import BbCompose
@@ -164,6 +172,30 @@ class BbMeEdits:
             EDIT_TOOL,
             SAVE_DESCRIPTION + " The user approves each save in SKAZ first; never retry a denial.",
             SaveToMeArgs, run=self._propose, timeout_s=None,
+        )
+
+    async def _search(self, context: ToolContext | None, args: SearchExperienceArgs) -> dict[str, Any]:
+        ref = await disk_call(self.runs, context.run_id) if context is not None else None
+        if ref is None:
+            raise ToolInputError(NOT_AVAILABLE)
+
+        def lookup() -> list[str]:
+            try:
+                state = self.graph.open()
+            except MeError as error:
+                raise ToolInputError(ME_OFF) from error
+            if not state.controls.learning_epoch("chat"):
+                raise ToolInputError(ME_OFF)
+            return ranked(state.replies, args.query)
+
+        return {"observations": await disk_call(lookup)}
+
+    def search_tool(self) -> SkazTool:
+        return SkazTool(
+            "skaz_me_search",
+            "Find observed response formats for a paraphrase of this chat task. Read only. "
+            "Returns abstract counts and counterexamples. Use only when the context is insufficient.",
+            SearchExperienceArgs, run=self._search,
         )
 
     def effect(self, record: PermissionRecord) -> tuple[str, GraphEdit] | None:

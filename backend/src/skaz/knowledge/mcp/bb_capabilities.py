@@ -1,6 +1,7 @@
 """SKAZ-owned settings and approval records exposed only to the private BB main route."""
 from __future__ import annotations
 
+import json
 from base64 import b64encode
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -189,6 +190,34 @@ def _is_me(record: PermissionRecord) -> bool:
     return record.kind == "mcp_call" and isinstance(record.preview.get(PREVIEW_KIND), str)
 
 
+def _is_mcp_call(record: PermissionRecord) -> bool:
+    return record.kind == "mcp_call" and isinstance(record.preview.get("recipient"), str)
+
+
+def _mcp_call(record: PermissionRecord, live: bool) -> dict[str, object]:
+    recipient = str(record.preview.get("recipient") or "")
+    arguments = record.preview.get("arguments")
+    parts = [recipient] if recipient else []
+    if arguments is not None:
+        parts.append(json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))[:8000])
+    effect: Effect = None
+    if record.status == "allowed":
+        if record.applied:
+            effect = "applied"
+        elif record.reason:
+            effect = "failed"
+        elif live:
+            effect = "pending"
+    return {
+        "id": record.id, "kind": "mcp_call", "title": record.title,
+        "detail": "\n".join(parts)[:16_384] or None,
+        "status": "cancelled" if not live and record.status == "pending" else record.status,
+        "effect": effect,
+        "decisions": ["allow", "allow_chat", "deny"] if live and record.status == "pending" else [],
+        "undoable": False,
+    }
+
+
 def _question(runtime: Runtime, record: QuestionRecord) -> dict[str, object]:
     late = record.status == "superseded"
     status = "pending" if late else record.status
@@ -213,7 +242,10 @@ def _product_records(runtime: Runtime, chat_id: str) -> list[dict[str, object]]:
             SELECT p.id AS entry_id, 'permission' AS source, p.status, p.created_at FROM permission_requests p
             JOIN bb_chat_activations a ON a.id = p.run_id AND a.chat_id = p.chat_id
             WHERE p.chat_id = ? AND (p.kind IN ('create', 'edit', 'rename', 'delete')
-                         OR (p.kind = 'mcp_call' AND json_extract(p.preview, '$.bb_me_source') IS NOT NULL))
+                         OR (p.kind = 'mcp_call' AND (
+                             json_extract(p.preview, '$.bb_me_source') IS NOT NULL
+                             OR json_extract(p.preview, '$.recipient') IS NOT NULL
+                         )))
             UNION ALL
             SELECT w.id, 'web' AS source, w.status, w.created_at FROM web_search_requests w
             JOIN bb_chat_activations a ON a.id = w.run_id AND a.chat_id = w.chat_id
@@ -243,6 +275,9 @@ def _product_records(runtime: Runtime, chat_id: str) -> list[dict[str, object]]:
                 if me is not None:
                     live = runtime.kb_bb_mcp.product_ref(permission.run_id) is not None
                     result.append(_me(me, permission, live))
+            elif _is_mcp_call(permission):
+                live = runtime.kb_bb_mcp.product_ref(permission.run_id) is not None
+                result.append(_mcp_call(permission, live))
             elif permission.kind in WIKI_KINDS:
                 if FIX_PREVIEW_KIND in permission.preview and permission.page_id:
                     live = runtime.kb_bb_mcp.wiki_fix_ref(permission.run_id, permission.page_id) is not None
@@ -309,6 +344,8 @@ async def decide_product(chat_id: Identifier, record_id: Identifier, body: Produ
             me = runtime.kb_bb_me
             if me is None or me.preview(permission) is None or body.decision == "allow_chat":
                 raise HTTPException(status_code=409, detail="This Me decision is unavailable.")
+            ref = await disk_call(runtime.kb_bb_mcp.product_ref, permission.run_id)
+        elif _is_mcp_call(permission):
             ref = await disk_call(runtime.kb_bb_mcp.product_ref, permission.run_id)
         elif permission.kind in WIKI_KINDS:
             if FIX_PREVIEW_KIND in permission.preview and permission.page_id:

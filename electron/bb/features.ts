@@ -24,15 +24,17 @@ interface FeatureOptions {
   expectedId: () => number | null;
   invalidate: PaperChatListener;
   consumeTarget: (path: string) => Promise<boolean>;
+  onAccountsChanged?: () => Promise<void> | void;
 }
 
-export function startBbFeatures({ bootstrap, backend, profileDirectory, expectedId, invalidate, consumeTarget, warn }: FeatureOptions) {
+export function startBbFeatures({ bootstrap, backend, profileDirectory, expectedId, invalidate, consumeTarget, onAccountsChanged, warn }: FeatureOptions) {
   const chats = createProductBbChatService({
     bootstrap, backend, warn, journalPath: path.join(profileDirectory, 'bb-chat-outbox.sqlite'),
   });
   const capabilities = createProductBbCapabilities({ bootstrap, backend });
   const providers = createBbProviders({
     profileDirectory, getContext: () => bootstrap.getProviderContext(), terminalCwd: path.join(profileDirectory, 'bb-provider-setup'),
+    onForget: onAccountsChanged,
   });
   const background = createProductBbBackground({ bootstrap, backend });
   const events = createBbChatWatch(bootstrap, backend, invalidate);

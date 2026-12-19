@@ -81,9 +81,11 @@ export function createProductBbChatService(options: ProductChatOptions) {
   };
   const stopping = new AbortController();
   const preparing = new Set<Promise<void>>();
-  const dispatchActivation = (binding: BbChatBinding, requestId: string, signal: AbortSignal, messageId?: string) => backend.request<ChatActivation>(
+  const dispatchActivation = (
+    binding: BbChatBinding, requestId: string, signal: AbortSignal, messageId?: string, replaceActive?: boolean,
+  ) => backend.request<ChatActivation>(
     'POST', `${BASE}/activate`, { ...tuple(binding), request_id: requestId, expected_scope_revision: binding.scope_revision,
-      dispatch_message_id: messageId }, signal,
+      dispatch_message_id: messageId, ...(replaceActive ? { replace_active: true } : {}) }, signal,
   );
 
   async function activate(binding: BbChatBinding, signal: AbortSignal, guardRunning?: () => boolean): Promise<ChatActivation> {
@@ -91,12 +93,17 @@ export function createProductBbChatService(options: ProductChatOptions) {
     const requestId = ledger.activationRequest(binding.chat_id);
     try { return await dispatchActivation(binding, requestId, signal); }
     catch (error) {
-      if (!(error instanceof BbBackendError) || error.code !== 'BB_ACTIVATION_STALE') { throw error; }
+      if (!(error instanceof BbBackendError) || (error.code !== 'BB_ACTIVATION_STALE' && error.code !== 'BB_ACTIVATION_ACTIVE')) {
+        throw error;
+      }
       if (guardRunning?.()) {
         throw new BbChatError('BB_ACCESS_CHANGED', 'The chat’s library access changed. Stop the agent before retrying.');
       }
       signal.throwIfAborted();
-      return dispatchActivation(binding, ledger.rotateActivationRequest(binding.chat_id, requestId), signal);
+      return dispatchActivation(
+        binding, ledger.rotateActivationRequest(binding.chat_id, requestId), signal,
+        undefined, error.code === 'BB_ACTIVATION_ACTIVE',
+      );
     }
   }
 

@@ -25,6 +25,7 @@ it('starts only on request and lets Stop cancel the next batch during the pause'
   expect(send).toHaveBeenCalledTimes(1)
   expect(invalidate).toHaveBeenCalledWith('materials:explore:radar:')
   expect(invalidate).toHaveBeenCalledWith('materials:paper:')
+  expect(invalidate).toHaveBeenCalledWith('materials:reader:')
   expect(screen.getByText('Find dates')).toBeTruthy()
 })
 

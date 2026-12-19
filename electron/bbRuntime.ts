@@ -306,11 +306,15 @@ export class BbRuntime {
 
   getHandle(): BbRuntimeHandle | undefined { return this.attempt?.handle; }
 
-  async refreshCodexHomeIfChanged(): Promise<boolean> {
+  async hasCodexHomeChanged(): Promise<boolean> {
     const attempt = this.attempt;
     if (!attempt?.handle || attempt.codexHome === undefined) { return false; }
     const current = await codexHostHome(path.dirname(this.options.dataDir));
-    if (current === attempt.codexHome) { return false; }
+    return current !== attempt.codexHome;
+  }
+
+  async refreshCodexHomeIfChanged(): Promise<boolean> {
+    if (!await this.hasCodexHomeChanged()) { return false; }
     await this.stop();
     await this.start();
     return true;

@@ -27,5 +27,9 @@
   "skaz_study_show": { "running": "Opening a deck or test", "done": "Open a deck or test" },
   "skaz_study_unclear": { "running": "Reading unclear cards", "done": "Read unclear cards" },
   "skaz_study_past_questions": { "running": "Reading past questions", "done": "Read past questions" },
-  "skaz_study_mistakes": { "running": "Reading past mistakes", "done": "Read past mistakes" }
+  "skaz_study_mistakes": { "running": "Reading past mistakes", "done": "Read past mistakes" },
+  "skaz_me_search": { "running": "Searching memory", "done": "Search memory" },
+  "skaz_mcp_list": { "running": "Listing connected apps", "done": "List connected apps" },
+  "skaz_mcp_call": { "running": "Calling a connected app", "done": "Call connected app" },
+  "skaz_skill_read": { "running": "Reading a skill", "done": "Read skill" }
 }

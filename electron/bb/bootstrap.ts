@@ -310,6 +310,12 @@ export class BbBootstrap {
     await this.suspend();
   }
 
+  /** Restart the bb runtime cleanly (e.g. after CODEX_HOME switches). */
+  async restartRuntime(): Promise<void> {
+    await this.suspend();
+    this.start();
+  }
+
   /** Stop the bb processes while nothing needs them. Any later request starts them again. */
   private suspend(): Promise<void> {
     if (this.suspended || this.lifetime.signal.aborted) { return this.stopping ?? Promise.resolve(); }

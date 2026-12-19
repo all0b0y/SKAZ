@@ -352,6 +352,7 @@ class ExploreStore:
         shown = (
             where
             + " AND coalesce(json_extract(details_json, '$.no_text'), 0) = 0"
+            + " AND work_id NOT IN (SELECT work_id FROM explore_work_states WHERE dismissed_at IS NOT NULL)"
             + ("" if include_covered else " AND label != 'covered'")
         )
         rank = _FOR_YOU if for_you else ""

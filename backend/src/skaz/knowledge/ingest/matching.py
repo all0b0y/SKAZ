@@ -8,6 +8,7 @@ silently.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
@@ -19,6 +20,29 @@ from .pages import description, match_key
 
 MAX_CANDIDATES = 5
 NEW_PAGE_OPTION = "None of these: a different concept (new page)"
+
+_TOKEN_RE = re.compile(r"[0-9a-zа-яё]+")
+_RU_SUFFIXES = (
+    "ами", "ями", "ого", "его", "ому", "ему", "ыми", "ими", "тью", "тей",
+    "ах", "ях", "ов", "ев", "ей", "ой", "ий", "ый", "ая", "яя",
+    "ое", "ее", "ые", "ие", "ую", "юю", "ом", "ем", "ам", "ям",
+    "а", "я", "у", "ю", "е", "и", "ы", "о", "ь",
+)
+_EN_SUFFIXES = ("ement", "ment", "ing", "ed", "es", "s")
+
+
+def _stem(token: str) -> str:
+    if len(token) <= 4:
+        return token
+    suffixes = _RU_SUFFIXES if any("а" <= ch <= "я" or ch == "ё" for ch in token) else _EN_SUFFIXES
+    for suffix in suffixes:
+        if token.endswith(suffix) and len(token) - len(suffix) >= 4:
+            return token[: -len(suffix)]
+    return token
+
+
+def _stems(text: str) -> frozenset[str]:
+    return frozenset(_stem(tok) for tok in _TOKEN_RE.findall(text) if len(tok) >= 3)
 
 
 @dataclass(frozen=True)
@@ -71,6 +95,32 @@ class ConceptNames:
                     found.update(dict.fromkeys(ids))
                     if len(found) >= MAX_CANDIDATES:
                         break
+        if len(found) < MAX_CANDIDATES:
+            draft_stems = [_stems(key) for key in keys]
+            draft_stems = [s for s in draft_stems if s]
+            if draft_stems:
+                scored: list[tuple[tuple[int, float], list[str]]] = []
+                for name, ids in self.by_name.items():
+                    name_stems = _stems(name)
+                    if not name_stems:
+                        continue
+                    best: tuple[int, float] | None = None
+                    for target in draft_stems:
+                        shared = target & name_stems
+                        if not shared or not any(len(tok) >= 4 for tok in shared):
+                            continue
+                        ratio = len(shared) / min(len(target), len(name_stems))
+                        if ratio >= 0.5:
+                            rank = (len(shared), ratio)
+                            if best is None or rank > best:
+                                best = rank
+                    if best is not None:
+                        scored.append((best, ids))
+                scored.sort(key=lambda item: item[0], reverse=True)
+                for _, ids in scored:
+                    found.update(dict.fromkeys(ids))
+                    if len(found) >= MAX_CANDIDATES:
+                        break
         return list(found)[:MAX_CANDIDATES]
 
 
@@ -113,10 +163,24 @@ async def decide_locally(draft: ConceptDraft, candidates: Sequence[Candidate],
         return MatchDecision(None)
     if decisions is None:
         return AgentNeeded("no decision layer is set up")
-    options = [candidate.title for candidate in candidates] + [NEW_PAGE_OPTION]
+    titles = [candidate.title for candidate in candidates]
+    needs_suffix = len(set(titles)) < len(titles) or any(t == NEW_PAGE_OPTION for t in titles)
+    labels = [
+        f"{candidate.title} (#{i})" if needs_suffix else candidate.title
+        for i, candidate in enumerate(candidates, start=1)
+    ]
+    option_to_page_id: dict[str, str | None] = {
+        label: candidate.page_id for label, candidate in zip(labels, candidates, strict=True)
+    }
+    option_to_page_id[NEW_PAGE_OPTION] = None
+    options = [*labels, NEW_PAGE_OPTION]
+    described = [
+        f"{label}: {candidate.describe()}" if needs_suffix else candidate.describe()
+        for label, candidate in zip(labels, candidates, strict=True)
+    ]
     state = "\n".join([
         untrusted_block("new concept", concept_state(draft)),
-        untrusted_block("existing pages", "\n".join(candidate.describe() for candidate in candidates)),
+        untrusted_block("existing pages", "\n".join(described)),
     ])
     question = ChoiceQuestion(state=state, options=options,
                               question="Which existing wiki page is the same concept as the new one?")
@@ -124,9 +188,8 @@ async def decide_locally(draft: ConceptDraft, candidates: Sequence[Candidate],
         answer = await decisions.ask(question)
     except Exception:  # an adapter failure is an explicit "undecided", never a guess
         answer = Undecided("the decision layer failed")
-    if isinstance(answer, ChoiceAnswer) and answer.option in options:
-        index = options.index(answer.option)
-        return MatchDecision(candidates[index].page_id if index < len(candidates) else None)
+    if isinstance(answer, ChoiceAnswer) and answer.option in option_to_page_id:
+        return MatchDecision(option_to_page_id[answer.option])
     return AgentNeeded(answer.reason if isinstance(answer, Undecided)
                        else "the decision layer gave no usable answer")
 

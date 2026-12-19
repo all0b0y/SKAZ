@@ -71,6 +71,7 @@ class BbActivate(BbThread):
     expected_scope_revision: Revision | None = None
     # Explicit Send now bypasses BB's normal dispatch hook.
     dispatch_message_id: Identifier | None = None
+    replace_active: bool = False
 
 
 class BbRevoke(BbThread):

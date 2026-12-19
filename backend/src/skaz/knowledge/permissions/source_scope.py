@@ -38,7 +38,12 @@ SCOPED_NOTE = "Only the sources the user allows in this chat are listed."
 STUDY_PAGE_TOOLS = frozenset({"skaz_study_read"})
 STUDY_PAGES_TOOLS = frozenset({"skaz_study_show"})
 #: Tools whose arguments cite fragments (``material_id`` anywhere inside): refused when one is outside.
-CITING_TOOLS = frozenset({"skaz_study_make_deck", "skaz_study_make_test"})
+CITING_TOOLS = frozenset({
+    "skaz_study_make_deck", "skaz_study_make_test", "skaz_wiki_create_page", "skaz_wiki_edit_page",
+})
+WIKI_PAGE_TOOLS = frozenset({
+    "skaz_wiki_edit_page", "skaz_wiki_rename_page", "skaz_wiki_delete_page", "skaz_wiki_propose_fix",
+})
 CITES_OUTSIDE = ("Some citations are not among the sources the user allows in this chat ({ids}): {reason} "
                  "Make the cards or questions only from the allowed sources.")
 #: ``skaz_study_unclear``: items left out because of the chat's sources.
@@ -88,7 +93,7 @@ def refuse_args(tool: str, args: Any, scope: SourceScope | None) -> str | None:
         material_id = getattr(args, "material_id", None)
         if isinstance(material_id, str):
             return scope.refusal(material_id)
-    if tool in {"skaz_read_page", "skaz_neighbors"} or tool in STUDY_PAGE_TOOLS:
+    if tool in {"skaz_read_page", "skaz_neighbors"} or tool in STUDY_PAGE_TOOLS or tool in WIKI_PAGE_TOOLS:
         page_id = getattr(args, "page_id", None)
         if isinstance(page_id, str):
             return scope.refusal(page_id, page=True)

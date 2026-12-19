@@ -82,7 +82,7 @@ interface ProductRecord {
 }
 
 export type BbProductInteraction = ProductRecord & (
-  | { kind: 'web_search' | 'wiki_edit' | 'me_edit'; status: 'pending' | 'allowed' | 'denied' | 'cancelled' | 'undone' }
+  | { kind: 'web_search' | 'wiki_edit' | 'me_edit' | 'mcp_call'; status: 'pending' | 'allowed' | 'denied' | 'cancelled' | 'undone' }
   | { kind: 'question'; status: 'pending' | 'answered' | 'cancelled'; questions: ReadonlyArray<BbNativeQuestion>;
       late: boolean; answer: string | null });
 

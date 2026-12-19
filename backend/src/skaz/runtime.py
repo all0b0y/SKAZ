@@ -129,6 +129,7 @@ class Runtime:
         ) else None
         if self.kb_bb_me is not None:
             self.kb_bb_mcp.register_me_tool(self.kb_bb_me.tool())
+            self.kb_bb_mcp.register_me_tool(self.kb_bb_me.search_tool())
         self.kb_codex = CodexEngine(self.codex_connection, self.kb_tools, waits=self.kb_waits)
         #: Adding documents, links and pasted text to the knowledge library (area S1).
         self.kb_sources = SourceService(self.kb, video_probe=ytdlp_probe)
@@ -231,6 +232,11 @@ class Runtime:
         self.kb_chats.external_skill_state = self.kb_extensions.skill_session_state
         self.kb_tools.add(attach_external_tools(
             self.kb_extensions, self.kb_chats, self.kb_permissions, self.kb_sources,
+        ))
+        from .knowledge.extensions.tools import attach_bb as attach_bb_external_tools
+
+        self.kb_bb_mcp.register_external_tools(attach_bb_external_tools(
+            self.kb_extensions, self.kb_permissions, self.kb_bb_mcp.product_ref,
         ))
         self.kb_wiki_edits.runs = self.kb_chats.run_ref
         #: N7-4: a chat's «Use only these sources» / «Exclude from this chat», kept by the library tools.

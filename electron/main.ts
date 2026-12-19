@@ -507,6 +507,11 @@ function startDesktop(): void {
         mainWindow.webContents.send(CHANNELS.bbChanged, chatId, text && {...text,receivedAt:Date.now()}, changes);
       }
     },
+    onAccountsChanged: async () => {
+      if (await bb.hasCodexHomeChanged()) {
+        await bbBootstrap.restartRuntime();
+      }
+    },
     expectedId: () => mainWindow?.webContents.id ?? null,
   });
   ipcMain.on(CHANNELS.quitPrepared, (event, id: unknown, saved: unknown) => {

@@ -91,6 +91,7 @@ export function createBbProviders(options: {
   terminalCwd: string;
   profileDirectory: string;
   now?: () => number;
+  onForget?: () => Promise<void> | void;
 }) {
   const logins = createAgentLogins(options.profileDirectory);
   const signIns = createSignIns(task => {
@@ -169,6 +170,7 @@ export function createBbProviders(options: {
       forgetModels();
       logins.forget('acp-hermes-agent');
       logins.forget('acp-opencode');
+      await options.onForget?.();
       return { ok: true, action: 'forget' };
     }
     if (payload.action === 'signInOutput') {

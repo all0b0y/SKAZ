@@ -110,7 +110,7 @@ export default function Tools() {
         <button type="button" className="btn line sm" onClick={() => setAdding(true)}><Icon name="plus"/>{mcp ? 'Add MCP':'Add skill'}</button>
       </div>
       <div className="set-list s51-tools">{items?.map(item => <Tool key={item.id} item={item}/>)}</div>
-      <p className="s51-sub s51-foot">{mcp ? 'Active connections still follow each chat’s permissions.' : 'Skills do not grant permissions or run bundled scripts.'} Applies to legacy chats only.</p>
+      <p className="s51-sub s51-foot">{mcp ? 'Active connections still follow each chat’s permissions.' : 'Skills do not grant permissions or run bundled scripts.'}</p>
     </section>
     {adding && <Add kind={mcp ? 'mcp' : 'skill'} close={() => setAdding(false)}/>}
   </>;

@@ -7,6 +7,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BbChatBinding, BbChatBindings } from './chatBindings';
 import { createLiveAssistantText } from './chatLiveText';
 import { openBbChatOutbox } from './chatOutbox';
+import { createProductBbChatService } from './chatProduct';
+import { createProductBbCapabilities } from './productCapabilities';
+import { createBbProviders } from './providers';
 import { createBbChatService } from './chatService';
 import { isPlanCall } from './chatTimeline';
 import { libraryAction, normalizeSkazToolName } from './materialActivity';
@@ -148,6 +151,221 @@ describe('Group 2 BB & Electron regressions', () => {
       expect(syncChat).toHaveBeenCalledWith('chat-bound', { title: 'New Name' });
     } finally {
       outbox.close();
+    }
+  });
+
+  it('recovers from BB_ACTIVATION_ACTIVE by rotating request id with replace_active when idle', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'skaz-prod-act-'));
+    tempDirs.push(dir);
+    const { BbBackendError } = await import('./backend');
+    const calls: Array<Record<string, unknown>> = [];
+    const binding: BbChatBinding = {
+      chat_id: 'chat-rec',
+      thread_id: 'thr-rec',
+      project_id: 'proj-1',
+      host_id: 'host-1',
+      provider_id: 'codex',
+      scope: { kind: 'all' },
+      scope_revision: 'rev-1',
+      archived_at_ms: null,
+      title: 'Chat',
+      model: null,
+      library_id: 'lib-1',
+    };
+    const backend = {
+      request: vi.fn(async (method: string, path: string, body?: unknown) => {
+        if (method === 'GET' && path.endsWith('/bindings/chat-rec')) {
+          return binding;
+        }
+        if (method === 'POST' && path.endsWith('/compose')) {
+          return { text: '' };
+        }
+        if (method === 'POST' && path.endsWith('/activate')) {
+          const payload = body as Record<string, unknown>;
+          if (payload.dispatch_message_id === undefined) {
+            calls.push(payload);
+            if (calls.length === 1) {
+              throw new BbBackendError(409, 'BB_ACTIVATION_ACTIVE', 'active');
+            }
+          }
+          return {
+            binding,
+            activation_id: 'act-new',
+            port: 12345,
+            url: 'http://127.0.0.1:12345/kb/mcp/bb/thr-rec',
+            expires_at_ms: Date.now() + 60_000,
+            grant: 'g'.repeat(43),
+            dispatch_key: 'd'.repeat(43),
+            humanizer_enabled: false,
+            instructions: '',
+          };
+        }
+        return {};
+      }),
+    };
+    let queue: {
+      id: string;
+      threadId: string;
+      content: unknown;
+      sendAt: number | null;
+      updatedAt: number;
+      createdAt: number;
+    } | undefined;
+    const thread = {
+      id: 'thr-rec',
+      projectId: 'proj-1',
+      providerId: 'codex',
+      title: 'Chat',
+      status: 'idle',
+      visibility: 'visible',
+      createdAt: 1,
+      updatedAt: 1,
+      pinnedAt: null,
+      archivedAt: null,
+      deletedAt: null,
+    };
+    const unsupported = async (): Promise<never> => { throw new Error('Unexpected SDK call'); };
+    const session = {
+      hostId: 'host-1',
+      projectId: 'proj-1',
+      libraryId: 'lib-1',
+      workspace: dir,
+      dataDir: dir,
+      client: {
+        threads: {
+          spawn: unsupported,
+          list: async () => [thread],
+          search: async () => ({ active: { results: [] }, archived: { results: [] } }),
+          defaultExecutionOptions: unsupported,
+          timeline: unsupported,
+          fork: unsupported,
+          stop: async () => thread,
+          retry: unsupported,
+          pin: unsupported,
+          unpin: unsupported,
+          markRead: unsupported,
+          get: async () => thread,
+          update: async () => thread,
+          send: async (opts: { input: unknown; sendAt?: number | null }) => {
+            queue = {
+              id: 'q-1',
+              threadId: 'thr-rec',
+              content: opts.input,
+              sendAt: opts.sendAt ?? null,
+              updatedAt: 1,
+              createdAt: 1,
+            };
+            return { delivery: 'queued', queuedMessage: queue };
+          },
+          events: { list: async () => [] },
+          interactions: { list: async () => [] },
+          queuedMessages: {
+            list: async () => (queue ? [queue] : []),
+            update: async (opts: { queuedMessageId: string; input: unknown; sendAt?: number | null }) => {
+              queue = {
+                id: opts.queuedMessageId,
+                threadId: 'thr-rec',
+                content: opts.input,
+                sendAt: opts.sendAt === undefined ? queue?.sendAt ?? null : opts.sendAt,
+                updatedAt: 2,
+                createdAt: 1,
+              };
+              return queue;
+            },
+            send: async () => ({ delivery: 'sent' }),
+            delete: async () => ({}),
+          },
+        },
+      },
+    };
+    const bootstrap = {
+      getSession: () => session,
+      whenReady: async () => undefined,
+    };
+    const svc = createProductBbChatService({
+      bootstrap: bootstrap as never,
+      backend: backend as never,
+      journalPath: join(dir, 'outbox.sqlite'),
+    });
+    try {
+      const reply = await svc.dispatch({
+        op: 'send',
+        requestId: 'req-send-1',
+        chatId: 'chat-rec',
+        input: { text: 'hello', mentions: [], quotes: [], attachments: [] },
+        context: {},
+      });
+      expect(reply, JSON.stringify(reply)).toMatchObject({ kind: 'sent', chatId: 'chat-rec' });
+      expect(calls).toHaveLength(2);
+      expect(calls[0]?.replace_active).toBeUndefined();
+      expect(calls[1]?.replace_active).toBe(true);
+      expect(calls[1]?.request_id).not.toBe(calls[0]?.request_id);
+    } finally {
+      await svc.close();
+    }
+  });
+
+  it('parses mcp_call product interactions and calls onForget on provider forget', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'skaz-cap-'));
+    tempDirs.push(dir);
+    const session = {
+      hostId: 'host-1',
+      projectId: 'proj-1',
+      libraryId: 'lib-1',
+      workspace: dir,
+      client: {
+        threads: {
+          get: async () => ({
+            id: 'thr-1', projectId: 'proj-1', providerId: 'codex',
+            visibility: 'visible', archivedAt: null, deletedAt: null, environmentId: null,
+          }),
+        },
+      },
+    };
+    const caps = createProductBbCapabilities({
+      bootstrap: { getSession: () => session as never },
+      backend: {
+        request: (async (_method: string, path: string) => {
+          if (path.includes('/bindings/')) {
+            return {
+              chat_id: 'chat-1', thread_id: 'thr-1', project_id: 'proj-1', host_id: 'host-1',
+              provider_id: 'codex', library_id: 'lib-1', archived_at_ms: null,
+            };
+          }
+          return {
+            interactions: [{
+              id: 'perm-mcp-1',
+              kind: 'mcp_call',
+              title: 'ping',
+              detail: 'https://mcp.example.com/sse',
+              status: 'pending',
+              effect: null,
+              decisions: ['allow', 'allow_chat', 'deny'],
+              undoable: false,
+            }],
+          };
+        }) as never,
+      },
+    });
+    const res = await caps({ op: 'product.list', chatId: 'chat-1' });
+    expect(res).toMatchObject({
+      kind: 'product',
+      interactions: [{ id: 'perm-mcp-1', kind: 'mcp_call', title: 'ping', status: 'pending' }],
+    });
+
+    const onForget = vi.fn(async () => undefined);
+    const providers = createBbProviders({
+      getContext: () => undefined,
+      terminalCwd: dir,
+      profileDirectory: dir,
+      onForget,
+    });
+    try {
+      const forgot = await providers.dispatch({ action: 'forget' });
+      expect(forgot).toEqual({ ok: true, action: 'forget' });
+      expect(onForget).toHaveBeenCalledOnce();
+    } finally {
+      await providers.close();
     }
   });
 });
