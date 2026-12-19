@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -106,8 +108,12 @@ def _render_page(
         strokes: list[drawing.Stroke] = []
         vertices = 0
         rotated = page.get_rotation() != 0
-        complex_page = rotated or tuple(page.get_bbox()) != (0, 0, width, height)
-        for obj in page.get_objects(max_depth=1, textpage=textpage):
+        complex_page = rotated or any(
+            abs(a - b) > 1.0 for a, b in zip(page.get_bbox(), (0.0, 0.0, width, height), strict=True)
+        )
+        for obj in page.get_objects(max_depth=4, textpage=textpage):
+            if obj.type == raw.FPDF_PAGEOBJ_FORM:
+                continue
             x0, y0, x1, y1 = obj.get_bounds()
             box = (x0, height - y1, x1, height - y0)
             if not all(math.isfinite(v) for v in box):
@@ -136,26 +142,55 @@ def _render_page(
         )
         # A chart is often drawn from individual axes, bars and strokes. Keep touching marks
         # together, including nearby labels but excluding the author's figure caption.
-        clusters: list[Box] = []
+        clusters: list[tuple[Box, int]] = []
         if len(paths) > 600:
             complex_page = True
         else:
             for path in paths:
-                touching = [b for b in clusters if _near(path, b, 15)]
-                clusters = [b for b in clusters if b not in touching]
-                clusters.append(_union([path, *touching]))
+                touching = [entry for entry in clusters if _near(path, entry[0], 15)]
+                clusters = [entry for entry in clusters if entry not in touching]
+                clusters.append((
+                    _union([path, *(entry[0] for entry in touching)]),
+                    1 + sum(entry[1] for entry in touching),
+                ))
         regions = [(box, True) for box in images]
-        for core in clusters:
-            if core[2] - core[0] < 8 or core[3] - core[1] < 8:
-                complex_page = True
-                break
+        for core, path_count in clusters:
+            cw, ch = core[2] - core[0], core[3] - core[1]
+            # Thin decorative rules, underlines, and LaTeX footnote lines are text layout.
+            if cw < 8 or ch < 8:
+                continue
+            # Full-page borders or background rectangles frame prose rather than figures.
+            if cw > 0.92 * width and ch > 0.92 * height and path_count <= 4:
+                continue
+            if path_count <= 3:
+                inside_lines = [(b, t) for b, t in result.lines if _inside(b, core)]
+                if (
+                    inside_lines
+                    and sum(len(t) for _, t in inside_lines) >= 140
+                    and max(len(t) for _, t in inside_lines) >= 45
+                    and not drawing.read_chart(
+                        core,
+                        inside_lines,
+                        [s for s in strokes if any(_inside((*p, *p), core) for p in s)],
+                        "pt",
+                    )
+                ):
+                    continue
             near = [box for box, text in result.lines if not _CAPTION.match(text) and _near(box, core, 24)]
             region = _union([core, *near])
             result.chart_boxes.append(region)
             regions.append((region, False))
-        if len(regions) > 32 or any(
-            _near(a, b, 0) for i, (a, _) in enumerate(regions) for b, _ in regions[:i]
-        ):
+        # Merge overlapping regions instead of falling back to a whole-page screenshot.
+        merged: list[tuple[Box, bool]] = []
+        for box, photo in regions:
+            overlapping = [entry for entry in merged if _near(box, entry[0], 0)]
+            if overlapping:
+                merged = [entry for entry in merged if entry not in overlapping]
+                box = _union([box, *(entry[0] for entry in overlapping)])
+                photo = photo or any(entry[1] for entry in overlapping)
+            merged.append((box, photo))
+        regions = merged
+        if len(regions) > 32:
             complex_page = True
         result.whole = complex_page or result.scan
         rendered = _bitmap(page)
@@ -280,9 +315,84 @@ function run(argv) {
 """
 
 
+_WINDOWS_OCR_PS = (
+    "$ProgressPreference = 'SilentlyContinue'\n"
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
+    "Add-Type -AssemblyName System.Runtime.WindowsRuntime\n"
+    "$null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]\n"
+    "$null = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]\n"
+    "$null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]\n"
+    "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { "
+    "$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.IsGenericMethod })[0]\n"
+    "function Await($op, $type) { "
+    "$t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait(); return $t.Result }\n"
+    "$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:SKAZ_OCR_PATH)) "
+    "([Windows.Storage.StorageFile])\n"
+    "$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) "
+    "([Windows.Storage.Streams.IRandomAccessStream])\n"
+    "$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) "
+    "([Windows.Graphics.Imaging.BitmapDecoder])\n"
+    "$bmp = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])\n"
+    "$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()\n"
+    "if ($null -eq $engine) { "
+    "$lang = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | Select-Object -First 1; "
+    "if ($lang) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang) } }\n"
+    "if ($null -eq $engine) { exit 2 }\n"
+    "$res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])\n"
+    "foreach ($line in $res.Lines) {\n"
+    "  $w = $line.Words\n"
+    "  if (-not $w -or $w.Count -eq 0) { continue }\n"
+    "  $x0 = ($w | ForEach-Object { $_.BoundingRect.X } | Measure-Object -Minimum).Minimum\n"
+    "  $y0 = ($w | ForEach-Object { $_.BoundingRect.Y } | Measure-Object -Minimum).Minimum\n"
+    "  $x1 = ($w | ForEach-Object { $_.BoundingRect.X + $_.BoundingRect.Width } | "
+    "Measure-Object -Maximum).Maximum\n"
+    "  $y1 = ($w | ForEach-Object { $_.BoundingRect.Y + $_.BoundingRect.Height } | "
+    "Measure-Object -Maximum).Maximum\n"
+    "  [pscustomobject]@{text=$line.Text;x=$x0;y=$y0;w=($x1-$x0);h=($y1-$y0)} | ConvertTo-Json -Compress\n"
+    "}\n"
+)
+
+
+def _is_uniform_image(image: Image.Image) -> bool:
+    extrema = image.convert("RGB").getextrema()
+    return all(isinstance(pair, tuple) and pair[0] == pair[1] for pair in extrema)
+
+
+def _windows_ocr_lines(path: Path) -> list[tuple[str, float, float, float, float]] | None:
+    encoded = base64.b64encode(_WINDOWS_OCR_PS.encode("utf-16le")).decode("ascii")
+    env = {**os.environ, "SKAZ_OCR_PATH": str(path)}
+    try:
+        job = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+            capture_output=True,
+            timeout=30,
+            check=True,
+            env=env,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines: list[tuple[str, float, float, float, float]] = []
+    for raw_line in job.stdout.decode("utf-8", "replace").splitlines():
+        raw_line = raw_line.strip()
+        if not raw_line:
+            continue
+        try:
+            entry = json.loads(raw_line)
+            text = str(entry["text"]).strip()
+            if text:
+                lines.append((
+                    text, float(entry["x"]), float(entry["y"]), float(entry["w"]), float(entry["h"]),
+                ))
+        except (ValueError, KeyError, TypeError):
+            continue
+    return lines
+
+
 def _ocr(image: Image.Image) -> str | None:
     binary = shutil.which("tesseract")
-    if not binary and sys.platform != "darwin":
+    if not binary and sys.platform not in ("darwin", "win32"):
+        return None
+    if not binary and sys.platform == "win32" and _is_uniform_image(image):
         return None
     with tempfile.TemporaryDirectory(prefix="skaz-ocr-") as tmp:
         path = Path(tmp) / "scan.png"
@@ -298,6 +408,10 @@ def _ocr(image: Image.Image) -> str | None:
                 return job.stdout.decode("utf-8", "replace").strip()
             except (OSError, subprocess.SubprocessError):
                 continue
+        if sys.platform == "win32":
+            win_lines = _windows_ocr_lines(path)
+            if win_lines is not None:
+                return "\n".join(text for text, *_ in win_lines).strip()
         return None
 
 

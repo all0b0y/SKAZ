@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -24,6 +25,7 @@ from .service import SourceService
 RegionKind = Literal["chart", "table", "picture", "text"]
 FigureSource = Literal["vector", "raster", "page"]
 _REGION_KINDS: dict[int, RegionKind] = {1: "picture", 8: "table", 18: "chart"}
+_VISUAL_KINDS: frozenset[RegionKind] = frozenset({"chart", "picture", "table"})
 
 
 class KbFigureDiagram(BaseModel):
@@ -58,6 +60,7 @@ class KbFigure(BaseModel):
     regions: list[KbPageRegion]
     data: KbChartData | None
     diagram: KbFigureDiagram | None = None
+    after_seg: int | None = None
 
 
 class KbFigures(BaseModel):
@@ -211,16 +214,119 @@ def _inspect_image(card: CardWindow, n: int, box: KbClipRect, *, whole: bool,
                 return regions, _raster_data(crop, n)
 
 
-def _on_page(card: CardWindow, n: int, requested: str | None = None) -> list[KbFigure]:
+def _pad_visual_rect(
+    box: KbClipRect, *, top: float = 0.015, side: float = 0.01, bottom: float = 0.01
+) -> KbClipRect:
+    """Pad cropped visual bounds slightly (more on top) to avoid slicing headers or axes."""
+    left = max(0.0, box.x - side)
+    upper = max(0.0, box.y - top)
+    right = min(1.0, box.x + box.w + side)
+    lower = min(1.0, box.y + box.h + bottom)
+    return KbClipRect(x=left, y=upper, w=max(1e-6, right - left), h=max(1e-6, lower - upper))
+
+
+def _norm_key(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def _place_figure(
+    box: KbClipRect,
+    caption: str | None,
+    page: Any,
+    width: float,
+    height: float,
+    page_fragments: Sequence[Any],
+) -> int | None:
+    """Return the fragment `seg` after which this figure sits (0 = before first fragment)."""
+    if not page_fragments:
+        return None
+    if caption:
+        cap_key = _norm_key(caption)
+        for idx, frag in enumerate(page_fragments):
+            frag_key = _norm_key(frag.text)
+            if cap_key and (cap_key in frag_key or (len(frag_key) >= 12 and frag_key in cap_key)):
+                return 0 if idx == 0 else int(page_fragments[idx - 1].seg)
+    positioned: list[tuple[float, int]] = []
+    frag_idx = 0
+    for el in page.iter():
+        if not el.get("data-text") or not el.text or not el.get("data-box") or el.get("data-flow"):
+            continue
+        el_box = pdf_rect(el.attrib["data-box"], width, height)
+        if not el_box:
+            continue
+        el_key = _norm_key(el.text)
+        for j in range(frag_idx, len(page_fragments)):
+            fk = _norm_key(page_fragments[j].text)
+            if el_key and (el_key == fk or el_key in fk or fk in el_key):
+                positioned.append((el_box.y + el_box.h / 2, int(page_fragments[j].seg)))
+                frag_idx = j + 1
+                break
+    if positioned:
+        before = [seg for mid_y, seg in positioned if mid_y < box.y + 0.02]
+        return before[-1] if before else 0
+    estimate = round(box.y * len(page_fragments))
+    if estimate <= 0:
+        return 0
+    return int(page_fragments[min(estimate, len(page_fragments)) - 1].seg)
+
+
+def _match_caption(box: KbClipRect, captions: Sequence[str], fallback_index: int) -> str | None:
+    _ = box
+    return captions[fallback_index] if fallback_index < len(captions) else None
+
+
+def _on_page(
+    card: CardWindow,
+    n: int,
+    requested: str | None = None,
+    *,
+    page_fragments: Sequence[Any] | None = None,
+) -> list[KbFigure]:
     raw = card.part(f"p{n}")
     if not raw or b"<figure " not in raw:
         return []
     page = card_pages(raw)[0]
     if page.get("data-blocked") == "1":
         return []
+    if page_fragments is None:
+        page_fragments = [
+            f for f in card.kb.material_repo.fragments(card.material_id) if f.page == n
+        ]
     width, height = float(page.attrib["data-width"]), float(page.attrib["data-height"])
     whole = _page_visual_asset(page) is not None
     captions = [e.text for e in page.iter() if e.get("data-text") and e.text and _CAPTION.match(e.text)]
+    has_text = bool(page_fragments) or any(
+        e.get("data-text") and (e.text or "").strip() for e in page.iter()
+    )
+    if whole and has_text:
+        full_box = KbClipRect(x=0.0, y=0.0, w=1.0, h=1.0)
+        regions, _ = _inspect_image(card, n, full_box, whole=True, read=False)
+        visual = [r for r in regions if r.kind in _VISUAL_KINDS]
+        if not visual:
+            return []
+        results: list[KbFigure] = []
+        for idx, region in enumerate(visual, 1):
+            fid = f"fig-{n}-{idx}"
+            if requested and requested != fid:
+                continue
+            padded = _pad_visual_rect(region.rect)
+            data: KbChartData | None = None
+            if requested == fid and region.kind == "chart":
+                _, data = _inspect_image(card, n, padded, whole=False, read=True)
+            caption = _match_caption(padded, captions, idx - 1)
+            results.append(
+                KbFigure(
+                    id=fid,
+                    page=n,
+                    rect=padded,
+                    caption=caption,
+                    source="raster",
+                    regions=[region],
+                    data=data,
+                    after_seg=_place_figure(padded, caption, page, width, height, page_fragments),
+                )
+            )
+        return results
     results = []
     for i, figure in enumerate(page.findall("figure"), 1):
         fid = f"fig-{n}-{i}"
@@ -230,7 +336,7 @@ def _on_page(card: CardWindow, n: int, requested: str | None = None) -> list[KbF
         if not box:
             continue
         source: FigureSource = "page" if whole else "vector" if figure.get("data-vector") else "raster"
-        regions: list[KbPageRegion] = []
+        regions = []
         chart = figure.get("data-chart")
         data = KbChartData.model_validate_json(chart) if chart else None
         if data and figure.get("data-overlay") != OVERLAY_VERSION:
@@ -242,15 +348,19 @@ def _on_page(card: CardWindow, n: int, requested: str | None = None) -> list[KbF
             regions, readout = _inspect_image(card, n, box, whole=whole, read=requested is not None)
             if requested:
                 data = readout
+        caption = captions[i - 1] if i <= len(captions) else None
         results.append(
             KbFigure(
                 id=fid,
                 page=n,
                 rect=box,
-                caption=captions[i - 1] if i <= len(captions) else None,
+                caption=caption,
                 source=source,
                 regions=regions,
                 data=data,
+                after_seg=None if source == "page" else _place_figure(
+                    box, caption, page, width, height, page_fragments
+                ),
             )
         )
     return results
@@ -295,8 +405,16 @@ def list_figures(sources: SourceService, material_id: str) -> KbFigures:
         raise NotFound("Material not found.")
     if not is_stored_card(record):
         return KbFigures(figures=[])
+    by_page: dict[int, list[Any]] = {}
+    for fragment in sources.kb.material_repo.fragments(material_id):
+        if fragment.page is not None:
+            by_page.setdefault(fragment.page, []).append(fragment)
     with open_card(sources.kb, record) as card:
-        items = [f for n in range(1, card.pages + 1) for f in _on_page(card, n)]
+        items = [
+            f
+            for n in range(1, card.pages + 1)
+            for f in _on_page(card, n, page_fragments=by_page.get(n, ()))
+        ]
         restore_diagrams(card, items)
         return KbFigures(figures=items)
 
@@ -305,8 +423,12 @@ def read_figure(sources: SourceService, material_id: str, figure_id: str) -> KbF
     record = sources.kb.material_repo.get(material_id)
     match = _FIGURE_ID.fullmatch(figure_id)
     if record and is_stored_card(record) and match:
+        page_number = int(match[1])
+        page_fragments = [
+            f for f in sources.kb.material_repo.fragments(material_id) if f.page == page_number
+        ]
         with open_card(sources.kb, record) as card:
-            if found := _on_page(card, int(match[1]), figure_id):
+            if found := _on_page(card, page_number, figure_id, page_fragments=page_fragments):
                 restore_diagrams(card, found)
                 return found[0]
     raise NotFound("Figure not found.")

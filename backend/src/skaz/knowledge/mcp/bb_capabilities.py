@@ -199,7 +199,7 @@ def _mcp_call(record: PermissionRecord, live: bool) -> dict[str, object]:
     arguments = record.preview.get("arguments")
     parts = [recipient] if recipient else []
     if arguments is not None:
-        parts.append(json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))[:8000])
+        parts.append(json.dumps(arguments, ensure_ascii=False, indent=2)[:8000])
     effect: Effect = None
     if record.status == "allowed":
         if record.applied:

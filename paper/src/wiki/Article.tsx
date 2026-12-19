@@ -1,7 +1,7 @@
 import { plural } from '../reference/core';
 import { PAPER_TOOLS } from './r053.js';
 import { Tools } from './Tools';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { get, go, Icon, Markdown, useData } from '../core';
 import type { Material, Page } from '../materials/catalog';
@@ -17,7 +17,8 @@ import { useScanGap } from './ScanGap';
 const Figure = lazy(() => import('./Figure'));
 const PageCrop = lazy(() => import('./Figure').then(module => ({ default: module.PageCrop })));
 const PageSelection = lazy(() => import('./Figure').then(module => ({ default: module.PageSelection })));
-type Sheet = { page: number; fragments: Array<KbFragment>; figures: Array<KbFigure> };
+type PositionedFigure = KbFigure & { after_seg?: number | null };
+type Sheet = { page: number; fragments: Array<KbFragment>; figures: Array<PositionedFigure> };
 function split(m: KbMaterial, figures?: KbFigures) {
   const sheets = new Map<number, Sheet>();
   function sheet(page: number) {
@@ -172,6 +173,23 @@ export default function Article({ material: m, back, progress, seg, at }: Viewer
       <footer>p. {sheet.page}</footer>
     </>;}
     const pageText = sheet.figures.length ? sheet.fragments.filter(f => !hidden(f)).map(f => f.text).join('\n') : '';
+    const sheetSegs = new Set(sheet.fragments.map(f => f.seg));
+    const figuresBefore = sheet.figures.filter(fig => fig.after_seg === 0);
+    const figuresBySeg = new Map<number, Array<PositionedFigure>>();
+    const figuresAfter: Array<PositionedFigure> = [];
+    for (const fig of sheet.figures) {
+      if (fig.after_seg === 0) {continue;}
+      if (typeof fig.after_seg === 'number' && sheetSegs.has(fig.after_seg)) {
+        const list = figuresBySeg.get(fig.after_seg);
+        if (list) {list.push(fig);}
+        else {figuresBySeg.set(fig.after_seg, [fig]);}
+      } else {
+        figuresAfter.push(fig);
+      }
+    }
+    const renderFigure = (fig: PositionedFigure) => <div className="rdr-b" key={fig.id}><Suspense fallback={<p className="t-meta">Reading figure…</p>}>
+      <Figure material={m} figure={fig} clips={clips} pageText={pageText} />
+    </Suspense></div>;
     return <>
       <div className="r50p__txt">
         {!i && <header className="rdr-head">
@@ -184,13 +202,20 @@ export default function Article({ material: m, back, progress, seg, at }: Viewer
         </header>}
         <div className={summary ? 'm54-read' : undefined}>
         {!i && summary}
+        {figuresBefore.map(renderFigure)}
         {sheet.fragments.map((f, index) => {
-          if (hidden(f)) {return fold(sheet.fragments,index);}
+          const following = figuresBySeg.get(f.seg);
+          if (hidden(f)) {
+            return <Fragment key={f.id}>
+              {fold(sheet.fragments,index)}
+              {following?.map(renderFigure)}
+            </Fragment>;
+          }
           const prior = known.get(f.seg);
           const text = markedText(f, marks.byFragment.get(f.id));
           const Tag = f.role === 'heading' ? 'h2' : f.role === 'quote' ? 'blockquote' : f.role === 'code' ? 'pre' : 'p';
           const start = timed ? startOf(f) : undefined;
-          return <div key={f.id} className={prior !== undefined ? 'rdr-b rep' : 'rdr-b'}
+          return <Fragment key={f.id}><div className={prior !== undefined ? 'rdr-b rep' : 'rdr-b'}
             data-mark={start !== undefined ? time(start) : index === 0 ? 'p. ' + sheet.page : undefined}>
             {start !== undefined ? <span className="rdr-mark rdr-time">{f.speaker && <small>{f.speaker} </small>}{time(start)}</span>
               : !index && !timed && <span className="rdr-mark">p. {sheet.page}</span>}
@@ -198,13 +223,11 @@ export default function Article({ material: m, back, progress, seg, at }: Viewer
               ? <div data-fragment={f.id}><Markdown text={f.text} /></div>
               : <Tag data-fragment={f.id} style={{ whiteSpace:'pre-wrap', overflowWrap:'anywhere' }}>{text}</Tag>}
             {prior && <small>Already in «{prior}»</small>}
-          </div>;
+          </div>{following?.map(renderFigure)}</Fragment>;
         })}
         </div>
         {scans.first === sheet.page ? scans.gap : m.unreadable_pages?.includes(sheet.page) && <p className="t-meta">SKAZ couldn’t read this page.</p>}
-        {sheet.figures.map(f => <div className="rdr-b" key={f.id}><Suspense fallback={<p className="t-meta">Reading figure…</p>}>
-          <Figure material={m} figure={f} clips={clips} pageText={pageText} />
-        </Suspense></div>)}
+        {figuresAfter.map(renderFigure)}
       </div>
       <footer>{sheetMark(sheet)}{!i && ' · ' + m.title.split(':')[0]}</footer>
       {!doc && marks.tool === 'area' && <Area material={m} clips={clips} onSaveText={marks.saveArea} />}

@@ -39,6 +39,8 @@ def _target(card: CardWindow, page: int, figure_id: str, region: int | None) -> 
     if item.source != "page":
         if region is not None or item.data is not None:
             raise PdfRejected("Choose a picture without chart data.")
+        if any(r.kind in ("table", "chart") for r in item.regions):
+            raise PdfRejected("Only pictures can be redrawn as diagrams.")
         return item
     if region is None:
         raise PdfRejected("Choose a picture on the page.")

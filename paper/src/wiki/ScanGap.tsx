@@ -62,6 +62,7 @@ export function useScanGap(m: KbMaterial, figures?: KbFigures) {
     if (!running(job)) {
       if (job.state === 'done') {
         invalidate('materials:reader:' + id);
+        invalidate('materials:figures:' + id);
         invalidate('materials:preview:' + id);
         invalidate('materials:paper:');
         toast(job.journal.at(-1)?.message || 'Text recognition finished.', 'ok');

@@ -80,6 +80,12 @@ class ConceptNames:
                     if not ids or ids[-1] != page_id:
                         ids.append(page_id)
             previous = page_id
+        self.name_stems: dict[str, frozenset[str]] = {name: _stems(name) for name in self.by_name}
+        self.by_stem: dict[str, list[str]] = {}
+        for name, stems in self.name_stems.items():
+            for tok in stems:
+                if len(tok) >= 4:
+                    self.by_stem.setdefault(tok, []).append(name)
 
     def candidates(self, draft: ConceptDraft) -> list[str]:
         # Keep the full title ahead of common aliases, even if more than five
@@ -99,9 +105,16 @@ class ConceptNames:
             draft_stems = [_stems(key) for key in keys]
             draft_stems = [s for s in draft_stems if s]
             if draft_stems:
+                candidate_names = dict.fromkeys(
+                    name
+                    for target in draft_stems
+                    for tok in target
+                    if len(tok) >= 4
+                    for name in self.by_stem.get(tok, ())
+                )
                 scored: list[tuple[tuple[int, float], list[str]]] = []
-                for name, ids in self.by_name.items():
-                    name_stems = _stems(name)
+                for name in candidate_names:
+                    name_stems = self.name_stems[name]
                     if not name_stems:
                         continue
                     best: tuple[int, float] | None = None
@@ -115,7 +128,7 @@ class ConceptNames:
                             if best is None or rank > best:
                                 best = rank
                     if best is not None:
-                        scored.append((best, ids))
+                        scored.append((best, self.by_name[name]))
                 scored.sort(key=lambda item: item[0], reverse=True)
                 for _, ids in scored:
                     found.update(dict.fromkeys(ids))

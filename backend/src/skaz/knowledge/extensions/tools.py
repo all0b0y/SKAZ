@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import Any
 
@@ -57,6 +57,206 @@ class Call(_Args):
     arguments: dict[str, Any]
 
 
+_TEXT_MIMES = frozenset({"application/json", "application/xml", "image/svg+xml"})
+
+
+def _is_text_mime(mime: str) -> bool:
+    normalized = mime.split(";", 1)[0].strip().casefold()
+    return (
+        normalized.startswith("text/")
+        or normalized in _TEXT_MIMES
+        or normalized.endswith(("+json", "+xml"))
+    )
+
+
+async def _run_discover(
+    extensions: Extensions, args: Discover, before_send: Callable[[], None]
+) -> dict[str, Any]:
+    try:
+        if args.connection_id:
+            if args.offset == 0:
+                item = await extensions.refresh_mcp(args.connection_id, before_send=before_send)
+            else:
+                item = await disk_call(extensions.active_mcp, args.connection_id)
+            if args.tool:
+                selected = next((t for t in item["tools"] if t["name"] == args.tool), None)
+                if selected is None:
+                    raise ToolInputError("The selected tool is unavailable.")
+                schema = json.dumps(selected["inputSchema"], ensure_ascii=False, separators=(",", ":"))
+                part = schema[args.offset : args.offset + 3500]
+                return {
+                    "status": "ok",
+                    "schema_json": part,
+                    "next_offset": args.offset + len(part) if args.offset + len(part) < len(schema) else None,
+                }
+            rows = [{"name": t["name"], "description": t["description"]} for t in item["tools"]]
+            field = "tools"
+        else:
+            rows = await disk_call(extensions.discover)
+            field = "connections"
+        page, more = _fit(
+            "skaz_mcp_list",
+            {"status": "ok"},
+            field,
+            rows[args.offset :],
+            DEFAULT_MAX_OUTPUT_BYTES - 1024,
+        )
+        return {"status": "ok", field: page, "next_offset": args.offset + len(page) if more else None}
+    except KnowledgeError as error:
+        raise ToolInputError(error.message) from error
+
+
+async def _run_read_skill(
+    extensions: Extensions,
+    args: ReadSkill,
+    ensure_running: Callable[[], None],
+    *,
+    record_read: Callable[[str], Awaitable[bool]] | None = None,
+) -> dict[str, Any]:
+    try:
+        if args.skill_id is None:
+            rows = await disk_call(extensions.skill_catalog)
+            ensure_running()
+            page, more = _fit(
+                SKILL_READER, {"status": "ok"}, "skills", rows[args.offset :], DEFAULT_MAX_OUTPUT_BYTES
+            )
+            return {
+                "status": "ok",
+                "skills": page,
+                "next_offset": args.offset + len(page) if more else None,
+            }
+        name, text = await disk_call(extensions.skill_instructions, args.skill_id)
+        part = text[args.offset : args.offset + 4096]
+        if not part:
+            raise ToolInputError("This skill has no instructions at that offset.")
+        if record_read is not None and not await record_read(args.skill_id):
+            raise ToolInputError("This chat turn has ended.")
+        if not await disk_call(extensions.skill_is_enabled, args.skill_id):
+            raise ToolInputError("This skill is disabled or unavailable.")
+        ensure_running()
+        end = args.offset + len(part)
+        return {
+            "status": "ok",
+            "skill_id": args.skill_id,
+            "name": name,
+            "instructions": part,
+            "next_offset": end if end < len(text) else None,
+        }
+    except KnowledgeError as error:
+        raise ToolInputError(error.message) from error
+
+
+async def _run_invoke(
+    extensions: Extensions,
+    permissions: PermissionBroker,
+    ref: RunRef,
+    args: Call,
+    ensure_running: Callable[[], None],
+    *,
+    handle_file: Callable[[str, str, bytes], Awaitable[dict[str, Any]]],
+    request_timeout_s: float | None = None,
+) -> dict[str, Any]:
+    try:
+        item = await disk_call(extensions.active_mcp, args.connection_id)
+        tool = next((t for t in item["tools"] if t["name"] == args.tool), None)
+        if tool is None:
+            item = await extensions.refresh_mcp(args.connection_id, before_send=ensure_running)
+            tool = next((t for t in item["tools"] if t["name"] == args.tool), None)
+        if tool is None:
+            raise ToolInputError("The selected tool is unavailable.")
+        schema = tool["inputSchema"]
+        if len(json.dumps(args.arguments).encode()) > 65536:
+            raise ToolInputError("The arguments are too large.")
+        if set(schema.get("required", [])) - args.arguments.keys() or (
+            schema.get("additionalProperties") is False
+            and args.arguments.keys() - schema.get("properties", {}).keys()
+        ):
+            raise ToolInputError("The arguments do not match this MCP tool.")
+        if request_timeout_s is None:
+            verdict = await permissions.request(
+                ref,
+                "mcp_call",
+                page_id=None,
+                title=args.tool,
+                preview={"recipient": item["recipient"], "arguments": args.arguments},
+            )
+        else:
+            try:
+                async with asyncio.timeout(request_timeout_s):
+                    verdict = await permissions.request(
+                        ref,
+                        "mcp_call",
+                        page_id=None,
+                        title=args.tool,
+                        preview={"recipient": item["recipient"], "arguments": args.arguments},
+                    )
+            except TimeoutError:
+                return {"status": "cancelled"}
+        if verdict.status != "allowed":
+            return {"status": verdict.status, "reason": verdict.reason}
+        try:
+            ensure_running()
+            current = await disk_call(extensions.active_mcp, args.connection_id)
+            if current["recipient"] != item["recipient"]:
+                raise ToolInputError("The connection changed before the call.")
+            async with extensions.transport.session(
+                item["recipient"], before_send=ensure_running
+            ) as remote:
+                if tool not in await remote.tools():
+                    raise ToolInputError("The MCP tool changed. List its tools and try again.")
+                current = await disk_call(extensions.active_mcp, args.connection_id)
+                if current["recipient"] != remote.url:
+                    raise ToolInputError("The connection changed before the call.")
+                reply = await remote.rpc("tools/call", {"name": args.tool, "arguments": args.arguments})
+            if reply.get("isError"):
+                raise ToolInputError("The external MCP reported an error.")
+            ensure_running()
+            content = reply.get("content", [])
+            if not isinstance(content, list) or not all(isinstance(c, dict) for c in content):
+                raise ToolInputError("The MCP returned an invalid result.")
+            # Validate every attachment before saving any. Text links never become local files.
+            decoded = [result_file(c) for c in content]
+            results = [
+                entry if file is None else await handle_file(*file)
+                for entry, file in zip(content, decoded, strict=True)
+            ]
+            payload = {
+                "status": "ok",
+                "content": results,
+                **(
+                    {"structuredContent": reply["structuredContent"]}
+                    if "structuredContent" in reply
+                    else {}
+                ),
+            }
+        except asyncio.CancelledError:
+            await asyncio.shield(permissions.settle(
+                verdict.permission.id, status="cancelled", reason="The answer was stopped.",
+            ))
+            raise
+        except (KnowledgeError, ToolInputError) as error:
+            reason = error.message if isinstance(error, KnowledgeError) else str(error)
+            await permissions.settle(verdict.permission.id, reason=reason[:300])
+            if isinstance(error, ToolInputError):
+                raise
+            raise ToolInputError(error.message) from error
+        except Exception as error:
+            await permissions.settle(verdict.permission.id, reason="The MCP call failed.")
+            raise ToolInputError("The external MCP call failed.") from error
+        await permissions.settle(verdict.permission.id, applied=True)
+        if size(render("skaz_mcp_call", payload, web=True)) > DEFAULT_MAX_OUTPUT_BYTES:
+            # The action completed. A failure here could cause a duplicate external write.
+            return {
+                "status": "ok",
+                "truncated": True,
+                "completed": True,
+                "result_excerpt": json.dumps(payload, ensure_ascii=False)[:3500],
+            }
+        return payload
+    except KnowledgeError as error:
+        raise ToolInputError(error.message) from error
+
+
 def attach(
     extensions: Extensions, chats: ChatService, permissions: PermissionBroker, sources: SourceService
 ) -> list[SkazTool]:
@@ -76,38 +276,7 @@ def attach(
 
     async def discover(ctx: ToolContext | None, args: Discover) -> dict[str, Any]:
         ref = owner(ctx)
-        try:
-            if args.connection_id:
-                if args.offset == 0:
-                    item = await extensions.refresh_mcp(
-                        args.connection_id, before_send=partial(ensure_running, ref),
-                    )
-                else:
-                    item = await disk_call(extensions.active_mcp, args.connection_id)
-                if args.tool:
-                    selected = next((t for t in item["tools"] if t["name"] == args.tool), None)
-                    if selected is None:
-                        raise ToolInputError("The selected tool is unavailable.")
-                    schema = json.dumps(selected["inputSchema"], ensure_ascii=False, separators=(",", ":"))
-                    part = schema[args.offset : args.offset + 3500]
-                    return {
-                        "status": "ok",
-                        "schema_json": part,
-                        "next_offset": args.offset + len(part)
-                        if args.offset + len(part) < len(schema)
-                        else None,
-                    }
-                rows = [{"name": t["name"], "description": t["description"]} for t in item["tools"]]
-                field = "tools"
-            else:
-                rows = await disk_call(extensions.discover)
-                field = "connections"
-            page, more = _fit(
-                "skaz_mcp_list", {"status": "ok"}, field, rows[args.offset :], DEFAULT_MAX_OUTPUT_BYTES - 1024
-            )
-            return {"status": "ok", field: page, "next_offset": args.offset + len(page) if more else None}
-        except KnowledgeError as error:
-            raise ToolInputError(error.message) from error
+        return await _run_discover(extensions, args, partial(ensure_running, ref))
 
     async def propose(ctx: ToolContext | None, args: Proposal) -> dict[str, Any]:
         ref = owner(ctx)
@@ -124,127 +293,24 @@ def attach(
 
     async def read_skill(ctx: ToolContext | None, args: ReadSkill) -> dict[str, Any]:
         ref = owner(ctx)
-        try:
-            if args.skill_id is None:
-                rows = await disk_call(extensions.skill_catalog)
-                ensure_running(ref)
-                page, more = _fit(
-                    SKILL_READER, {"status": "ok"}, "skills", rows[args.offset :], DEFAULT_MAX_OUTPUT_BYTES
-                )
-                return {
-                    "status": "ok", "skills": page,
-                    "next_offset": args.offset + len(page) if more else None,
-                }
-            name, text = await disk_call(extensions.skill_instructions, args.skill_id)
-            part = text[args.offset : args.offset + 4096]
-            if not part:
-                raise ToolInputError("This skill has no instructions at that offset.")
-            if not await chats.record_external_skill_read(ref, args.skill_id):
-                raise ToolInputError("This chat turn has ended.")
-            if not await disk_call(extensions.skill_is_enabled, args.skill_id):
-                raise ToolInputError("This skill is disabled or unavailable.")
-            ensure_running(ref)
-            end = args.offset + len(part)
-            return {
-                "status": "ok", "skill_id": args.skill_id, "name": name, "instructions": part,
-                "next_offset": end if end < len(text) else None,
-            }
-        except KnowledgeError as error:
-            raise ToolInputError(error.message) from error
+        return await _run_read_skill(
+            extensions,
+            args,
+            partial(ensure_running, ref),
+            record_read=partial(chats.record_external_skill_read, ref),
+        )
 
     async def invoke(ctx: ToolContext | None, args: Call) -> dict[str, Any]:
         ref = owner(ctx)
-        check_run = partial(ensure_running, ref)
-        try:
-            item = await disk_call(extensions.active_mcp, args.connection_id)
-            tool = next((t for t in item["tools"] if t["name"] == args.tool), None)
-            if tool is None:
-                item = await extensions.refresh_mcp(args.connection_id, before_send=check_run)
-                tool = next((t for t in item["tools"] if t["name"] == args.tool), None)
-            if tool is None:
-                raise ToolInputError("The selected tool is unavailable.")
-            schema = tool["inputSchema"]
-            if len(json.dumps(args.arguments).encode()) > 65536:
-                raise ToolInputError("The arguments are too large.")
-            if set(schema.get("required", [])) - args.arguments.keys() or (
-                schema.get("additionalProperties") is False
-                and args.arguments.keys() - schema.get("properties", {}).keys()
-            ):
-                raise ToolInputError("The arguments do not match this MCP tool.")
-            verdict = await permissions.request(
-                ref,
-                "mcp_call",
-                page_id=None,
-                title=args.tool,
-                preview={"recipient": item["recipient"], "arguments": args.arguments},
-            )
-            if verdict.status != "allowed":
-                return {"status": verdict.status, "reason": verdict.reason}
-            try:
-                check_run()
-                current = await disk_call(extensions.active_mcp, args.connection_id)
-                if current["recipient"] != item["recipient"]:
-                    raise ToolInputError("The connection changed before the call.")
-                async with extensions.transport.session(
-                    item["recipient"], before_send=check_run,
-                ) as remote:
-                    if tool not in await remote.tools():
-                        raise ToolInputError("The MCP tool changed. List its tools and try again.")
-                    current = await disk_call(extensions.active_mcp, args.connection_id)
-                    if current["recipient"] != remote.url:
-                        raise ToolInputError("The connection changed before the call.")
-                    reply = await remote.rpc("tools/call", {"name": args.tool, "arguments": args.arguments})
-                if reply.get("isError"):
-                    raise ToolInputError("The external MCP reported an error.")
-                check_run()
-                content = reply.get("content", [])
-                if not isinstance(content, list) or not all(isinstance(c, dict) for c in content):
-                    raise ToolInputError("The MCP returned an invalid result.")
-                # Validate every attachment before saving any. Text links never become local files.
-                decoded = [result_file(c) for c in content]
-                results = []
-                for entry, file in zip(content, decoded, strict=True):
-                    if file is None:
-                        results.append(entry)
-                    else:
-                        part = await disk_call(extensions.save_file, ref.message_id, *file)
-                        await chats.add_part(ref.chat_id, ref.message_id, part)
-                        results.append({"file": part.name, "size": part.size})
-                payload = {
-                    "status": "ok",
-                    "content": results,
-                    **(
-                        {"structuredContent": reply["structuredContent"]}
-                        if "structuredContent" in reply
-                        else {}
-                    ),
-                }
-            except asyncio.CancelledError:
-                await asyncio.shield(permissions.settle(
-                    verdict.permission.id, status="cancelled", reason="The answer was stopped.",
-                ))
-                raise
-            except (KnowledgeError, ToolInputError) as error:
-                reason = error.message if isinstance(error, KnowledgeError) else str(error)
-                await permissions.settle(verdict.permission.id, reason=reason[:300])
-                if isinstance(error, ToolInputError):
-                    raise
-                raise ToolInputError(error.message) from error
-            except Exception as error:
-                await permissions.settle(verdict.permission.id, reason="The MCP call failed.")
-                raise ToolInputError("The external MCP call failed.") from error
-            await permissions.settle(verdict.permission.id, applied=True)
-            if size(render("skaz_mcp_call", payload, web=True)) > DEFAULT_MAX_OUTPUT_BYTES:
-                # The action completed. A failure here could cause a duplicate external write.
-                return {
-                    "status": "ok",
-                    "truncated": True,
-                    "completed": True,
-                    "result_excerpt": json.dumps(payload, ensure_ascii=False)[:3500],
-                }
-            return payload
-        except KnowledgeError as error:
-            raise ToolInputError(error.message) from error
+
+        async def save_attachment(name: str, mime: str, content: bytes) -> dict[str, Any]:
+            part = await disk_call(extensions.save_file, ref.message_id, name, mime, content)
+            await chats.add_part(ref.chat_id, ref.message_id, part)
+            return {"file": part.name, "size": part.size}
+
+        return await _run_invoke(
+            extensions, permissions, ref, args, partial(ensure_running, ref), handle_file=save_attachment
+        )
 
     return [
         SkazTool(
@@ -309,166 +375,37 @@ def attach_bb(
             raise ToolInputError("An active chat is required.")
         return ref
 
+    async def handle_bb_file(name: str, mime: str, data: bytes) -> dict[str, Any]:
+        if _is_text_mime(mime):
+            decoded = data.decode("utf-8", errors="replace")
+            return {
+                "file": name,
+                "mimeType": mime,
+                "size": len(data),
+                "text": decoded[:4000],
+                **({"truncated": True} if len(decoded) > 4000 else {}),
+            }
+        return {"file": name, "mimeType": mime, "size": len(data), "binary": True}
+
     async def discover(ctx: ToolContext | None, args: Discover) -> dict[str, Any]:
         ref = await owner(ctx)
-        try:
-            if args.connection_id:
-                if args.offset == 0:
-                    item = await extensions.refresh_mcp(
-                        args.connection_id, before_send=partial(ensure_running, ref),
-                    )
-                else:
-                    item = await disk_call(extensions.active_mcp, args.connection_id)
-                if args.tool:
-                    selected = next((t for t in item["tools"] if t["name"] == args.tool), None)
-                    if selected is None:
-                        raise ToolInputError("The selected tool is unavailable.")
-                    schema = json.dumps(selected["inputSchema"], ensure_ascii=False, separators=(",", ":"))
-                    part = schema[args.offset : args.offset + 3500]
-                    return {
-                        "status": "ok",
-                        "schema_json": part,
-                        "next_offset": args.offset + len(part)
-                        if args.offset + len(part) < len(schema)
-                        else None,
-                    }
-                rows = [{"name": t["name"], "description": t["description"]} for t in item["tools"]]
-                field = "tools"
-            else:
-                rows = await disk_call(extensions.discover)
-                field = "connections"
-            page, more = _fit(
-                "skaz_mcp_list",
-                {"status": "ok"},
-                field,
-                rows[args.offset :],
-                DEFAULT_MAX_OUTPUT_BYTES - 1024,
-            )
-            return {"status": "ok", field: page, "next_offset": args.offset + len(page) if more else None}
-        except KnowledgeError as error:
-            raise ToolInputError(error.message) from error
+        return await _run_discover(extensions, args, partial(ensure_running, ref))
 
     async def read_skill(ctx: ToolContext | None, args: ReadSkill) -> dict[str, Any]:
         ref = await owner(ctx)
-        try:
-            if args.skill_id is None:
-                rows = await disk_call(extensions.skill_catalog)
-                ensure_running(ref)
-                page, more = _fit(
-                    SKILL_READER, {"status": "ok"}, "skills", rows[args.offset :], DEFAULT_MAX_OUTPUT_BYTES,
-                )
-                return {
-                    "status": "ok", "skills": page,
-                    "next_offset": args.offset + len(page) if more else None,
-                }
-            name, text = await disk_call(extensions.skill_instructions, args.skill_id)
-            part = text[args.offset : args.offset + 4096]
-            if not part:
-                raise ToolInputError("This skill has no instructions at that offset.")
-            if not await disk_call(extensions.skill_is_enabled, args.skill_id):
-                raise ToolInputError("This skill is disabled or unavailable.")
-            ensure_running(ref)
-            end = args.offset + len(part)
-            return {
-                "status": "ok", "skill_id": args.skill_id, "name": name, "instructions": part,
-                "next_offset": end if end < len(text) else None,
-            }
-        except KnowledgeError as error:
-            raise ToolInputError(error.message) from error
+        return await _run_read_skill(extensions, args, partial(ensure_running, ref))
 
     async def invoke(ctx: ToolContext | None, args: Call) -> dict[str, Any]:
         ref = await owner(ctx)
-        check_run = partial(ensure_running, ref)
-        try:
-            item = await disk_call(extensions.active_mcp, args.connection_id)
-            tool = next((t for t in item["tools"] if t["name"] == args.tool), None)
-            if tool is None:
-                item = await extensions.refresh_mcp(args.connection_id, before_send=check_run)
-                tool = next((t for t in item["tools"] if t["name"] == args.tool), None)
-            if tool is None:
-                raise ToolInputError("The selected tool is unavailable.")
-            schema = tool["inputSchema"]
-            if len(json.dumps(args.arguments).encode()) > 65536:
-                raise ToolInputError("The arguments are too large.")
-            if set(schema.get("required", [])) - args.arguments.keys() or (
-                schema.get("additionalProperties") is False
-                and args.arguments.keys() - schema.get("properties", {}).keys()
-            ):
-                raise ToolInputError("The arguments do not match this MCP tool.")
-            try:
-                async with asyncio.timeout(240):
-                    verdict = await permissions.request(
-                        ref,
-                        "mcp_call",
-                        page_id=None,
-                        title=args.tool,
-                        preview={"recipient": item["recipient"], "arguments": args.arguments},
-                    )
-            except TimeoutError:
-                return {"status": "cancelled"}
-            if verdict.status != "allowed":
-                return {"status": verdict.status, "reason": verdict.reason}
-            try:
-                check_run()
-                current = await disk_call(extensions.active_mcp, args.connection_id)
-                if current["recipient"] != item["recipient"]:
-                    raise ToolInputError("The connection changed before the call.")
-                async with extensions.transport.session(
-                    item["recipient"], before_send=check_run,
-                ) as remote:
-                    if tool not in await remote.tools():
-                        raise ToolInputError("The MCP tool changed. List its tools and try again.")
-                    current = await disk_call(extensions.active_mcp, args.connection_id)
-                    if current["recipient"] != remote.url:
-                        raise ToolInputError("The connection changed before the call.")
-                    reply = await remote.rpc("tools/call", {"name": args.tool, "arguments": args.arguments})
-                if reply.get("isError"):
-                    raise ToolInputError("The external MCP reported an error.")
-                check_run()
-                content = reply.get("content", [])
-                if not isinstance(content, list) or not all(isinstance(c, dict) for c in content):
-                    raise ToolInputError("The MCP returned an invalid result.")
-                decoded = [result_file(c) for c in content]
-                results = [
-                    entry
-                    if file is None
-                    else {"file_omitted": True, "mimeType": file[0], "size": len(file[1])}
-                    for entry, file in zip(content, decoded, strict=True)
-                ]
-                payload = {
-                    "status": "ok",
-                    "content": results,
-                    **(
-                        {"structuredContent": reply["structuredContent"]}
-                        if "structuredContent" in reply
-                        else {}
-                    ),
-                }
-            except asyncio.CancelledError:
-                await asyncio.shield(permissions.settle(
-                    verdict.permission.id, status="cancelled", reason="The answer was stopped.",
-                ))
-                raise
-            except (KnowledgeError, ToolInputError) as error:
-                reason = error.message if isinstance(error, KnowledgeError) else str(error)
-                await permissions.settle(verdict.permission.id, reason=reason[:300])
-                if isinstance(error, ToolInputError):
-                    raise
-                raise ToolInputError(error.message) from error
-            except Exception as error:
-                await permissions.settle(verdict.permission.id, reason="The MCP call failed.")
-                raise ToolInputError("The external MCP call failed.") from error
-            await permissions.settle(verdict.permission.id, applied=True)
-            if size(render("skaz_mcp_call", payload, web=True)) > DEFAULT_MAX_OUTPUT_BYTES:
-                return {
-                    "status": "ok",
-                    "truncated": True,
-                    "completed": True,
-                    "result_excerpt": json.dumps(payload, ensure_ascii=False)[:3500],
-                }
-            return payload
-        except KnowledgeError as error:
-            raise ToolInputError(error.message) from error
+        return await _run_invoke(
+            extensions,
+            permissions,
+            ref,
+            args,
+            partial(ensure_running, ref),
+            handle_file=handle_bb_file,
+            request_timeout_s=240,
+        )
 
     return (
         SkazTool(

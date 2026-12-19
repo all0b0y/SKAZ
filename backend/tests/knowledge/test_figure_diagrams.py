@@ -193,16 +193,18 @@ async def test_scan_uses_only_the_selected_picture_region(
     kb_app: FastAPI, kb_client: httpx.AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await connect(kb_client, kb_app.state.runtime)
-    monkeypatch.setattr(document_card, "_ocr", lambda _image: "Alpha Beta")
-    path = tmp_path / "scan.pdf"
-    path.write_bytes(make_pdf([b"q 612 0 0 792 0 0 cm /Im1 Do Q\n"], image=True))
     sources: SourceService = kb_app.state.runtime.kb_sources
-    mid = sources.add_file(path, INBOX_ID, to_wiki=False).material_id
     box = KbClipRect(x=0.25, y=0.25, w=0.5, h=0.5)
     monkeypatch.setattr(figures, "_layout", lambda _: [
         figures.KbPageRegion(kind="text", label=None, rect=box),
         figures.KbPageRegion(kind="picture", label=None, rect=box),
     ])
+    # 1. Scan without OCR text stays source="page", rejecting text region redraw.
+    monkeypatch.setattr(document_card, "_ocr", lambda _image: None)
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(make_pdf([b"q 612 0 0 792 0 0 cm /Im1 Do Q\n"], image=True))
+    mid = sources.add_file(path, INBOX_ID, to_wiki=False).material_id
+    monkeypatch.setattr(document_card, "recognize_image", lambda _webp: "Alpha Beta")
     url = f"/kb/materials/{mid}/figures"
     prefix = url + "/fig-1-1"
     assert (await kb_client.post(prefix + "/diagram")).status_code == 422
@@ -213,6 +215,23 @@ async def test_scan_uses_only_the_selected_picture_region(
     result = await kb_client.post(prefix + "/regions/1/diagram")
     assert result.status_code == 200 and result.json()["matched"] == 2
     [figure] = (await kb_client.get(url)).json()["figures"]
+    assert figure["source"] == "page"
     assert figure["diagram"] is None and figure["regions"][0]["diagram"] is None
     assert figure["regions"][1]["diagram"] == result.json()
     agent.assert_awaited_once()
+
+    # 2. Scan WITH OCR text emits only cropped picture (no full-page screenshot or text box).
+    monkeypatch.setattr(document_card, "_ocr", lambda _image: "Alpha Beta")
+    ocr_path = tmp_path / "scan_ocr.pdf"
+    ocr_path.write_bytes(make_pdf([b"q 612 0 0 792 0 0 cm /Im1 Do Q\n\n"], image=True))
+    ocr_mid = sources.add_file(ocr_path, INBOX_ID, to_wiki=False).material_id
+    ocr_url = f"/kb/materials/{ocr_mid}/figures"
+    [cropped] = (await kb_client.get(ocr_url)).json()["figures"]
+    assert cropped["source"] == "raster"
+    assert [r["kind"] for r in cropped["regions"]] == ["picture"]
+    assert cropped["rect"]["y"] < box.y
+    ocr_result = await kb_client.post(ocr_url + "/fig-1-1/diagram")
+    assert ocr_result.status_code == 200 and ocr_result.json()["matched"] == 2
+    [after] = (await kb_client.get(ocr_url)).json()["figures"]
+    assert after["diagram"] == ocr_result.json()
+    assert agent.await_count == 2

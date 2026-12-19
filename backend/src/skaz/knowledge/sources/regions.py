@@ -18,7 +18,14 @@ from pydantic import BaseModel
 from ..errors import NotFound
 from .card_window import is_stored_card, open_card
 from .clips import KbClipRect
-from .document_card import _VISION, MAX_PAGE_EDGE, card_pages, render_card_section
+from .document_card import (
+    _VISION,
+    MAX_PAGE_EDGE,
+    _is_uniform_image,
+    _windows_ocr_lines,
+    card_pages,
+    render_card_section,
+)
 from .pdf import PdfRejected
 from .reader import ReaderInvalid
 from .service import SourceService
@@ -86,6 +93,14 @@ def recognize(image: Image.Image, page: int | None, *, numbers: bool = False) ->
                 return KbTextRegions(engine="tesseract", regions=words)
             except (subprocess.SubprocessError, OSError, KeyError, ValueError):
                 continue
+        if sys.platform == "win32" and not _is_uniform_image(image):
+            win_lines = _windows_ocr_lines(path)
+            if win_lines is not None:
+                words = []
+                for text, x, y, w, h in win_lines:
+                    if box := rect(x / width, y / height, w / width, h / height):
+                        words.append(KbTextRegion(text=text, rect=box, page=page, confidence=None))
+                return KbTextRegions(engine="vision", regions=words)
     raise ReaderInvalid("Couldn’t read this picture. Check local text recognition or install Tesseract.")
 
 

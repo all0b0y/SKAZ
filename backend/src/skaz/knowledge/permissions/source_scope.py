@@ -46,6 +46,10 @@ WIKI_PAGE_TOOLS = frozenset({
 })
 CITES_OUTSIDE = ("Some citations are not among the sources the user allows in this chat ({ids}): {reason} "
                  "Make the cards or questions only from the allowed sources.")
+WIKI_CITES_OUTSIDE = (
+    "Some citations are not among the sources the user allows in this chat ({ids}): {reason} "
+    "Cite only the allowed sources when creating or editing wiki pages."
+)
 #: ``skaz_study_unclear``: items left out because of the chat's sources.
 UNCLEAR_LEFT_OUT = ("{count} marked item(s) rest on sources the user excluded from this chat or that are "
                     "outside the sources chosen for it; SKAZ left them out. Tell the user how many were "
@@ -105,7 +109,12 @@ def refuse_args(tool: str, args: Any, scope: SourceScope | None) -> str | None:
         outside = [item for item in dict.fromkeys(_material_ids(args.model_dump())) if not scope.allows(item)]
         if outside:
             reason = EXCLUDED if any(item in scope.excluded for item in outside) else NOT_IN_SOURCES
-            return CITES_OUTSIDE.format(ids=", ".join(outside[:5]), reason=reason)
+            template = (
+                WIKI_CITES_OUTSIDE
+                if tool in {"skaz_wiki_create_page", "skaz_wiki_edit_page"}
+                else CITES_OUTSIDE
+            )
+            return template.format(ids=", ".join(outside[:5]), reason=reason)
     return None
 
 

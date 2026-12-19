@@ -81,12 +81,30 @@ it('does not drop a caption when the page refers to a different figure number', 
   expect(container.querySelector('figcaption')?.textContent).toBe('Fig. 1');
 });
 
-it('keeps a scan and its image regions available without internal source labels', () => {
-  const scan: KbFigure = { ...figure, source: 'page', regions: [{ kind: 'picture', rect, label: null }] };
-  render(<Figure material={material} figure={scan} clips={clips} pageText="Page 1" />);
+it('keeps a scan and its image regions available without internal source labels or duplicate text', () => {
+  const scan: KbFigure = { ...figure, source: 'page', regions: [
+    { kind: 'text', rect, label: null },
+    { kind: 'picture', rect, label: null },
+  ] };
+  render(<Figure material={material} figure={scan} clips={clips} pageText="Page 1 duplicate prose" />);
   expect(screen.queryByText(/picture/i)).toBeNull();
+  expect(screen.queryByText('Text found on this page')).toBeNull();
+  expect(screen.queryByText('Page 1 duplicate prose')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Read' })).toBeNull();
   expect(screen.getByText('Save')).toBeTruthy();
   expect(screen.queryByText('Redraw')).toBeNull();
+});
+
+it('renders a cropped table figure with Save only (no diagram redraw or chart numbers)', () => {
+  const table: KbFigure = {
+    ...figure,
+    source: 'raster',
+    regions: [{ kind: 'table', rect, label: null }],
+  };
+  render(<Figure material={material} figure={table} clips={clips} pageText="" />);
+  expect(screen.queryByText('Redraw as a diagram')).toBeNull();
+  expect(screen.queryByLabelText('The numbers')).toBeNull();
+  expect(screen.getByLabelText('Save this figure')).toBeTruthy();
 });
 
 it('reads an unclassified raster only on demand and unlocks comparison when numbers arrive', async () => {

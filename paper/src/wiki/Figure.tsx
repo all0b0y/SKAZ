@@ -211,12 +211,11 @@ export default function Figure({ material: m, figure, clips, pageText }: Props &
   const [open, setOpen] = useState(false);
   const [showHits, setHits] = useState(true);
   const [loading,setLoading] = useState(false);
-  const [details,setDetails] = useState(false);
   const busy = useRef(false);
-  const words = useRef<HTMLDetailsElement>(null);
   const f = extracted ?? figure;
   const diagram = useFigureDiagram(m.id, f);
-  const diagramEligible = f.source !== 'page' && !chartAt(f);
+  const isTable = f.regions.some(region => region.kind === 'table') && !chartAt(f);
+  const diagramEligible = f.source !== 'page' && !chartAt(f) && !isTable;
   const title = f.caption || `Figure · p. ${f.page}`;
   const caption = f.caption && !captionText(pageText).includes(captionText(f.caption)) ? f.caption : undefined;
   async function extract() {
@@ -235,7 +234,7 @@ export default function Figure({ material: m, figure, clips, pageText }: Props &
   const actions = <>
     {diagramEligible && diagram.control}
     {/* A raster is measured only on a manual read. The initial list has no chart data or regions for it. */}
-    {(f.source === 'raster' || chartAt(f)) && <button type="button" className="r50-ib sm" aria-label="The numbers"
+    {((f.source === 'raster' && !isTable) || chartAt(f)) && <button type="button" className="r50-ib sm" aria-label="The numbers"
       data-tip={f.data ? 'The numbers' : 'Read chart values'} disabled={loading} onClick={() => void showData()}><Icon name="table" /></button>}
     <button type="button" className="r50-ib sm" aria-label="Save this figure" onClick={() => void save()}><Icon name="bookmark-plus" /></button>
   </>;
@@ -247,16 +246,16 @@ export default function Figure({ material: m, figure, clips, pageText }: Props &
           <label className="f52w__sw"><input type="checkbox" checked={showHits} onChange={e => setHits(e.target.checked)} /> Show what was found</label>
         </div>
         <div className="f52w__pg"><PageCrop id={m.id} page={f.page} full />
-          {showHits && f.regions.map(({ rect, kind, label },i) => <div key={i} className="f52w__hit" data-k={kind} style={rectStyle(rect)}>
-            <span className="f52w__tag">{label || (kind === 'picture' ? 'Image ' + (i + 1) : kind)}{kind === 'text' ? <button type="button" onClick={() => {setDetails(true); words.current?.scrollIntoView({block:'center'});}}>Read</button> : <>
-              <button type="button" onClick={() => void clips.add({target:{kind:'area', page:f.page, slide:null, rect}, title:(label || title).slice(0,240)})}>Save</button>
-              {kind === 'chart' && <button type="button" onClick={() => void showData()}>Redraw</button>}</>}</span>
-          </div>)}
+          {showHits && f.regions.map(({ rect, kind, label }, i) => kind === 'text' ? null : (
+            <div key={i} className="f52w__hit" data-k={kind} style={rectStyle(rect)}>
+              <span className="f52w__tag">{label || (kind === 'picture' ? 'Image ' + (i + 1) : kind)}
+                <button type="button" onClick={() => void clips.add({target:{kind:'area', page:f.page, slide:null, rect}, title:(label || title).slice(0,240)})}>Save</button>
+                {kind === 'chart' && <button type="button" onClick={() => void showData()}>Redraw</button>}</span>
+            </div>
+          ))}
         </div>
         {f.regions.map((region, i) => region.kind === 'picture' &&
           <RegionDiagram key={i} id={m.id} figure={f} region={i} />)}
-        <details ref={words} className="f52w__txt" open={details} onToggle={e => setDetails(e.currentTarget.open)}>
-          <summary>Text found on this page</summary><p>{pageText}</p></details>
       </div>}
     {loading && <p className="t-meta" data-extract={f.id} role="status">Reading figure…</p>}
     {diagramEligible && diagram.output}
