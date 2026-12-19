@@ -17,7 +17,7 @@ import { useScanGap } from './ScanGap';
 const Figure = lazy(() => import('./Figure'));
 const PageCrop = lazy(() => import('./Figure').then(module => ({ default: module.PageCrop })));
 const PageSelection = lazy(() => import('./Figure').then(module => ({ default: module.PageSelection })));
-type PositionedFigure = KbFigure & { after_seg?: number | null };
+type PositionedFigure = KbFigure & { after_seg?: number | null; hidden_segs?: ReadonlyArray<number> };
 type Sheet = { page: number; fragments: Array<KbFragment>; figures: Array<PositionedFigure> };
 function split(m: KbMaterial, figures?: KbFigures) {
   const sheets = new Map<number, Sheet>();
@@ -172,7 +172,10 @@ export default function Article({ material: m, back, progress, seg, at }: Viewer
         focus={clips.rows.find(c=>c.id === focus)} clear={()=>setFocus(undefined)} /></Suspense>
       <footer>p. {sheet.page}</footer>
     </>;}
-    const pageText = sheet.figures.length ? sheet.fragments.filter(f => !hidden(f)).map(f => f.text).join('\n') : '';
+    const hiddenByFigures = new Set(sheet.figures.flatMap(fig => fig.hidden_segs ?? []));
+    const pageText = sheet.figures.length
+      ? sheet.fragments.filter(f => !hidden(f) && !hiddenByFigures.has(f.seg)).map(f => f.text).join('\n')
+      : '';
     const sheetSegs = new Set(sheet.fragments.map(f => f.seg));
     const figuresBefore = sheet.figures.filter(fig => fig.after_seg === 0);
     const figuresBySeg = new Map<number, Array<PositionedFigure>>();
@@ -205,6 +208,9 @@ export default function Article({ material: m, back, progress, seg, at }: Viewer
         {figuresBefore.map(renderFigure)}
         {sheet.fragments.map((f, index) => {
           const following = figuresBySeg.get(f.seg);
+          if (hiddenByFigures.has(f.seg)) {
+            return following?.length ? <Fragment key={f.id}>{following.map(renderFigure)}</Fragment> : null;
+          }
           if (hidden(f)) {
             return <Fragment key={f.id}>
               {fold(sheet.fragments,index)}

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from PIL import Image, ImageFilter
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from ..errors import NotFound
 from ..keyed_locks import KeyedThreadLocks
@@ -26,6 +26,11 @@ RegionKind = Literal["chart", "table", "picture", "text"]
 FigureSource = Literal["vector", "raster", "page"]
 _REGION_KINDS: dict[int, RegionKind] = {1: "picture", 8: "table", 18: "chart"}
 _VISUAL_KINDS: frozenset[RegionKind] = frozenset({"chart", "picture", "table"})
+_KIND_PRIORITY: dict[RegionKind, int] = {"table": 3, "chart": 2, "picture": 1, "text": 0}
+_TABLE_CAPTION = re.compile(r"^(?:table|таблица)\s*[\dIVX]+(?:\.\d+)*\s*(?:[:.\-—–]|$)", re.I)
+_FIGURE_CAPTION = re.compile(
+    r"^(?:fig(?:ure)?\.?|рис(?:унок)?\.?)\s*[\dIVX]+(?:\.\d+)*\s*(?:[:.\-—–]|$)", re.I
+)
 
 
 class KbFigureDiagram(BaseModel):
@@ -61,6 +66,7 @@ class KbFigure(BaseModel):
     data: KbChartData | None
     diagram: KbFigureDiagram | None = None
     after_seg: int | None = None
+    hidden_segs: list[int] = Field(default_factory=list)
 
 
 class KbFigures(BaseModel):
@@ -68,7 +74,7 @@ class KbFigures(BaseModel):
 
 
 # Bump when the model, preprocessing or region interpretation changes.
-_LAYOUT_VERSION = 1
+_LAYOUT_VERSION = 2
 _DIAGRAM_VERSION = 1
 _FIGURE_ID = re.compile(r"fig-([1-9]\d{0,7})-([1-9]\d{0,3})")
 _PAGE_LOCKS = KeyedThreadLocks()
@@ -111,6 +117,88 @@ def _model() -> Any:
     return ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
 
 
+def _intersection(a: KbClipRect, b: KbClipRect) -> float:
+    dx = max(0.0, min(a.x + a.w, b.x + b.w) - max(a.x, b.x))
+    dy = max(0.0, min(a.y + a.h, b.y + b.h) - max(a.y, b.y))
+    return dx * dy
+
+
+def _area(box: KbClipRect) -> float:
+    return max(0.0, box.w * box.h)
+
+
+def _iou(a: KbClipRect, b: KbClipRect) -> float:
+    inter = _intersection(a, b)
+    if inter <= 0.0:
+        return 0.0
+    union = _area(a) + _area(b) - inter
+    return inter / union if union > 0.0 else 0.0
+
+
+def _union_rect(a: KbClipRect, b: KbClipRect) -> KbClipRect:
+    left = min(a.x, b.x)
+    top = min(a.y, b.y)
+    right = max(a.x + a.w, b.x + b.w)
+    bottom = max(a.y + a.h, b.y + b.h)
+    return KbClipRect(x=left, y=top, w=max(1e-6, right - left), h=max(1e-6, bottom - top))
+
+
+def _dedupe_visual_scored(items: Sequence[tuple[float, KbPageRegion]]) -> list[KbPageRegion]:
+    """Cross-class NMS and nested sub-panel suppression for detected visual regions."""
+    ordered = sorted(
+        items,
+        key=lambda entry: (entry[0], _KIND_PRIORITY[entry[1].kind], _area(entry[1].rect)),
+        reverse=True,
+    )
+    kept: list[tuple[float, KbPageRegion]] = []
+    for score, region in ordered:
+        merged = False
+        for idx, (k_score, k_region) in enumerate(kept):
+            inter = _intersection(region.rect, k_region.rect)
+            if inter <= 0.0:
+                continue
+            r_area, k_area = _area(region.rect), _area(k_region.rect)
+            min_area = min(r_area, k_area)
+            iou = _iou(region.rect, k_region.rect)
+            contained = min_area > 0.0 and (inter / min_area) >= 0.75
+            if iou >= 0.45:
+                if abs(score - k_score) <= 0.15:
+                    kind = (
+                        region.kind
+                        if _KIND_PRIORITY[region.kind] > _KIND_PRIORITY[k_region.kind]
+                        else k_region.kind
+                    )
+                else:
+                    kind = k_region.kind if k_score >= score else region.kind
+                kept[idx] = (
+                    max(k_score, score),
+                    KbPageRegion(
+                        kind=kind, rect=_union_rect(k_region.rect, region.rect), label=k_region.label
+                    ),
+                )
+                merged = True
+                break
+            if contained:
+                outer = region if r_area > k_area else k_region
+                inner = k_region if r_area > k_area else region
+                kind = outer.kind
+                outer_area = max(_area(outer.rect), 1e-9)
+                if (
+                    _KIND_PRIORITY[inner.kind] > _KIND_PRIORITY[outer.kind]
+                    and (inter / outer_area) >= 0.75
+                ):
+                    kind = inner.kind
+                kept[idx] = (
+                    max(k_score, score),
+                    KbPageRegion(kind=kind, rect=outer.rect, label=outer.label or inner.label),
+                )
+                merged = True
+                break
+        if not merged:
+            kept.append((score, region))
+    return sorted((region for _, region in kept), key=lambda hit: (hit.rect.y, hit.rect.x))
+
+
 def _layout(image: Image.Image) -> list[KbPageRegion]:
     import numpy as np
 
@@ -126,13 +214,18 @@ def _layout(image: Image.Image) -> list[KbPageRegion]:
             "scale_factor": np.array([[480 / h, 480 / w]], dtype=np.float32),
         },
     )
-    output = []
+    text_hits: list[KbPageRegion] = []
+    visual_hits: list[tuple[float, KbPageRegion]] = []
     for cls, score, x, y, r, b in boxes[: int(count.item())].tolist():
         area = rect(x / w, y / h, (r - x) / w, (b - y) / h)
         if score >= 0.3 and area:
             kind: RegionKind = _REGION_KINDS.get(int(cls), "text")
-            output.append(KbPageRegion(kind=kind, rect=area, label=None))
-    return sorted(output, key=lambda hit: (hit.rect.y, hit.rect.x))
+            region = KbPageRegion(kind=kind, rect=area, label=None)
+            if kind in _VISUAL_KINDS:
+                visual_hits.append((float(score), region))
+            else:
+                text_hits.append(region)
+    return sorted([*text_hits, *_dedupe_visual_scored(visual_hits)], key=lambda hit: (hit.rect.y, hit.rect.x))
 
 
 def _raster_data(image: Image.Image, page: int) -> KbChartData | None:
@@ -215,13 +308,27 @@ def _inspect_image(card: CardWindow, n: int, box: KbClipRect, *, whole: bool,
 
 
 def _pad_visual_rect(
-    box: KbClipRect, *, top: float = 0.015, side: float = 0.01, bottom: float = 0.01
+    box: KbClipRect,
+    *,
+    top: float = 0.015,
+    side: float = 0.01,
+    bottom: float = 0.01,
+    text_boxes: Sequence[KbClipRect] = (),
 ) -> KbClipRect:
-    """Pad cropped visual bounds slightly (more on top) to avoid slicing headers or axes."""
+    """Pad cropped visual bounds slightly without swallowing adjacent text lines."""
     left = max(0.0, box.x - side)
     upper = max(0.0, box.y - top)
     right = min(1.0, box.x + box.w + side)
     lower = min(1.0, box.y + box.h + bottom)
+    for tb in text_boxes:
+        if min(tb.x + tb.w, right) <= max(tb.x, left):
+            continue
+        if tb.y + tb.h <= box.y + 0.002:
+            upper = max(upper, tb.y + tb.h + 0.002)
+        elif tb.y >= box.y + box.h - 0.002:
+            lower = min(lower, tb.y - 0.002)
+    upper = min(upper, box.y)
+    lower = max(lower, box.y + box.h)
     return KbClipRect(x=left, y=upper, w=max(1e-6, right - left), h=max(1e-6, lower - upper))
 
 
@@ -229,24 +336,11 @@ def _norm_key(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
-def _place_figure(
-    box: KbClipRect,
-    caption: str | None,
-    page: Any,
-    width: float,
-    height: float,
-    page_fragments: Sequence[Any],
-) -> int | None:
-    """Return the fragment `seg` after which this figure sits (0 = before first fragment)."""
-    if not page_fragments:
-        return None
-    if caption:
-        cap_key = _norm_key(caption)
-        for idx, frag in enumerate(page_fragments):
-            frag_key = _norm_key(frag.text)
-            if cap_key and (cap_key in frag_key or (len(frag_key) >= 12 and frag_key in cap_key)):
-                return 0 if idx == 0 else int(page_fragments[idx - 1].seg)
-    positioned: list[tuple[float, int]] = []
+def _align_fragments(
+    page: Any, width: float, height: float, page_fragments: Sequence[Any]
+) -> list[tuple[KbClipRect, Any]]:
+    """Map HTML elements with data-box back to persisted fragments in reading order."""
+    positioned: list[tuple[KbClipRect, Any]] = []
     frag_idx = 0
     for el in page.iter():
         if not el.get("data-text") or not el.text or not el.get("data-box") or el.get("data-flow"):
@@ -258,21 +352,165 @@ def _place_figure(
         for j in range(frag_idx, len(page_fragments)):
             fk = _norm_key(page_fragments[j].text)
             if el_key and (el_key == fk or el_key in fk or fk in el_key):
-                positioned.append((el_box.y + el_box.h / 2, int(page_fragments[j].seg)))
+                positioned.append((el_box, page_fragments[j]))
                 frag_idx = j + 1
                 break
-    if positioned:
-        before = [seg for mid_y, seg in positioned if mid_y < box.y + 0.02]
+    return positioned
+
+
+def _collect_captions(
+    page: Any,
+    width: float,
+    height: float,
+    page_fragments: Sequence[Any],
+    positioned: Sequence[tuple[KbClipRect, Any]],
+) -> list[tuple[KbClipRect | None, str, Any | None]]:
+    """Collect captions with normalized box and optional matched fragment."""
+    captions: list[tuple[KbClipRect | None, str, Any | None]] = []
+    for box, frag in positioned:
+        if _CAPTION.match(frag.text):
+            captions.append((box, frag.text, frag))
+    if captions:
+        return captions
+    for el in page.iter():
+        if not el.get("data-text") or not el.text or not _CAPTION.match(el.text):
+            continue
+        raw_box = el.get("data-box")
+        el_box: KbClipRect | None = (
+            pdf_rect(raw_box, width, height) if raw_box and not el.get("data-flow") else None
+        )
+        key = _norm_key(el.text)
+        matched_frag = next(
+            (f for f in page_fragments if key and (key in _norm_key(f.text) or _norm_key(f.text) in key)),
+            None,
+        )
+        captions.append((el_box, el.text, matched_frag))
+    if captions:
+        return captions
+    for frag in page_fragments:
+        if _CAPTION.match(frag.text):
+            captions.append((None, frag.text, frag))
+    return captions
+
+
+def _caption_compatible(text: str, kind: RegionKind | None) -> bool:
+    if kind == "table":
+        return _TABLE_CAPTION.match(text) is not None
+    if kind in ("chart", "picture"):
+        return _FIGURE_CAPTION.match(text) is not None
+    return _CAPTION.match(text) is not None
+
+
+def _match_caption(
+    box: KbClipRect,
+    kind: RegionKind | None,
+    captions: Sequence[tuple[KbClipRect | None, str, Any | None]],
+    used: set[int],
+    n_visual: int,
+) -> tuple[KbClipRect | None, str, Any | None] | None:
+    compatible = [
+        (idx, entry)
+        for idx, entry in enumerate(captions)
+        if idx not in used and _caption_compatible(entry[1], kind)
+    ]
+    if not compatible:
+        return None
+    boxed = [(idx, entry) for idx, entry in compatible if entry[0] is not None]
+    if boxed:
+        candidates: list[tuple[tuple[int, float], int, tuple[KbClipRect | None, str, Any | None]]] = []
+        for idx, entry in boxed:
+            cap_box = entry[0]
+            assert cap_box is not None
+            overlap_x = min(box.x + box.w, cap_box.x + cap_box.w) - max(box.x, cap_box.x)
+            center_cap = cap_box.x + cap_box.w / 2
+            h_ok = overlap_x > 0 or (box.x - 0.1 <= center_cap <= box.x + box.w + 0.1)
+            if not h_ok:
+                continue
+            gap_below = cap_box.y - (box.y + box.h)
+            gap_above = box.y - (cap_box.y + cap_box.h)
+            if -0.03 <= gap_below <= 0.14:
+                is_below = True
+                gap = abs(gap_below)
+            elif -0.03 <= gap_above <= 0.14:
+                is_below = False
+                gap = abs(gap_above)
+            else:
+                continue
+            pref = 0 if (kind == "table" or is_below) else 1
+            candidates.append(((pref, gap), idx, entry))
+        if not candidates:
+            return None
+        _, chosen_idx, chosen = min(candidates, key=lambda item: item[0])
+        used.add(chosen_idx)
+        return chosen
+    # No caption bounding boxes (e.g. OCR'd scan): pick closest compatible unused caption.
+    if n_visual == 1 and len(compatible) == 1:
+        used.add(compatible[0][0])
+        return compatible[0][1]
+    _, chosen_idx, chosen = min(
+        ((0, idx, entry) for idx, entry in compatible),
+        key=lambda item: item[1],
+    )
+    used.add(chosen_idx)
+    return chosen
+
+
+def _hidden_inside(
+    rect: KbClipRect,
+    positioned: Sequence[tuple[KbClipRect, Any]],
+    cap_text: str | None,
+) -> list[int]:
+    hidden: list[int] = []
+    seen: set[int] = set()
+    for tb, frag in positioned:
+        if frag.seg in seen or _CAPTION.match(frag.text) or (cap_text and frag.text == cap_text):
+            continue
+        tb_area = _area(tb)
+        if tb_area > 0.0 and (_intersection(tb, rect) / tb_area) >= 0.55:
+            hidden.append(int(frag.seg))
+            seen.add(int(frag.seg))
+    return hidden
+
+
+def _place_figure(
+    rect: KbClipRect,
+    caption_match: tuple[KbClipRect | None, str, Any | None] | None,
+    positioned: Sequence[tuple[KbClipRect, Any]],
+    page_fragments: Sequence[Any],
+    hidden_segs: Sequence[int],
+) -> int | None:
+    """Return the visible fragment `seg` after which this figure sits (0 = before first)."""
+    if not page_fragments:
+        return None
+    hidden_set = set(hidden_segs)
+    visible_frags = [f for f in page_fragments if f.seg not in hidden_set]
+    if not visible_frags:
+        return 0
+    if caption_match is not None:
+        cap_box, cap_text, cap_frag = caption_match
+        cap_idx: int | None = None
+        if cap_frag is not None and cap_frag.seg not in hidden_set:
+            cap_idx = next((i for i, f in enumerate(visible_frags) if f.seg == cap_frag.seg), None)
+        if cap_idx is None:
+            cap_key = _norm_key(cap_text)
+            for idx, frag in enumerate(visible_frags):
+                fk = _norm_key(frag.text)
+                if cap_key and (cap_key in fk or (len(fk) >= 12 and fk in cap_key)):
+                    cap_idx = idx
+                    break
+        if cap_idx is not None:
+            cap_above = cap_box is not None and (cap_box.y + cap_box.h / 2) < (rect.y + rect.h / 2)
+            if cap_above:
+                return int(visible_frags[cap_idx].seg)
+            return 0 if cap_idx == 0 else int(visible_frags[cap_idx - 1].seg)
+    visible_positioned = [(tb, f) for tb, f in positioned if f.seg not in hidden_set]
+    if visible_positioned:
+        before = [int(f.seg) for tb, f in visible_positioned if (tb.y + tb.h / 2) < rect.y + 0.02]
         return before[-1] if before else 0
-    estimate = round(box.y * len(page_fragments))
+    estimate = round(rect.y * len(visible_frags))
     if estimate <= 0:
         return 0
-    return int(page_fragments[min(estimate, len(page_fragments)) - 1].seg)
-
-
-def _match_caption(box: KbClipRect, captions: Sequence[str], fallback_index: int) -> str | None:
-    _ = box
-    return captions[fallback_index] if fallback_index < len(captions) else None
+    return int(visible_frags[min(estimate, len(visible_frags)) - 1].seg)
 
 
 def _on_page(
@@ -294,14 +532,17 @@ def _on_page(
         ]
     width, height = float(page.attrib["data-width"]), float(page.attrib["data-height"])
     whole = _page_visual_asset(page) is not None
-    captions = [e.text for e in page.iter() if e.get("data-text") and e.text and _CAPTION.match(e.text)]
+    positioned = _align_fragments(page, width, height, page_fragments)
+    text_boxes = [tb for tb, _ in positioned]
+    captions = _collect_captions(page, width, height, page_fragments, positioned)
+    used_captions: set[int] = set()
     has_text = bool(page_fragments) or any(
         e.get("data-text") and (e.text or "").strip() for e in page.iter()
     )
     if whole and has_text:
         full_box = KbClipRect(x=0.0, y=0.0, w=1.0, h=1.0)
         regions, _ = _inspect_image(card, n, full_box, whole=True, read=False)
-        visual = [r for r in regions if r.kind in _VISUAL_KINDS]
+        visual = _dedupe_visual_scored([(1.0, r) for r in regions if r.kind in _VISUAL_KINDS])
         if not visual:
             return []
         results: list[KbFigure] = []
@@ -309,26 +550,30 @@ def _on_page(
             fid = f"fig-{n}-{idx}"
             if requested and requested != fid:
                 continue
-            padded = _pad_visual_rect(region.rect)
+            padded = _pad_visual_rect(region.rect, text_boxes=text_boxes)
             data: KbChartData | None = None
             if requested == fid and region.kind == "chart":
                 _, data = _inspect_image(card, n, padded, whole=False, read=True)
-            caption = _match_caption(padded, captions, idx - 1)
+            cap_match = _match_caption(padded, region.kind, captions, used_captions, len(visual))
+            cap_text = cap_match[1] if cap_match is not None else None
+            hidden = _hidden_inside(padded, positioned, cap_text)
             results.append(
                 KbFigure(
                     id=fid,
                     page=n,
                     rect=padded,
-                    caption=caption,
+                    caption=cap_text,
                     source="raster",
                     regions=[region],
                     data=data,
-                    after_seg=_place_figure(padded, caption, page, width, height, page_fragments),
+                    after_seg=_place_figure(padded, cap_match, positioned, page_fragments, hidden),
+                    hidden_segs=hidden,
                 )
             )
         return results
+    raw_figures = page.findall("figure")
     results = []
-    for i, figure in enumerate(page.findall("figure"), 1):
+    for i, figure in enumerate(raw_figures, 1):
         fid = f"fig-{n}-{i}"
         if requested and requested != fid:
             continue
@@ -348,19 +593,26 @@ def _on_page(
             regions, readout = _inspect_image(card, n, box, whole=whole, read=requested is not None)
             if requested:
                 data = readout
-        caption = captions[i - 1] if i <= len(captions) else None
+        cap_match = (
+            None
+            if source == "page"
+            else _match_caption(box, None, captions, used_captions, len(raw_figures))
+        )
+        cap_text = cap_match[1] if cap_match is not None else None
+        hidden = [] if source == "page" else _hidden_inside(box, positioned, cap_text)
         results.append(
             KbFigure(
                 id=fid,
                 page=n,
                 rect=box,
-                caption=caption,
+                caption=cap_text,
                 source=source,
                 regions=regions,
                 data=data,
-                after_seg=None if source == "page" else _place_figure(
-                    box, caption, page, width, height, page_fragments
-                ),
+                after_seg=None
+                if source == "page"
+                else _place_figure(box, cap_match, positioned, page_fragments, hidden),
+                hidden_segs=hidden,
             )
         )
     return results

@@ -111,9 +111,7 @@ def _render_page(
         complex_page = rotated or any(
             abs(a - b) > 1.0 for a, b in zip(page.get_bbox(), (0.0, 0.0, width, height), strict=True)
         )
-        for obj in page.get_objects(max_depth=4, textpage=textpage):
-            if obj.type == raw.FPDF_PAGEOBJ_FORM:
-                continue
+        for obj in page.get_objects(max_depth=1, textpage=textpage):
             x0, y0, x1, y1 = obj.get_bounds()
             box = (x0, height - y1, x1, height - y0)
             if not all(math.isfinite(v) for v in box):
@@ -140,6 +138,20 @@ def _render_page(
             (len(images) == 1 and image_area > 0.70 * width * height)
             or (bool(images) and not result.lines and image_area >= 0.50 * width * height)
         )
+        # Pairs of wide, aligned horizontal rules mark booktabs/grid tables; route them
+        # through the visual layout detector so tables stay whole and typed as "table".
+        h_rules = [b for b in paths if (b[3] - b[1]) < 8 and (b[2] - b[0]) >= 0.25 * width]
+        for idx_a, rule_a in enumerate(h_rules):
+            if complex_page:
+                break
+            aw = rule_a[2] - rule_a[0]
+            for rule_b in h_rules[idx_a + 1 :]:
+                bw = rule_b[2] - rule_b[0]
+                overlap_x = min(rule_a[2], rule_b[2]) - max(rule_a[0], rule_b[0])
+                gap_y = abs(rule_a[1] - rule_b[1])
+                if overlap_x >= 0.5 * min(aw, bw) and 10.0 <= gap_y <= 0.55 * height:
+                    complex_page = True
+                    break
         # A chart is often drawn from individual axes, bars and strokes. Keep touching marks
         # together, including nearby labels but excluding the author's figure caption.
         clusters: list[tuple[Box, int]] = []
@@ -176,7 +188,10 @@ def _render_page(
                     )
                 ):
                     continue
-            near = [box for box, text in result.lines if not _CAPTION.match(text) and _near(box, core, 24)]
+            near = [
+                box for box, text in result.lines
+                if not _CAPTION.match(text) and len(text) <= 40 and _near(box, core, 12)
+            ]
             region = _union([core, *near])
             result.chart_boxes.append(region)
             regions.append((region, False))
@@ -540,7 +555,8 @@ def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
             for block in blocks:
                 if block.paragraph is None:
                     output.append(block.markup)
-            transcript = [b.paragraph for b in blocks if b.paragraph is not None]
+            text_blocks = [b for b in blocks if b.paragraph is not None]
+            transcript = [b.paragraph for b in text_blocks if b.paragraph is not None]
             if page.scan and not transcript:
                 ocr = recognized.get(number)
                 if ocr is None:
@@ -550,7 +566,10 @@ def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
                     transcript = [Paragraph(line, page=number) for line in ocr.splitlines() if line.strip()]
             if transcript:
                 output.append("<details><summary>Recognized text</summary>")
-                output.extend(f'<p data-text="1">{escape(p.text)}</p>' for p in transcript)
+                if text_blocks:
+                    output.extend(b.markup for b in text_blocks)
+                else:
+                    output.extend(f'<p data-text="1">{escape(p.text)}</p>' for p in transcript)
                 output.append("</details>")
                 paragraphs.extend(transcript)
         else:

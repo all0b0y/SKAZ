@@ -276,3 +276,115 @@ async def test_legacy_whole_page_hides_text_only_and_crops_visuals_in_order(
     monkeypatch.setattr("skaz.knowledge.agents.figure_diagram.redraw_diagram", agent)
     pic_res = await kb_client.post(f"/kb/materials/{mixed_id}/figures/fig-1-2/diagram")
     assert pic_res.status_code == 200 and pic_res.json()["matched"] == 2
+
+
+def test_dedupe_visual_scored_merges_cross_class_and_nested_panels() -> None:
+    outer_pic = figures.KbPageRegion(
+        kind="picture", rect=KbClipRect(x=0.18, y=0.22, w=0.62, h=0.52), label=None,
+    )
+    outer_chart = figures.KbPageRegion(
+        kind="chart", rect=KbClipRect(x=0.18, y=0.23, w=0.62, h=0.51), label=None,
+    )
+    top_panel_pic = figures.KbPageRegion(
+        kind="picture", rect=KbClipRect(x=0.19, y=0.23, w=0.61, h=0.24), label=None,
+    )
+    top_panel_chart = figures.KbPageRegion(
+        kind="chart", rect=KbClipRect(x=0.19, y=0.23, w=0.61, h=0.24), label=None,
+    )
+    bot_panel = figures.KbPageRegion(
+        kind="chart", rect=KbClipRect(x=0.19, y=0.51, w=0.61, h=0.23), label=None,
+    )
+    deduped = figures._dedupe_visual_scored([
+        (0.85, outer_pic),
+        (0.80, outer_chart),
+        (0.70, top_panel_pic),
+        (0.68, top_panel_chart),
+        (0.65, bot_panel),
+    ])
+    assert len(deduped) == 1
+    assert deduped[0].kind == "chart"
+    assert deduped[0].rect.y <= 0.22 and deduped[0].rect.h >= 0.52
+
+
+def test_booktabs_horizontal_rules_route_to_whole_layout_detector() -> None:
+    # Two aligned wide horizontal rules (>= 0.25 * width, 10..0.55*h apart) signal a booktabs table.
+    page_stream = (
+        line("Table 1: Summary", 700, x=72)
+        + b"72 680 m 540 680 l S\n"
+        + line("Model A   91.2   92.4", 650, x=72)
+        + b"72 620 m 540 620 l S\n"
+    )
+    _, card_bytes = document_card.build_card(make_pdf([page_stream]), "Booktabs")
+    section = document_card.card_pages(card_bytes)[0]
+    assert document_card._page_visual_asset(section) is not None
+    # Native text blocks inside whole=True must preserve data-box for spatial placement/hiding.
+    boxes = [el.get("data-box") for el in section.iter() if el.get("data-text") == "1"]
+    assert boxes and all(box for box in boxes)
+
+
+async def test_spatial_captions_and_hidden_segs_preserve_reading_order(
+    kb_app: FastAPI, kb_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+    import io
+
+    await connect(kb_client, kb_app.state.runtime)
+    kb: KnowledgeService = kb_app.state.runtime.kb
+    img = Image.new("RGB", (400, 600), "white")
+    buf = io.BytesIO()
+    img.save(buf, "WEBP")
+    webp = buf.getvalue()
+    asset_id = hashlib.sha256(webp).hexdigest()
+    b64 = base64.b64encode(webp).decode("ascii")
+    # Page layout:
+    #   y=0.05..0.09: Intro prose
+    #   y=0.14..0.28: Chart + garbled axis ticks inside y=0.22..0.26
+    #   y=0.30..0.34: Figure 1 caption (BELOW chart -> chart sits BEFORE caption)
+    #   y=0.45..0.49: Table 1 caption (ABOVE table -> table sits AFTER caption)
+    #   y=0.52..0.66: Table + garbled cell row inside y=0.56..0.60
+    #   y=0.72..0.76: Discussion prose
+    html = (
+        '<!doctype html><html><body>'
+        '<section data-page="1" data-width="400" data-height="600" data-blocked="0">'
+        f'<figure data-asset="{asset_id}" data-box="0.00,0.00,400.00,600.00">'
+        f'<svg width="400" height="600"><use href="#asset-{asset_id}"/></svg></figure>'
+        '<p data-text="1" data-box="40.00,30.00,360.00,54.00">Intro prose above the figure.</p>'
+        '<p data-text="1" data-box="80.00,132.00,300.00,156.00">0 10 20 30 axis ticks</p>'
+        '<p data-text="1" data-box="40.00,180.00,360.00,204.00">Figure 1: Growth curve.</p>'
+        '<p data-text="1" data-box="40.00,270.00,360.00,294.00">Table 1: Ablation results.</p>'
+        '<p data-text="1" data-box="60.00,336.00,340.00,360.00">Row1 12.3 45.6 78.9</p>'
+        '<p data-text="1" data-box="40.00,432.00,360.00,456.00">Discussion below the table.</p>'
+        '</section>'
+        '<svg width="0" height="0"><defs>'
+        f'<image id="asset-{asset_id}" width="400" height="600" href="data:image/webp;base64,{b64}"/>'
+        '</defs></svg></body></html>'
+    ).encode()
+    origin = Origin.model_validate({
+        "type": "file",
+        "display_format": "document",
+        "stored_sha256": hashlib.sha256(html).hexdigest(),
+        "page_count": 1,
+    })
+    frags = [
+        FragmentInput("Intro prose above the figure.", page=1),
+        FragmentInput("0 10 20 30 axis ticks", page=1),
+        FragmentInput("Figure 1: Growth curve.", page=1),
+        FragmentInput("Table 1: Ablation results.", page=1),
+        FragmentInput("Row1 12.3 45.6 78.9", page=1),
+        FragmentInput("Discussion below the table.", page=1),
+    ]
+    doc = kb.create_material(kb.create_folder("Spatial").id, "Paper", "pdf", frags, origin=origin)
+    (doc.directory / SERVICE_DIR / document_card.CARD_NAME).write_bytes(html)
+    monkeypatch.setattr(figures, "_layout", lambda _: [
+        figures.KbPageRegion(kind="chart", rect=KbClipRect(x=0.1, y=0.14, w=0.8, h=0.14), label=None),
+        figures.KbPageRegion(kind="table", rect=KbClipRect(x=0.1, y=0.52, w=0.8, h=0.14), label=None),
+    ])
+    items = (await kb_client.get(f"/kb/materials/{doc.manifest.id}/figures")).json()["figures"]
+    assert [f["regions"][0]["kind"] for f in items] == ["chart", "table"]
+    chart_fig, table_fig = items
+    assert chart_fig["caption"] == "Figure 1: Growth curve."
+    assert chart_fig["hidden_segs"] == [2]
+    assert chart_fig["after_seg"] == 1  # right after Intro, BEFORE Figure 1 caption
+    assert table_fig["caption"] == "Table 1: Ablation results."
+    assert table_fig["hidden_segs"] == [5]
+    assert table_fig["after_seg"] == 4  # right AFTER Table 1 caption (above table)
