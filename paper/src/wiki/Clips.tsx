@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent, ReactNode } from 'react';
 import { get, Icon, invalidate, Popover, report, send, toast, useData } from '../core';
 import type { KbClip, KbClipCreate, KbClipRect, KbClips, KbMaterial, KbRetainedAnswerFrame } from '../types';
+import { untransformPoint } from './imageTransform';
+import type { QuarterTurn } from './imageTransform';
 import { copy, materialPath, time } from './data';
 import { ask } from './Reader';
 
@@ -106,8 +108,8 @@ export function Crop({ image, rect }: { image: string; rect?: KbClipRect }) {
   </span>;
 }
 
-export function Area({ material, clips, page = null, slide = null, rotation = 0, text, redraw, onSaveText }: {
-  material: KbMaterial; clips: Clips; page?: number | null; slide?: number | null; rotation?: number;
+export function Area({ material, clips, page = null, slide = null, rotation = 0, flipX = false, flipY = false, text, redraw, onSaveText }: {
+  material: KbMaterial; clips: Clips; page?: number | null; slide?: number | null; rotation?: number; flipX?: boolean; flipY?: boolean;
   text?: (rect: KbClipRect) => string; redraw?: (rect: KbClipRect) => (()=>void) | undefined;
   onSaveText?: (root: HTMLElement, selection: HTMLElement) => Promise<boolean>;
 }) {
@@ -120,7 +122,8 @@ export function Area({ material, clips, page = null, slide = null, rotation = 0,
   function position(event: PointerEvent<HTMLDivElement>): [number, number] {
     const b = event.currentTarget.getBoundingClientRect();
     const x = clamp((event.clientX - b.left) / b.width), y = clamp((event.clientY - b.top) / b.height);
-    return rotation === 90 ? [y, 1 - x] : rotation === 180 ? [1 - x, 1 - y] : rotation === 270 ? [1 - y, x] : [x, y];
+    const rotate = (((rotation % 360) + 360) % 360) as QuarterTurn;
+    return untransformPoint(x, y, { rotate, flipX, flipY });
   }
   function content() {
     if (!rect || !anchor) {return '';}

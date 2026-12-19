@@ -114,6 +114,7 @@ html[data-glass] .sd-row:is([aria-current=true], [aria-current=page]):hover,
 /* the slide's size comes from whatever holds it (the stage, a thumbnail, a saved crop), so its type scales with it */
 .m52s__wrap { container-type: size; display: grid; place-items: center; min-height: 0; }
 .m52s__stage { position: relative; width: min(100cqw, 100cqh * 1.7778); container-type: inline-size; }
+.m52s__stage[data-turned=true] { width: min(100cqh, 100cqw * 1.7778); }
 .m52s__mini, .m52-crop__in { container-type: inline-size; }
 .m52s__sl { position: relative; width: 100%; aspect-ratio: 16 / 9; box-sizing: border-box; padding: 6.5cqw 7cqw 5cqw; overflow: hidden; background: var(--kb-pane); color: var(--kb-text);
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--kb-text) 8%, transparent), 0 6px 22px rgb(0 0 0 / .08); border-radius: 1.2cqw; }
@@ -178,6 +179,7 @@ html[data-glass] .sd-row:is([aria-current=true], [aria-current=page]):hover,
 .f52 { position: relative; }
 .f52__pic { position: relative; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px var(--kb-line); }
 .f52-svg { display: block; width: 100%; height: auto; }
+.f52-svg[data-transformed=true] { max-height: 78vh; }
 .f52__r { position: absolute; inset: 0; }
 .f52[data-view=orig] .f52__r { visibility: hidden; }
 .f52[data-view=ours] .f52__o { visibility: hidden; }
@@ -188,12 +190,16 @@ html[data-glass] .sd-row:is([aria-current=true], [aria-current=page]):hover,
 .f52__wipe i { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px; border-radius: 50%; background: var(--kb-bg); box-shadow: 0 0 0 2px var(--kb-accent), 0 2px 6px rgb(0 0 0 / .2); }
 .f52__wipe:focus-visible i { box-shadow: 0 0 0 2px var(--kb-accent), 0 0 0 5px var(--kb-accent-line); }
 .f52__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 8px; font-family: var(--kb-font); }
+.f52__bar--big { justify-content: center; gap: 8px; }
 .f52__bar .f52__seg { margin-right: auto; max-width: 100%; flex-wrap: wrap; }
+.f52__bar--big .f52__seg--big { margin: 0; }
+.f52__orient { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.f52__orient .r50-ib[aria-pressed=true] { background: color-mix(in oklab, var(--kb-accent) 16%, transparent); color: var(--kb-accent); }
 .f52__diagram { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-right: auto; font: 13px var(--kb-font); }
 .f52__bar .f52__diagram { flex: 1 1 240px; }
 .f52__seg { padding: 2px; }
 .f52__seg button { height: 24px; padding: 0 8px; font-size: 11.5px; }
-.f52--big .f52__seg--big { justify-content: center; margin: 10px auto 0; width: max-content; }
+.f52--big .f52__seg--big { justify-content: center; margin: 0; width: max-content; }
 .f52-bg { fill: var(--kb-pane); }
 .f52-grid path { stroke: var(--kb-line); stroke-width: 1; stroke-dasharray: 1 5; stroke-linecap: round; }
 .f52-base { stroke: var(--kb-line-strong); stroke-width: 1.2; }
@@ -211,7 +217,8 @@ html[data-glass] .sd-row:is([aria-current=true], [aria-current=page]):hover,
 .f52w__note { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; padding: 10px 12px; border-radius: 10px; background: var(--kb-raise); font-family: var(--kb-font); --is: 16px; color: var(--kb-muted-strong); }
 .f52w__note b { color: var(--kb-text); font-size: 13px; }
 .f52w__note p { margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; }
-.f52w__sw { grid-column: 2; display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--kb-muted); }
+.f52w__tools { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.f52w__sw { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--kb-muted); }
 .f52w__pg { position: relative; box-shadow: 0 0 0 1px var(--kb-line); }
 .f52w__hit { position: absolute; border-radius: 4px; box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--kb-accent) 70%, transparent); background: color-mix(in oklab, var(--kb-accent) 4%, transparent);
   outline: 1.5px dashed color-mix(in oklab, var(--kb-bg) 70%, transparent); outline-offset: -1.5px; transition: background-color 140ms; }

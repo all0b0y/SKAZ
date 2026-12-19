@@ -6,6 +6,13 @@ import type { KbAxis, KbChartData, KbClip, KbClipRect, KbFigure, KbFigureDiagram
 import { Area, clamp, rectStyle } from './Clips';
 import type { Clips } from './Clips';
 import { copy, materialPath } from './data';
+import {
+  figureTransformKey,
+  svgCropTransform,
+  transformRect,
+  useImageTransform,
+} from './imageTransform';
+import type { ImageTransform } from './imageTransform';
 import { ask } from './Reader';
 
 const Diagram = lazy(async () => ({ default: (await import('../shared/diagram')).Diagram }));
@@ -15,14 +22,48 @@ function useImage(id: string, page: number, width: number) {
     () => get<KbPageImage>(materialPath(id) + '/pages/' + page, { width }));
 }
 
-export function PageCrop({ id, page, rect, full = false }: { id: string; page: number; rect?: KbClipRect; full?: boolean }) {
+export function PageCrop({ id, page, rect, full = false, transform }: {
+  id: string; page: number; rect?: KbClipRect; full?: boolean; transform?: ImageTransform;
+}) {
+  const clipId = useId();
   const { data, error } = useImage(id, page, full ? 1250 : 360);
   if (!data) {return <div style={{ aspectRatio:'1.6' }} className="t-meta">{error?.message ?? 'Loading…'}</div>;}
   const r = rect ?? { x: 0, y: 0, w: 1, h: 1 };
-  return <svg className="f52-svg" viewBox={[r.x * data.width, r.y * data.height, r.w * data.width, r.h * data.height].join(' ')}
+  const layout = svgCropTransform(data.width, data.height, r, transform);
+  if (!layout.transformed) {
+    return <svg className="f52-svg" viewBox={layout.viewBox}
+      role="img" aria-label={'Original · p. ' + page}>
+      <image width={data.width} height={data.height} href={data.image} />
+    </svg>;
+  }
+  return <svg className="f52-svg" data-transformed="true" viewBox={layout.viewBox}
     role="img" aria-label={'Original · p. ' + page}>
-    <image width={data.width} height={data.height} href={data.image} />
+    <defs>
+      <clipPath id={clipId}>
+        <rect x={layout.crop.x} y={layout.crop.y} width={layout.crop.w} height={layout.crop.h} />
+      </clipPath>
+    </defs>
+    <g transform={layout.groupTransform}>
+      <image width={data.width} height={data.height} href={data.image} clipPath={`url(#${clipId})`} />
+    </g>
   </svg>;
+}
+
+export function OrientationControls({ state, small = false, disabled = false, onChange }: {
+  state: ReturnType<typeof useImageTransform>;
+  small?: boolean;
+  disabled?: boolean;
+  onChange?: () => void;
+}) {
+  const cls = small ? 'r50-ib sm' : 'r50-ib';
+  const run = (fn: () => void) => () => { fn(); onChange?.(); };
+  return <span className="f52__orient">
+    <button type="button" className={cls} aria-label="Rotate left" data-tip="Rotate left" disabled={disabled} onClick={run(state.rotateLeft)}><Icon name="rotate-ccw" /></button>
+    <button type="button" className={cls} aria-label="Rotate right" data-tip="Rotate right" disabled={disabled} onClick={run(state.rotateRight)}><Icon name="rotate-cw" /></button>
+    <button type="button" className={cls} aria-label="Flip horizontal" data-tip="Flip horizontal" aria-pressed={state.transform.flipX} disabled={disabled} onClick={run(state.flipX)}><Icon name="flip-horizontal-2" /></button>
+    <button type="button" className={cls} aria-label="Flip vertical" data-tip="Flip vertical" aria-pressed={state.transform.flipY} disabled={disabled} onClick={run(state.flipY)}><Icon name="flip-vertical-2" /></button>
+    {state.isTransformed && <button type="button" className={cls} aria-label="Reset orientation" data-tip="Reset orientation" disabled={disabled} onClick={run(state.reset)}><Icon name="undo-2" /></button>}
+  </span>;
 }
 
 function transform(axis: KbAxis, values: Array<number|string>, zero = false) {
@@ -99,10 +140,13 @@ function captionText(value: string) {
   return ' ' + text + ' ';
 }
 
-function Compare({ figure, id, big, actions, extract, caption }: {
+function Compare({ figure, id, big, actions, extract, caption, orient: externalOrient }: {
   caption?: string;
   figure: KbFigure; id: string; big?: boolean; actions?: ReactNode; extract?: () => Promise<KbFigure | undefined>;
+  orient?: ReturnType<typeof useImageTransform>;
 }) {
+  const localOrient = useImageTransform(externalOrient ? undefined : figureTransformKey(id, figure.id));
+  const orient = externalOrient ?? localOrient;
   const [view, setView] = useState<View>(big && figure.data ? 'cmp' : 'orig');
   async function change(choice: View) {
     if (choice === 'orig' || figure.data || (await extract?.())?.data) {setView(choice);}
@@ -110,15 +154,17 @@ function Compare({ figure, id, big, actions, extract, caption }: {
   const tabs = chartAt(figure) && <div className={'seg f52__seg' + (big ? ' f52__seg--big' : '')}>
     {(['orig','ours','cmp'] as const).map((v,i) => <button type="button" key={v} onClick={() => void change(v)} aria-pressed={view === v}>{['Original','Redrawn','Compare'][i]}</button>)}
   </div>;
+  const orientControls = <OrientationControls small state={orient} onChange={() => setView('orig')} />;
   const cut: CSSProperties & {'--cut':string} = {'--cut':'50%'};
   return <figure className={big ? 'f52 f52--big' : 'rdr-fig f52'} ref={wireWipe} data-f={figure.id} data-source={figure.source} data-view={view} style={cut}>
     <div className="f52__pic">
-      <div className="f52__o"><PageCrop id={id} page={figure.page} rect={figure.rect} full /></div>
+      <div className="f52__o"><PageCrop id={id} page={figure.page} rect={figure.rect} full transform={view === 'orig' ? orient.transform : undefined} /></div>
       <div className="f52__r">{view !== 'orig' && figure.data && <Chart data={figure.data} />}</div>
       <button type="button" className="f52__wipe" hidden={view !== 'cmp'} aria-label="Drag to compare"><i /></button>
     </div>
-    {big ? tabs : <><div className="f52__bar" role="toolbar" aria-label="Figure">{tabs}{actions}</div>
-      {caption && <figcaption>{caption}</figcaption>}</>}
+    {big ? <div className="f52__bar f52__bar--big" role="toolbar" aria-label="Figure">{tabs}{orientControls}</div>
+      : <><div className="f52__bar" role="toolbar" aria-label="Figure">{tabs}{orientControls}{actions}</div>
+        {caption && <figcaption>{caption}</figcaption>}</>}
   </figure>;
 }
 
@@ -213,6 +259,7 @@ export default function Figure({ material: m, figure, clips, pageText }: Props &
   const [loading,setLoading] = useState(false);
   const busy = useRef(false);
   const f = extracted ?? figure;
+  const orient = useImageTransform(figureTransformKey(m.id, f.id));
   const diagram = useFigureDiagram(m.id, f);
   const isTable = f.regions.some(region => region.kind === 'table') && !chartAt(f);
   const diagramEligible = f.source !== 'page' && !chartAt(f) && !isTable;
@@ -239,15 +286,18 @@ export default function Figure({ material: m, figure, clips, pageText }: Props &
     <button type="button" className="r50-ib sm" aria-label="Save this figure" onClick={() => void save()}><Icon name="bookmark-plus" /></button>
   </>;
   return <>
-    {f.source !== 'page' ? <Compare figure={f} id={m.id} extract={extract} actions={actions} caption={caption} /> :
+    {f.source !== 'page' ? <Compare figure={f} id={m.id} extract={extract} actions={actions} caption={caption} orient={orient} /> :
       <div className="f52w" data-hits={showHits ? 'on' : 'off'}>
         <div className="f52w__note"><Icon name="image" /><div><b>This page was kept as one image</b>
           <p>Save a region on its own, or select any area.</p></div>
-          <label className="f52w__sw"><input type="checkbox" checked={showHits} onChange={e => setHits(e.target.checked)} /> Show what was found</label>
+          <div className="f52w__tools">
+            <label className="f52w__sw"><input type="checkbox" checked={showHits} onChange={e => setHits(e.target.checked)} /> Show what was found</label>
+            <OrientationControls small state={orient} />
+          </div>
         </div>
-        <div className="f52w__pg"><PageCrop id={m.id} page={f.page} full />
+        <div className="f52w__pg"><PageCrop id={m.id} page={f.page} full transform={orient.transform} />
           {showHits && f.regions.map(({ rect, kind, label }, i) => kind === 'text' ? null : (
-            <div key={i} className="f52w__hit" data-k={kind} style={rectStyle(rect)}>
+            <div key={i} className="f52w__hit" data-k={kind} style={rectStyle(transformRect(rect, orient.transform))}>
               <span className="f52w__tag">{label || (kind === 'picture' ? 'Image ' + (i + 1) : kind)}
                 <button type="button" onClick={() => void clips.add({target:{kind:'area', page:f.page, slide:null, rect}, title:(label || title).slice(0,240)})}>Save</button>
                 {kind === 'chart' && <button type="button" onClick={() => void showData()}>Redraw</button>}</span>

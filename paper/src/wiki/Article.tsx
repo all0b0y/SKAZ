@@ -8,6 +8,7 @@ import type { Material, Page } from '../materials/catalog';
 import type { KbAnnotation, KbClip, KbFigure, KbFigures, KbFragment, KbMaterial } from '../types';
 import { AnnotationList, markedText, useAnnotations } from './Annotations';
 import { Area, ClipCards, useClips } from './Clips';
+import { figureTransformKey, useImageTransform } from './imageTransform';
 import { materialLabel, materialPath, time, useCatalog } from './data';
 import { ReaderActions } from './Reader';
 import { Freshness, useRepeats } from './ReadingNotices';
@@ -17,6 +18,13 @@ import { useScanGap } from './ScanGap';
 const Figure = lazy(() => import('./Figure'));
 const PageCrop = lazy(() => import('./Figure').then(module => ({ default: module.PageCrop })));
 const PageSelection = lazy(() => import('./Figure').then(module => ({ default: module.PageSelection })));
+
+function SavedFigureCrop({ materialId, figureId, page, rect }: {
+  materialId: string; figureId: string; page: number; rect?: KbFigure['rect'];
+}) {
+  const { transform } = useImageTransform(figureTransformKey(materialId, figureId));
+  return <PageCrop id={materialId} page={page} rect={rect} transform={transform} />;
+}
 type PositionedFigure = KbFigure & { after_seg?: number | null; hidden_segs?: ReadonlyArray<number> };
 type Sheet = { page: number; fragments: Array<KbFragment>; figures: Array<PositionedFigure> };
 function split(m: KbMaterial, figures?: KbFigures) {
@@ -275,7 +283,11 @@ export default function Article({ material: m, back, progress, seg, at }: Viewer
                 const t = clip.target;
                 const f = t.kind === 'figure' ? figures.data?.figures.find(x => x.id === t.figure_id) : undefined;
                 const page = t.kind === 'area' ? t.page : f?.page;
-                return page ? <Suspense fallback={null}><PageCrop id={m.id} page={page} rect={t.kind === 'area' ? t.rect : f?.rect} /></Suspense> : null;
+                return page ? <Suspense fallback={null}>
+                  {t.kind === 'figure'
+                    ? <SavedFigureCrop materialId={m.id} figureId={t.figure_id} page={page} rect={f?.rect} />
+                    : <PageCrop id={m.id} page={page} rect={t.kind === 'area' ? t.rect : undefined} />}
+                </Suspense> : null;
               }} />
           </section>
         </>}

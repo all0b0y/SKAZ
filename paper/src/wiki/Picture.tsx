@@ -4,6 +4,8 @@ import { get, Icon, useData } from '../core';
 import type { KbClip, KbClipRect, KbMaterialDisplay, KbSlides, KbTextRegion, KbTextRegions } from '../types';
 import { Area, ClipCards, Crop, rectStyle, useClips } from './Clips';
 import { materialPath } from './data';
+import { OrientationControls } from './Figure';
+import { cssImageTransform, photoTransformKey, slideTransformKey, useImageTransform } from './imageTransform';
 import { MediaShell } from './MediaShell';
 import { IMAGE_TOOLS, SLIDE_TOOLS, photoFit, photoZoom } from './r053.js';
 import type { ViewerProps } from './Reader';
@@ -47,6 +49,7 @@ function Slides({ material: m, seg, back, progress, slides, loading }: ViewerPro
   const nav = useRef<HTMLElement>(null);
   const clips = useClips(m.id);
   const slide = slides.find(s => s.n === number) ?? slides[0];
+  const orient = useImageTransform(slide ? slideTransformKey(m.id, slide.n) : undefined);
   const regions = useData(slide ? `reader:regions:${m.id}:${slide.n}` : null,
     () => get<KbTextRegions>(materialPath(m.id) + '/text-regions', { page: slide?.n }));
   const jump = useCallback((n: number) => {
@@ -76,6 +79,7 @@ function Slides({ material: m, seg, back, progress, slides, loading }: ViewerPro
     <button type="button" className="r50-ib" aria-label="Save this slide" disabled={!slide} onClick={() => { if (slide) {void clips.add({
       title: (slide.title || 'Slide ' + number).slice(0,240), target:{kind:'slide', slide: slide.n},
     });} }}><Icon name="bookmark-plus" /></button>
+    <span className="r50p__sep" /><OrientationControls state={orient} disabled={!slide} />
   </>;
   const pane = tab === 'fr' ? <ClipCards clips={clips} show={show} empty="Draw an area on a slide, or save the whole slide."
     thumbnail={({target:t}) => {
@@ -89,9 +93,13 @@ function Slides({ material: m, seg, back, progress, slides, loading }: ViewerPro
       aria-current={slide?.n === s.n} onClick={() => jump(s.n)}>
       <span className="m52s__tn tnum">{s.n}</span><span className="m52s__mini" aria-hidden><img style={{ width:'100%' }} src={s.image} alt="" loading="lazy" /></span></button>)}</nav>
     <main className="m52__stage m52s" data-tool={tool}>
-      {slide ? <><div className="m52s__wrap"><div className="m52s__stage" key={slide.n}>
+      {slide ? <><div className="m52s__wrap"><div className="m52s__stage" key={slide.n}
+        data-turned={(orient.transform.rotate % 180 !== 0) || undefined}
+        style={{ transform: cssImageTransform(orient.transform) }}>
         <img style={{ display:'block', width:'100%' }} src={slide.image} alt={slide.title ?? 'Slide ' + slide.n} draggable={false} />
-        {tool === 'area' ? <Area material={m} clips={clips} slide={slide.n} text={r => regionText(regions.data?.regions ?? [],r)} /> :
+        {tool === 'area' ? <Area material={m} clips={clips} slide={slide.n}
+          rotation={orient.transform.rotate} flipX={orient.transform.flipX} flipY={orient.transform.flipY}
+          text={r => regionText(regions.data?.regions ?? [],r)} /> :
           <WordLayer regions={regions.data?.regions ?? []} enabled />}
         {focus && <div className="m52-area" style={rectStyle(focus)} onClick={() => setFocus(undefined)} />}
       </div></div>
@@ -107,7 +115,8 @@ function Photo({ material:m, back, progress }: ViewerProps) {
   const [tool, set] = useState<'hand' | 'text' | 'area'>('hand');
   const [ocr, setOcr] = useState(false);
   const [pose, move] = useState({ x:0, y:0, s:1 });
-  const [angle, turn] = useState(0);
+  const orient = useImageTransform(photoTransformKey(m.id));
+  const angle = orient.transform.rotate;
   const viewport = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLImageElement>(null);
   const pan = useRef<{x:number;y:number}>();
@@ -147,7 +156,7 @@ function Photo({ material:m, back, progress }: ViewerProps) {
       <button type="button" className="r50-ib" aria-label="Zoom in" onClick={() => zoom(.25)}><Icon name="plus" /></button>
     </div>
     <button type="button" className="btn ghost sm" onClick={fit}>Fit</button>
-    <button type="button" className="r50-ib" aria-label="Rotate" onClick={() => turn((angle+90)%360)}><Icon name="rotate-cw" /></button>
+    <OrientationControls state={orient} />
     <span className="r50p__sep" /><Tools tools={IMAGE_TOOLS} value={tool} set={value => {set(value); setFocus(undefined);}} />
     <button type="button" className="r50-ib" aria-label="Show the text SKAZ found" aria-pressed={ocr} onClick={() => setOcr(!ocr)}><Icon name="scan-text" /></button>
   </>;
@@ -173,10 +182,10 @@ function Photo({ material:m, back, progress }: ViewerProps) {
         move({s:pose.s,x:e.clientX / scale - pan.current.x,y:e.clientY / scale - pan.current.y});
       }} onLostPointerCapture={() => {pan.current = undefined;}}>
         {url ? <div className="m52i__img" style={{ transform:`translate(${pose.x}px,${pose.y}px) scale(${pose.s})` }}>
-          <div style={{ position:'relative', transform:`rotate(${angle}deg)` }}>
+          <div style={{ position:'relative', transform: cssImageTransform(orient.transform) }}>
             <img src={url} ref={picture} style={{ maxWidth:'none', display:'block' }} alt={m.title} draggable={false} onLoad={() => {fit(); progress(100);}} />
             {(ocr || tool === 'text') && <WordLayer regions={words} enabled={tool === 'text'} highlight={ocr} />}
-            {tool === 'area' && <Area rotation={angle} material={m} clips={clips} text={r => regionText(words,r)} />}
+            {tool === 'area' && <Area rotation={angle} flipX={orient.transform.flipX} flipY={orient.transform.flipY} material={m} clips={clips} text={r => regionText(words,r)} />}
             {focus && <div className="m52-area" style={rectStyle(focus)} onClick={() => setFocus(undefined)} />}
           </div>
         </div> : <p className="t-meta">{source.error?.message ?? (source.loading ? 'Loading…' : 'Picture unavailable.')}</p>}

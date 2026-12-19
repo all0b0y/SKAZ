@@ -39,7 +39,7 @@ const data: KbChartData = {
 };
 beforeAll(() => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {} })));
 afterAll(() => vi.unstubAllGlobals());
-afterEach(() => vi.resetAllMocks());
+afterEach(() => { vi.resetAllMocks(); localStorage.clear(); });
 
 it('keeps the controls in a visible row after the chart and preserves keyboard comparison', () => {
   const styles = readFileSync('paper/styles/r052.css', 'utf8');
@@ -232,4 +232,65 @@ it('does not retry an unavailable Codex on its own', async () => {
   expect((await screen.findByRole('alert')).textContent).not.toContain('private diagnostic');
   expect(container.querySelector('.f52__o image')).toBeTruthy();
   expect(send).toHaveBeenCalledOnce();
+});
+
+it('rotates, flips, persists, restores, and resets PDF figure orientation', () => {
+  const { container, unmount } = render(<Figure material={material} figure={figure} clips={clips} pageText="" />);
+  const svg = () => container.querySelector('.f52__o svg');
+  expect(svg()?.getAttribute('viewBox')).toBe('0 0 360 270');
+  expect(screen.queryByLabelText('Reset orientation')).toBeNull();
+
+  fireEvent.click(screen.getByLabelText('Rotate right'));
+  expect(svg()?.getAttribute('viewBox')).toBe('0 0 270 360');
+  expect(svg()?.getAttribute('data-transformed')).toBe('true');
+  expect(svg()?.querySelector('g')?.getAttribute('transform')).toContain('rotate(90)');
+  expect(screen.getByLabelText('Reset orientation')).toBeTruthy();
+
+  fireEvent.click(screen.getByLabelText('Flip horizontal'));
+  expect(screen.getByLabelText('Flip horizontal').getAttribute('aria-pressed')).toBe('true');
+  expect(svg()?.querySelector('g')?.getAttribute('transform')).toContain('scale(-1 1)');
+
+  unmount();
+  const remounted = render(<Figure material={material} figure={figure} clips={clips} pageText="" />);
+  const restoredSvg = remounted.container.querySelector('.f52__o svg');
+  expect(restoredSvg?.getAttribute('viewBox')).toBe('0 0 270 360');
+  expect(restoredSvg?.querySelector('g')?.getAttribute('transform')).toContain('scale(-1 1) rotate(90)');
+  expect(screen.getByLabelText('Flip horizontal').getAttribute('aria-pressed')).toBe('true');
+
+  fireEvent.click(screen.getByLabelText('Rotate left'));
+  // Det is -1 because flipX is active, so screen-space rotate-left increments angle 90 -> 180.
+  expect(remounted.container.querySelector('.f52__o svg')?.getAttribute('viewBox')).toBe('0 0 360 270');
+  expect(remounted.container.querySelector('.f52__o svg g')?.getAttribute('transform')).toContain('rotate(180)');
+
+  fireEvent.click(screen.getByLabelText('Reset orientation'));
+  expect(remounted.container.querySelector('.f52__o svg')?.getAttribute('viewBox')).toBe('0 0 360 270');
+  expect(remounted.container.querySelector('.f52__o svg')?.getAttribute('data-transformed')).toBeNull();
+  expect(localStorage.getItem('paper.imageTransforms')).toBeNull();
+});
+
+it('switches a measured chart back to original view when rotating or flipping', () => {
+  const { container } = render(<Figure material={material} figure={{ ...figure, data }} clips={clips} pageText="" />);
+  fireEvent.click(screen.getByText('Compare'));
+  expect(container.querySelector('figure')?.dataset.view).toBe('cmp');
+  fireEvent.click(screen.getByLabelText('Rotate right'));
+  expect(container.querySelector('figure')?.dataset.view).toBe('orig');
+  expect(container.querySelector('.f52__o svg')?.getAttribute('viewBox')).toBe('0 0 270 360');
+});
+
+it('transforms whole-page overlay boxes visually while saving the canonical rect', () => {
+  const regionRect = { x: 0.1, y: 0.2, w: 0.4, h: 0.3 };
+  const scan: KbFigure = {
+    ...figure,
+    source: 'page',
+    regions: [{ kind: 'picture', rect: regionRect, label: 'Diagram' }],
+  };
+  const { container } = render(<Figure material={material} figure={scan} clips={clips} pageText="" />);
+  expect(container.querySelector('.f52w__pg svg')?.getAttribute('viewBox')).toBe('0 0 400 300');
+  fireEvent.click(screen.getByLabelText('Rotate right'));
+  expect(container.querySelector('.f52w__pg svg')?.getAttribute('viewBox')).toBe('0 0 300 400');
+  fireEvent.click(screen.getByText('Save'));
+  expect(clips.add).toHaveBeenCalledWith({
+    target: { kind: 'area', page: 1, slide: null, rect: regionRect },
+    title: 'Diagram',
+  });
 });
