@@ -381,6 +381,8 @@
 .ps-row .t small { display: block; overflow: hidden; color: var(--kb-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .ps-row mark, .ps-pv mark { padding: 0 1px; background: var(--kb-accent-soft); color: inherit; border-radius: 3px; }
 .ps-row.is-hl { background: var(--kb-hover); }
+.ps-row:not(.is-hl) > kbd { visibility: hidden; }
+.ps-row > kbd, .ps-foot kbd { --is: 12px; }
 .ps-row.is-hl .ps-row__ic { background: var(--kb-fill); color: var(--kb-on-fill); }
 .ps-row--ask .ps-row__ic, .ps-row--ask.is-hl .ps-row__ic { background: var(--kb-accent); color: var(--kb-on-accent); }
 .ps-none { padding: 14px 12px; color: var(--kb-muted); font-size: 13px; }

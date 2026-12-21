@@ -4,7 +4,6 @@ import { PaperIcon } from '../paper/Icon';
 import { useReducedMotion } from '../ui/motionLevel';
 import type { BbTokenCounts, BbUsage } from '../../api/bbCapabilities';
 import { useServices } from '../state/context';
-import { Button } from '../ui';
 import { Popover } from '../ui/Popover';
 
 const tokenRows: Array<[keyof BbTokenCounts, string]> = [
@@ -32,8 +31,8 @@ function breakdown(used: number, counters: Array<KbChatContextPart>) {
   return { estimated: true, segments: [{ key: 'chat', label: 'This chat', tokens: remaining }, ...parts] };
 }
 
-export function ContextMeter({ chatId, cursor, onBranch }: {
-  chatId: string; cursor: number | undefined; onBranch?: () => void;
+export function ContextMeter({ chatId, cursor }: {
+  chatId: string; cursor: number | undefined;
 }) {
   const { client, bridge: { bbCapability: call } } = useServices();
   const still = useReducedMotion();
@@ -130,8 +129,6 @@ export function ContextMeter({ chatId, cursor, onBranch }: {
           </li>)}
           <li data-k="free"><i /><span>Free</span><b>{compact(free)}</b></li>
         </ul>
-        {pct >= 80 && onBranch && <p className="us__warn">A branch starts fresh and keeps this chat.{' '}
-          <Button size="sm" onClick={() => { close(); onBranch(); }}>Branch</Button></p>}
       </> : <p>{usage === undefined ? 'Reading usage…' : 'Context usage is not reported by this agent.'}</p>}
       {(usage?.total || usage?.last) && <>
         <button type="button" className="us__more" aria-expanded={details} onClick={() => setDetails(!details)}>

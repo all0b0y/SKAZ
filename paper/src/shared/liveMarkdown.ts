@@ -17,7 +17,47 @@ export const CARET = wrap(LAST + 1);
 export const MARK = /(\u2E28[\uE000-\uF8FF]\u2E29)/u;
 export const markAt = (index:number) => index <= LAST - FIRST ? wrap(FIRST + index) : '';
 export const markIndex = (mark:string) => mark.charCodeAt(1) - FIRST;
-export const withoutMarks = (text:string) => text.replaceAll(/\u2E28[\uE000-\uF8FF]\u2E29|[\uE000-\uF8FF]/gu, '');
+export const unavailableWeb = '[Web source unavailable]';
+export const compactWebNotices = (text:string) =>
+  text.replaceAll(/\[Web source unavailable\](?:\s*(?:[,;]\s*)?\[Web source unavailable\])+/gu, unavailableWeb);
+export const withoutMarks = (text:string) => compactWebNotices(text
+  .replaceAll(/\uE200cite(?:\uE202turn[0-9]+[A-Za-z]+[0-9]+)+\uE201/gu, unavailableWeb)
+  .replace(/\uE200(?:c(?:i(?:t(?:e[^\uE201\n]*)?)?)?)?$/u, '')
+  .replaceAll(/\u2E28[\uE000-\uF8FF]\u2E29|[\uE000-\uF8FF]/gu, ''));
+
+// The agent can explain the wire format in an example. Use the same code
+// boundaries as Rich, including nested fences and indented code.
+function outsideCode(text:string, rewrite:(prose:string, last:boolean) => string) {
+  if (!/[`~\t]| {4}/u.test(text)) {return rewrite(text,true);}
+  const root = gfm.parse(text).topNode;
+  let out = '', start = 0;
+  function visit(node:typeof root, depth:number) {
+    if (depth > 48 || node.name === 'InlineCode' || node.name === 'FencedCode' || node.name === 'CodeBlock') {
+      out += rewrite(text.slice(start,node.from),false) + text.slice(node.from,node.to);
+      start = node.to;
+      return;
+    }
+    for (let child=node.firstChild;child;child=child.nextSibling) {visit(child,depth+1);}
+  }
+  visit(root,0);
+  return out + rewrite(text.slice(start),true);
+}
+
+export const knowledgeLabel = (ru:boolean) => ru ? 'Из общих знаний' : 'General knowledge';
+
+/** A stopped or recovered answer can contain the raw declaration instead of a typed knowledge part. */
+export function finalAnswerText(text:string, own:()=>string) {
+  // Only verified web_cite parts may become links. Strip untrusted marks before inserting our own.
+  const clean = withoutMarks(text
+    .replaceAll(/⟦w:([^⟦⟧\n]*)⟧/gu, (_match, id:string) => /^wp-[0-9a-f]{12}$/u.test(id.trim()) ? unavailableWeb : '')
+    .replaceAll(/\bciteturn\d+(?:search|view|news|open)\d+\b/gu, unavailableWeb));
+  if (!clean.includes('⟦')) {return clean;}
+  return outsideCode(clean, (prose,last) => {
+    const shown = prose.replaceAll('⟦knowledge⟧',own);
+    const start = last ? shown.lastIndexOf('⟦') : -1;
+    return start >= 0 && '⟦knowledge⟧'.startsWith(shown.slice(start)) ? shown.slice(0,start) : shown;
+  });
+}
 
 const FENCE = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})/u;
 const DELIMITER = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/u;
@@ -51,7 +91,9 @@ export function repair(text:string): string {
 const TOKEN = /⟦([^⟦⟧\n]*)⟧|\bmat-[\w-]{1,96}:seg-\d+\b/gu;
 /** Replaces the agent's own citation tokens, also one that is still arriving. */
 export function hideTokens(text:string, put:(token:string) => string): string {
-  return text.replaceAll(TOKEN, (all, token:string | undefined) => put(token ?? all)).replace(/⟦[^⟦⟧]*$/u, '');
+  if (!text.includes('⟦') && !text.includes('mat-')) {return text;}
+  return outsideCode(text, prose => prose.replaceAll(TOKEN, (all, token:string | undefined) => put(token ?? all))
+    .replace(/⟦[^⟦⟧]*$/u, ''));
 }
 
 /** Whole words only. Chinese, Japanese and a long run without spaces are not held back. */

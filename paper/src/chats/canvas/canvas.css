@@ -2,6 +2,7 @@
    Containers are told apart by shape: a Card is a rule with a heading, Tabs an underlined strip,
    a Row hairline columns. Series are told apart by pattern, dash and marker, never by colour.
    Scenes support 4 muted theme-safe semantic tones besides ink/muted/accent. */
+.b54[data-block=canvas] > .b54-acts { position: static; margin: 4px 0 0 auto; width: max-content; }
 .cv {
   min-width: 0;
   --cv-positive: light-dark(#246b4c, #6ec49c);
@@ -32,8 +33,10 @@
 .cv-text > :first-child { margin-top: 0; } .cv-text > :last-child { margin-bottom: 0; }
 .cv-list { margin: 0; padding-left: 20px; font-size: 14.5px; } .cv-list li { padding: 2px 0; }
 .cv-hr { margin: 0; border: 0; border-top: 1px solid var(--kb-line); }
-.cv th button { font-weight: 650; } .cv th button:hover { text-decoration: underline; text-underline-offset: 3px; }
-.cv-sort { margin-left: 4px; color: var(--kb-muted); }
+.cv th button { display:inline-flex; align-items:center; gap:4px; font-weight:650; }
+.cv th button:hover { text-decoration:underline; text-underline-offset:3px; }
+.cv-sort { flex:none; color:var(--kb-muted); }
+svg.i.cv-change { display:inline-block; margin-inline:4px; vertical-align:-.14em; }
 /* tabs: the chosen one is underlined in ink */
 .cv-tabs [role=tablist] { display: flex; flex-wrap: wrap; gap: 0 18px; margin-bottom: 14px; border-bottom: 1px solid var(--kb-line); }
 .cv-tabs [role=tab] { margin-bottom: -1px; padding: 6px 0 7px; border-bottom: 2px solid transparent; color: var(--kb-muted); font-size: 13.5px; font-weight: 600; }
@@ -64,7 +67,7 @@
 :is(.cv-bar[data-s="4"] i, .cv-sw[data-s="4"]) { background: repeating-linear-gradient(90deg, var(--kb-ink) 0 1.5px, transparent 1.5px 4px); box-shadow: inset 0 0 0 1.5px var(--kb-ink); }
 :is(.cv-bar[data-s="5"] i, .cv-sw[data-s="5"]) { background: repeating-linear-gradient(45deg, var(--kb-ink) 0 1.5px, transparent 1.5px 5px), repeating-linear-gradient(135deg, var(--kb-ink) 0 1.5px, transparent 1.5px 5px); box-shadow: inset 0 0 0 1.5px var(--kb-ink); }
 /* lines */
-.cv-ln { position: relative; outline-offset: 4px; }
+.cv-ln { position: relative; outline-offset: 4px; container-type: inline-size; }
 .cv-ln svg { display: block; width: 100%; height: auto; overflow: visible; }
 .cv-ln text { fill: var(--kb-muted); font: 12px var(--kb-font); font-variant-numeric: tabular-nums; }
 .cv-ln .cv-xlbl { fill: var(--kb-muted-strong); font-size: 11.5px; font-weight: 540; }
@@ -78,8 +81,9 @@
 .cv-ln .p.x, .cv-lsw .p.x { fill: none; stroke: var(--kb-text); stroke-width: 2; }
 .cv-ln g[data-current] text { fill: var(--kb-text); font-weight: 600; }
 .cv-ln .hit { fill: transparent; }
-.cv-tip { position: absolute; z-index: 2; display: grid; gap: 1px; padding: 6px 10px; translate: -50% calc(-100% - 12px); border-radius: 8px; background: var(--kb-fill); color: var(--kb-on-fill); font-size: 12px; line-height: 1.4; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; box-shadow: 0 6px 18px color-mix(in oklab, var(--kb-ink) 18%, transparent); }
-.cv-tip--below { translate: -50% 14px; }
+.cv-tip { --cv-tip-y: calc(-100% - 12px); position: absolute; z-index: 2; display: grid; width: max-content; gap: 1px; padding: 6px 10px; border-radius: 8px; background: var(--kb-fill); color: var(--kb-on-fill); font-size: 12px; line-height: 1.4; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; box-shadow: 0 6px 18px color-mix(in oklab, var(--kb-ink) 18%, transparent); }
+.cv-tip--below { --cv-tip-y: 14px; }
+.cv-tip span { overflow: hidden; text-overflow: ellipsis; }
 .cv-tip span:first-child { font-weight: 650; }
 .cv-lsw { width: 24px; height: 12px; overflow: visible; }
 /* legend: each series is a toggle */
@@ -93,7 +97,7 @@
   background: color-mix(in oklab, var(--kb-raise) 72%, var(--kb-bg)); }
 .cv-ctl-pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .cv-ctl-bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
-.cv-ctl-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 18px; align-items: end; }
+.cv-ctl-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px 18px; align-items: end; }
 .cv-ctl-mixed { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
 .cv-ctl-mixed > div { flex: 1 1 180px; min-width: 0; }
 .cv-ctl-lbl { color: var(--kb-muted-strong); font-size: 13px; font-weight: 540; }
@@ -125,7 +129,12 @@
 .cv-scene-hit { cursor: pointer; outline: none; }
 .cv-scene-hit:focus-visible { outline: 2px solid var(--kb-accent); outline-offset: 2px; }
 .cv-scene-hit[data-selected=true] { filter: drop-shadow(0 0 0 var(--kb-accent)); }
-.cv-hidden-note { margin: 8px 0 0; font-size: 12px; color: var(--kb-muted); }
+.cv-content, .cv .b54-tw { min-width: 0; max-width: 100%; }
+.cv .b54-tw { overflow-x: auto; }
+.cv :is(button, input, .cv-ln):focus-visible { outline: 2px solid var(--kb-accent); outline-offset: 2px; }
+.cv-hidden-note, .cv-axis-note { display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; margin: 8px 0 0; font-size: 13px; color: var(--kb-muted-strong); overflow-wrap: anywhere; }
+.cv-hidden-note p { margin: 0; }
+.cv-sources { margin-top: 8px; }
 /* smooth stage-by-stage canvas assembly (lightweight CSS, no backdrop-filter) */
 @keyframes cv-appear { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes cv-sweep { from { background-position: 200% 0; } to { background-position: -200% 0; } }

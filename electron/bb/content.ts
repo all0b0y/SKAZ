@@ -1,10 +1,14 @@
 import type { BbChatCursor, BbChatMessage, BbChatRequest, BbChatResponse } from '../../frontend/src/api/bbChat';
 import type { KbChatExport, KbMessage, KbSavedAnalysis } from '../../frontend/src/api/kb/types.gen';
 import { mergeBbChatMessages } from '../../frontend/src/kb/api/bbChatClient';
+import { finalMessage } from '../../frontend/src/api/bbPresentation';
+import { canvasTurnId } from '../../frontend/src/api/bbCanvas';
+import { asTurns } from '../../frontend/src/api/bbTurns';
 import type { BbBackend } from './backend';
 import type { BbSession } from './bootstrap';
 import type { BbChatBinding, BbChatTuple } from './chatBindings';
 import { presentationId } from './chatTimeline';
+import { historicalId } from './chatContinuation';
 
 type ContentRequest = Extract<BbChatRequest, { op: 'saveAnswer' | 'saveChat' | 'export' }>;
 type Dispatch = (request: BbChatRequest) => Promise<BbChatResponse>;
@@ -19,6 +23,7 @@ const failure = (message: string): BbChatResponse => ({ kind: 'error', code: 'BB
 
 function exportPart(part: KbMessage['parts'][number]) {
   if (part.type === 'text') { return part.text; }
+  if (part.type === 'answer_block') { return part.markdown ?? ''; }
   if (part.type === 'cite') { return `⟦m:${part.citation.material_id}:${part.citation.seg}⟧`; }
   if (part.type === 'web_cite') { return `⟦w:${part.id}⟧`; }
   return '';
@@ -28,10 +33,16 @@ function project(message: BbChatMessage): Projection | undefined {
   if ((message.role !== 'user' && message.role !== 'assistant') || (message.role === 'assistant' && message.state !== 'done')) { return; }
   const starts = new Set(message.bbAssistant?.fragments.map((fragment) => fragment.partStart));
   // Two messages of one turn are two paragraphs, as on the screen.
-  const text = message.parts.reduce((all, part, index) => {
+  let text = message.parts.reduce((all, part, index) => {
     const next = exportPart(part);
     return next && all && starts.has(index) ? all.trimEnd() + '\n\n' + next : all + next;
   }, '');
+  if (message.role === 'user') {
+    const count = message.input?.attachments.length ?? message.bbFiles?.length ?? 0;
+    if (message.bbInputUnavailable) {text = '[Message details unavailable]';}
+    else if (message.input?.text.trim()) {text = message.input.text;}
+    else if (count) {text = '[' + count + (count === 1 ? ' attachment]' : ' attachments]');}
+  }
   if (!text.trim()) { return; }
   return { message_id: message.id, role: message.role, text, created_at: message.created_at };
 }
@@ -72,25 +83,40 @@ export async function bbChatContent(
     } while (before);
     let rows: ReturnType<typeof mergeBbChatMessages> = [];
     for (const page of pages.reverse()) { rows = mergeBbChatMessages(rows, page); }
-    let question: Projection | undefined;
     const messages: Array<Projection> = [];
     const aliases = new Map<string, Array<string>>();
-    for (const message of rows.sort((a, b) => a.seq - b.seq)) {
-      const line = project(message);
-      if (!line) { continue; }
-      if (message.bbAssistant?.beforePartial) { return failure('Couldn’t verify the full answer. Open the chat and try again.'); }
-      if (line.role === 'user') { question = line; }
-      else if (question) { line.reply_to = question.message_id; }
-      if (line.role === 'assistant' && message.bbAssistant) {
-        aliases.set(line.message_id, [...new Set(message.bbAssistant.fragments.map((fragment) => fragment.id))]);
+    const canvasTurns: Array<{chatId: string; turnId: string}> = [];
+    for (const turn of asTurns(rows)) {
+      const question = turn.question && project(turn.question);
+      if (question) {messages.push(question);}
+      for (const entry of turn.answers) {
+        const message = finalMessage(entry);
+        const line = project(message);
+        if (!line) {continue;}
+        if (message.bbAssistant?.beforePartial) { return failure('Couldn’t verify the full answer. Open the chat and try again.'); }
+        if (question) {line.reply_to = question.message_id;}
+        const origin = message.bbOriginChatId;
+        if (message.bbAssistant) {
+          const ids = message.bbAssistant.fragments.map(({id}) => origin ? historicalId(origin, id) : id);
+          aliases.set(line.message_id, [...new Set(ids)]);
+        }
+        if (message.parts.some(part => part.type === 'answer_block' ?
+          part.kind === 'canvas' || part.block?.kind === 'canvas' : part.type === 'text' && /(?:`{3,}|~{3,})\s*skaz-canvas\b/iu.test(part.text))) {
+          canvasTurns.push({chatId: origin ?? request.chatId, turnId: canvasTurnId(message)});
+        }
+        messages.push(line);
       }
-      messages.push(line);
     }
     if (!messages.length || bootstrap.getSession() !== session) { return failure('No completed conversation is available.'); }
-    const answer = request.op === 'saveAnswer'
-      ? messages.find((line) => line.role === 'assistant'
-        && (line.message_id === request.messageId || aliases.get(line.message_id)?.includes(request.messageId))) : undefined;
-    if (request.op === 'saveAnswer' && !answer) { return failure('This answer is unavailable or still being written.'); }
+    let answer: Projection | undefined;
+    if (request.op === 'saveAnswer') {
+      answer = messages.find(line => line.role === 'assistant' && line.message_id === request.messageId);
+      if (!answer) {
+        const matches = messages.filter(line => aliases.get(line.message_id)?.includes(request.messageId));
+        if (matches.length === 1) {answer = matches[0];}
+      }
+      if (!answer) {return failure('This answer is unavailable or still being written.');}
+    }
     const projected = answer ? messages.filter((line) => line === answer || line.message_id === answer.reply_to) : messages;
     if (projected.length > 1000 || projected.some((line) => line.text.length > 200_000)
       || projected.reduce((total, line) => total + line.text.length, 0) > 2_000_000) {
@@ -110,7 +136,8 @@ export async function bbChatContent(
       if (receiveExport && file.format === 'markdown' && /^[a-f0-9]{64}$/u.test(file.scope_revision)) {
         receiveExport({ ...identity, file_name: file.file_name, markdown: file.content, scope_revision: file.scope_revision });
       }
-      return { kind: 'export', file_name: file.file_name, content: file.content, format: file.format };
+      return { kind: 'export', file_name: file.file_name, content: file.content, format: file.format,
+        ...(canvasTurns.length && {canvasTurns}) };
     }
     const body: BbChatTuple & { messages: Array<Projection>; message_id?: string; aliases?: Array<string>; page_id?: string } = {
       ...identity, messages: serialized,

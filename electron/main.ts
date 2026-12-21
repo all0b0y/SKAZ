@@ -8,6 +8,7 @@ import { BackendManager } from './backend';
 import { mediaFile, serveMedia } from './mediaProtocol';
 import { createBrowserDriver } from './browserDriver';
 import { BbRuntime } from './bbRuntime';
+import { developmentQuit } from './bb/developmentQuit';
 import { BbBootstrap } from './bb/bootstrap';
 import { createBbBackend } from './bb/backend';
 import { invalidateSkazMcpGrants } from './bb/grants';
@@ -106,6 +107,7 @@ app.setPath('crashDumps', crashDirectory);
 const DATA_DIR = path.join(app.getPath('userData'), 'data');
 const bb = new BbRuntime({
   dataDir: path.join(app.getPath('userData'), 'bb'),
+  developmentRoot: isDev ? REPO_ROOT : undefined,
   executable: process.execPath,
   runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, 'bb-runtime') : path.join(REPO_ROOT, '.runtime', 'bb'),
   shareLoginsOf: smokePath ? undefined : app.getPath('home'),
@@ -497,7 +499,7 @@ function startDesktop(): void {
     if (route==='/kb/library' || route==='/kb/library/retry') {bbBootstrap.libraryChanged();}
     if (route.startsWith('/kb/explore/') || route.startsWith('/kb/maintenance/')) {void backgroundJobs?.poll();}
   });
-  setChatTimingSink(recordTimings);
+  setChatTimingSink(recordTimings, recordTimings);
   bbFeatures = startBbFeatures({
     warn: message => manager.getLog().write('WARNING', 'bb', message),
     consumeTarget: (chosen) => exportTarget.consume(chosen),
@@ -596,6 +598,10 @@ app.on('window-all-closed', () => {
 app.on('before-quit', (event) => {
   if (quitController.onBeforeQuit()) { event.preventDefault(); }
 });
+
+if (!app.isPackaged) {
+  developmentQuit(process, () => app.quit(), () => bb.onDevelopmentExit());
+}
 
 app.on('will-quit', () => {
   backgroundJobs?.stop();

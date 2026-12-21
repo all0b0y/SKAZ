@@ -1,9 +1,9 @@
-import type { BbProductInteraction, BbWikiCard } from '../../frontend/src/api/bbCapabilities';
+import type { BbMcpAction, BbMcpFile, BbProductInteraction, BbWikiCard } from '../../frontend/src/api/bbCapabilities';
 import type { KbWebLink, KbWebSearchPart } from '../../frontend/src/api/kb/types.gen';
 import type { BbBootstrap, BbSession } from './bootstrap';
 import type { BbBackend } from './backend';
-import { saveWorkspaceArtifact } from './artifacts';
-import { record, text } from './capabilityValues';
+import { saveMcpFile, saveWorkspaceArtifact } from './artifacts';
+import { count, record, text } from './capabilityValues';
 import { createBbCapabilities, parseBbCapabilityRequest, question } from './interactions';
 import type { BbCapabilityBinding } from './interactions';
 
@@ -15,19 +15,19 @@ function assertSession(bootstrap: Pick<BbBootstrap, 'getSession'>, session: BbSe
 }
 
 async function resolveBinding(
-  backend: BbBackend, session: BbSession, chatId: string,
+  backend: BbBackend, session: BbSession, chatId: string, history: boolean,
 ): Promise<BbCapabilityBinding> {
   const value = record(await backend.request<unknown>('GET', ROOT + '/bindings/' + chatId));
   const threadId = text(value?.thread_id, 128);
   const providerId = value?.provider_id;
   if (!threadId || !/^[A-Za-z0-9_-]+$/u.test(threadId) || value?.chat_id !== chatId
     || value.library_id !== session.libraryId || value.project_id !== session.projectId || value.host_id !== session.hostId
-    || value.archived_at_ms !== null || (providerId !== 'codex' && providerId !== 'acp-hermes-agent' && providerId !== 'acp-opencode')) {
+    || (!history && value.archived_at_ms !== null) || (providerId !== 'codex' && providerId !== 'acp-hermes-agent' && providerId !== 'acp-opencode')) {
     throw new Error('The agent chat is unavailable.');
   }
   const thread = await session.client.threads.get({ threadId });
   if (thread.id !== threadId || thread.projectId !== session.projectId || thread.providerId !== providerId
-    || thread.visibility !== 'visible' || thread.archivedAt !== null || thread.deletedAt !== null) {
+    || thread.visibility !== 'visible' || (!history && thread.archivedAt !== null) || thread.deletedAt !== null) {
     throw new Error('The agent chat no longer matches its library.');
   }
   const environmentId = thread.environmentId ?? null;
@@ -38,7 +38,8 @@ async function resolveBinding(
       throw new Error('The agent chat no longer matches its machine.');
     }
   }
-  return { threadId, projectId: session.projectId, providerId, environmentId };
+  const archived = value.archived_at_ms !== null || thread.archivedAt !== null;
+  return { threadId, projectId: session.projectId, providerId, environmentId, ...(archived && { archived }) };
 }
 
 function searchEngine(value: unknown): KbWebSearchPart['engine'] | null {
@@ -69,6 +70,39 @@ function wikiCard(value: unknown): BbWikiCard | null {
     }) };
 }
 
+function mcpAction(value: unknown): BbMcpAction | null {
+  const item = record(value);
+  const connectionId = text(item?.connectionId, 128);
+  const operation = text(item?.operation);
+  const name = text(item?.name);
+  const recipient = text(item?.recipient) ?? '';
+  const scope = item?.scope;
+  if (!item || !connectionId || !operation || !name ||
+    (scope !== 'once' && scope !== 'auto' && scope !== 'chat' && scope !== 'pending' && scope !== 'denied')) {
+    return null;
+  }
+  const failure = text(item.failure, 128);
+  const files = Array.isArray(item.files) ? item.files.flatMap((file): Array<BbMcpFile> => {
+    const entry = record(file);
+    const id = text(entry?.id, 128);
+    const filename = text(entry?.name, 512);
+    const mime = text(entry?.mime, 256);
+    const size = count(entry?.size);
+    const expiresAt = count(entry?.expiresAt);
+    return id && /^file-[a-f0-9]{12}$/u.test(id) && filename && mime && size !== null && expiresAt
+      ? [{ id, name: filename, mime, size, expiresAt, truncated: entry?.truncated === true, unavailable: entry?.unavailable === true }] : [];
+  }) : [];
+  return { connectionId, operation, name, recipient, scope, ambiguous: item.ambiguous === true,
+    ...(failure && { failure }), ...(files.length && { files }) };
+}
+
+function decisionTime(value: unknown) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(value)) {return;}
+  const ms = Date.parse(value);
+  if (Number.isSafeInteger(ms) && ms >= 0 && new Date(ms).toISOString() ===
+    (value.includes('.') ? value : value.replace('Z', '.000Z'))) {return ms;}
+}
+
 function productRows(value: unknown): Array<BbProductInteraction> {
   const rows = record(value)?.interactions;
   if (!Array.isArray(rows)) {throw new Error('Invalid SKAZ decisions.');}
@@ -80,13 +114,26 @@ function productRows(value: unknown): Array<BbProductInteraction> {
     const status = item?.status;
     const effect = item?.effect;
     if (!item || !id || !/^[A-Za-z0-9_-]+$/u.test(id) || !title) {return [];}
+    const requestId = text(item.requestId, 128);
+    const owner = requestId && /^[A-Za-z0-9_-]+$/u.test(requestId) ? { requestId } : {};
     if (kind === 'question') {
       if (status !== 'pending' && status !== 'answered' && status !== 'cancelled') {return [];}
       const parsed = Array.isArray(item.questions) && item.questions.length === 1 ? question(item.questions[0]) : null;
+      if (item.purpose === 'study_consent' || id.startsWith('q-study-')) {
+        // A malformed consent must never become a normal free-form question.
+        if (item.purpose !== 'study_consent' || !parsed || parsed.id !== id || parsed.multiSelect ||
+          parsed.options.length !== 2 || parsed.options[0]?.value !== '0' || parsed.options[1]?.value !== '1' ||
+          parsed.options[0].label === parsed.options[1].label) {return [];}
+        return [{ ...owner, id, kind, title, purpose: 'study_consent',
+          status: status === 'pending' && item.late === true ? 'cancelled' : status,
+          detail: null, effect: null, decisions: [], undoable: false, late: false,
+          questions: [{ ...parsed, required: true, allowFreeText: false }],
+          answer: status === 'answered' ? text(item.answer, 10_000) : null }];
+      }
       // A choice crosses IPC as an index. Never renumber bad/missing options.
       const card = parsed && parsed.options.length <= 4 && parsed.options.every((o, i) => o.value === String(i))
         ? parsed : { id, prompt: title, options: [], multiSelect: false, required: true, allowFreeText: true };
-      return [{ id, kind, title, status, detail: null, effect: null, decisions: [], undoable: false,
+      return [{ ...owner, id, kind, title, status, detail: null, effect: null, decisions: [], undoable: false,
         questions: [card], late: item.late === true, answer: text(item.answer, 10_000) }];
     }
     if ((kind !== 'web_search' && kind !== 'wiki_edit' && kind !== 'me_edit' && kind !== 'mcp_call')
@@ -99,9 +146,20 @@ function productRows(value: unknown): Array<BbProductInteraction> {
     const after = text(fix?.after, 16_384);
     const reason = text(fix?.reason, 300);
     const wikiFix = before && after && reason ? { before, after, reason } : null;
-    const entry: BbProductInteraction = { id, kind, title, detail: text(item.detail, 16_384), status,
+    const entry: BbProductInteraction = { ...owner, id, kind, title,
+      detail: text(item.detail, kind === 'mcp_call' ? 512 * 1024 : 16_384), status,
       effect: effect === 'pending' || effect === 'applied' || effect === 'failed' ? effect : null,
       decisions, undoable: item.undoable === true };
+    if (kind === 'mcp_call') {
+      const action = mcpAction(item.mcp);
+      if (action) { entry.mcp = action; }
+      if (status === 'pending' && !entry.detail) { entry.decisions = ['deny']; }
+    }
+    const memory = kind === 'me_edit' ? record(item.memory) : null;
+    if (memory && (memory.kind === 'fact' || memory.kind === 'instruction') && memory.retention === 'until_deleted'
+      && (memory.scope === 'choose' || memory.scope === 'all_chats' || memory.scope === 'this_chat')) {
+      entry.memory = { kind: memory.kind, scope: memory.scope, retention: memory.retention };
+    }
     if (typeof item.auto === 'boolean') { entry.auto = item.auto; }
     if (wikiFix) { entry.wikiFix = wikiFix; }
     const wiki = kind === 'wiki_edit' && !wikiFix ? wikiCard(item.wiki) : null;
@@ -111,6 +169,12 @@ function productRows(value: unknown): Array<BbProductInteraction> {
     const engine = searchEngine(search?.engine);
     if (query && engine) {
       entry.webSearch = { query, engine, searcher: searchEngine(search?.searcher), science: search?.science === true, browser: search?.browser === true };
+      const requestedAt = decisionTime(search?.requestedAt);
+      const decidedAt = decisionTime(search?.decidedAt);
+      if (requestedAt !== undefined) {entry.webSearch.requestedAt = requestedAt;}
+      if (decidedAt !== undefined && (requestedAt === undefined || requestedAt <= decidedAt)) {entry.webSearch.decidedAt = decidedAt;}
+      const call = text(search?.callId, 128);
+      if (call && !entry.webSearch.browser && !entry.webSearch.science && /^[A-Za-z0-9_.:-]+$/u.test(call)) {entry.webSearch.call_id = call;}
       if (Array.isArray(search?.links)) { entry.webSearch.links = search.links.flatMap(searchLink); }
     }
     return [entry];
@@ -121,19 +185,53 @@ export function createProductBbCapabilities({ bootstrap, backend }: {
   bootstrap: Pick<BbBootstrap, 'getSession'>;
   backend: BbBackend;
 }) {
+  // The session owns its decisions. One pointer/keyboard activation can never be retried as a message.
+  const submitted = new WeakMap<BbSession, Set<string>>();
   return async (raw: unknown) => {
     const input = parseBbCapabilityRequest(raw);
     const session = bootstrap.getSession();
     if (!session) {throw new Error('SKAZ agents are unavailable.');}
+    const loadProduct = async (chatId: string, target?: string) => {
+      const rows = new Map<string, BbProductInteraction>();
+      let offset = 0;
+      for (;;) {
+        assertSession(bootstrap, session);
+        const route = ROOT + '/product/' + chatId + (offset ? '?offset=' + offset : '');
+        const page = record(await backend.request<unknown>('GET', route));
+        assertSession(bootstrap, session);
+        for (const row of productRows(page)) { rows.set(row.id, row); }
+        if ((target && rows.has(target)) || !page?.nextOffset) { return [...rows.values()]; }
+        if (page.nextOffset !== offset + 100) { throw new Error('Invalid SKAZ history page.'); }
+        offset += 100;
+      }
+    };
     const call = createBbCapabilities({
+      assertSession: () => assertSession(bootstrap, session),
       getClient: () => {
         assertSession(bootstrap, session);
         return session.client;
       },
       resolveBinding: async (chatId) => {
-        const binding = await resolveBinding(backend, session, chatId);
+        const binding = await resolveBinding(backend, session, chatId,
+          input.op === 'interactions.list' || input.op === 'product.list');
         assertSession(bootstrap, session);
         return binding;
+      },
+      async toolGrants(chatId, binding, action, key) {
+        assertSession(bootstrap, session);
+        const row = record(await backend.request<unknown>('POST', ROOT + '/tool-grants/' + chatId, {
+          action, thread_id: binding.threadId, project_id: binding.projectId, host_id: session.hostId,
+          provider_id: binding.providerId, ...(key && { key }),
+        }));
+        assertSession(bootstrap, session);
+        const productCount = count(row?.productCount);
+        if (!Array.isArray(row?.keys) || productCount === null || !row.keys.every((value): value is string =>
+          typeof value === 'string' && /^(?:web_search|web_read|calculate|mcp:ext-[0-9a-f]{12}:[A-Za-z0-9._:-]{1,256})$/u.test(value))
+          || (action === 'clear' && (row.keys.length || productCount))
+          || (action === 'grant' && (!key || !row.keys.includes(key)))) {
+          throw new Error('Could not verify this chat’s tool permissions.');
+        }
+        return { keys: [...new Set(row.keys)], productCount };
       },
       saveArtifact(chatId, binding) {
         return saveWorkspaceArtifact(backend, {
@@ -156,22 +254,46 @@ export function createProductBbCapabilities({ bootstrap, backend }: {
       product: {
         answer: async ({ chatId, interactionId, text: reply, optionIndex }) => {
           assertSession(bootstrap, session);
+          // Use the trusted record and its current state, never a purpose claimed by the renderer.
+          const current = (await loadProduct(chatId, interactionId)).find(row => row.id === interactionId);
+          if (current?.kind !== 'question' || current.status !== 'pending') {
+            throw new Error('This question has expired.');
+          }
+          if (current.purpose === 'study_consent') {
+            if (current.late || reply !== undefined || (optionIndex !== 0 && optionIndex !== 1)) {
+              throw new Error('Choose one of the two consent buttons.');
+            }
+            const ids = submitted.get(session) ?? new Set<string>();
+            const key = chatId + ':' + interactionId;
+            if (ids.has(key)) {throw new Error('This consent has already been submitted.');}
+            ids.add(key);
+            submitted.set(session, ids);
+          }
+          assertSession(bootstrap, session);
           const body = optionIndex === undefined ? { text: reply } : { option_index: optionIndex };
           const result = record(await backend.request<unknown>('POST',
             ROOT + '/product/' + chatId + '/' + interactionId + '/answer', body));
           assertSession(bootstrap, session);
           if (result?.kind === 'ok') { return { kind: 'ok' }; }
           const message = text(result?.text, 10_100);
-          if (result?.kind === 'message' && message) { return { kind: 'message', text: message }; }
+          if (current.purpose !== 'study_consent' && result?.kind === 'message' && message) {
+            return { kind: 'message', text: message };
+          }
           throw new Error('The question could not be answered.');
         },
-        list: async (chatId) => {
+        list: (chatId) => loadProduct(chatId),
+        connectionName: async (id) => {
           assertSession(bootstrap, session);
-          return productRows(await backend.request<unknown>('GET', ROOT + '/product/' + chatId));
+          const result = record(await backend.request('GET', ROOT + '/connections/' + id));
+          assertSession(bootstrap, session);
+          return text(result?.name, 256);
         },
-        decide: async (chatId, id, decision) => {
+        saveFile: (chatId, id, fileId) => saveMcpFile(backend,
+          ROOT + '/product/' + chatId + '/' + id + '/files/' + fileId, () => assertSession(bootstrap, session)),
+        decide: async (chatId, id, decision, memoryScope) => {
           assertSession(bootstrap, session);
-          await backend.request('POST', ROOT + '/product/' + chatId + '/' + id + '/decide', { decision });
+          await backend.request('POST', ROOT + '/product/' + chatId + '/' + id + '/decide',
+            { decision, ...(memoryScope && { memoryScope }) });
         },
         undo: async (chatId, id) => {
           assertSession(bootstrap, session);

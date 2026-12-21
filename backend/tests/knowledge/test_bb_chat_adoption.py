@@ -40,7 +40,14 @@ async def test_discuss_adopts_only_current_finding_and_keeps_old_history(
     assert current["messages"] == [] and current["discuss_finding"]["finding_id"] == finding
     scope = {"kind": "finding", "finding_id": finding}
     approved = await env.client.get(f"{CONTROL}/adoption/{chat_id}")
-    assert approved.json() == {"scope": scope, "title": "Routing experts"}
+    assert approved.json() == {
+        "scope": scope, "title": "Routing experts", "provider_id": current["engine"],
+        "model": current["model"], "effort": current["effort"],
+    }
+    preview = await env.client.post(f"{CONTROL}/preview", json={
+        "chat_id": chat_id, "scope": scope, "input": {"text": QUESTION},
+    })
+    assert preview.is_success
     fields = target(chat_id)
     widened = await env.client.post(f"{CONTROL}/bind", json={**fields, "scope": {"kind": "all"}})
     assert widened.status_code == 409
@@ -74,6 +81,16 @@ async def test_discuss_adopts_only_current_finding_and_keeps_old_history(
         **fields, "input": {"text": QUESTION, "attachments": [other]},
     })
     assert blocked.status_code == 409 and len(env.turns) == 1
+    follow = {**fields, "chat_id": "new-provider", "thread_id": "finding-child", "provider_id": "codex"}
+    linked = await env.client.post(f"{CONTROL}/bind", json={
+        **follow, "parent_chat_id": fields["chat_id"], "scope": scope, "continuation": True,
+        "expected_parent_scope_revision": binding.json()["scope_revision"],
+    })
+    assert linked.status_code == 200
+    assert linked.json()["discuss_finding"]["finding_id"] == finding
+    later = await env.client.post(f"{CONTROL}/compose", json={**follow, "input": {"text": QUESTION}})
+    assert later.is_success and "OWN_PAPER_TEXT" in later.json()["text"]
+    assert "UNRELATED_PAPER" not in later.json()["text"]
 
 
 async def test_desktop_foreground_refuses_legacy_requests_and_adopts_recording(

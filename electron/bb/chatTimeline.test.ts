@@ -19,6 +19,41 @@ it.each([true, false])('retries a projection once without logging answer data (r
 });
 
 describe('BB timeline', () => {
+  it.each([['completed','done'],['failed','error'],['cancelled','stopped']] as const)(
+    'UX-04 a %s tool no longer waits for a stale approval flag', async (status, expected) => {
+      const [answer] = await projectChatRows([
+        {...row,id:'activity',kind:'work',workKind:'tool',toolName:'skaz_search',callId:'lookup',
+          startedAt:1000,completedAt:1500,approvalStatus:'waiting_for_approval',status},
+      ],{engine:'codex',model:null,live:true,resolveSources:async()=>[]})
+      expect(answer?.parts[0]).toMatchObject({type:'tool',status:expected})
+      expect(answer?.bbAssistant?.fragments[0]).toMatchObject({startedAt:1000,completedAt:1500})
+    })
+
+  it('L01 keeps a late tool completion with its caller when a later request reuses its ID', async () => {
+    const call = {...row,kind:'work',workKind:'tool',toolName:'skaz_web_search',callId:'web-1'};
+    const answers = await projectChatRows([
+      {...call,id:'start',sourceSeqStart:22,status:'running'},
+      {...call,id:'end',sourceSeqStart:31,status:'completed'},
+      {...call,id:'again',sourceSeqStart:33,status:'running'},
+      {...call,id:'done',sourceSeqStart:35,status:'completed'},
+    ],{engine:'codex',model:null,live:false,resolveSources:async()=>[],
+      inputBoundaries:new Map([['turn-1',[{accepted:26,inputSeq:25}]]])});
+    expect(answers.map(a=>a.bbAssistant?.fragments)).toMatchObject([
+      [{id:'start',sourceSeqStart:22,sourceSeqEnd:31}],[{id:'again',sourceSeqStart:33,sourceSeqEnd:35}],
+    ]);
+  });
+  it('retains the whole web invocation, including permission time, after a separate completion row',async()=>{
+    const call = {...row,kind:'work',workKind:'tool',toolName:'skaz_web_search',callId:'web-1'};
+    const [answer] = await projectChatRows([
+      {...call,id:'opening',sourceSeqStart:22,sourceSeqEnd:22,status:'running',createdAt:1_797_795_716_887},
+      {...call,id:'finished',sourceSeqStart:31,sourceSeqEnd:31,status:'completed',createdAt:1_797_795_854_715,
+        durationMs:11_668},
+    ],{engine:'codex',model:null,live:false,resolveSources:async()=>[]});
+    expect(answer?.bbAssistant?.fragments).toMatchObject([{callId:'web-1',sourceSeqStart:22,sourceSeqEnd:31,
+      startedAt:1_797_795_716_887,completedAt:1_797_795_854_715}]);
+    expect(answer?.parts).toMatchObject([{type:'tool',name:'skaz_web_search',status:'done',duration_ms:11_668}]);
+  });
+
   it('distinguishes a native web request from the SKAZ permission flow, exposing only the queries', async () => {
     const messages = await projectChatRows([
       { ...row, id: 'outside', kind: 'work', workKind: 'web-search', queries: ['latest Python', 0, 'PEP releases'],
@@ -30,7 +65,7 @@ describe('BB timeline', () => {
     expect(messages.flatMap(message => message.parts)).toMatchObject([
       { label: 'Searched the web outside SKAZ', note: 'latest Python · PEP releases' },
       { label: 'Read a web page outside SKAZ' },
-      { label: 'Web search', note: 'Python releases' },
+      { label: 'Searched the web', note: 'Python releases' },
     ]);
     expect(JSON.stringify(messages)).not.toMatch(/untrusted|private prompt/);
   });
@@ -138,3 +173,68 @@ it('projects only completed SDK assistant text and restores its saved page', asy
   expect(messages[1]?.parts).toEqual([{ type: 'knowledge' }]);
   expect(messages[2]?.parts).toEqual([{ type: 'text', text: 'Live response' }]);
 });
+
+it('keeps public commentary separate, measures timestamps and does not rewrite history with current model', async () => {
+  const [answer] = await projectChatRows([{kind:'turn',id:'t',turnId:row.turnId,status:'completed',
+    startedAt:1000, completedAt:23_000, children:[
+      {...row, id:'first', kind:'conversation', role:'assistant',text:'Looking.'},
+      {...row, sourceSeqStart:4, id:'step', kind:'work', workKind:'tool', toolName:'execute', status:'cancelled',
+        toolArgs:{code:'// skaz_me_edit'}, startedAt:3000, completedAt:11_000},
+      {...row, sourceSeqStart:6, id:'last', kind:'conversation',role:'assistant', text:'Done.'},
+    ]}], {engine:'codex',model:'model-now',live:false,resolveSources: async () => []})
+  expect(answer?.model).toBeNull()
+  expect(answer?.work_duration_ms).toBe(22_000)
+  expect(answer?.bbAssistant?.fragments.map(f=>f.phase)).toEqual(['commentary',undefined,'final'])
+  expect(answer?.parts[1]).toMatchObject({type:'tool',name:'tool',status:'stopped',duration_ms:8000})
+  expect(JSON.stringify(answer)).not.toMatch(/memory|me_edit|model-now/i)
+})
+
+it('uses observed boundaries for a 22s flat exchange with an 8s call', async () => {
+  const call = {...row,kind:'work',workKind:'tool',callId:'c',toolName:'skaz_search'}
+  const [,reply] = await projectChatRows([
+    {...row,id:'u',kind:'conversation',role:'user',initiator:'user',text:'Question',sourceSeqStart:1},
+    {...call,id:'start',createdAt:4000,status:'running'},
+    {...call,id:'end',createdAt:12_000,sourceSeqStart:4,status:'completed'},
+    {...row,id:'a',kind:'conversation',role:'assistant',text:'Answer',createdAt:23_000,sourceSeqStart:5},
+  ],{engine:'codex',model:null,live:false,resolveSources:async()=>[]})
+  expect(reply?.work_duration_ms).toBe(22_000)
+  expect(reply?.parts[0]).toMatchObject({duration_ms:8000,status:'done'})
+})
+
+it('does not claim completion until a web call or visual preparation succeeds',async()=>{
+  const [answer] = await projectChatRows([
+    {...row,id:'a',kind:'work',workKind:'web-search',status:'pending'},
+    {...row,id:'b',kind:'work',workKind:'tool',toolName:'skaz_answer_blocks',status:'failed'},
+    {...row,id:'c',kind:'work',workKind:'tool',toolName:'skaz_mcp_call',approvalStatus:'denied',status:'completed'},
+  ],{engine:'codex',model:null,live:true,resolveSources:async()=>[]})
+  expect(answer?.parts).toMatchObject([{status:'running',label:'Searching the web outside SKAZ'},
+    {status:'error',label:'Preparing visual layout'},{status:'stopped',denied:true}])
+})
+
+it('moves public text before a tool to updates immediately but restores it when it is the only final prose',async()=>{
+  for(const live of [false,true]) {
+    const [answer] = await projectChatRows([{kind:'turn',id:'t',turnId:row.turnId,status:live?'running':'completed',children:[
+      {...row,id:'first',kind:'conversation',role:'assistant',text:'Checking.'},
+      {...row,id:'step',sourceSeqStart:4,kind:'work',workKind:'tool',toolName:'skaz_search',status:live?'running':'completed'},
+    ]}],{engine:'codex',model:null,live,resolveSources:async()=>[]})
+    expect(answer?.bbAssistant?.fragments[0]?.phase).toBe(live?'commentary':undefined)
+  }
+})
+
+it('labels isolated programs without leaking their source or checks as commands',async()=>{
+  for(const status of ['running','completed','failed'] as const) {
+    const [a]=await projectChatRows([{...row,id:'calc',kind:'work',workKind:'tool',toolName:'skaz_calculate',
+      toolArgs:{code:"print('sensitive')",checks:["'private check' != ''"]},status}],{engine:'codex',model:null,live:status==='running',resolveSources:async()=>[]})
+    expect(a?.parts[0]).toMatchObject({name:'skaz_calculate',label:status==='completed'?'Ran Python code':'Running Python code'})
+    expect(JSON.stringify(a)).not.toContain('sensitive')
+    expect(JSON.stringify(a)).not.toContain('private check')
+  }
+})
+
+it('keeps interruption separate from user cancellation in parallel work',async()=>{
+  const [answer] = await projectChatRows(['cancelled','interrupted','completed','unclassified'].map((status,i)=>({
+    ...row,id:'op-'+i,sourceSeqStart:3+i,kind:'work',workKind:'tool',toolName:'skaz_web_read',status,
+  })),{engine:'opencode',model:null,live:false,resolveSources:async()=>[]})
+  expect(answer?.parts).toMatchObject([{status:'stopped',termination:'cancelled'},
+    {status:'stopped',termination:'interrupted'},{status:'done'},{status:'unknown'}])
+})

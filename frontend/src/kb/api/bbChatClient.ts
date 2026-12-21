@@ -20,6 +20,8 @@ export function createBbChatClient(invoke: BbChatInvoke) {
 
 interface FragmentParts {
   source: BbChatMessageFragment;
+  before: Array<KbMessagePart>;
+  after: Array<KbMessagePart>;
   parts: Array<KbMessagePart>;
 }
 
@@ -32,32 +34,42 @@ function fragment(value: unknown): value is BbChatMessageFragment {
     && 'partEnd' in value && Number.isSafeInteger(value.partEnd);
 }
 
-export function assistantTurn(message: KbMessage): BbChatAssistant | undefined {
-  if (!('bbAssistant' in message)) { return; }
+export function assistantTurn(message: BbChatMessage): BbChatAssistant | undefined {
   const turn = message.bbAssistant;
   if (turn === null || typeof turn !== 'object' || !('turnId' in turn) || typeof turn.turnId !== 'string'
     || !('fragments' in turn) || !Array.isArray(turn.fragments) || !turn.fragments.every(fragment)) { return; }
-  return { turnId: turn.turnId, fragments: turn.fragments, beforePartial: 'beforePartial' in turn && turn.beforePartial === true };
+  return { ...turn, beforePartial: turn.beforePartial === true };
 }
 
 function partsOf(message: KbMessage, turn: BbChatAssistant): Array<FragmentParts> {
-  return turn.fragments.flatMap((source) => {
+  let cursor = 0;
+  const rows: Array<FragmentParts> = [];
+  for (const source of turn.fragments) {
     const { partStart, partEnd } = source;
-    return partStart < 0 || partEnd < partStart || partEnd > message.parts.length ? [] : [{ source, parts: message.parts.slice(partStart, partEnd) }];
-  });
+    if (partStart < cursor || partEnd < partStart || partEnd > message.parts.length) { continue; }
+    rows.push({ source, before: message.parts.slice(cursor, partStart), after: [], parts: message.parts.slice(partStart, partEnd) });
+    cursor = partEnd;
+  }
+  const last = rows.at(-1);
+  if (last) { last.after = message.parts.slice(cursor); }
+  return rows;
 }
 
-function withParts(message: KbMessage, turn: BbChatAssistant, rows: Array<FragmentParts>): BbChatMessage {
+function withParts(message: BbChatMessage, turn: BbChatAssistant, rows: Array<FragmentParts>): BbChatMessage {
+  if (!rows.length) { return { ...message, bbAssistant: turn }; }
   const parts: Array<KbMessagePart> = [];
-  const fragments = rows.map(({ source, parts: body }) => {
+  const fragments = rows.map(({ source, parts: body, before, after }) => {
+    for (const part of before) { parts.push(part); }
     const partStart = parts.length;
     for (const part of body) { parts.push(part); }
-    return { ...source, partStart, partEnd: parts.length };
+    const partEnd = parts.length;
+    for (const part of after) { parts.push(part); }
+    return { ...source, partStart, partEnd };
   });
   return { ...message, seq: fragments[0]?.sourceSeqStart ?? message.seq, parts, bbAssistant: { ...turn, fragments } };
 }
 
-function joinTurn(older: KbMessage, current: KbMessage): BbChatMessage {
+function joinTurn(older: BbChatMessage, current: BbChatMessage): BbChatMessage {
   const oldTurn = assistantTurn(older);
   const nextTurn = assistantTurn(current);
   if (!oldTurn || !nextTurn || oldTurn.turnId !== nextTurn.turnId) { return current; }
@@ -67,15 +79,16 @@ function joinTurn(older: KbMessage, current: KbMessage): BbChatMessage {
     const prior = rows.get(key);
     if (row.source.callId && prior) {
       const earliest = prior.source.sourceSeqStart <= row.source.sourceSeqStart ? prior.source : row.source;
-      rows.set(key, { parts: row.parts, source: { ...earliest, sourceSeqEnd: Math.max(prior.source.sourceSeqEnd, row.source.sourceSeqEnd) } });
+      rows.set(key, { ...row, source: { ...earliest, sourceSeqEnd: Math.max(prior.source.sourceSeqEnd, row.source.sourceSeqEnd) } });
     } else { rows.set(key, row); }
   }
   for (const row of partsOf(older, oldTurn)) { add(row); }
   for (const row of partsOf(current, nextTurn)) { add(row); }
   const ordered = [...rows.values()].sort((a, b) => a.source.sourceSeqStart - b.source.sourceSeqStart);
-  return withParts({ ...current, created_at: older.created_at < current.created_at ? older.created_at : current.created_at,
+  return withParts({ ...current, bbReplyTo: current.bbReplyTo ?? older.bbReplyTo,
+    work_duration_ms: current.work_duration_ms ?? older.work_duration_ms, created_at: older.created_at < current.created_at ? older.created_at : current.created_at,
     saved_page_id: current.saved_page_id ?? older.saved_page_id }, {
-    ...nextTurn, beforePartial: oldTurn.beforePartial === true && nextTurn.beforePartial === true,
+    ...nextTurn, requestId: nextTurn.requestId ?? oldTurn.requestId, plan: nextTurn.plan ?? oldTurn.plan, beforePartial: oldTurn.beforePartial === true && nextTurn.beforePartial === true,
   }, ordered);
 }
 

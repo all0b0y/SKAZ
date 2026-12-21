@@ -181,6 +181,16 @@ export class BbBootstrap {
   private revision = 0;
   private checked = false;
   private started = false;
+  private readonly sessionListeners = new Set<() => void>();
+
+  onSessionChanged(listener: () => void) {
+    this.sessionListeners.add(listener);
+    return () => { this.sessionListeners.delete(listener); };
+  }
+
+  private notifySession() {
+    for (const listener of this.sessionListeners) { listener(); }
+  }
   private suspended: boolean;
   private stopping?: Promise<void>;
   private idleTimer?: ReturnType<typeof setTimeout>;
@@ -227,7 +237,13 @@ export class BbBootstrap {
       if (ready) { return ready; }
       const remaining = deadline - now();
       if (remaining <= 0 || this.lifetime.signal.aborted) { return undefined; }
-      await Promise.race([this.ensureStarted(), new Promise<void>(resolve => { setTimeout(resolve, remaining).unref(); })]);
+      let watchdog: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([this.ensureStarted(), new Promise<void>(resolve => {
+          watchdog = setTimeout(resolve, remaining);
+          watchdog.unref();
+        })]);
+      } finally { clearTimeout(watchdog); }
       if (!this.getSession() && deadline - now() > 0) {
         await new Promise<void>(resolve => { setTimeout(resolve, Math.min(POLL_MS, deadline - now())).unref(); });
       }
@@ -313,7 +329,9 @@ export class BbBootstrap {
   /** Restart the bb runtime cleanly (e.g. after CODEX_HOME switches). */
   async restartRuntime(): Promise<void> {
     await this.suspend();
-    this.start();
+    await this.pending;
+    if (!this.started) { this.start(); }
+    await this.ensureStarted();
   }
 
   /** Stop the bb processes while nothing needs them. Any later request starts them again. */
@@ -358,8 +376,11 @@ export class BbBootstrap {
   }
 
   private dropSession(): void {
-    this.session?.value.client.close();
+    const session = this.session;
+    if (!session) { return; }
     this.session = undefined;
+    this.notifySession();
+    session.value.client.close();
   }
 
   private dropRuntime(): void {
@@ -435,6 +456,7 @@ export class BbBootstrap {
       client: sessionClient, workspace, projectId, hostId: handle.hostId, dataDir: handle.dataDir, libraryId: library.id,
     } };
     this.setPhase('ready');
+    this.notifySession();
     if (this.coldAt !== undefined) {
       this.options.onTiming?.([{ metric: 'P37', ms: (this.options.now ?? Date.now)() - this.coldAt }]);
       this.coldAt = undefined;

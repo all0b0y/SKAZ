@@ -3,10 +3,11 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BbChatScope, BbChatSend } from '../../frontend/src/api/bbChat';
+import { mergeBbChatMessages } from '../../frontend/src/kb/api/bbChatClient';
 import { planMessage } from '../../frontend/src/api/bbPlan';
 import type { BbChatBinding, BbChatBindings } from './chatBindings';
 import { openBbChatOutbox } from './chatOutbox';
-import { createBbChatService } from './chatService';
+import { BbChatError, createBbChatService } from './chatService';
 import { setChatTimingSink } from './chatWatch';
 import type { BbChatSdk, ChatSdkPrompt, ChatSdkQueueItem, ChatSdkThread } from './chatSdk';
 
@@ -37,7 +38,7 @@ function setup(onRelease?: () => Promise<void>) {
   const adoption: AdoptionFixture = { row: null };
   const threads: BbChatSdk['threads'] = {
     defaultExecutionOptions: unsupported, send: unsupported,
-    fork: unsupported, markRead: unsupported, pin: unsupported, retry: unsupported,
+    markRead: unsupported, pin: unsupported, retry: unsupported,
     stop: unsupported, timeline: unsupported, unpin: unsupported,
     async spawn(options) {
       trace.push('reserve');
@@ -70,7 +71,7 @@ function setup(onRelease?: () => Promise<void>) {
           queue = undefined;
           throw new Error('Lost release reply');
         }
-        queue = { id: options.queuedMessageId, threadId: thread.id, content: options.input,
+        queue = { id: options.queuedMessageId, threadId: options.threadId, content: options.input,
           sendAt: options.sendAt === undefined ? queue?.sendAt ?? null : options.sendAt, updatedAt: 2, createdAt: 1 };
         return queue;
       },
@@ -110,8 +111,260 @@ function setup(onRelease?: () => Promise<void>) {
     input: { text: 'Check the material', mentions: [], quotes: [], attachments: [] } };
   const setQueue = (item: ChatSdkQueueItem & { threadId: string }) => { queue = item; };
   const reconnect = () => { activeSession = { ...activeSession, client: { threads } }; };
-  return { ...service, warn, reconnect, request, trace, receipts, scenarios, adoption, switchLibrary, threads, thread, bindings, setQueue, binding: () => binding };
+  return { ...service, outbox, warn, reconnect, request, trace, receipts, scenarios, adoption, switchLibrary, threads, thread, bindings, setQueue, binding: () => binding };
 }
+
+describe('CH-38 idle receipt reconciliation', () => {
+  const signal = new AbortController().signal;
+  async function released() {
+    const fixture = setup();
+    const {dispatch,request,thread,threads,trace} = fixture;
+    const reply = await dispatch(request);
+    if (reply.kind !== 'sent' || reply.delivery !== 'queued') {throw new Error('Missing queued request');}
+    thread.status = 'idle';
+    const threadId = thread.id;
+    const [item] = await threads.queuedMessages.list({threadId});
+    if (!item) {throw new Error('Missing queued item');}
+    const requested = {type:'client/turn/requested',threadId,seq:1,data:{requestId:'native',input:item.content}};
+    const accepted = {type:'turn/input/accepted',threadId,seq:3,scope:{kind:'turn',turnId:'turn'},
+      data:{clientRequestId:'native'}};
+    trace.length=0;
+    return {...fixture,requested,accepted,item,chatId:reply.chatId,signal};
+  }
+  it('keeps the actual queue, active threads and pending decisions busy before reading any receipt', async () => {
+    const {deliveryBusy,threads,thread,signal,requested,accepted,outbox,request} = await released();
+    const events = vi.fn(async () => [accepted,requested]);
+    threads.events.list=events;
+    expect(await deliveryBusy(signal)).toBe(true);
+    threads.queuedMessages.list=async()=>[];
+    thread.status='active';
+    expect(await deliveryBusy(signal)).toBe(true);
+    thread.status='idle';
+    thread.hasPendingInteraction=true;
+    expect(await deliveryBusy(signal)).toBe(true);
+    expect(events).not.toHaveBeenCalled();
+    expect(outbox.get(request.requestId)?.phase).toBe('queued');
+  });
+  it('leaves unproven deliveries untouched, including a receipt in visible text and nested or mismatched acceptances', async () => {
+    const {deliveryBusy,threads,signal,requested,accepted,outbox,request,trace,receipts} = await released();
+    threads.queuedMessages.list=async()=>[];
+    const visible = { ...requested,data:{requestId:'native',input:[{type:'text',text:'SKAZ transport receipt '+request.requestId}]} };
+    for (const page of [[], [requested], [accepted], [accepted,visible], [accepted,{...requested,threadId:'elsewhere'}],
+      [requested,{...accepted,seq:0}], [accepted,{...requested,parentToolCallId:'nested'}],
+      [requested,{...accepted,data:{clientRequestId:'another'}}], [requested,{...accepted,threadId:'another'}],
+      [requested,{...accepted,scope:{kind:'thread'}}], [requested,{...accepted,data:{...accepted.data,parentToolCallId:'nested'}}]]) {
+      threads.events.list=async()=>page;
+      expect(await deliveryBusy(signal)).toBe(true);
+      expect(outbox.get(request.requestId)?.phase).toBe('queued');
+    }
+    threads.events.list=unsupported;
+    expect(await deliveryBusy(signal)).toBe(true);
+    expect(trace).toEqual([]);
+    expect(receipts).toEqual([]);
+  });
+  it('keeps the accepted ID across event pages and never resets the current turn budget', async () => {
+    const {deliveryBusy,signal,threads,requested,accepted,outbox,request,trace,receipts,dispatch} = await released();
+    threads.queuedMessages.list=async()=>[];
+    const events = vi.fn<typeof threads.events.list>().mockResolvedValueOnce([
+      ...Array.from({length:99},(_,i)=>({...accepted,seq:102-i,data:{clientRequestId:'other'}})),accepted,
+    ]).mockResolvedValueOnce([requested]);
+    threads.events.list=events;
+    expect(await deliveryBusy(signal)).toBe(false);
+    expect(events).toHaveBeenLastCalledWith(expect.objectContaining({beforeSeq:3,threadId:requested.threadId}));
+    expect(outbox.get(request.requestId)?.phase).toBe('sent');
+    expect(await dispatch(request)).toMatchObject({delivery:'sent'});
+    expect(trace).toEqual([]);
+    expect(receipts).toEqual([]);
+  });
+  it.each(['reconnect','switchLibrary'] as const)('discards old results after %s during event read', async change => {
+    const fixture = await released();
+    const {deliveryBusy,signal,threads,accepted,requested,outbox,request} = fixture;
+    threads.queuedMessages.list=async()=>[];
+    threads.events.list=async()=>{fixture[change]();return [accepted,requested];};
+    await expect(deliveryBusy(signal)).rejects.toMatchObject({code:'BB_LIBRARY_CHANGED'});
+    expect(outbox.get(request.requestId)?.phase).toBe('queued');
+  });
+  it('does not overwrite a concurrent cancellation and preserves its pending backend acknowledgement', async () => {
+    const {deliveryBusy,signal,threads,accepted,requested,outbox,request,item,chatId} = await released();
+    threads.queuedMessages.list=async()=>[];
+    threads.events.list=async()=>{
+      outbox.cancelQueued?.(chatId,item.id,request.requestId);
+      return [accepted,requested];
+    };
+    expect(await deliveryBusy(signal)).toBe(false);
+    expect(outbox.get(request.requestId)?.phase).toBe('cancelled');
+    expect(outbox.cancelledRequests?.('lib',requested.threadId,chatId)).toEqual([{requestId:request.requestId,pending:true}]);
+  });
+  it('skips other libraries and refuses to examine events when the native thread no longer matches', async () => {
+    const {deliveryBusy,signal,threads,thread,accepted,requested,outbox,request,switchLibrary} = await released();
+    threads.queuedMessages.list=async()=>[];
+    const events=vi.fn(async()=>[accepted,requested]);
+    threads.events.list=events;
+    thread.providerId='codex';
+    expect(await deliveryBusy(signal)).toBe(true);
+    switchLibrary();
+    expect(await deliveryBusy(signal)).toBe(false);
+    expect(events).not.toHaveBeenCalled();
+    expect(outbox.get(request.requestId)?.phase).toBe('queued');
+  });
+});
+
+describe('CH-38 Stop during send', () => {
+  it('cancels a cold send before readiness and never releases it after startup finishes', async () => {
+    const {dispatch,request,trace,outbox} = setup();
+    const cold=barrier();
+    const send=dispatch(request,()=>cold.wait);
+    const double=dispatch(request,()=>cold.wait);
+    expect(await dispatch({op:'cancelSend',requestId:request.requestId})).toEqual({kind:'done'});
+    expect(await send).toEqual({kind:'sendCancelled'});
+    expect(await double).toEqual({kind:'sendCancelled'});
+    cold.release();
+    await cold.wait;
+    expect(trace).toEqual([]);
+    expect(outbox.get(request.requestId)).toBeNull();
+    expect(await dispatch(request)).toMatchObject({kind:'sent',delivery:'queued'});
+  });
+  it('removes only a verified reservation when stopped during prompt preparation', async () => {
+    const {dispatch,request,threads,bindings,trace,outbox} = setup();
+    const started=barrier();
+    const prepared=barrier();
+    bindings.compose=async()=>{started.release();await prepared.wait;return 'Prepared';};
+    const remove=vi.fn<typeof threads.queuedMessages.delete>().mockResolvedValue({ok:true});
+    threads.queuedMessages.delete=remove;
+    const cancel=vi.fn(async()=>{});
+    bindings.cancelQueued=cancel;
+    const send=dispatch(request);
+    await started.wait;
+    expect(await dispatch({op:'cancelSend',requestId:request.requestId})).toEqual({kind:'done'});
+    prepared.release();
+    expect(await send).toEqual({kind:'sendCancelled'});
+    expect(trace).toEqual(['reserve','bind']);
+    expect(remove).toHaveBeenCalledExactlyOnceWith({threadId:'hidden-native-thread',queuedMessageId:'row'});
+    expect(outbox.get(request.requestId)?.phase).toBe('cancelled');
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({thread_id:'hidden-native-thread'}),request.requestId);
+  });
+
+  it('does not issue Stop against the prior answer if its new question is still queued', async () => {
+    const {dispatch,request,threads,thread,outbox}=setup();
+    const reply=await dispatch(request);
+    if (reply.kind !== 'sent') {throw new Error('Missing receipt');}
+    thread.status='active';
+    const remove=vi.fn<typeof threads.queuedMessages.delete>().mockResolvedValue({ok:true});
+    threads.queuedMessages.delete=remove;
+    const stop=vi.spyOn(threads,'stop');
+    expect(await dispatch({op:'stop',chatId:reply.chatId,requestId:request.requestId})).toEqual({kind:'sendCancelled'});
+    expect(remove).toHaveBeenCalledExactlyOnceWith({threadId:thread.id,queuedMessageId:'row'});
+    expect(outbox.get(request.requestId)?.phase).toBe('cancelled');
+    expect(stop).not.toHaveBeenCalled();
+  });
+  it.each(['prepared','released'])('preserves the draft after verified %s withdrawal with durable cleanup pending', async stage => {
+    const {dispatch,request,threads,thread,bindings,binding,outbox,warn}=setup();
+    const cleanup=vi.fn().mockRejectedValueOnce(new Error('PRIVATE')).mockResolvedValue(undefined);
+    bindings.cancelQueued=cleanup;
+    threads.queuedMessages.delete=vi.fn().mockResolvedValue({ok:true});
+    if (stage==='prepared') {
+      bindings.compose=async()=>{
+        await dispatch({op:'cancelSend',requestId:request.requestId});
+        return 'PRIVATE';
+      };
+    }
+    const sent=await dispatch(request);
+    const chatId=binding()?.chat_id;
+    if (!chatId) {throw new Error('Missing binding');}
+    const stopped=stage==='prepared'?sent:await dispatch({op:'stop',chatId,requestId:request.requestId});
+    expect(stopped).toEqual({kind:'sendCancelled'});
+    expect(outbox.cancelledRequests?.('lib',thread.id,chatId)).toEqual([{requestId:request.requestId,pending:true}]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/PRIVATE|Check the material/);
+    threads.queuedMessages.list=async()=>[];
+    threads.timeline=async()=>({rows:[],maxSeq:0,timelinePage:{olderCursor:null}});
+    expect(await dispatch({op:'snapshot',chatId})).toMatchObject({kind:'snapshot'});
+    expect(outbox.cancelledRequests?.('lib',thread.id,chatId)).toEqual([]);
+    expect(cleanup).toHaveBeenCalledTimes(2);
+    expect(threads.queuedMessages.delete).toHaveBeenCalledTimes(1);
+  });
+  it('never claims a delayed cleanup without a durable acknowledgement record', async () => {
+    const {dispatch,request,threads,bindings,outbox}=setup();
+    const sent=await dispatch(request);
+    if (sent.kind!=='sent') {throw new Error('Missing receipt');}
+    bindings.cancelQueued=unsupported;
+    threads.queuedMessages.delete=vi.fn().mockResolvedValue({ok:true});
+    outbox.cancelledRequests=()=>[];
+    expect(await dispatch({op:'stop',chatId:sent.chatId,requestId:request.requestId}))
+      .toMatchObject({kind:'error',code:'BB_SYNC_PENDING'});
+  });
+  it('does not remove a reservation replaced by a different request while preparing', async () => {
+    const {dispatch,request,threads,thread,bindings,setQueue,outbox}=setup();
+    const remove=vi.spyOn(threads.queuedMessages,'delete');
+    bindings.compose=async()=>{
+      setQueue({id:'row',threadId:thread.id,content:[{type:'text',text:'Other message'}],
+        sendAt:Date.now()+100*365*24*60*60*1000,updatedAt:2,createdAt:1});
+      await dispatch({op:'cancelSend',requestId:request.requestId});
+      return 'Earlier input';
+    };
+    expect(await dispatch(request)).toMatchObject({kind:'sent',delivery:'uncertain'});
+    expect(remove).not.toHaveBeenCalled();
+    expect(outbox.get(request.requestId)?.phase).not.toBe('cancelled');
+  });
+  it('returns the actual delivery for Stop after release and ignores cancellation of an unrelated request', async () => {
+    const started=barrier();
+    const sent=barrier();
+    const {dispatch,request,threads}=setup(async()=>{started.release();await sent.wait;});
+    const remove=vi.spyOn(threads.queuedMessages,'delete');
+    const send=dispatch(request);
+    await dispatch({op:'cancelSend',requestId:randomUUID()});
+    await started.wait;
+    await dispatch({op:'cancelSend',requestId:request.requestId});
+    sent.release();
+    expect(await send).toMatchObject({kind:'sent',delivery:'queued'});
+    expect(remove).not.toHaveBeenCalled();
+  });
+  it('never applies delayed Stop to a newly connected client or an unverified request', async () => {
+    const {dispatch,request,threads,thread,reconnect}=setup();
+    const reply=await dispatch(request);
+    if (reply.kind !== 'sent') {throw new Error('Missing receipt');}
+    thread.status='starting';
+    const stop=vi.spyOn(threads,'stop');
+    const [item]=await threads.queuedMessages.list({threadId:thread.id});
+    threads.queuedMessages.list=async()=>[];
+    threads.events.list=async()=>{
+      reconnect();
+      return [{type:'client/turn/requested',threadId:thread.id,seq:1,data:{requestId:'native',input:item?.content}}];
+    };
+    const action={op:'stop' as const,chatId:reply.chatId};
+    expect(await dispatch({...action,requestId:randomUUID()})).toMatchObject({kind:'error',code:'BB_STOP_UNCONFIRMED'});
+    expect(await dispatch({...action,requestId:request.requestId})).toMatchObject({kind:'error',code:'BB_LIBRARY_CHANGED'});
+    expect(stop).not.toHaveBeenCalled();
+  });
+  it('rechecks a no-op startup Stop against the same accepted turn and never stops its successor', async () => {
+    const {dispatch,request,threads,thread}=setup();
+    const reply=await dispatch(request);
+    if (reply.kind !== 'sent') {throw new Error('Missing receipt');}
+    const target={op:'stop' as const,chatId:reply.chatId,requestId:request.requestId};
+    const threadId=thread.id;
+    const [item]=await threads.queuedMessages.list({threadId});
+    threads.queuedMessages.list=async()=>[];
+    const requested={threadId,type:'client/turn/requested',seq:1,data:{requestId:'native',input:item?.content}};
+    const scope={kind:'turn',turnId:'answer'};
+    const accepted={threadId,type:'turn/input/accepted',seq:8,scope,data:{clientRequestId:'native'}};
+    const interrupted={threadId,type:'system/thread/interrupted',seq:9,data:{reason:'manual-stop'}};
+    const completed={threadId,type:'turn/completed',seq:10,scope,data:{status:'interrupted'}};
+    thread.status='starting';
+    const stop=vi.fn<typeof threads.stop>().mockImplementation(async()=>{
+      thread.status=thread.status==='starting'?'active':'idle';
+      return {ok:true,status:'idle'};
+    });
+    threads.stop=stop;
+    threads.events.list=async()=>thread.status==='starting'?[requested]:
+      thread.status==='active'?[accepted,requested]:[completed,interrupted,accepted,requested];
+    expect(await dispatch(target)).toEqual({kind:'done'});
+    expect(stop).toHaveBeenCalledTimes(2);
+    thread.status='active';
+    threads.events.list=async()=>[{...requested,seq:11,data:{requestId:'another',input:[]}},completed,interrupted,accepted,requested];
+    await dispatch(target);
+    expect(stop).toHaveBeenCalledTimes(2);
+  });
+});
 
 it('keeps the last plan on read failure only in that session and in its own answer', async () => {
   const { dispatch, request, thread, threads, warn, reconnect } = setup();
@@ -347,83 +600,11 @@ describe('C5 trusted send', () => {
     expect(await dispatch({ op: 'retry', chatId: started.chatId, messageId: 'historical' }))
       .toMatchObject({ kind: 'error', code: 'BB_RETRY_UNAVAILABLE' });
     expect(trace.filter((step) => step === 'retry')).toEqual([]);
-    expect(await dispatch({ op: 'retry', chatId: started.chatId, messageId: 'current' })).toEqual({ kind: 'done' });
+    expect(await dispatch({ op: 'retry', chatId: started.chatId, messageId: 'current' })).toEqual({ kind: 'done', delivery: 'queued' });
     expect(trace.filter((step) => step === 'retry')).toEqual(['retry']);
   });
 
-  it.each([null, 'Renamed discussion', 'Branch of Branch of Renamed discussion'])('forks the selected message with the displayed title (%s) and parent authority', async (title) => {
-    const { dispatch, request, threads, thread, binding } = setup();
-    const started = await dispatch(request);
-    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
-    if (title) { thread.title = title; }
-    const row = { kind: 'conversation', role: 'assistant', threadId: thread.id, createdAt: 1000, text: 'Selected answer' };
-    threads.timeline = async () => ({ rows: [
-      { ...row, id: 'nested-other-thread', threadId: 'other', sourceSeqStart: 3, sourceSeqEnd: 5 },
-      { ...row, id: 'selected', sourceSeqStart: 8, sourceSeqEnd: 12 },
-      { ...row, id: 'later', sourceSeqStart: 21, sourceSeqEnd: 24 },
-    ], maxSeq: 25, timelinePage: { olderCursor: null } });
-    const child: ChatSdkThread = { ...thread, id: 'native-child' };
-    threads.get = async ({ threadId }) => threadId === thread.id ? thread : child;
-    const update = vi.fn<BbChatSdk['threads']['update']>().mockResolvedValue(child);
-    threads.update = update;
-    threads.fork = async (args) => {
-      expect(args).toMatchObject({ sourceThreadId: thread.id, sourceSeqEnd: 12 });
-      return child;
-    };
-    expect(await dispatch({ op: 'fork', chatId: started.chatId, messageId: 'nested-other-thread', requestId: randomUUID() }))
-      .toMatchObject({ kind: 'error', code: 'BB_FORK_POINT_UNAVAILABLE' });
-    const branch = await dispatch({ op: 'fork', chatId: started.chatId, messageId: 'selected', requestId: randomUUID() });
-    expect(branch.kind).toBe('forked');
-    const expected = title ? 'Renamed discussion' : request.input.text;
-    expect(update).toHaveBeenCalledExactlyOnceWith({ threadId: child.id, title: expected, visibility: 'visible' });
-    expect(binding()).toMatchObject({ thread_id: child.id, parent_chat_id: started.chatId,
-      title: expected, expected_parent_scope_revision: '1' });
-  });
-
-  it.each(['source', 'create', 'binding'])('stops editing when the library changes during %s', async (step) => {
-    const { dispatch, request, threads, thread, bindings, switchLibrary } = setup();
-    const started = await dispatch(request);
-    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
-    const child = { ...thread, id: 'native-child' };
-    threads.get = async ({ threadId }) => {
-      if (step === 'source') { switchLibrary(); }
-      return threadId === thread.id ? thread : child;
-    };
-    const fork = vi.fn<BbChatSdk['threads']['fork']>(async () => {
-      if (step === 'create') { switchLibrary(); }
-      return child;
-    });
-    threads.fork = fork;
-    const original = bindings.bind;
-    const bind = vi.fn<BbChatBindings['bind']>(async (input) => {
-      const result = await original(input);
-      if (step === 'binding') { switchLibrary(); }
-      return result;
-    });
-    bindings.bind = bind;
-    const update = vi.fn<BbChatSdk['threads']['update']>().mockResolvedValue(child);
-    threads.update = update;
-    expect(await dispatch({ op: 'fork', chatId: started.chatId, requestId: randomUUID() }))
-      .toMatchObject({ kind: 'error', code: 'BB_LIBRARY_CHANGED' });
-    expect(fork).toHaveBeenCalledTimes(step === 'source' ? 0 : 1);
-    expect(bind).toHaveBeenCalledTimes(step === 'binding' ? 1 : 0);
-    expect(update).not.toHaveBeenCalled();
-  });
-
-  it('rejects an edit that points back to the source thread before binding or renaming it', async () => {
-    const { dispatch, request, threads, thread, bindings } = setup();
-    const started = await dispatch(request);
-    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
-    threads.fork = async () => thread;
-    const bind = vi.spyOn(bindings, 'bind');
-    const update = vi.spyOn(threads, 'update');
-    expect(await dispatch({ op: 'fork', chatId: started.chatId, requestId: randomUUID() }))
-      .toMatchObject({ kind: 'error', code: 'BB_CHAT_MISMATCH' });
-    expect(bind).not.toHaveBeenCalled();
-    expect(update).not.toHaveBeenCalled();
-  });
-
-  it('withholds the delivery confirmation needed to archive if the library changed while BB accepted the edit', async () => {
+  it('withholds a delivery confirmation if the library changed while BB accepted the message', async () => {
     const { dispatch, next, threads, switchLibrary, reserved } = await followUp();
     reserved.release();
     const release = threads.queuedMessages.update;
@@ -433,44 +614,6 @@ describe('C5 trusted send', () => {
       return result;
     };
     expect(await dispatch(next)).toMatchObject({ kind: 'error', code: 'BB_LIBRARY_CHANGED', retainRequestId: true });
-  });
-
-  it.each(['bb-turn:selected-turn', 'native:first'])('branches %s at the native turn end after paging', async (messageId) => {
-    const { dispatch, request, threads, thread } = setup();
-    const started = await dispatch(request);
-    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
-    const row = { kind: 'conversation', role: 'assistant', threadId: thread.id, createdAt: 1000, text: 'Answer text' };
-    threads.timeline = async ({ beforeAnchorSeq }) => beforeAnchorSeq === 20
-      ? { rows: [
-        { ...row, turnId: 'selected-turn', id: 'native:first', sourceSeqStart: 3, sourceSeqEnd: 7 },
-        { ...row, turnId: 'selected-turn', id: 'native:last', sourceSeqStart: 9, sourceSeqEnd: 11 },
-      ], maxSeq: 26, timelinePage: { olderCursor: null } }
-      : { rows: [{ ...row, turnId: 'newer-turn', id: 'recent', sourceSeqStart: 20, sourceSeqEnd: 23 }],
-        maxSeq: 26, timelinePage: { olderCursor: { anchorId: 'recent', anchorSeq: 20 } } };
-    let terminalConfirmed = false;
-    threads.events.list = async (args) => {
-      expect(args).toMatchObject({ threadId: thread.id, beforeSeq: 27, types: ['turn/completed'] });
-      return [
-        { type: 'turn/completed', threadId: thread.id, seq: 25,
-          scope: { kind: 'turn', turnId: 'newer-turn' }, data: { status: 'completed' } },
-        { type: 'turn/completed', threadId: 'foreign-thread', seq: 24,
-          scope: { kind: 'turn', turnId: 'selected-turn' }, data: { status: 'completed' } },
-        ...(terminalConfirmed ? [{ type: 'turn/completed', threadId: thread.id, seq: 14,
-          scope: { kind: 'turn', turnId: 'selected-turn' }, data: { status: 'completed' } }] : []),
-      ];
-    };
-    const child: ChatSdkThread = { ...thread, id: 'native-child' };
-    threads.get = async ({ threadId }) => threadId === thread.id ? thread : child;
-    threads.update = async () => child;
-    threads.fork = async (args) => {
-      expect(args).toMatchObject({ sourceThreadId: thread.id, sourceSeqEnd: 14 });
-      return child;
-    };
-    expect(await dispatch({ op: 'fork', chatId: started.chatId, messageId, requestId: randomUUID() }))
-      .toMatchObject({ kind: 'error', code: 'BB_FORK_POINT_UNAVAILABLE' });
-    terminalConfirmed = true;
-    expect(await dispatch({ op: 'fork', chatId: started.chatId, messageId, requestId: randomUUID() }))
-      .toMatchObject({ kind: 'forked' });
   });
 
   it('exports only assistant rows with exact completed evidence and preserves interrupted questions', async () => {
@@ -555,7 +698,8 @@ describe('C5 trusted send', () => {
       expect(await dispatch({ op: 'snapshot', chatId })).toMatchObject({ kind: 'snapshot' });
       expect(await dispatch({ op: 'archive', chatId })).toMatchObject({ kind: 'error', code: 'BB_CHAT_BUSY' });
       expect(await dispatch({ op: 'restore', chatId })).toMatchObject({ kind: 'error', code: 'BB_CHAT_BUSY' });
-      expect(await dispatch({ op: 'fork', chatId, requestId: randomUUID() })).toMatchObject({ kind: 'error', code: 'BB_CHAT_BUSY' });
+      expect(await dispatch({ op: 'continueWith', chatId, requestId: randomUUID(), version: 'a'.repeat(64),
+        includeHistory: false, providerId: 'codex' })).toMatchObject({ kind: 'error', code: 'BB_CHAT_BUSY' });
     } finally {
       finish.release();
       await sending;
@@ -711,8 +855,10 @@ describe('parallel chat preparation', () => {
       expect(update).not.toHaveBeenCalled();
     } finally { reserved.release(); await sending; }
     expect(await sending).toMatchObject({ kind: 'sent', delivery: 'queued' });
-    expect(await dispatch(next)).toEqual(await sending);
     expect(list).not.toHaveBeenCalled();
+    // A replay verifies that this receipt is still queued before reporting it.
+    expect(await dispatch(next)).toEqual(await sending);
+    expect(list).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       queuedMessageId: 'next', expectedUpdatedAt: 1, sendAt: null,
@@ -855,4 +1001,566 @@ describe('parallel chat preparation', () => {
     expect(receipts).toEqual([request.requestId]);
     expect(trace.filter(step => step === 'reserve')).toHaveLength(1);
   });
+});
+
+it('CH-23 keeps an unconfirmed send uncertain across queue loss and reconnect, until the exact receipt arrives', async () => {
+  const { dispatch, request, reconnect, scenarios, threads, thread, trace } = setup();
+  scenarios.loseBeforeRelease = true;
+  const initial = await dispatch(request);
+  if (initial.kind !== 'sent') { throw new Error('expected send status'); }
+  expect(initial.delivery).toBe('uncertain');
+  threads.queuedMessages.list = async () => [];
+  threads.timeline = async () => ({ rows: [], maxSeq: 1, timelinePage: { olderCursor: null } });
+  await dispatch({ op: 'snapshot', chatId: initial.chatId });
+  reconnect();
+  expect(await dispatch(request)).toMatchObject({ delivery: 'uncertain' });
+  const receipt = { type: 'text', visibility: 'agent-only', text: 'SKAZ transport receipt ' + request.requestId };
+  threads.events.list = async () => [{ type: 'client/turn/requested', threadId: thread.id, data: { input: [receipt] } }];
+  expect(await dispatch(request)).toMatchObject({ delivery: 'sent' });
+  expect(trace.filter(step => step === 'release')).toHaveLength(1);
+});
+
+it('CH-25 retains interrupted on a flat historical answer while another turn runs', async () => {
+  const { dispatch, request, thread, threads } = setup();
+  const first = await dispatch(request);
+  if (first.kind !== 'sent') { throw new Error('Expected send'); }
+  const threadId = thread.id;
+  threads.timeline = async () => ({ rows: ['a', 'b'].map((id, i) => ({
+    id, threadId, kind: 'conversation', role: 'assistant', turnId: id, text: 'answer ' + id,
+    createdAt: 1234 + i, sourceSeqStart: i * 3 + 1, sourceSeqEnd: i * 3 + 1,
+  })), maxSeq: 5, timelinePage: { olderCursor: null } });
+  threads.events.list = async ({ types }) => types.includes('turn/completed') ? [{
+    type: 'turn/completed', seq: 2, threadId, scope: { kind: 'turn', turnId: 'a' }, data: { status: 'interrupted' },
+  }] : [];
+  for (const status of ['idle', 'active', 'idle']) {
+    thread.status = status;
+    const result = await dispatch({ op: 'snapshot', chatId: first.chatId });
+    if (result.kind !== 'snapshot') { throw new Error('Expected snapshot'); }
+    expect(result.chat.messages[0]?.state).toBe('interrupted');
+  }
+});
+
+it('L02 keeps titles and searches visible answers when the native search fails', async () => {
+  const { dispatch, request, thread, threads } = setup();
+  await dispatch(request);
+  thread.title = 'Маяк QA';
+  threads.search = async () => { throw new Error('unavailable'); };
+  threads.timeline = async () => ({ rows: [{ threadId: thread.id, kind: 'conversation', role: 'assistant',
+    id: 'x', turnId: 'a', text: 'Проверка', sourceSeqStart: 1, sourceSeqEnd: 2, createdAt: 1234 }],
+    maxSeq: 2, timelinePage: { olderCursor: null } });
+  for (const search of ['Q', 'QA', 'маяк', 'проверка', 'unmatched']) {
+    const result = await dispatch({ op: 'list', search });
+    if (result.kind !== 'list') { throw new Error('Expected results'); }
+    expect(result.chats).toHaveLength(search === 'unmatched' ? 0 : 1);
+    if (search.length > 1) { expect(result.incompleteSearch).toBe(true); }
+  }
+});
+
+function conversationFixture() {
+  const f = setup();
+  const threadId = f.thread.id;
+  const root: BbChatBinding = { chat_id: 'root', thread_id: threadId, host_id: 'host', project_id: 'project',
+    library_id: 'lib', provider_id: 'acp-hermes-agent', scope: { kind: 'all' }, scope_revision: 'one',
+    archived_at_ms: null, title: 'A question', model: null };
+  const all = new Map([[root.chat_id, root]]);
+  const native = new Map([[threadId, f.thread]]);
+  f.bindings.find = async id => all.get(id) ?? null;
+  f.bindings.list = async () => [...all.values()];
+  f.bindings.bind = async input => {
+    const row = { ...root, ...input, continuation_leaf_id: null, model: input.model ?? null };
+    if (input.continuation) {
+      for (const parent of all.values()) { parent.continuation_leaf_id = input.chat_id; }
+    }
+    all.set(input.chat_id, row);
+    return row;
+  };
+  f.threads.get = async ({ threadId }) => native.get(threadId) ?? unsupported();
+  f.threads.list = async ({ threadIds }) => [...native.values()].filter(t => !threadIds || threadIds.includes(t.id));
+  f.threads.update = async ({ threadId, title, visibility }) => {
+    const thread = await f.threads.get({ threadId });
+    if (title) { thread.title = title; }
+    if (visibility) { thread.visibility = visibility; }
+    return thread;
+  };
+  f.threads.spawn = vi.fn<typeof f.threads.spawn>(async opt => {
+    const id = randomUUID();
+    const thread = { ...f.thread, id, providerId: opt.providerId, title: opt.title, visibility: opt.visibility };
+    native.set(id, thread);
+    f.setQueue({ id: 'seed', threadId: id, content: opt.input, createdAt: 1, updatedAt: 1, sendAt: opt.sendAt });
+    return thread;
+  });
+  const getQueue = f.threads.queuedMessages.list;
+  const cleared = new Set<string>();
+  f.threads.queuedMessages.list = async opt => (await getQueue(opt)).filter(item => 'threadId' in item && item.threadId === opt.threadId
+    && !(item.id === 'seed' && cleared.has(opt.threadId)));
+  f.threads.queuedMessages.delete = async opt => { cleared.add(opt.threadId); return { ok: true }; };
+  f.threads.send = async opt => {
+    const queuedMessage = { id: 'row', threadId: opt.threadId, content: opt.input, createdAt: 1, updatedAt: 1, sendAt: opt.sendAt ?? null };
+    f.setQueue(queuedMessage);
+    return { delivery: 'queued', queuedMessage };
+  };
+  const prompt = { id: 'first-question', kind: 'conversation', threadId, role: 'user', initiator: 'user', text: 'visible question',
+    sourceSeqStart: 1, sourceSeqEnd: 1, createdAt: 1 };
+  const reply = { id: 'first-reply', kind: 'conversation', threadId, role: 'assistant', turnId: 'first',
+    text: 'visible answer', sourceSeqStart: 6, sourceSeqEnd: 7, createdAt: 8 };
+  const rows: Array<unknown> = [prompt, reply];
+  f.threads.timeline = async ({ threadId: id }) => ({ maxSeq: id === threadId ? 9 : 0, timelinePage: { olderCursor: null },
+    rows: id === threadId ? rows : [] });
+  const scope = { kind: 'turn', turnId: 'first' };
+  const events = [
+    { threadId, seq: 1, type: 'client/turn/requested', data: { requestId: 'native', execution: { model: 'old-model' },
+      input: [{ type: 'text', visibility: 'agent-only', text: 'SKAZ transport receipt receipt1' }] } },
+    { threadId, seq: 2, createdAt: 5, scope, type: 'turn/started', data: {} },
+    { threadId, seq: 3, scope, type: 'turn/input/accepted', data: { clientRequestId: 'native' } },
+    { threadId, seq: 9, createdAt: 15, scope, type: 'turn/completed', data: { status: 'completed' } },
+  ];
+  f.threads.events.list = async opt => opt.threadId === threadId
+    ? events.filter(ev => opt.types.some(type => ev.type === type)).reverse() : [];
+  return { ...f, root, all, native, prompt, reply, rows, events };
+}
+
+it('PR-01 shows an exact bounded preview, creates one empty linked session and follows history on return', async () => {
+  const { dispatch, snapshotForContent, root, threads, all, thread, request } = conversationFixture();
+  const preview = await dispatch({ op: 'previewContinuation', chatId: root.chat_id });
+  if (preview.kind !== 'continuation') { throw new Error(JSON.stringify(preview)); }
+  expect(preview.text).toContain('visible question');
+  expect(preview.text).toContain('visible answer');
+  expect(preview.text).not.toContain('receipt1');
+  const action = { op: 'continueWith' as const, chatId: root.chat_id, requestId: randomUUID(), providerId: 'codex' as const,
+    model: 'new-model', reasoning: 'high', includeHistory: true, version: preview.version };
+  const next = await dispatch(action);
+  if (next.kind !== 'forked') { throw new Error(JSON.stringify(next)); }
+  expect(await dispatch(action)).toEqual(next);
+  expect(threads.spawn).toHaveBeenCalledTimes(1);
+  const leaf = all.get(next.chatId);
+  expect(leaf).toMatchObject({ parent_chat_id: root.chat_id, continuation: true, include_history: true, model: 'new-model', effort: 'high' });
+  expect(await dispatch({ op: 'snapshot', chatId: root.chat_id })).toEqual({ kind: 'redirect', chatId: next.chatId });
+  expect(await dispatch({ op: 'snapshot', chatId: next.chatId })).toMatchObject({ kind: 'snapshot', chat: {
+    id: next.chatId, chainIds: ['root', next.chatId], messages: [{ bbOriginChatId: 'root' }, { bbOriginChatId: 'root' }],
+  } });
+  expect(await snapshotForContent({ op: 'snapshot', chatId: next.chatId })).toMatchObject({ kind: 'snapshot',
+    chat: { id: next.chatId, messages: [{ role: 'user' }, { role: 'assistant' }] } });
+  threads.search = async ({limitPerGroup}) => { expect(limitPerGroup).toBe(50); return { active: { results: [{ thread }] }, archived: { results: [] } }; };
+  expect(await dispatch({ op: 'list', search: 'question in old answer' })).toMatchObject({ kind: 'list', chats: [{ id: next.chatId }] });
+  expect(await dispatch({ op: 'list', limit: 10, offset: 0 })).toMatchObject({ kind: 'list', chats: [{ id: next.chatId }] });
+  expect(await dispatch({ ...request, chatId: next.chatId, providerId: 'codex' })).toMatchObject({ kind: 'sent' });
+  const items = await threads.queuedMessages.list({ threadId: leaf?.thread_id ?? '' });
+  expect(items[0]?.content.some(i => i.visibility === 'agent-only' && i.text?.includes(preview.text))).toBe(true);
+  const again = await dispatch({ op: 'previewContinuation', chatId: next.chatId });
+  expect(again).toMatchObject({ kind: 'error', code: 'BB_CHAT_BUSY' });
+});
+
+it('PR-01 rechecks activity, authorizations and the actual content version before creating a new native session', async () => {
+  const { dispatch, thread, threads, reply } = conversationFixture();
+  const preview = await dispatch({ op: 'previewContinuation', chatId: 'root' });
+  if (preview.kind !== 'continuation') { throw new Error(JSON.stringify(preview)); }
+  const action = { op: 'continueWith' as const, chatId: 'root', requestId: randomUUID(), providerId: 'codex' as const,
+    includeHistory: false, version: preview.version };
+  thread.status = 'active';
+  expect(await dispatch(action)).toMatchObject({ code: 'BB_CHAT_BUSY' });
+  thread.status = 'idle';
+  thread.hasPendingInteraction = true;
+  expect(await dispatch(action)).toMatchObject({ code: 'BB_CHAT_BUSY' });
+  thread.hasPendingInteraction = false;
+  reply.text = 'edited';
+  expect(await dispatch(action)).toMatchObject({ code: 'BB_PREVIEW_CHANGED' });
+  expect(threads.spawn).not.toHaveBeenCalled();
+});
+
+it('CH-09 CH-16 CH-32 binds the visible exchange to its original input, model, duration and successful receipt', async () => {
+  const { dispatch, bindings, request } = conversationFixture();
+  bindings.inputs = async () => ({ inputs: { receipt1: request.input }, study_ids: {} });
+  bindings.completed = vi.fn().mockResolvedValue(undefined);
+  expect(await dispatch({ op: 'snapshot', chatId: 'root' })).toMatchObject({ kind: 'snapshot', chat: { messages: [
+    { bbRequestId: 'receipt1', input: request.input, model: 'old-model' },
+    { bbAssistant: { requestId: 'receipt1', startedAt: 5, completedAt: 15 }, model: 'old-model', work_duration_ms: 10 },
+  ] } });
+  expect(bindings.completed).toHaveBeenCalledWith(expect.objectContaining({ chat_id: 'root' }), 'receipt1', expect.any(String), 'visible answer');
+});
+
+it('L03 creates a single stable interruption before the first delta and keeps it when the page reloads', async () => {
+  const { dispatch, rows, threads, thread } = conversationFixture();
+  rows.pop();
+  threads.events.list = async () => [
+    { type: 'system/thread/interrupted', seq: 4, threadId: thread.id, data: { reason: 'manual-stop' } },
+    { type: 'client/turn/requested', seq: 1, threadId: thread.id, data: { requestId: 'native' } },
+  ];
+  const read = () => dispatch({ op: 'snapshot', chatId: 'root' });
+  const snapshot = await read();
+  expect(snapshot).toMatchObject({ kind: 'snapshot', chat: { messages: [{ role: 'user' }, { role: 'assistant', state: 'interrupted' }] } });
+  expect(await read()).toEqual(snapshot);
+});
+
+it('CH-11 CH-12 retries the outstanding local sync after BB succeeded, without replaying the native write', async () => {
+  const { dispatch, bindings, threads } = conversationFixture();
+  const update = vi.spyOn(threads,'update');
+  const sync = vi.fn().mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
+  bindings.syncChat = sync;
+  threads.defaultExecutionOptions = async () => ({ model: 'selected', reasoningLevel: 'high' });
+  expect(await dispatch({ op: 'rename', chatId: 'root', title: 'Branch of research' })).toMatchObject({ code: 'BB_SYNC_PENDING' });
+  expect(await dispatch({ op:'configure', chatId: 'root', model: 'selected', reasoning: 'high' })).toMatchObject({ code: 'BB_SYNC_PENDING' });
+  for (let i = 0; i < 2; i++) { await dispatch({ op: 'snapshot', chatId: 'root' }); }
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(sync).toHaveBeenCalledTimes(4);
+  expect(sync).toHaveBeenCalledWith('root', { title: 'Branch of research' });
+  expect(sync).toHaveBeenCalledWith('root', { configure: true, model: 'selected', effort: 'high', provider_id: 'acp-hermes-agent' });
+});
+
+it('restores a pending session without creating a thread or losing its saved settings', async () => {
+  const { dispatch, root, thread, threads, request } = conversationFixture();
+  root.model = 'saved-model';
+  root.effort = 'high';
+  thread.status = 'pending';
+  const reserve = vi.spyOn(threads, 'send');
+  const action = { ...request, chatId: root.chat_id };
+  const result = await dispatch(action);
+  expect(result).toMatchObject({ kind: 'sent', chatId: root.chat_id, delivery: 'queued' });
+  expect(await dispatch(action)).toEqual(result);
+  expect(reserve).toHaveBeenCalledTimes(1);
+  expect(reserve).toHaveBeenCalledWith(expect.objectContaining({
+    threadId: root.thread_id, model: 'saved-model', reasoningLevel: 'high',
+  }));
+  expect(threads.spawn).not.toHaveBeenCalled();
+});
+
+it.each(['running history', 'explicit choice', 'pending sync'])('CH-11 keeps a newer model selection for %s', async mode => {
+  const { dispatch, thread, threads, root, bindings, request } = conversationFixture();
+  root.model = 'inherited';
+  root.effort = 'low';
+  thread.status = mode === 'running history' ? 'idle' : 'pending';
+  if (mode === 'pending sync') {
+    bindings.syncChat = async () => { throw new Error('offline'); };
+    expect(await dispatch({ op: 'configure', chatId: root.chat_id, model: 'newer', reasoning: 'high' }))
+      .toMatchObject({ code: 'BB_SYNC_PENDING' });
+  }
+  const reserve = vi.spyOn(threads, 'send');
+  const explicit = mode === 'explicit choice' ? { model: 'newer', reasoning: 'high' } : undefined;
+  expect(await dispatch({ ...request, chatId: root.chat_id, ...explicit })).toMatchObject({ delivery: 'queued' });
+  expect(reserve).toHaveBeenCalledWith(expect.objectContaining({
+    model: explicit?.model, reasoningLevel: explicit?.reasoning,
+  }));
+});
+
+it.each([
+  ['codex','acp-hermes-agent'], ['codex','acp-opencode'],
+  ['acp-hermes-agent','codex'], ['acp-hermes-agent','acp-opencode'],
+  ['acp-opencode','codex'], ['acp-opencode','acp-hermes-agent'],
+] as const)('PR-01 follows %s → %s and back without carrying earlier data across a declined transfer', async (from,to) => {
+  const { dispatch, root, thread, all, threads, request } = conversationFixture();
+  root.provider_id = from;
+  thread.providerId = from;
+  async function change(chatId: string, providerId: typeof from, includeHistory: boolean) {
+    const preview = await dispatch({op:'previewContinuation',chatId});
+    if (preview.kind !== 'continuation') { throw new Error(JSON.stringify(preview)); }
+    if (includeHistory) { expect(preview.text).toBe(''); }
+    const moved = await dispatch({op:'continueWith',chatId,providerId,version:preview.version,includeHistory,requestId:randomUUID()});
+    if (moved.kind !== 'forked') { throw new Error(JSON.stringify(moved)); }
+    return moved.chatId;
+  }
+  const next = await change('root',to,false);
+  const back = await change(next,from,true);
+  expect(await dispatch({op:'snapshot',chatId:'root'})).toEqual({kind:'redirect',chatId:back});
+  expect(await dispatch({op:'list'})).toMatchObject({chats:[{id:back}]});
+  expect(await dispatch({op:'snapshot',chatId:back})).toMatchObject({chat:{id:back,chainIds:['root',next,back],
+    messages:[{role:'user'},{role:'assistant'}]}});
+  expect(await dispatch({...request,chatId:back,providerId:from})).toMatchObject({kind:'sent',delivery:'queued'});
+  const queue = await threads.queuedMessages.list({threadId:all.get(back)?.thread_id ?? ''});
+  expect(JSON.stringify(queue)).not.toContain('visible question');
+  expect(JSON.stringify(queue)).not.toContain('visible answer');
+});
+
+it('PR-01 does not send permission stamps, authentication values or prior profile instructions to a different agent', async () => {
+  const {dispatch,prompt,reply} = conversationFixture();
+  prompt.text = 'Authorization: Bearer private-test-credential';
+  reply.text = '<skaz_me_turn>private-note</skaz_me_turn> and sk-test-private12345678901234567890';
+  const preview = await dispatch({op:'previewContinuation',chatId:'root'});
+  expect(preview.kind).toBe('continuation');
+  expect(JSON.stringify(preview)).not.toContain('private');
+});
+
+it('L01 places the delayed queue prompt immediately before its own turn and preserves order when merging a page', async () => {
+  const {dispatch, rows, reply, prompt} = conversationFixture();
+  rows.splice(0,2,reply,prompt);
+  const result = await dispatch({op:'snapshot',chatId:'root'});
+  if (result.kind !== 'snapshot') {throw new Error('Expected history');}
+  expect(result.chat.messages.map(m => m.role)).toEqual(['user','assistant']);
+  expect(result.chat.messages[0]?.bbRequestId).toBe(result.chat.messages[1]?.bbAssistant?.requestId);
+  expect(mergeBbChatMessages([],result.chat.messages).map(m=>m.role)).toEqual(['user','assistant']);
+});
+
+it('CH-23 verifies a queued replay after the row disappears without requiring a snapshot first', async () => {
+  const {dispatch,request,threads,trace} = setup();
+  expect(await dispatch(request)).toMatchObject({delivery:'queued'});
+  threads.queuedMessages.list = async () => [];
+  expect(await dispatch({...request,startedAt:Date.now()})).toMatchObject({delivery:'uncertain'});
+  expect(trace.filter(step=>step==='release')).toHaveLength(1);
+});
+
+it('CH-06 removes backend text only after confirmed BB cancellation and retries a lost acknowledgment', async () => {
+  const {dispatch, bindings, request, threads} = setup();
+  const queued = await dispatch(request);
+  if (queued.kind !== 'sent') {throw new Error('Missing queue');}
+  const deleted: Array<string> = [];
+  let failSync = true;
+  bindings.cancelQueued = async (owner, receipt) => {
+    expect(owner.chat_id).toBe(queued.chatId);
+    deleted.push(receipt);
+    if (failSync) { throw new Error('Backend disconnected'); }
+  };
+  const remove = () => dispatch({op:'queueDelete',chatId:queued.chatId,queuedId:'row'});
+  threads.queuedMessages.delete = async () => {throw new Error('Already being delivered');};
+  expect(await remove()).toMatchObject({kind:'error'});
+  expect(deleted).toEqual([]);
+  threads.queuedMessages.delete = vi.fn().mockResolvedValue({ok:false});
+  expect(await remove()).toMatchObject({kind:'error'});
+  expect(deleted).toEqual([]);
+  const drop = vi.fn(async () => {
+    threads.queuedMessages.list = async () => [];
+    return {ok:true as const};
+  });
+  threads.queuedMessages.delete = drop;
+  expect(await remove()).toMatchObject({kind:'error',code:'BB_SYNC_PENDING'});
+  expect(deleted).toEqual([request.requestId]);
+  failSync = false;
+  expect(await remove()).toEqual({kind:'done'});
+  expect(await remove()).toEqual({kind:'done'});
+  expect(deleted).toEqual([request.requestId,request.requestId]);
+  expect(drop).toHaveBeenCalledTimes(1);
+  expect(await dispatch(request)).toMatchObject({kind:'error',code:'BB_QUEUE_REMOVED'});
+});
+
+it('CH-06 never cancels an accepted message even if an old queue row reappears', async () => {
+  const {dispatch, bindings, request, threads} = setup();
+  const queued = await dispatch(request);
+  if (queued.kind !== 'sent') {throw new Error('Missing queue');}
+  bindings.cancelQueued = vi.fn();
+  threads.queuedMessages.send = async () => ({delivery:'sent'});
+  threads.queuedMessages.delete = vi.fn().mockResolvedValue({ok:true});
+  const target = {chatId:queued.chatId,queuedId:'row'};
+  expect(await dispatch({op:'queueSend',...target})).toMatchObject({delivery:'sent'});
+  expect(await dispatch({op:'queueDelete',...target})).toMatchObject({code:'BB_QUEUE_ITEM_UNAVAILABLE'});
+  expect(threads.queuedMessages.delete).not.toHaveBeenCalled();
+  expect(bindings.cancelQueued).not.toHaveBeenCalled();
+});
+
+it('CH-06 retries only local cleanup on reopen after BB removed a row', async () => {
+  const {dispatch, bindings, request, threads, reconnect} = setup();
+  const queued = await dispatch(request);
+  if (queued.kind !== 'sent') {throw new Error('Missing queue');}
+  const cleanup = vi.fn().mockRejectedValueOnce(new Error('Backend restarting')).mockResolvedValue(undefined);
+  bindings.cancelQueued = cleanup;
+  threads.queuedMessages.delete = vi.fn().mockResolvedValue({ok:true});
+  expect(await dispatch({op:'queueDelete',chatId:queued.chatId,queuedId:'row'})).toMatchObject({code:'BB_SYNC_PENDING'});
+  reconnect();
+  threads.queuedMessages.list = async () => [];
+  threads.timeline = async () => ({rows:[],maxSeq:0,timelinePage:{olderCursor:null}});
+  for (let i=0;i<2;i++) {
+    expect(await dispatch({op:'snapshot',chatId:queued.chatId})).toMatchObject({kind:'snapshot'});
+  }
+  expect(threads.queuedMessages.delete).toHaveBeenCalledTimes(1);
+  expect(cleanup).toHaveBeenCalledTimes(2);
+  expect(cleanup).toHaveBeenLastCalledWith(expect.objectContaining({chat_id:queued.chatId}),request.requestId);
+});
+
+it('CH-07 checks profile freshness before automatic release and safely recomposes on explicit retry', async () => {
+  const {bindings,dispatch,request,threads} = setup();
+  let fresh = false;
+  const release = vi.spyOn(threads.queuedMessages,'update');
+  bindings.compose = async () => fresh ? 'current profile' : 'prior profile';
+  bindings.checkDispatch = async () => {
+    if (!fresh) {throw new BbChatError('BB_ME_CHANGED','Review this question.');}
+  };
+  expect(await dispatch(request)).toMatchObject({kind:'error',code:'BB_ME_CHANGED',retainRequestId:true});
+  expect(release).not.toHaveBeenCalled();
+  fresh = true;
+  expect(await dispatch(request)).toMatchObject({kind:'sent',delivery:'queued'});
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(release.mock.calls)).toContain('current profile');
+  expect(JSON.stringify(release.mock.calls)).not.toContain('prior profile');
+});
+
+it('CH-07 stages only a reference while a turn is active and rechecks manual send after replacing it', async () => {
+  const {bindings,dispatch,request,threads,thread,receipts} = setup();
+  thread.status = 'active';
+  bindings.compose = async () => 'notes';
+  bindings.recompose = async () => ({ input: request.input, context: request.context });
+  bindings.releaseProfile = vi.fn().mockResolvedValue('current profile');
+  bindings.checkDispatch = vi.fn().mockResolvedValue(undefined);
+  const updates = vi.spyOn(threads.queuedMessages, 'update');
+  threads.queuedMessages.send = vi.fn().mockResolvedValue({ delivery: 'sent' });
+  const first = await dispatch(request);
+  if (first.kind !== 'sent') { throw new Error('Missing chat'); }
+  expect(first.delivery).toBe('queued');
+  expect(receipts).toEqual([]);
+  expect(bindings.releaseProfile).not.toHaveBeenCalled();
+  expect(JSON.stringify(updates.mock.calls[0])).toContain('SKAZ deferred profile ' + request.requestId);
+  expect(JSON.stringify(updates.mock.calls[0])).not.toContain('current profile');
+  const send = () => dispatch({ op: 'queueSend', chatId: first.chatId, queuedId: 'row' });
+  bindings.checkDispatch = async () => { throw new BbChatError('BB_ME_CHANGED', 'Memory changed.'); };
+  expect(await send()).toMatchObject({ kind: 'error', code: 'BB_ME_CHANGED' });
+  expect(threads.queuedMessages.send).not.toHaveBeenCalled();
+  bindings.checkDispatch = async () => {};
+  bindings.releaseProfile = async () => 'newest profile';
+  expect(await send()).toEqual({ kind: 'done', delivery: 'sent' });
+  expect(JSON.stringify(updates.mock.calls.at(-1))).toContain('newest profile');
+  expect(JSON.stringify(updates.mock.calls.at(-1))).not.toContain('current profile');
+  expect(threads.queuedMessages.send).toHaveBeenCalledTimes(1);
+  expect(receipts).toEqual([request.requestId]);
+});
+
+it('CH-07 uses the current profile at Send now and keeps the original SKAZ receipt', async () => {
+  const {bindings,dispatch,request,threads} = setup();
+  const first = await dispatch(request);
+  if (first.kind !== 'sent') { throw new Error('Missing chat'); }
+  const release = vi.spyOn(threads.queuedMessages,'update');
+  threads.queuedMessages.send = async () => ({delivery:'queued'});
+  bindings.recompose = async () => ({input:request.input,context:{}});
+  bindings.compose = async () => 'current profile';
+  bindings.checkDispatch = vi.fn().mockResolvedValue(undefined);
+  expect(await dispatch({op:'queueSend',chatId:first.chatId,queuedId:'row'})).toEqual({kind:'done',delivery:'queued'});
+  expect(bindings.checkDispatch).toHaveBeenCalledWith(expect.objectContaining({chat_id:first.chatId}), request.requestId);
+  expect(JSON.stringify(release.mock.calls)).toContain('current profile');
+  expect(JSON.stringify(release.mock.calls)).toContain('SKAZ transport receipt ' + request.requestId);
+});
+
+it('PR-01 blocks pending product decisions outside the native SDK and revokes the previous grant exactly once', async () => {
+  const {dispatch,bindings,threads,root} = conversationFixture();
+  bindings.hasPendingDecision = async () => true;
+  expect(await dispatch({op:'previewContinuation',chatId:'root'})).toMatchObject({code:'BB_CHAT_BUSY'});
+  expect(threads.spawn).not.toHaveBeenCalled();
+  bindings.hasPendingDecision = async () => false;
+  bindings.retireGrant = vi.fn();
+  const preview = await dispatch({op:'previewContinuation',chatId:'root'});
+  if (preview.kind !== 'continuation') {throw new Error('Cannot preview');}
+  const action = {op:'continueWith' as const,chatId:'root',providerId:'codex' as const,
+    version:preview.version,requestId:randomUUID(),includeHistory:true};
+  expect(await dispatch(action)).toMatchObject({kind:'forked'});
+  expect(await dispatch(action)).toMatchObject({kind:'forked'});
+  expect(bindings.retireGrant).toHaveBeenCalledExactlyOnceWith(root);
+});
+
+it.each([true,false])('L01 splits two accepted inputs inside one turn and preserves the first reply if present (%s)', async first => {
+  const {dispatch,threads,thread,bindings,prompt,reply,events,rows} = conversationFixture();
+  const threadId = thread.id;
+  const scope = {kind:'turn',turnId:'first'};
+  // The pinned BB indexes a steered question by its acceptance (26), not
+  // the request (25). Also retain earlier ledgers that index the request.
+  const seq = first ? 26 : 25;
+  const second = {...prompt,id:'second-question',sourceSeqStart:seq,sourceSeqEnd:seq,createdAt:21,text:'new question'};
+  const answer = {...reply,id:'second-answer',sourceSeqStart:34,sourceSeqEnd:69,createdAt:31,text:'new answer'};
+  const ledger = [...events.slice(0,3),
+    {threadId,seq:25,type:'client/turn/requested',data:{requestId:'other',input:[{type:'text',visibility:'agent-only',text:'SKAZ transport receipt receipt2'}]}},
+    {threadId,seq:26,scope,type:'turn/input/accepted',createdAt:22,data:{clientRequestId:'other'}},
+    {threadId,seq:70,scope,type:'turn/completed',createdAt:35,data:{status:'completed'}},
+  ];
+  threads.events.list = async ({types}) => ledger.filter(row=>types.some(t=>t===row.type)).reverse();
+  if (!first) {rows.pop();}
+  rows.push(second,answer);
+  threads.timeline = async () => ({maxSeq:70,timelinePage:{olderCursor:null},rows});
+  bindings.completed = vi.fn(async () => {});
+  const result = await dispatch({op:'snapshot',chatId:'root'});
+  expect(result).toMatchObject({chat:{messages:[
+    {id:prompt.id},
+    ...(first ? [{id:'bb-turn:first',bbReplyTo:prompt.id,state:'interrupted',parts:[{text:reply.text}],work_duration_ms:17}] : []),
+    {id:second.id,bbRequestId:'receipt2',bbInputSeq:25},
+    {bbReplyTo:second.id,state:'done',bbAssistant:{requestId:'receipt2',inputSeq:25},parts:[{text:answer.text}],work_duration_ms:13},
+  ]}});
+  expect(bindings.completed).toHaveBeenCalledWith(expect.anything(),'receipt2',expect.any(String),'new answer');
+});
+
+it('L03 preserves a stop before the delayed acceptance and never confirms a late final as successful', async () => {
+  const {dispatch,thread,threads,bindings} = conversationFixture();
+  const threadId = thread.id;
+  const scope = {kind:'turn',turnId:'first'};
+  const rows = [
+    {threadId,seq:1,type:'client/turn/requested',data:{requestId:'native',input:[{type:'text',visibility:'agent-only',text:'SKAZ transport receipt original'}]}},
+    {threadId,seq:2,type:'system/thread/interrupted',data:{reason:'manual-stop'}},
+    {threadId,seq:3,type:'turn/input/accepted',scope,data:{clientRequestId:'native'}},
+    {threadId,seq:4,type:'turn/started',scope,data:{}},
+    {threadId,seq:9,type:'turn/completed',scope,data:{status:'completed'}},
+  ];
+  threads.events.list = async ({types}) => rows.filter(row=>types.some(t=>t===row.type)).reverse();
+  bindings.completed = vi.fn();
+  const result = await dispatch({op:'snapshot',chatId:'root'});
+  expect(result).toMatchObject({kind:'snapshot',chat:{messages:[{role:'user'},{role:'assistant',state:'interrupted'}]}});
+  expect(bindings.completed).not.toHaveBeenCalled();
+  threads.events.list = async () => {throw new Error('temporary transport failure');};
+  expect(await dispatch({op:'snapshot',chatId:'root'})).toMatchObject({
+    chat:{messages:[{role:'user'},{role:'assistant',state:'interrupted'}]},
+  });
+});
+
+it.each(['unreadable-ledger','unreadable-input','missing-input'] as const)(
+  'CH-32 R03 R09 R10 keeps an unavailable original read-only (%s)',async problem => {
+    const { dispatch, bindings, threads, prompt } = conversationFixture();
+    prompt.text = problem === 'missing-input' ? 'Review my notes' : 'Review the attached material.';
+    if (problem === 'unreadable-ledger') { threads.events.list = unsupported; }
+    bindings.inputs = problem === 'unreadable-input' ? unsupported : async () => ({ inputs: {} });
+    const page = await dispatch({op:'snapshot',chatId:'root'});
+    if (page.kind !== 'snapshot') { throw new Error('Missing snapshot'); }
+    expect(page.chat.messages[0]).toMatchObject({ bbInputUnavailable:true, input:null,
+      parts: problem === 'missing-input' ? [{type:'text',text:'Review my notes'}] : [] });
+    expect(JSON.stringify(page.chat.messages[0])).not.toContain('Review the attached material.');
+  },
+);
+
+it('CH-32 R02 retains original attachment metadata for both chat and export and drops unrelated file names', async () => {
+  const {dispatch,snapshotForContent,bindings,prompt} = conversationFixture();
+  const input = {text:'',attachments:['material-one'],mentions:[],quotes:[]};
+  const file = {id:'material-one',name:'diagram.png'};
+  prompt.text = 'Review the attached material.';
+  bindings.inputs = async () => ({inputs:{receipt1:input},files:{receipt1:[file,{id:'foreign',name:'another.png'}]}});
+  for (const read of [dispatch,snapshotForContent]) {
+    const reply = await read({op:'snapshot',chatId:'root'});
+    expect(reply).toMatchObject({kind:'snapshot',chat:{messages:[
+      {id:'first-question',input,bbFiles:[file],parts:[]},{bbReplyTo:'first-question',role:'assistant'},
+    ]}});
+    expect(JSON.stringify(reply)).not.toContain('Review the attached material.');
+    expect(JSON.stringify(reply)).not.toContain('another.png');
+  }
+});
+
+it('R04 keeps an annotation outside fragment boundaries and its plan when adjacent history pages overlap',async () => {
+  const {dispatch} = conversationFixture();
+  const page = await dispatch({op:'snapshot',chatId:'root'});
+  if (page.kind !== 'snapshot') {throw new Error('Missing page');}
+  const reply = page.chat.messages[1];
+  if (!reply?.bbAssistant) {throw new Error('Missing answer');}
+  const plan = {agent:'codex' as const,steps:[],sourceSeq:1,updated_at:10};
+  reply.bbAssistant.plan = plan;
+  reply.parts.push({type:'file',id:'report',name:'report.txt',size:14,mime_type:'text/plain'});
+  const [joined] = mergeBbChatMessages([reply],[reply]);
+  expect(joined?.parts).toEqual(reply.parts);
+  expect(joined?.bbAssistant?.plan).toEqual(plan);
+  expect(joined?.bbAssistant?.requestId).toBe('receipt1');
+  expect(joined?.bbReplyTo).toBe('first-question');
+});
+
+it('CH-23 reconciles a late reappearing queue only on its own receipt', async () => {
+  const {dispatch,threads,request,trace} = setup();
+  const first = await dispatch(request);
+  if (first.kind !== 'sent') {throw new Error('Missing send');}
+  const list = threads.queuedMessages.list;
+  threads.queuedMessages.list = async () => [];
+  expect(await dispatch(request)).toMatchObject({delivery:'uncertain'});
+  const nextId = randomUUID();
+  threads.queuedMessages.list = async options => (await list(options)).map(row => ({...row,content:[
+    {type:'text',visibility:'agent-only',text:'SKAZ transport receipt ' + nextId},
+  ]}));
+  expect(await dispatch(request)).toMatchObject({delivery:'uncertain'});
+  threads.queuedMessages.list = list;
+  expect(await dispatch(request)).toMatchObject({delivery:'queued'});
+  expect(trace.filter(step=>step==='release')).toHaveLength(1);
+});
+
+it('CH-07 never manually releases a row that lacks a verifiable profile receipt',async () => {
+  const {dispatch,threads,request,bindings} = setup();
+  const first = await dispatch(request);
+  if (first.kind !== 'sent') {throw new Error('Missing send');}
+  const list = threads.queuedMessages.list;
+  threads.queuedMessages.list = async options => (await list(options)).map(row=>({...row,content:[{type:'text',text:'unverified'}]}));
+  bindings.checkDispatch = vi.fn().mockResolvedValue(undefined);
+  threads.queuedMessages.send = vi.fn().mockResolvedValue({delivery:'sent'});
+  expect(await dispatch({op:'queueSend',chatId:first.chatId,queuedId:'row'})).toMatchObject({kind:'error',code:'BB_QUEUE_ITEM_UNAVAILABLE'});
+  expect(threads.queuedMessages.send).not.toHaveBeenCalled();
 });

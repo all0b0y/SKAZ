@@ -30,14 +30,15 @@ export function send<T = void>(method: Exclude<BridgeRequest['method'], 'GET'>, 
 
 export async function bbList(options: {
   search?: string; includeArchived?: boolean; limit: number; offset: number;
-}): Promise<{chats: Array<KbChatSummary>; boundChatIds: Array<string>; total: number}> {
+}): Promise<{chats: Array<KbChatSummary>; boundChatIds: Array<string>; total: number; incompleteSearch?: boolean}> {
   const req = {op: 'list' as const, ...options};
   if(!api.bbChat){throw new Error('Chat service unavailable.');}
   const reply = await api.bbChat(req);
   if (reply.kind === 'error') {throw new Error(reply.message);}
   if (reply.kind !== 'list') {throw new Error('Expected a list of chats.');}
   const total = 'total' in reply && typeof reply.total === 'number' ? reply.total : reply.chats.length;
-  return { chats: reply.chats, boundChatIds: reply.boundChatIds, total };
+  return { chats: reply.chats, boundChatIds: reply.boundChatIds, total,
+    ...(reply.incompleteSearch && {incompleteSearch: true}) };
 }
 
 type Snapshot<T> = { data: T | undefined; error: Error | null; loading: boolean };
@@ -48,6 +49,7 @@ type Entry = {
   listeners: Map<() => void, Load<unknown>>;
   generation: number;
   refreshing: boolean;
+  watchPending?: boolean;
   expires: number;
 };
 const cache = new Map<string, Entry>();
@@ -63,9 +65,14 @@ function notify(entry: Entry, snapshot: Snapshot<unknown>) {
   entry.snapshot = snapshot;
   entry.listeners.forEach((_, listener) => listener());
 }
-function refresh(entry: Entry, source?: 'watch') {
-  const loader = entry.listeners.values().next().value;
+function refresh(entry: Entry, source?: 'watch', dormant?: Load<unknown>) {
+  const loader = entry.listeners.values().next().value ?? dormant;
   if (!loader) {return;}
+  // A BB notification merely dirties the snapshot. Finish the in-flight
+  // read and feed its cursor into a single trailing refresh. Explicit writes
+  // and user reloads still supersede stale data immediately.
+  if (source === 'watch' && entry.refreshing) {entry.watchPending = true; return;}
+  entry.watchPending = false;
   const generation = ++entry.generation;
   entry.refreshing = true;
   if (entry.snapshot.data === undefined && !entry.snapshot.loading) {notify(entry, pending);}
@@ -80,11 +87,30 @@ function refresh(entry: Entry, source?: 'watch') {
     entry.refreshing = false;
     entry.expires = 0;
     notify(entry, {data: entry.snapshot.data, loading: false, error: error instanceof Error ? error : new Error('Request failed')});
+  }).finally(() => {
+    if (generation === entry.generation && entry.watchPending) {refresh(entry, 'watch', dormant);}
   });
 }
 function evict(key: string, entry: Entry) {
   entry.generation++;
   cache.delete(key);
+}
+// Reuse an existing cache slot. A returning subscriber joins this read, while
+// eviction, a library change or a later write still retires this generation.
+/** Reconcile a lifecycle event with a retained snapshot. An opening view can
+ * still be joining a background read when the final event arrives. */
+export function refreshCached<T>(key: string, load: () => Promise<T>) {
+  const entry = cache.get(key);
+  if (entry?.listeners.size) {
+    refresh(entry, 'watch');
+    return false;
+  }
+  if (entry) {
+    entry.snapshot = pending;
+    entry.expires = 0;
+    refresh(entry, 'watch', load);
+  }
+  return true;
 }
 // A write can return the complete public snapshot for a subscribed key.
 // Older reads may still be in flight and must not overwrite that response.
@@ -93,6 +119,7 @@ export function publishData(key:string, data:unknown) {
   if (!entry) {return;}
   entry.generation++;
   entry.refreshing=false;
+  entry.watchPending=false;
   entry.expires=Date.now()+30_000;
   notify(entry,{data,loading:false,error:null});
 }
@@ -115,14 +142,23 @@ export function useData<T>(key: string | null, load: () => Promise<T>, passive =
 // Returning the previous object confirms an unchanged response without a render.
 export function useIncrementalData<T>(key: string | null, load: IncrementalLoad<T>, passive = false): Snapshot<T> & {reload: () => void} {
   const ref = useRef(load);
-  useLayoutEffect(()=>{ref.current=load;},[load]);
+  const passiveRef = useRef(passive);
+  // A compact label and its open picker share one subscription. Closing the
+  // picker during revalidation must not evict the last verified selection.
+  useLayoutEffect(() => {
+    ref.current = load;
+    const activated = passiveRef.current && !passive;
+    passiveRef.current = passive;
+    const entry = key === null ? undefined : cache.get(key);
+    if (activated && entry && !entry.refreshing && entry.expires <= Date.now()) {refresh(entry);}
+  }, [key, load, passive]);
   const subscribe = useCallback((listener: () => void) => {
     if (key === null) {return () => {};}
     const entry: Entry = cache.get(key) ?? {snapshot: empty, refreshing: false, generation: 0, expires: 0, listeners: new Map()};
     cache.delete(key);
     cache.set(key, entry);
     entry.listeners.set(listener, source => ref.current(current(key, ref.current).data, source));
-    if (!entry.refreshing && (!entry.expires || (!passive && entry.expires <= Date.now()))) {refresh(entry);}
+    if (!entry.refreshing && (!entry.expires || (!passiveRef.current && entry.expires <= Date.now()))) {refresh(entry);}
     if (cache.size > 64) {
       for (const [oldKey, old] of cache) {
         if (!old.listeners.size) {evict(oldKey, old);}
@@ -131,9 +167,9 @@ export function useIncrementalData<T>(key: string | null, load: IncrementalLoad<
     }
     return () => {
       entry.listeners.delete(listener);
-      if (!entry.listeners.size && (entry.refreshing || entry.snapshot.error || (!passive && entry.expires < Date.now()))) {evict(key, entry);}
+      if (!entry.listeners.size && (entry.refreshing || entry.snapshot.error || (!passiveRef.current && entry.expires < Date.now()))) {evict(key, entry);}
     };
-  }, [key,passive]);
+  }, [key]);
   const result = useSyncExternalStore(subscribe, () => current(key, load));
   const reload = useCallback(() => {
     const entry = key === null ? undefined : cache.get(key);

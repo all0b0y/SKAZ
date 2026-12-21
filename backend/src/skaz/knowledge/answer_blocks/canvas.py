@@ -21,6 +21,8 @@ import math
 import re
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping
+from copy import deepcopy
+from functools import lru_cache
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -395,6 +397,12 @@ class KbCanvasChoice(KbCanvasComponentBase):
     label: _line(80) | KbCanvasDataPath | KbCanvasCall | None = None
     value: KbCanvasDataPath
     options: list[KbCanvasChoiceOption] = Field(min_length=2, max_length=8)
+
+    @model_validator(mode="after")
+    def _unique_values(self) -> KbCanvasChoice:
+        if len({option.value for option in self.options}) != len(self.options):
+            raise ValueError("Choice values must be unique")
+        return self
 
 
 class KbCanvasToggle(KbCanvasComponentBase):
@@ -778,7 +786,7 @@ def _balance_component(raw: str) -> dict[str, Any] | None:
             expected = "{" if ch == "}" else "["
             if not stack:
                 if dropped >= 2:
-                    break
+                    return None
                 dropped += 1
                 continue
             if stack[-1] != expected:
@@ -809,7 +817,12 @@ def _repair_components_line(line: str) -> dict[str, Any] | None:
     head = _COMPONENTS_HEAD.match(line)
     if head is None:
         return None
-    body = line[head.end() :].strip()
+    # Only repair individual components inside a complete envelope. A
+    # truncated last component must not turn its siblings into a full answer.
+    end = re.search(r"\]\s*\}\s*\}\s*$", line)
+    if end is None:
+        return None
+    body = line[head.end() : end.start()].strip()
     if not body.startswith("{"):
         return None
     starts = [0]
@@ -843,12 +856,11 @@ def _repair_components_line(line: str) -> dict[str, Any] | None:
         stop = starts[idx + 1] if idx + 1 < len(starts) else len(body)
         chunk = body[start:stop].rstrip()
         if idx + 1 < len(starts):
-            chunk = chunk.rstrip(",").rstrip()
-        else:
-            chunk = re.sub(r"\]\s*\}\s*\}\s*$", "", chunk).rstrip()
+            chunk = chunk.removesuffix(",").rstrip()
         item = _balance_component(chunk)
-        if item is not None:
-            recovered.append(item)
+        if item is None:
+            return None
+        recovered.append(item)
     if not recovered:
         return None
     return {"updateComponents": {"components": recovered}}
@@ -971,7 +983,28 @@ def _promote_single_root(raw: dict[str, dict[str, Any]]) -> None:
                     tab["child"] = ROOT
 
 
-def build(payload: str) -> tuple[KbCanvasBlock, int]:
+def _salvage_shapes(items: list[Any], path: str, dropped: list[str], depth: int = 1) -> list[Any]:
+    """Keep valid siblings, including inside a group. Paths refer to the original array."""
+    kept: list[Any] = []
+    for index, shape in enumerate(items):
+        here = f"{path}.elements[{index}]"
+        if index >= (80 if depth == 1 else 60):
+            dropped.append(here)
+            continue
+        if (depth < MAX_SCENE_GROUP_DEPTH and isinstance(shape, dict)
+                and shape.get("shape") == "group" and isinstance(shape.get("elements"), list)):
+            nested = _salvage_shapes(shape["elements"], here, dropped, depth + 1)
+            if shape["elements"] and not nested:
+                continue
+            shape = {**shape, "elements": nested}
+        try:
+            kept.append(_SCENE_ELEMENT.validate_python(shape))
+        except ValidationError:
+            dropped.append(here)
+    return kept
+
+
+def build(payload: str, issues: list[str] | None = None) -> tuple[KbCanvasBlock, int]:
     """The checked canvas and how many components were left out; raises ``BlockError``."""
     raw, data_model = _messages(payload)
     if ROOT not in raw:
@@ -980,23 +1013,32 @@ def build(payload: str) -> tuple[KbCanvasBlock, int]:
         raise BlockError(f"The canvas needs a component with id \"{ROOT}\": the one everything else sits in.")
     valid: dict[str, KbCanvasComponentBase] = {}
     root_error = ""
+    omissions: dict[str, list[str]] = {}
+    details: list[str] = []
     for cid, data in raw.items():
+        if (data.get("component") == "Chart" and "variant" not in data
+                and isinstance(data.get("series"), list)
+                and any(isinstance(s, dict) and s.get("expr") is not None for s in data["series"])):
+            data = {**data, "variant": "plot"}
         try:
             valid[cid] = _COMPONENT.validate_python(data)
         except ValidationError as error:
             if data.get("component") == "Scene" and isinstance(data.get("elements"), list):
-                good: list[Any] = []
-                for el in data["elements"]:
-                    try:
-                        good.append(_SCENE_ELEMENT.validate_python(el))
-                    except ValidationError:
-                        continue
+                dropped: list[str] = []
+                good = _salvage_shapes(data["elements"], cid, dropped)
+                details.extend(dropped)
                 if good:
                     try:
-                        valid[cid] = _COMPONENT.validate_python({**data, "elements": good[:80]})
+                        valid[cid] = _COMPONENT.validate_python({**data, "elements": good})
+                        omissions[cid] = dropped
                         continue
                     except ValidationError:
                         pass
+            if data.get("component") == "Choice" and "Choice values must be unique" in str(error):
+                details.append(f"{cid}: Choice values must be unique")
+            if (data.get("component") == "Text" and isinstance(data.get("text"), str)
+                    and len(data["text"]) > 4000):
+                details.append(f"{cid}: Text exceeds 4000 characters")
             if cid == ROOT:
                 root_error = describe(error).replace("Invalid block data", "The root component is invalid")
     if ROOT not in valid:
@@ -1017,7 +1059,8 @@ def build(payload: str) -> tuple[KbCanvasBlock, int]:
         return True
 
     if not draw(ROOT, 1):
-        raise BlockError("The root component has nothing to show: its children are missing or invalid.")
+        raise BlockError("; ".join(details[:4]) or
+                         "The root component has nothing to show: its children are missing or invalid.")
     ordered: list[KbCanvasComponentBase] = []
 
     def walk(cid: str) -> None:
@@ -1027,7 +1070,9 @@ def build(payload: str) -> tuple[KbCanvasBlock, int]:
 
     walk(ROOT)
     block = KbCanvasBlock(kind="canvas", title=None, components=ordered, data_model=data_model)  # type: ignore[arg-type]
-    return block, len(raw) - len(ordered)
+    if issues is not None:
+        issues.extend(details)
+    return block, len(raw) - len(ordered) + sum(len(omissions.get(item.id, ())) for item in ordered)
 
 
 # -- text views -----------------------------------------------------------------------------
@@ -1093,7 +1138,7 @@ def markdown(block: KbCanvasBlock) -> list[str]:
                           [md.row([_cell(value) for value in row]) for row in component.rows]))
         elif isinstance(component, KbCanvasChart):
             unit = f", {md.cell(component.unit)}" if component.unit else ""
-            if component.labels is not None:
+            if component.labels is not None and all(series.values is not None for series in component.series):
                 header = ["", *(md.cell(series.name) + unit for series in component.series)]
                 rows = [
                     md.row([
@@ -1186,7 +1231,7 @@ def _cell(value: str | float | bool | None) -> str:
 def _number(value: float) -> str:
     if value == int(value) and abs(value) < 1e15:
         return str(int(value))
-    return f"{value:.6f}".rstrip("0").rstrip(".")
+    return repr(value)
 
 
 def plain(block: KbCanvasBlock) -> str:
@@ -1210,12 +1255,25 @@ def agent_fence(block: KbCanvasBlock) -> str:
 
 def catalog() -> dict[str, Any]:
     """The catalog for ``skaz_answer_blocks``: components, local functions, and Scene tokens."""
+    return deepcopy(_catalog())
+
+
+@lru_cache(maxsize=1)
+def _catalog() -> dict[str, Any]:
+    # References throughout the catalog resolve from the same root (#/$defs/...). Do not
+    # repeat the path and local function schemas for every component on the MCP wire.
+    definitions: dict[str, Any] = {}
+    components = {}
+    for name, model in COMPONENTS.items():
+        schema = _untitled(model.model_json_schema(by_alias=True))
+        for key, definition in schema.pop("$defs", {}).items():
+            if definitions.setdefault(key, definition) != definition:
+                raise ValueError(f"Conflicting canvas definition: {key}")
+        components[name] = schema
     return {
         "catalogId": CATALOG_ID,
-        "components": {
-            name: _untitled(model.model_json_schema(by_alias=True))
-            for name, model in COMPONENTS.items()
-        },
+        "$defs": definitions,
+        "components": components,
         "functions": {
             "calc": {"args": {"expr": "math/logic expression string (e.g. 'pi * r^2')"},
                      "returns": "number | boolean | string"},

@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import type { BbChatMessage, BbChatSnapshot, KbMessagePart } from '../types'
 import { LiveText } from './stream'
 import { PendingTurn, TurnView } from './turn'
+import { projectChatRows } from '../../../electron/bb/chatTimeline'
 import Rich from '../shared/rich'
 
 // The app loads the renderer before the first answer. Tests take it directly.
@@ -12,7 +13,6 @@ vi.mock('../shared/markdown', async load => ({ ...await load<{prepareMarkdown: (
 vi.mock('../core', () => ({ Icon: ({ name, className }: { name: string; className?: string }) => <svg data-icon={name} className={className} />, mark: vi.fn(), go: vi.fn() }))
 vi.mock('./SaveAnswer', () => ({ AnswerFooter: () => null }))
 vi.mock('../composer/references', () => ({ tokenLabel: vi.fn() }))
-vi.mock('./decisions', () => ({ Requests: () => null }))
 vi.mock('./question', () => ({ ClosedQuestion: () => null }))
 vi.mock('./dialogs', () => ({ linkTo: vi.fn() }))
 vi.mock('./answer', () => ({
@@ -30,20 +30,19 @@ const text = { type:'text', text:'First observations.' } as const
 function search(call_id: string, note: string) {
   return { type:'tool', name:'skaz_search', label:'Searching the library', note, status:'running', call_id } as const
 }
-function setup(initial: BbChatMessage, active = true) {
+function setup(initial: BbChatMessage, active = true, bus = new LiveText()) {
   const onStop = vi.fn()
   const retry = vi.fn()
-  const bus = new LiveText()
   const props = { index:0, last:true, chatId:'chat', engine:'codex' as const, writable:true,
-    live:active ? bus : undefined, onStop, retry }
+    live:active ? bus : undefined, onStop, retry:initial.state === 'failed' ? retry : undefined }
   const turn = (answer: BbChatMessage, plan?: BbChatSnapshot['plan']) =>
     <TurnView {...props} turn={{ id:'turn', answers:[answer] }} plan={plan}/>
-  const {container, rerender} = render(turn(initial))
+  const {container, rerender, unmount} = render(turn(initial))
   const change = (answer: BbChatMessage, plan?: BbChatSnapshot['plan']) => rerender(turn(answer,plan))
   const label = () => container.querySelector('.th__label')?.textContent
   const clock = () => container.querySelector('.th__time')?.textContent
   const caret = () => container.querySelector<HTMLElement>('.tx-caret')
-  return {onStop, retry, bus, container, change, label, clock, caret}
+  return {onStop, retry, bus, container, change, label, clock, caret, unmount}
 }
 const tick = (ms: number) => act(() => {vi.advanceTimersByTime(ms)})
 beforeEach(() => {
@@ -52,7 +51,18 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
-it('puts the current step and query below the words, without a cursor during five seconds of work', () => {
+it('leaves the tournament answer free of an automatic schedule check or correction controls', () => {
+  const question = {...message([]), id:'q', role:'user' as const, state:'done' as const,
+    input:{text:'Составь расписание по круговой системе. Первая команда дома.',mentions:[],attachments:[],quotes:[]}}
+  const answer = {...message([{type:'text',text:'| Тур | Матчи |\n|---|---|\n| 1 | A–B, C–D |\n| 2 | A–C, B–D |\n| 3 | B–C, A–D |'}]), state:'done' as const}
+  const {container} = render(<TurnView turn={{id:'turn',question,answers:[answer]}} index={0} last chatId="chat"
+    engine="codex" writable onStop={vi.fn()}/>)
+  expect(screen.getByText(/Составь расписание/)).toBeTruthy()
+  expect(container.querySelector('.schedule-check')).toBeNull()
+  expect(screen.queryByText(/Пересчёт по таблице/)).toBeNull()
+})
+
+it('puts the current step and query above the words, without a cursor during five seconds of work', () => {
   const {container, change, label, clock, caret} = setup(message([text]))
   expect(caret()?.hidden).toBe(false)
   tick(1000)
@@ -60,11 +70,41 @@ it('puts the current step and query below the words, without a cursor during fiv
   tick(5000)
   const answer = container.querySelector('.tx-live')!
   expect(answer.textContent).toContain(text.text)
-  expect(answer.compareDocumentPosition(container.querySelector('.th')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  expect(answer.compareDocumentPosition(container.querySelector('.th')!)).toBe(Node.DOCUMENT_POSITION_PRECEDING)
   expect(label()).toContain('Searching the library')
   expect(label()).toContain('plant colours')
-  expect(clock()).toBe('0:06')
+  expect(clock()).toBe('6 s')
   expect(caret()?.hidden).toBe(true)
+})
+
+it.each(['Searching the library','Searched the library'])('UX-04 switches on the closing snapshot before a tick (%s)', labelDone => {
+  const step = search('one','topic')
+  const {label,change} = setup(message([step]))
+  expect(label()).toContain('Searching the library')
+  const done = {...step,status:'done' as const,label:labelDone}
+  change(message([done,text]))
+  expect(label()).toBe('Writing answer')
+  change(message([done,text,search('two','next')]))
+  expect(label()).toContain('next')
+  change(message([done,text,{...done,call_id:'two'}]))
+  expect(label()).not.toContain('Writing answer')
+  expect(label()).not.toContain('Searching the library')
+})
+
+it('UX-04 ignores a recent stream fragment when a newer tool starts and resumes on the next snapshot', () => {
+  const bus = new LiveText()
+  bus.push({turnId:'one',items:[{fragmentId:'intro',firstSeq:1,lastSeq:3,createdAt:Date.now(),text:'Intro'}]})
+  const {label,change} = setup(message([text]),true,bus)
+  tick(1000)
+  expect(label()).toBe('Writing answer')
+  const call = search('op','current')
+  const running = message([text,call])
+  running.bbAssistant={turnId:'one',fragments:[{id:'intro',sourceSeqStart:1,sourceSeqEnd:3,partStart:0,partEnd:1},
+    {id:'tool',callId:'op',sourceSeqStart:4,sourceSeqEnd:4,partStart:1,partEnd:2}]}
+  change(running)
+  expect(label()).toContain('current')
+  change(message([text,{...call,status:'done'},text]))
+  expect(label()).toBe('Writing answer')
 })
 
 it('counts silence from the last real change, ignoring replay and recovering on new prose', () => {
@@ -77,26 +117,130 @@ it('counts silence from the last real change, ignoring replay and recovering on 
   expect(label()).toContain('Searching the library')
   change(message([text, search('two','first')]))
   tick(5000)
-  expect(label()).toContain('No news from Codex for')
-  expect(clock()).toBe('0:34')
+  expect(label()).toContain('Last update')
+  expect(clock()).toBe('1 min 13 s')
   fireEvent.click(screen.getByRole('button', {name:'Stop'}))
   expect(onStop).toHaveBeenCalledOnce()
   const update = {turnId:'one', items:[{fragmentId:'part', firstSeq:1, lastSeq:2, createdAt:1, text:text.text + ' More'}]}
-  bus.push(update)
+  act(() => bus.push(update))
   tick(1000)
-  expect(label()).toContain('Searching the library')
-  expect(clock()).toBe('1:14')
+  expect(label()).toContain('Writing answer')
+  expect(clock()).toBe('1 min 14 s')
   expect(caret()?.hidden).toBe(false)
   tick(28_000)
   bus.push(update)
   tick(2000)
-  expect(label()).toContain('No news from Codex for')
+  expect(label()).toContain('Last update')
   expect(caret()?.hidden).toBe(true)
 })
 
-it('keeps the 10-second slow start and the minimum step display time with plan priority', () => {
+it('CH-39 changes the empty turn at 10 s and at 30 s, then clears silence on the next step without a tick', () => {
   const {label, change} = setup(message([]))
-  expect(label()).toBe('Starting Codex')
+  tick(9999)
+  expect(label()).toBe('Waiting for Codex')
+  tick(1)
+  expect(label()).toBe('Codex hasn’t answered yet')
+  tick(19_999)
+  expect(label()).toBe('Codex hasn’t answered yet')
+  tick(1)
+  expect(label()).toBe('Last update 30 s ago')
+  change(message([search('new', 'new search')]))
+  expect(label()).toContain('new search')
+})
+
+it.each(['parts','fragments'])('CH-39 restores the last parallel result from %s, not the tab opening time', source => {
+  const a = {...search('a','still running'),started_at:start}
+  const b = {...search('b','second'),started_at:start}
+  const initial = setup(message([a,b]))
+  tick(29_000)
+  const next = message([a, {...b,status:'done',duration_ms:source === 'parts' ? 29_000 : null}])
+  if (source === 'fragments') {
+    next.bbAssistant = {turnId:'one',fragments:[
+      {id:'a',callId:'a',sourceSeqStart:1,sourceSeqEnd:1,partStart:0,partEnd:1,startedAt:Date.parse(start)},
+      {id:'b',callId:'b',sourceSeqStart:2,sourceSeqEnd:3,partStart:1,partEnd:2,startedAt:Date.parse(start),completedAt:Date.now()},
+    ]}
+  }
+  initial.change(next)
+  tick(1000)
+  expect(initial.label()).toContain('still running')
+  initial.unmount()
+  tick(28_000)
+  const restored = setup(next)
+  restored.change({...next,parts:[...next.parts]})
+  tick(999)
+  expect(restored.label()).toContain('still running')
+  tick(1)
+  expect(restored.label()).toBe('Last update 30 s ago')
+  restored.unmount()
+  tick(1000)
+  const resumed = setup(next)
+  expect(resumed.label()).toBe('Last update 31 s ago')
+  act(() => resumed.bus.push({turnId:'one',items:[{fragmentId:'part',firstSeq:4,lastSeq:4,createdAt:Date.now(),text:'New prose'}]}))
+  tick(32)
+  expect(resumed.label()).not.toContain('Last update')
+})
+
+it('CH-39 restores slow start and the quiet threshold when switching between tabs', () => {
+  tick(10_000)
+  const first = setup(message([]))
+  expect(first.label()).toBe('Codex hasn’t answered yet')
+  first.unmount()
+  tick(20_000)
+  const restored = setup(message([]))
+  expect(restored.label()).toBe('Last update 30 s ago')
+})
+
+it('CH-39 treats a replayed sentence as old work until a genuinely new delta arrives', () => {
+  tick(65_000)
+  const {bus,label} = setup(message([]))
+  const update = {turnId:'one',lastTextAt:Date.now() - 35_000,
+    items:[{fragmentId:'p',firstSeq:1,lastSeq:2,createdAt:Date.now() - 41_000,text:'Old sentence'}]}
+  act(() => bus.push(update))
+  expect(label()).toBe('Last update 35 s ago')
+  tick(1000)
+  expect(label()).toBe('Last update 36 s ago')
+  act(() => bus.push({...update,lastTextAt:Date.now()}))
+  expect(label()).toBe('Last update 36 s ago')
+  act(() => bus.push({...update,lastTextAt:Date.now(),items:[{...update.items[0]!,lastSeq:3,text:'Old sentence. New sentence.'}]}))
+  expect(label()).not.toContain('Last update')
+})
+
+it('CH-39 listens only while waiting, ignores a different turn and releases the listener on unmount', () => {
+  const bus = new LiveText()
+  const subscribe = bus.onText
+  let active = 0
+  const notified = vi.fn()
+  const listen = vi.spyOn(bus,'onText').mockImplementation(fn => {
+    ++active
+    const remove = subscribe((id,at) => {notified(id); fn(id,at)})
+    return () => {--active; remove()}
+  })
+  const answer = message([])
+  answer.bbAssistant = {turnId:'one',fragments:[]}
+  const {label,unmount} = setup(answer,true,bus)
+  const push = (turnId: string, seq: number) => act(() => bus.push({turnId,
+    items:[{fragmentId:'p',firstSeq:1,lastSeq:seq,createdAt:Date.now(),text:'Changed line '+seq}]}))
+  tick(30_000)
+  expect(active).toBe(1)
+  push('other',1)
+  expect(label()).toContain('Last update')
+  push('one',1)
+  expect(active).toBe(0)
+  expect(label()).not.toContain('Last update')
+  for (let i = 2; i < 100; ++i) {push('one',i)}
+  expect(notified).toHaveBeenCalledTimes(2)
+  expect(listen).toHaveBeenCalledOnce()
+  tick(30_000)
+  expect(active).toBe(1)
+  unmount()
+  expect(active).toBe(0)
+  push('one',100)
+  expect(notified).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the 10-second slow start and updates the active plan immediately', () => {
+  const {label, change} = setup(message([]))
+  expect(label()).toBe('Waiting for Codex')
   tick(10_000)
   expect(label()).toBe('Codex hasn’t answered yet')
   expect(screen.getByRole('button', {name:'Stop'})).toBeTruthy()
@@ -107,10 +251,27 @@ it('keeps the 10-second slow start and the minimum step display time with plan p
       {text:'Fetch',status:'completed'}, {text:'Compare the numbers',status:'in_progress'}, {text:'Save',status:'pending'},
     ],
   })
-  tick(1100)
-  expect(label()).toContain('first')
+  expect(label()).toContain('Compare the numbers')
   tick(1000)
   expect(label()).toMatch(/^Step 2 of 3 · Compare the numbers/)
+})
+
+it('shows one stop before the first word, including when the turn is reopened', () => {
+  const {change, container} = setup({...message([]),state:'cancelled'}, false)
+  const check = () => {
+    expect(container.textContent?.match(/Stopped/gu)).toHaveLength(1)
+    expect(container.textContent).not.toMatch(/partial|incomplete/iu)
+  }
+  check()
+  change({...message([search('a','')]), state:'interrupted'})
+  check()
+  expect(screen.queryByRole('button',{name:'Retry delivery'})).toBeNull()
+})
+
+it('explains an incomplete reply only when the stopped turn contains an answer', () => {
+  const {container} = setup({...message([text]),state:'cancelled'}, false)
+  expect(container.textContent?.match(/Stopped/gu)).toHaveLength(1)
+  expect(container.textContent).toContain('This answer is incomplete.')
 })
 
 it('gives a failed turn one reason and a direct retry', () => {
@@ -120,7 +281,7 @@ it('gives a failed turn one reason and a direct retry', () => {
   const {retry} = setup(answer, false)
   expect(screen.getAllByRole('alert')).toHaveLength(1)
   expect(screen.getByRole('alert').textContent).toContain('Agent connection closed.')
-  fireEvent.click(screen.getByRole('button',{name:'Try again'}))
+  fireEvent.click(screen.getByRole('button',{name:'Retry delivery'}))
   expect(retry).toHaveBeenCalledOnce()
 })
 
@@ -143,6 +304,156 @@ it('keeps the previous plan inside its own work disclosure even when there were 
   expect(fold?.querySelector('button, [data-st=run], [data-st=wait]')).toBeNull()
 })
 
+it.each([
+  ['deny', 'read', 'i2', 'bb-turn:a', 1, 0],
+  ['deny', 'read', 'i3', 'bb-turn:a', 2, 1],
+  ['deny', 'read', null, 'bb-turn:a', 2, 1],
+  ['allow_once', 'read', 'i2', 'bb-turn:a', 2, 1],
+  ['allow_chat', 'list', 'i2', 'bb-turn:a', 2, 1],
+  ['deny', 'list', 'i2', 'bb-turn:a', 2, 1],
+  ['deny', 'read', 'i2', 'bb-turn:other', 1, 1],
+] as const)('projects %s for %s (%s in %s) without inferring a denial from a failed read',
+  async (decision,detail,itemId,messageId,rowCount,failures) => {
+    const answers=await projectChatRows([{
+      sourceSeqStart:15,sourceSeqEnd:19,createdAt:1000,turnId:'a',id:'row-1',kind:'work',
+      workKind:'file-read',callId:'i2',status:'failed',durationMs:16_000,
+    }],{engine:'opencode',model:null,live:false,resolveSources:async()=>[]})
+    const part = {kind:'approval' as const,id:'r1',subject:'tool_use' as const,detail,itemId,messageId,
+      note:'SKILL.md',reason:null,decisions:[]}
+    const {container}=render(<TurnView index={0} last={false} chatId="chat" engine="opencode" writable
+      turn={{id:'turn',answers}} decisions={{native:[],product:[],resolved:[{decision,part}]}}/>)
+    fireEvent.click(container.querySelector<HTMLButtonElement>('.th__sum')!)
+    expect(container.querySelectorAll('.calls .call')).toHaveLength(rowCount)
+    expect(container.querySelectorAll('.call[data-state="error"]')).toHaveLength(failures)
+    expect(container.querySelector('.th__err')?.textContent).toBe(failures?'1 failed':undefined)
+    expect(container.textContent).not.toContain('tool_use')
+    if (decision === 'allow_chat') {expect(container.textContent).toContain('Allowed in this chat')}
+    if(!failures){
+      expect(container.querySelector('.call[data-state="denied"]')?.textContent).toContain('SKILL.md')
+      expect(container.textContent).toContain('Denied')
+      expect(container.textContent).toContain('16 s')
+    }
+  })
+
+it.each([['en','Request to a connected app','Denied by you'],['ru','Запрос к подключённому приложению','Вы отклонили запрос']])(
+  'distinguishes a native MCP refusal, a separate failure and a product denial (%s)', (lang,request,refusal) => {
+    const previous = document.documentElement.lang
+    document.documentElement.lang = lang
+    try {
+      const tool = {type:'tool',name:'skaz_mcp_call',label:'Request to a connected app',duration_ms:13_000} as const
+      const denied = {...tool,status:'stopped',call_id:'a',denied:true,deniedByUser:true} as const
+      const answer = message([denied,{...tool,call_id:'b',status:'error',duration_ms:750},{...tool,call_id:'c',status:'done'}])
+      answer.state='done'
+      const {container}=render(<TurnView index={0} last chatId="chat" engine="codex" writable
+        turn={{id:'turn',answers:[answer]}} decisions={{native:[],resolved:[],product:[{
+          kind:'mcp_call',id:'permission',title:'PRIVATE',detail:'PRIVATE',status:'denied',decisions:[],effect:null,undoable:false,
+          mcp:{connectionId:'ext',name:'Calendar',operation:'list',scope:'denied',recipient:'PRIVATE'},
+        }]}}/>)
+      fireEvent.click(container.querySelector<HTMLButtonElement>('.th__sum')!)
+      const calls=container.querySelectorAll('.calls .call')
+      expect([...calls].map(row=>row.getAttribute('data-state'))).toEqual(['denied','error','ok','denied'])
+      expect(calls[0]?.textContent).toContain(refusal)
+      expect(calls[1]?.textContent).toContain('<1')
+      expect(calls[2]?.textContent).toBe(request)
+      expect(calls[3]?.textContent).toContain('Calendar · list')
+      expect(container.textContent).not.toMatch(/PRIVATE|13 s|13 с|Contacted/)
+    } finally {document.documentElement.lang = previous}
+  })
+
+it('keeps verified MCP recipient names and localizes grouped activity without raw execute names', () => {
+  const previous = document.documentElement.lang
+  document.documentElement.lang = 'ru'
+  try {
+    const answer = message([{type:'tool',name:'tool-search',call_id:'grp1',
+      label:'Selected tools ×2, updating memory',status:'error',duration_ms:821}])
+    answer.state = 'done'
+    const {container}=render(<TurnView index={0} last chatId="chat" engine="opencode" writable
+      turn={{id:'turn',answers:[answer]}} decisions={{native:[],resolved:[],product:[{
+        kind:'mcp_call',id:'receipt',title:'PRIVATE',detail:'PRIVATE',status:'allowed',decisions:[],effect:'applied',undoable:false,
+        mcp:{connectionId:'ext',name:'Календарь',operation:'Свободные окна',scope:'once',recipient:'https://example.test'},
+      }]}}/>)
+    fireEvent.click(container.querySelector<HTMLButtonElement>('.th__sum')!)
+    expect(container.textContent).toContain('Выбор инструментов ×2, обновляю память')
+    expect(container.textContent).toContain('Календарь · Свободные окна')
+    expect(container.textContent).toContain('Ошибка')
+    expect(container.textContent).toContain('<1 с')
+    expect(container.textContent).not.toMatch(/PRIVATE|updating memory|Selected tools/)
+  } finally {
+    document.documentElement.lang = previous
+  }
+})
+
+it('leaves a failed read in another answer with the same item ID visible beside a denied read', async () => {
+  const answers=await projectChatRows(['earlier','current'].map((turnId,i)=>({
+    sourceSeqStart:i+1,createdAt:1000+i,turnId,id:'row-'+turnId,kind:'work',
+    workKind:'file-read',callId:'reused',status:'failed',durationMs:(i+1)*1000,
+  })),{engine:'opencode',model:null,live:false,resolveSources:async()=>[]})
+  const part = {kind:'approval' as const,id:'r1',subject:'tool_use' as const,detail:'read',
+    itemId:'reused',messageId:'bb-turn:current',note:'SKILL.md',reason:null,decisions:[]}
+  const {container}=render(<TurnView index={0} last={false} chatId="chat" engine="opencode" writable
+    turn={{id:'turn',answers}} decisions={{native:[],product:[],resolved:[{decision:'deny',part}]}}/>)
+  fireEvent.click(container.querySelector<HTMLButtonElement>('.th__sum')!)
+  expect(container.querySelectorAll('.calls .call')).toHaveLength(2)
+  expect(container.querySelector('.call[data-state="error"]')?.textContent).toContain('1 s')
+  expect(container.querySelector('.call[data-state="denied"]')?.textContent).toContain('2 s')
+  expect(container.querySelector('.th__err')?.textContent).toBe('1 failed')
+})
+
+it.each([
+  ['completed',36_850,37_000,'<1 s'],
+  ['failed',36_850,37_000,'<1 s'],
+  ['completed',undefined,37_000,''],
+  ['completed',36_850,undefined,''],
+] as const)('CH-09 orders confirmed reads before later calls and excludes permission wait (%s, %s, %s)',
+  async (status,resolvedAt,completedAt,duration) => {
+    const row = {kind:'work',turnId:'test',status:'completed',createdAt:1000}
+    const answers = await projectChatRows([
+      {...row,sourceSeqStart:14,sourceSeqEnd:14,id:'raw',workKind:'tool',status:'pending',callId:'read-a',toolName:'read'},
+      {...row,sourceSeqStart:15,sourceSeqEnd:19,id:'file',workKind:'file-read',callId:'read-a',
+        status,startedAt:1000,completedAt,durationMs:36_000},
+      {...row,sourceSeqStart:23,sourceSeqEnd:24,id:'next',workKind:'command',callId:'other',createdAt:38_000,durationMs:2200},
+    ],{engine:'opencode',model:null,live:false,resolveSources:async()=>[]})
+    const part={kind:'approval' as const,subject:'tool_use' as const,id:'grant',itemId:'read-a',messageId:'bb-turn:test',
+      detail:'read',note:'SKILL.md',reason:null,decisions:[],resolvedAt,resolvedSeq:18}
+    const {container}=render(<TurnView index={0} last={false} chatId="chat" engine="opencode" writable
+      turn={{id:'turn',answers}} decisions={{native:[],product:[],resolved:[{decision:'allow_once',part}]}}/>)
+    fireEvent.click(container.querySelector<HTMLButtonElement>('.th__sum')!)
+    const calls=container.querySelectorAll<HTMLElement>('.calls .call')
+    expect(calls).toHaveLength(3)
+    expect(calls[0]?.textContent).toContain('Read skill instructions')
+    expect(calls[0]?.textContent).toContain('Allowed once')
+    expect(calls[1]?.dataset.state).toBe(status==='completed'?'ok':'error')
+    expect(calls[1]?.querySelector('.call__t')?.textContent).toBe(duration)
+    expect(calls[2]?.textContent).toContain('Ran a command')
+    expect(calls[2]?.textContent).toContain('2 s')
+    expect(container.querySelector('.calls')?.textContent).not.toContain('36 s')
+  })
+
+it('CH-09 does not extend a permission to another read or count its wait in a command', async () => {
+  const row={kind:'work',turnId:'test',status:'completed',createdAt:1000,startedAt:1000}
+  const answers=await projectChatRows([
+    {...row,id:'one',workKind:'file-read',callId:'read',sourceSeqStart:3,sourceSeqEnd:9,completedAt:37_000},
+    {...row,id:'two',workKind:'file-read',callId:'read-2',sourceSeqStart:10,sourceSeqEnd:11,
+      startedAt:38_000,completedAt:40_000},
+    {...row,id:'cmd',workKind:'command',callId:'run',sourceSeqStart:12,sourceSeqEnd:18,
+      startedAt:41_000,completedAt:65_000,durationMs:300},
+  ],{engine:'opencode',model:null,live:false,resolveSources:async()=>[]})
+  const part={kind:'approval' as const,messageId:'bb-turn:test',reason:null,decisions:[]}
+  const {container}=render(<TurnView index={0} last={false} chatId="chat" engine="opencode" writable
+    turn={{id:'turn',answers}} decisions={{native:[],product:[],resolved:[
+      {decision:'allow_once',part:{...part,id:'c',subject:'command',detail:null,itemId:'run',resolvedAt:60_000,resolvedSeq:16}},
+      {decision:'allow_once',part:{...part,id:'r',subject:'tool_use',detail:'read',itemId:'read',resolvedAt:36_500,resolvedSeq:8}},
+    ]}}/>)
+  fireEvent.click(container.querySelector<HTMLButtonElement>('.th__sum')!)
+  const calls=container.querySelectorAll('.calls .call')
+  expect(calls).toHaveLength(5)
+  expect(calls[0]?.textContent).toContain('Allowed once')
+  expect(calls[1]?.querySelector('.call__t')?.textContent).toBe('<1 s')
+  expect(calls[2]?.querySelector('.call__t')?.textContent).toBe('2 s')
+  expect(calls[3]?.textContent).toContain('Allowed once')
+  expect(calls[4]?.querySelector('.call__t')?.textContent).toBe('<1 s')
+})
+
 it('keeps only the final failure and supports retry without an assistant message', () => {
   const answer = message([text])
   answer.state = 'failed'
@@ -156,7 +467,7 @@ it('keeps only the final failure and supports retry without an assistant message
   expect(screen.getByRole('alert').textContent).toContain('Final failure')
   expect(screen.queryByText('Earlier failure')).toBeNull()
   rerender(failed([]))
-  fireEvent.click(screen.getByRole('button',{name:'Try again'}))
+  fireEvent.click(screen.getByRole('button',{name:'Retry delivery'}))
   expect(retry).toHaveBeenCalledOnce()
 })
 
@@ -169,11 +480,19 @@ it('opens the exact Explore search under its original answer, even after a follo
   expect(go).toHaveBeenCalledWith('explore',{tab:'chat',run:'run-1'})
 })
 
-it.each([true, false])('shows a pending send until a real turn starts (sending %s)', sending => {
+it('leaves just the dock stop button when a new chat starts', () => {
+  const pending = { text:'New question',agent:'Codex',begin:0,started:Date.now() }
+  const {container}=render(<><PendingTurn pending={pending}/><button type="button">Stop</button></>)
+  expect(container.querySelector('.work-stop')).toBeNull()
+  expect(screen.getAllByRole('button',{name:'Stop'})).toHaveLength(1)
+})
+
+it.each([true, false])('shows a pending send until a real turn starts (sending %s)', async sending => {
   const pending = { text: 'Next question', agent: 'Codex', begin: 0, started: Date.now(), sending }
   const {container} = render(<PendingTurn pending={pending} onStop={vi.fn()} />)
-  tick(110_000)
-  expect(container.querySelector('.th__label')?.textContent).toBe('Waiting to send')
+  await act(async () => {await vi.advanceTimersByTimeAsync(110_000)})
+  expect(container.querySelector('.th__label')?.textContent).toContain(sending ? 'Waiting to send' : 'Last update')
+  expect(container.querySelector('.th__time')?.textContent).toBe('1 min 50 s')
 })
 
 it('says the agent is starting while the private service is not ready', async () => {
@@ -185,11 +504,12 @@ it('says the agent is starting while the private service is not ready', async ()
   vi.unstubAllGlobals()
 })
 
-it('keeps the waiting label during the gap between a saved question and its turn', () => {
+it('distinguishes a sent question from the transport and keeps total elapsed time', () => {
   const {container} = render(<TurnView index={0} chatId="chat" engine="codex" last writable
     turn={{id:'handoff', answers:[]}} live={new LiveText()} />)
   tick(110_000)
-  expect(container.querySelector('.th__label')?.textContent).toBe('Waiting to send')
+  expect(container.querySelector('.th__label')?.textContent).toContain('Last update')
+  expect(container.querySelector('.th__time')?.textContent).toBe('1 min 50 s')
 })
 
 it('shows the browser refusal in web search history', () => {
@@ -201,6 +521,34 @@ it('shows the browser refusal in web search history', () => {
     }]}} />)
   fireEvent.click(screen.getByRole('button', {name:/Work/}))
   expect(screen.getByText(detail)).toBeTruthy()
+})
+
+it('places three web decisions before their respective searches and the final page read in native order',async()=>{
+  // Isolated BB trace. Only native sequence numbers and epoch milliseconds
+  // are retained. Names, identities and the repeated query are synthetic.
+  const calls=[
+    [22,31,1_797_795_716_887,1_797_795_843_047,1_797_795_854_715],
+    [37,41,1_797_795_857_222,1_797_795_869_065,1_797_795_870_637],
+    [47,51,1_797_795_872_439,1_797_795_880_750,1_797_795_882_473],
+    [57,58,1_797_795_885_181,null,1_797_795_885_872],
+  ] as const
+  const answers=await projectChatRows(calls.map(([sourceSeqStart,sourceSeqEnd,startedAt,decision,completedAt],i)=>({
+    sourceSeqStart,sourceSeqEnd,startedAt,completedAt,createdAt:startedAt,turnId:'turn',id:'row-'+i,
+    kind:'work',workKind:'tool',toolName:decision?'skaz_web_search':'skaz_web_read',callId:'call-'+i,
+    status:'completed',toolArgs:{query:'same'},
+  })),{engine:'codex',model:null,live:false,resolveSources:async()=>[]})
+  // SKAZ lists the newest records first. Its clock has one-second precision.
+  const product=calls.flatMap(([,,,eventAt],i)=>eventAt?[{
+    kind:'web_search' as const, status:'allowed' as const, title:'Grant '+(i+1),id:'record-'+i,detail:null,
+    effect:'applied' as const, decisions:[],undoable:false,
+    webSearch:{engine:'codex' as const,query:'same',requestedAt:Math.floor(eventAt/1000)*1000},
+  }]:[]).reverse()
+  const {container}=render(<TurnView index={0} last chatId="chat" engine="codex" writable
+    turn={{id:'turn',answers}} decisions={{native:[],resolved:[],product}}/>)
+  fireEvent.click(screen.getByRole('button',{name:/Work/}))
+  expect([...container.querySelectorAll('.calls .call__lb')].map(row=>row.firstChild?.textContent)).toEqual([
+    'Grant 1','Searched the web','Grant 2','Searched the web','Grant 3','Searched the web','Read a web page',
+  ])
 })
 
 const ask = (id: string, content: string): BbChatMessage => ({ ...message([{ type:'text', text:content }]), id, role:'user', state:'done' })
@@ -220,8 +568,9 @@ it.each([
   expect(second?.hasAttribute('data-long')).toBe(false)
 })
 
+const thought = (id: string) => ({ type: 'tool', name: 'reasoning', label: 'Thought', call_id: id, status: 'unknown' }) as const
 it('collapses bare reasoning spam, uses semantic icons (including tool-search) without clock dial and reports Drawing visual canvas during live canvas streaming', () => {
-  const thought = (id: string) => ({ type: 'tool', name: 'reasoning', label: 'Thought', call_id: id, status: 'unknown' }) as const
+
   const select = { type: 'tool', name: 'tool-search', label: 'Selected tools', call_id: 's1', status: 'done' } as const
   const doneCanvas = { type: 'tool', name: 'skaz_answer_blocks', label: 'Prepared visual layout', call_id: 'b1', status: 'done' } as const
   const bus = new LiveText()
@@ -230,6 +579,8 @@ it('collapses bare reasoning spam, uses semantic icons (including tool-search) w
     turn={{ id: 't', answers: [ans] }} live={bus} />)
   expect(container.querySelector('.w54-dial')).toBeNull()
   expect(container.querySelector('.g-work')).not.toBeNull()
+  expect(container.querySelectorAll('.call')).toHaveLength(0)
+  fireEvent.click(container.querySelector('button.th__sum')!)
   expect(container.querySelectorAll('.call')).toHaveLength(2)
   expect([...container.querySelectorAll('.call__ic svg')].map(el => el.getAttribute('data-icon'))).toEqual(['sparkles', 'layout-grid'])
   act(() => {
@@ -239,4 +590,69 @@ it('collapses bare reasoning spam, uses semantic icons (including tool-search) w
   })
   tick(2100)
   expect(container.querySelector('.th__label')?.textContent).toBe('Drawing visual canvas')
+})
+
+it('leaves cold start on the first ready sample without a session change', async () => {
+  vi.stubGlobal('skazPaper', {bbPhase: vi.fn().mockResolvedValueOnce('waiting').mockResolvedValue('ready')})
+  try {
+    const pending = { text:'Message', agent:'Codex', begin:0, started:Date.now(), sending:true }
+    const {container} = render(<PendingTurn pending={pending} onStop={vi.fn()}/>)
+    await act(async()=>{await vi.advanceTimersByTimeAsync(850)})
+    expect(container.querySelector('.th__label')?.textContent).toBe('Starting Codex')
+    await act(async()=>{await vi.advanceTimersByTimeAsync(850)})
+    expect(container.querySelector('.th__label')?.textContent).toBe('Waiting to send')
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('keeps public commentary in the work log above the next tool while live and on replay', () => {
+  const answer = message([text, search('one','plants')])
+  answer.bbAssistant = {turnId:'one',fragments:[
+    {id:'first',phase:'commentary',sourceSeqStart:1,sourceSeqEnd:2,partStart:0,partEnd:1},
+    {id:'tool',callId:'one',sourceSeqStart:3,sourceSeqEnd:3,partStart:1,partEnd:2},
+  ]}
+  const {container,bus} = setup(answer)
+  bus.push({turnId:'one',items:[{fragmentId:'first',firstSeq:1,lastSeq:4,createdAt:1,text:text.text}]})
+  tick(800)
+  expect(container.querySelector('.work-comment')?.textContent).toBe(text.text)
+  expect(screen.getAllByText(text.text)).toHaveLength(1)
+  fireEvent.click(container.querySelector('button.th__sum')!)
+  expect(screen.getByRole('button',{name:'Copy update'})).toBeTruthy()
+  expect(screen.getAllByText(text.text)).toHaveLength(1)
+})
+
+it('keeps an explicit decline beside the test rather than reporting a failed or completed creation',()=>{
+  for (const status of ['done','error'] as const) {
+    const a = message([{type:'tool',name:'skaz_study_make_test',label:'Prepared a test',status,call_id:'test'}])
+    const {container, unmount} = render(<TurnView index={0} last chatId="chat" engine="codex" writable
+      turn={{id:'turn',answers:[a]}} decisions={{native:[], resolved:[], product:[{
+        id:'perm',kind:'question',purpose:'study_consent',status:'answered',answer:'Отмена',decisions:[],effect:null,
+        detail:null,title:'Question',questions:[],late:false,undoable:false,
+      }]}}/>)
+    fireEvent.click(container.querySelector('button.th__sum')!)
+    expect(container.textContent).not.toMatch(/failed|Prepared a test/iu)
+    expect(container.querySelector('.call[data-state="denied"]')?.textContent).toContain('Отмена')
+    unmount()
+  }
+})
+
+it('groups repeated successful lookups and preserves their durations',()=>{
+  const {container} = setup(message([1,2,3].map(i=>({...search(String(i),'plants'),label:'Searched library',status:'done',duration_ms:i*1000}))),false)
+  fireEvent.click(container.querySelector('button.th__sum')!)
+  const nested = container.querySelector('details')
+  expect(nested?.querySelector('summary')?.textContent).toMatch(/Searched library.*×3/u)
+  expect(nested?.textContent).toMatch(/1 s.*2 s.*3 s/u)
+})
+
+it('localizes the activity summary, counts and different terminal outcomes',()=>{
+  const lang=document.documentElement.lang
+  document.documentElement.lang='ru'
+  try {
+    const calls = ['cancelled','interrupted'].map((termination,i)=>({...search(String(i),''),status:'stopped' as const,termination}))
+    const {container}=setup(message([...calls,{...search('done',''),found_materials:7,label:'Searched the library',status:'done'}]),false)
+    fireEvent.click(container.querySelector('button.th__sum')!)
+    expect(container.textContent).toContain('7 материалов')
+    expect(container.textContent).toContain('Прервано')
+    expect(container.textContent).toContain('Отменено')
+    expect(container.textContent).not.toMatch(/library|stopped|materials/iu)
+  } finally {document.documentElement.lang=lang}
 })

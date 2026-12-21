@@ -149,9 +149,8 @@ export function useAgentChoice(chatId: string | null): AgentChoice | null {
  * Message field (v3/v4/v21/v39): text with @-mention and quote tokens, "+" attachments, agent +
  * model + effort, dictation, send/stop. Height grows like text up to five lines, then scrolls.
  */
-export function Composer({ chatId, placeholder, active: paneActive = true, handleImagePaste, onLatest, onBranch }: {
+export function Composer({ chatId, placeholder, active: paneActive = true, handleImagePaste, onLatest }: {
   onLatest?: () => void;
-  onBranch?: () => void;
   chatId: string | null;
   placeholder?: string;
   active?: boolean;
@@ -979,7 +978,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         data-state={stopMessage ? 'running' : canSend ? queueWhileWorking ? 'queue' : 'draft' : 'idle'} data-testid="composer" {...(canEdit ? mentionDrop.handlers : {})}>
         {chatId && onLatest && <button type="button" className="cmp-latest cmp-latest--pill" aria-label="Back to latest answer" onClick={onLatest}><PaperIcon name="arrow-down" /></button>}
           {nativeThread && paneActive && chatId &&
-          <ContextMeter key={'context:' + chatId} chatId={chatId} cursor={open?.cursor} onBranch={onBranch} />}
+          <ContextMeter key={'context:' + chatId} chatId={chatId} cursor={open?.cursor} />}
         {canEdit && mentionDrop.overlay}
         {pinned && <div className="kb-pickbar" role="group" aria-label="Asking about a selection">
           <span className="kb-pickbar__what" title={pinned.dataset.full}><Icon name="pin" size={13} />{pinned.textContent}</span>

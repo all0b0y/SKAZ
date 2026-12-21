@@ -596,7 +596,7 @@ export interface KbCanvasRow {
   children: Array<string>;
 }
 
-/** Universal declarative vector canvas (shapes, arrows, paths, parametric curves, groups, click selection). */
+/** Universal declarative vector canvas (shapes, arrows, paths, curves, groups, selection). */
 export interface KbCanvasScene {
   id: string;
   visible?: boolean | KbCanvasDataPath | KbCanvasCall | null;
@@ -676,6 +676,7 @@ export interface KbCanvasSceneLine {
   x2: number | KbCanvasDataPath | KbCanvasCall;
   y2: number | KbCanvasDataPath | KbCanvasCall;
   arrow?: "none" | "end" | "start" | "both";
+  label?: string | KbCanvasDataPath | KbCanvasCall | null;
   tone?: "ink" | "muted" | "accent" | "positive" | "negative" | "caution" | "info" | KbCanvasDataPath | KbCanvasCall;
   stroke?: "solid" | "dashed" | "dotted" | "none" | KbCanvasDataPath | KbCanvasCall;
   strokeWidth?: number | null;
@@ -976,6 +977,7 @@ export interface KbChatSearchRules {
   sources_only: boolean;
   sources: Array<KbSourceRef>;
   excluded: Array<KbSourceRef>;
+  web_revision?: string | null;
   settings: KbSearchSettings;
   web: KbWebRules | null;
   active: KbRulesInForce;
@@ -986,6 +988,7 @@ export interface KbChatSearchRules {
 }
 
 export interface KbChatSearchRulesUpdate {
+  web_revision?: string | null;
   web?: KbWebRules | null;
   sources_only?: boolean;
   sources?: Array<string>;
@@ -1480,6 +1483,8 @@ export interface KbExternalItem {
   warning?: string | null;
   publisher?: string | null;
   version?: string | null;
+  alias?: string | null;
+  description?: string | null;
   id: string;
   url?: string | null;
   active: boolean;
@@ -1525,6 +1530,8 @@ export interface KbFigure {
   regions: Array<KbPageRegion>;
   data: KbChartData | null;
   diagram?: KbFigureDiagram | null;
+  after_seg?: number | null;
+  hidden_segs?: Array<number>;
 }
 
 export interface KbFigureDiagram {
@@ -3261,6 +3268,8 @@ export interface KbSearchSettings {
   only_on?: boolean;
   only?: Array<string>;
   prefer?: Array<string>;
+  source_chat_id?: string | null;
+  source_web_revision?: string | null;
   beta?: boolean;
   focus?: KbFocus | null;
 }
@@ -3326,7 +3335,9 @@ export interface KbSeries {
 }
 
 export interface KbSetToolActive {
-  active: boolean;
+  active?: boolean | null;
+  alias?: string | null;
+  revoke?: boolean;
 }
 
 export interface KbSettingsHealth {
@@ -4501,13 +4512,6 @@ export interface KbEndpoints {
     body: KbSend;
     response: KbSendResult;
     status: 202;
-  };
-  "POST /kb/chats/{chat_id}/messages/{message_id}/branch": {
-    path: { chat_id: string; message_id: string };
-    query: Record<string, never>;
-    body: never;
-    response: KbChat;
-    status: 201;
   };
   "POST /kb/chats/{chat_id}/messages/{message_id}/edit": {
     path: { chat_id: string; message_id: string };
@@ -6352,7 +6356,7 @@ export interface KbEndpoints {
   };
   "GET /kb/wiki/catalog": {
     path: Record<string, never>;
-    query: { kind?: "concept" | "note" | "analysis" | "folder" | null; ids?: string | null; limit?: number; after_key?: string | null; after_id?: string | null };
+    query: { kind?: "concept" | "note" | "folder" | "analysis" | null; ids?: string | null; limit?: number; after_key?: string | null; after_id?: string | null };
     body: never;
     response: Array<KbPageRef>;
     status: 200;

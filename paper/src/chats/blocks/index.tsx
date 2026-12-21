@@ -25,16 +25,19 @@ import PageRegion from './page_region'
 import Moment from './moment'
 import SelfCheck from './self_check'
 import Gaps from './gaps'
-import { ReadyCanvas } from '../canvas'
+import { ReadyCanvas, RecoveredCanvas } from '../canvas'
+import { useCanvasLanguage, useCanvasSession } from '../canvas/state'
+import type { Session } from '../canvas/state'
 import './blocks.css'
 
 type Props = {
   part: KbAnswerBlockPart
   refs: (item: Evidence) => React.ReactNode
   chatId?: string
+  canvasIndex?: number
 }
 
-function Content({ block, part, refs }: Props & { block: Block }) {
+function Content({ block, part, refs, canvasIndex, chatId, session }: Props & { block: Block; session: Session }) {
   const shared = { part, refs }
   switch (block.kind) {
     case 'compare': return <Compare block={block} {...shared} />
@@ -59,7 +62,11 @@ function Content({ block, part, refs }: Props & { block: Block }) {
     case 'moment': return <Moment block={block} {...shared} />
     case 'self_check': return <SelfCheck block={block} {...shared} />
     case 'gaps': return <Gaps block={block} {...shared} />
-    case 'canvas': return <ReadyCanvas block={block} />
+    case 'canvas': return <>
+      <ReadyCanvas block={block} canvasIndex={canvasIndex} chatId={chatId} blockId={part.id} session={session}
+        warning={part.error} hidden={part.hidden}/>
+      {part.sources.length > 0 && <div className="cv-sources">{refs({src:part.sources.map((_,i)=>i)})}</div>}
+    </>
   }
 }
 
@@ -82,14 +89,31 @@ function Broken({ part, chatId }: Pick<Props, 'part' | 'chatId'>) {
   </div>
 }
 
-export function AnswerBlock({ part, chatId, refs }: Props) {
+function BlockActions({part,chatId,session}:Pick<Props,'part'|'chatId'> & {session:Session}) {
+  const ru = useCanvasLanguage() === 'ru'
+  const copyLabel = ru ? 'Копировать' : 'Copy'
+  const askLabel = ru ? 'Спросить об этом' : 'Ask about this'
+  const text = () => session.snapshot?.() || part.markdown || ''
+  return <div className="b54-acts">
+    <button type="button" className="ib xs" aria-label={copyLabel} data-tip={copyLabel}
+      onClick={() => void copy(text()).catch(report)}><Icon name="copy" /></button>
+    {chatId && <button type="button" className="ib xs" aria-label={askLabel} data-tip={askLabel}
+      onClick={() => appendToDraft(chatId, '«' + text() + '»\n')}><Icon name="message-square-quote" /></button>}
+  </div>
+}
+
+export function AnswerBlock({ part, chatId, refs, canvasIndex }: Props) {
   // A drawing part has no kind or rows yet. Keep the reserved space until
   // this answer leaves the screen, including for a short table or error.
   const [reserved] = useState(part.state === 'drawing')
   const { block, markdown } = part
+  const session = useCanvasSession(block?.kind === 'canvas' ? canvasIndex ?? 0 : undefined)
   const drawing = part.state === 'drawing'
   const ready = part.state === 'ready' && block
   const heading = block && !['verdict', 'definition', 'quote', 'self_check'].includes(block.kind) && block.title
+  if (!drawing && !ready && part.kind === 'canvas') {
+    return <RecoveredCanvas body={part.raw ?? ''} closed={false} canvasIndex={canvasIndex} chatId={chatId} blockId={part.id}/>
+  }
   return <figure className={drawing ? 'b54 b54-gh' : 'b54'} data-block={block?.kind} aria-busy={drawing}
     style={reserved ? { minHeight: 180 } : undefined}>
     {drawing ? <>
@@ -97,16 +121,8 @@ export function AnswerBlock({ part, chatId, refs }: Props) {
       <i style={{ width: '88%' }} /><i style={{ width: '96%' }} /><i style={{ width: '62%' }} />
     </> : ready ? <>
       {heading && <div className="b54-h"><h4>{heading}</h4></div>}
-      <Content block={block} part={part} refs={refs} />
-      {block.kind === 'canvas' && part.hidden > 0 && (
-        <p className="cv-hidden-note">{part.hidden} invalid {part.hidden === 1 ? 'component' : 'components'} omitted.</p>
-      )}
-      {markdown && <div className="b54-acts">
-        <button type="button" className="ib xs" aria-label="Copy" data-tip="Copy"
-          onClick={() => void copy(markdown).catch(report)}><Icon name="copy" /></button>
-        {chatId && <button type="button" className="ib xs" aria-label="Ask about this" data-tip="Ask about this"
-          onClick={() => appendToDraft(chatId, '«' + markdown + '»\n')}><Icon name="message-square-quote" /></button>}
-      </div>}
+      <Content block={block} part={part} refs={refs} canvasIndex={canvasIndex} chatId={chatId} session={session}/>
+      {(markdown || block.kind === 'canvas') && <BlockActions part={part} chatId={chatId} session={session}/>}
     </> : <Broken part={part} chatId={chatId} />}
   </figure>
 }

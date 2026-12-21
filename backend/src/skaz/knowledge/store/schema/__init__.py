@@ -21,6 +21,7 @@ from . import (
     bb_chat_adoptions,
     bb_chat_bindings,
     bb_chat_deletions,
+    bb_record_owners,
     card_diagrams,
     card_ranges,
     chat_archive,
@@ -104,6 +105,7 @@ MODULES: tuple[SchemaModule, ...] = (
     paper_wiki,
     citation_removals,
     card_diagrams,
+    bb_record_owners,
 )
 
 _VERSIONS_SQL = """

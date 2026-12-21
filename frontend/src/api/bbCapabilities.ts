@@ -1,7 +1,7 @@
 import type { KbWebSearchPart } from './kb/types.gen';
 
 // Renderer-safe contracts for Electron main. BB thread IDs stay in main.
-export type BbNativeDecision = 'allow_once' | 'deny';
+export type BbNativeDecision = 'allow_once' | 'allow_chat' | 'deny';
 export type BbNativeApprovalKind = 'command' | 'file_change' | 'tool_use' | 'plan' | 'permission_grant';
 
 export interface BbNativeQuestion {
@@ -26,7 +26,11 @@ export type BbNativeInteraction = { messageId: string | null; itemId: string | n
 
 /** An observed native decision, never a pending or actionable request. */
 export interface BbResolvedApproval {
-  part: Extract<BbNativeInteraction, { kind: 'approval' }>;
+  part: Extract<BbNativeInteraction, { kind: 'approval' }> & {
+    /** Sequence and wall time of the provider-confirmed resolution. */
+    resolvedSeq?: number;
+    resolvedAt?: number;
+  };
   decision: BbNativeDecision;
 }
 
@@ -46,6 +50,7 @@ export interface BbUsage {
 }
 
 export interface BbSkill {
+  skazSetting?: 'humanizer';
   id: string;
   name: string;
   description: string | null;
@@ -67,7 +72,35 @@ export interface BbWikiCard {
   more: number;
 }
 
+export interface BbMcpFile {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  expiresAt: number;
+  truncated?: boolean;
+  unavailable?: boolean;
+}
+
+export interface BbMcpAction {
+  ambiguous?: boolean;
+  connectionId: string;
+  name: string;
+  operation: string;
+  recipient: string;
+  scope: 'once' | 'chat' | 'auto' | 'pending' | 'denied';
+  failure?: string;
+  files?: ReadonlyArray<BbMcpFile>;
+}
+
+export type BbMemoryScope = 'this_chat' | 'all_chats';
+
 interface ProductRecord {
+  /** Set in the renderer for decisions from earlier segments of a chat. */
+  originChatId?: string;
+  requestId?: string;
+  mcp?: BbMcpAction;
+  memory?: {kind:'fact'|'instruction'; scope:BbMemoryScope|'choose'; retention:'until_deleted'};
   id: string;
   title: string;
   detail: string | null;
@@ -78,12 +111,14 @@ interface ProductRecord {
   wikiFix?: { before: string; after: string; reason: string };
   wiki?: BbWikiCard;
   webSearch?: Pick<KbWebSearchPart, 'query' | 'engine' | 'searcher' | 'science' | 'browser'>
-    & Partial<Pick<KbWebSearchPart, 'links'>>;
+    & Partial<Pick<KbWebSearchPart, 'links' | 'call_id'>>
+    & { requestedAt?: number; decidedAt?: number };
 }
 
 export type BbProductInteraction = ProductRecord & (
   | { kind: 'web_search' | 'wiki_edit' | 'me_edit' | 'mcp_call'; status: 'pending' | 'allowed' | 'denied' | 'cancelled' | 'undone' }
-  | { kind: 'question'; status: 'pending' | 'answered' | 'cancelled'; questions: ReadonlyArray<BbNativeQuestion>;
+  | { kind: 'question'; purpose?: 'study_consent'; status: 'pending' | 'answered' | 'cancelled';
+      questions: ReadonlyArray<BbNativeQuestion>;
       late: boolean; answer: string | null });
 
 export type BbProductAnswer = { op: 'product.answer'; chatId: string; interactionId: string } & (
@@ -92,6 +127,8 @@ export type BbProductAnswer = { op: 'product.answer'; chatId: string; interactio
 export type BbAnswerResult = { kind: 'ok' } | { kind: 'message'; text: string };
 
 export type BbCapabilityRequest =
+  | { op: 'toolGrants.list'; chatId: string }
+  | { op: 'toolGrants.clear'; chatId: string }
   | BbProductAnswer
   | { op: 'interactions.list'; chatId: string; afterSeq?: number }
   | { op: 'interactions.resolve'; chatId: string; interactionId: string; decision: BbNativeDecision }
@@ -102,10 +139,13 @@ export type BbCapabilityRequest =
   | { op: 'skills.get'; chatId: string; skillId: string }
   | { op: 'skills.setEnabled'; chatId: string; skillId: string; enabled: boolean }
   | { op: 'product.list'; chatId: string }
-  | { op: 'product.decide'; chatId: string; interactionId: string; decision: BbProductDecision }
+  | { op: 'product.decide'; chatId: string; interactionId: string; decision: BbProductDecision; memoryScope?: BbMemoryScope }
+  | { op: 'product.saveFile'; chatId: string; interactionId: string; fileId: string }
   | { op: 'product.undo'; chatId: string; interactionId: string };
 
 export type BbCapabilityResponse =
+  | { kind: 'toolGrantFailed' }
+  | { kind: 'toolGrants'; nativeCount: number; productCount: number }
   | { kind: 'interactions'; interactions: ReadonlyArray<BbNativeInteraction>;
       resolved?: ReadonlyArray<BbResolvedApproval>; throughSeq?: number }
   | { kind: 'usage'; usage: BbUsage }

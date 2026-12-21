@@ -21,7 +21,7 @@ beforeAll(() => {
 afterEach(() => { vi.clearAllMocks() })
 
 function field() {
-  return screen.getAllByRole('textbox')[0] as HTMLTextAreaElement
+  return screen.getByLabelText<HTMLTextAreaElement>('Message')
 }
 
 it('keeps the unsent text of a new chat after the screen is left and opened again, until it is sent', async () => {
@@ -43,9 +43,8 @@ it('keeps the unsent text of a new chat after the screen is left and opened agai
 })
 
 it('forgets a first message that moved to its new chat before the editor could clear', async () => {
-  let view: ReturnType<typeof render> | undefined
-  const onSend = vi.fn<(draft: Draft) => Promise<void>>().mockImplementation(async () => { view?.unmount() })
-  view = render(<Composer home busy={false} onSend={onSend} onStop={vi.fn()} />)
+  const onSend = vi.fn<(draft: Draft) => Promise<void>>().mockImplementation(async () => { view.unmount() })
+  const view = render(<Composer home busy={false} onSend={onSend} onStop={vi.fn()} />)
   fireEvent.change(field(), { target: { value: 'Sent at once', selectionStart: 12 } })
   fireEvent.keyDown(field(), { key: 'Enter' })
   await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))

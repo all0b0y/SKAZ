@@ -1,11 +1,12 @@
 """Decks and tests made in a BB chat are Study items (owner, Dec 2026).
 
 The packaged app's chats run through BB, so the BB MCP pool holds the study tools; a made deck or
-test goes to Study at once, and its note comes back only to the chat that made it. Study items from
-the agent's own knowledge are allowed only by the words of the message BB dispatched to the run.
+test goes to Study at once, and its note comes back only to the chat that made it. A test from
+agent knowledge needs a single-use click tied to the dispatched message.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -17,6 +18,7 @@ from skaz.knowledge.study.checks import allows_agent_knowledge
 from skaz.knowledge.study.tools import STUDY_TOOL_NAMES
 
 from .chat_support import Library, connect
+from .test_bb_product_controls import _pending
 
 CONTROL = "/kb/internal/bb"
 ENTROPY = "мера беспорядка системы"
@@ -127,7 +129,34 @@ async def test_a_code_mode_test_is_found_by_its_title_only_in_its_own_chat(
     assert empty.status_code == 422
 
 
-async def test_own_knowledge_items_follow_the_words_of_the_dispatched_message(
+async def _test_with_choice(client: httpx.AsyncClient, grant: dict[str, Any], fields: dict[str, str],
+                            arguments: dict[str, Any], choice: int) -> dict[str, Any]:
+    task = asyncio.create_task(_mcp(client, grant, fields["thread_id"], "tools/call", {
+        "name": "skaz_study_make_test", "arguments": arguments,
+    }))
+    try:
+        product = f"{CONTROL}/product/{fields['chat_id']}"
+        card = await _pending(client, product, "question")
+        assert card["purpose"] == "study_consent" and arguments["title"] in card["title"]
+        assert not task.done() and not card["late"]
+        path = f"{product}/{card['id']}/answer"
+        assert (await client.post(path, json={"text": "Я согласен"})).status_code == 409
+        assert (await client.post(path, json={"option_index": choice})).json() == {"kind": "ok"}
+        assert (await client.post(path, json={"option_index": 0})).status_code == 409
+        result = await asyncio.wait_for(task, 5)
+        assert not result["isError"], result
+        outcome = dict(json.loads(result["content"][0]["text"]))
+        if choice:
+            assert outcome["status"] == "cancelled" and outcome["reason"] == "user_declined"
+            assert "Отмена" in outcome["message"] and "study_id" not in outcome
+            return {}
+        return outcome
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_own_knowledge_test_waits_for_the_dispatched_messages_choice(
     kb_client: httpx.AsyncClient, kb_app: Any,
 ) -> None:
     runtime = kb_app.state.runtime
@@ -141,15 +170,17 @@ async def test_own_knowledge_items_follow_the_words_of_the_dispatched_message(
                                     json={**fields, "request_id": "req-own", "input": {"text": OWN_WORDS}})
     assert composed.status_code == 200, composed.text
     # Composed but not dispatched yet: the run answers no message, so nothing allows own knowledge.
-    early = await _call(kb_client, grant, fields["thread_id"], "skaz_study_make_test", questions)
-    assert early["questions"] == 1 and [item["question"] for item in early["dropped"]] == [2]
+    early = await _mcp(kb_client, grant, fields["thread_id"], "tools/call", {
+        "name": "skaz_study_make_test", "arguments": questions,
+    })
+    assert early["isError"]
 
     dispatch = await kb_client.post(
         f"/kb/mcp/bb/{fields['thread_id']}/dispatch/req-own",
         headers={"Authorization": f"Bearer {grant['grant']}", "X-SKAZ-Dispatch-Key": grant["dispatch_key"]},
     )
     assert dispatch.status_code == 204, dispatch.text
-    allowed = await _call(kb_client, grant, fields["thread_id"], "skaz_study_make_test", questions)
+    allowed = await _test_with_choice(kb_client, grant, fields, questions, 0)
     assert allowed["questions"] == 2 and allowed["dropped"] == []
 
     # Another message's words never carry over: a plain request is dispatched next.
@@ -159,8 +190,11 @@ async def test_own_knowledge_items_follow_the_words_of_the_dispatched_message(
         f"/kb/mcp/bb/{fields['thread_id']}/dispatch/req-plain",
         headers={"Authorization": f"Bearer {grant['grant']}", "X-SKAZ-Dispatch-Key": grant["dispatch_key"]},
     )
-    later = await _call(kb_client, grant, fields["thread_id"], "skaz_study_make_test", questions)
-    assert later["questions"] == 1 and [item["question"] for item in later["dropped"]] == [2]
+    assert not await _test_with_choice(kb_client, grant, fields, questions, 1)
+    restored = await kb_client.post(f"{CONTROL}/turn-inputs", json={
+        **fields, "request_ids": ["req-own", "req-plain"],
+    })
+    assert restored.json()["study_ids"] == {"req-own": [allowed["study_id"]]}
 
 
 async def test_a_dropped_open_question_says_what_to_fix_and_not_to_make_the_test_again(
@@ -233,3 +267,48 @@ async def test_a_test_forgets_its_chat_once_the_chat_is_gone(
 
     assert opened.status_code == 200, opened.text
     assert opened.json()["study"]["made_in"] is None
+
+
+async def test_short_confirmation_is_one_study_choice_bound_to_the_next_dispatched_turn(
+    kb_client: httpx.AsyncClient, kb_app: Any,
+) -> None:
+    runtime = kb_app.state.runtime
+    library = await connect(kb_client, runtime)
+    fields = _tuple()
+    grant = await _bound(kb_client, fields, "grant-short")
+
+    async def send(receipt: str, question: str, answer: str | None = None) -> None:
+        body = {**fields, "request_id": receipt}
+        prepared = await kb_client.post(f"{CONTROL}/compose", json={**body, "input": {"text": question}})
+        assert prepared.is_success
+        dispatched = await kb_client.post(
+            f"/kb/mcp/bb/{fields['thread_id']}/dispatch/{receipt}",
+            headers={"Authorization": f"Bearer {grant['grant']}",
+                     "X-SKAZ-Dispatch-Key": grant["dispatch_key"]},
+        )
+        assert dispatched.status_code == 204
+        if answer:
+            complete = {**body, "answer_id": "answer-" + receipt, "text": answer}
+            assert (await kb_client.post(f"{CONTROL}/complete-turn", json=complete)).is_success
+
+    questions = {"title": "Повтор", "questions": [_source_question(library), _own_question()]}
+
+    question = "Составь тест по энтропии."
+    await send("turn-1", question, "Можно использовать общие знания для теста?")
+    await send("turn-2", "Да, давай!")
+    made = await _test_with_choice(kb_client, grant, fields, questions, 0)
+    assert made["questions"] == 2
+    await send("turn-3", "Да")
+    repeated = await _call(kb_client, grant, fields["thread_id"], "skaz_study_make_test",
+                           {"title": "Повтор", "questions": [_source_question(library)]})
+    assert repeated["questions"] == 1
+    assert made["study_id"] != repeated["study_id"]
+    lookup = await kb_client.post(f"{CONTROL}/turn-inputs", json={
+        **fields, "request_ids": ["turn-2", "turn-3"],
+    })
+    assert lookup.json()["study_ids"] == {"turn-2": [made["study_id"]], "turn-3": [repeated["study_id"]]}
+    parts = await kb_client.post(f"{CONTROL}/study-parts", json={**fields, "study_titles": ["Повтор"]})
+    assert parts.json() == {"parts": []}
+    await send("turn-4", question, "По общим знаниям или по библиотеке?")
+    await send("turn-5", "Да")
+    assert not await _test_with_choice(kb_client, grant, fields, questions, 1)

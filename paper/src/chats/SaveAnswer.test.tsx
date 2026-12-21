@@ -10,7 +10,7 @@ vi.mock('../core', () => ({
   Popover: ({children}: {children: ReactNode}) => children,
   useData: () => ({data: [{title: 'Seminar'}]}),
 }))
-vi.mock('./model', () => ({chatRequest: vi.fn()}))
+vi.mock('./model', () => ({chatRequest: vi.fn(), copyTextOfAnswers: () => 'Notes'}))
 vi.mock('../wiki/data', () => ({useCatalog: () => ({rows: []})}))
 vi.mock('./reference', () => ({
   AnswerActions: ({wiki}: {wiki?: (node: HTMLElement) => void}) =>
@@ -22,7 +22,7 @@ it('shows only one confirmation when a saved snapshot arrives before the save re
   vi.mocked(chatRequest).mockReturnValue(new Promise(resolve => { finish = resolve }))
   const answer: BbChatMessage = {id:'a', role:'assistant', seq:2, created_at:'2026-01-01', state:'done',
     engine:'codex', model:null, input:null, failure:null, parts:[], saved_page_id:null}
-  const footer = (id: string | null) => <AnswerFooter i={1} copy={vi.fn()} chatId="chat"
+  const footer = (id: string | null) => <AnswerFooter i={1} messages={[answer]} chatId="chat"
     source="bb" answer={{...answer, saved_page_id:id}} />
   const {rerender} = render(footer(null))
   fireEvent.click(screen.getByText('Save'))

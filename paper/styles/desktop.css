@@ -28,7 +28,7 @@ html[data-hidden=true] *, html[data-hidden=true] *::before, html[data-hidden=tru
 .kb-app:has(.paper-rename) .paper-selection:not(.paper-rename) { visibility:hidden; }
 .paper-row { display:flex; gap:8px; align-items:center; }
 html[data-glass-field=on] .ch-dock .cmp { background:color-mix(in oklab,var(--kb-over) 97%,transparent); }
-html[data-glass-field=on] .ch-dock :is(.ch-dock__status,.hm-chips .chip,.qu) { background:var(--kb-bg); }
+html[data-glass-field=on] .ch-dock :is(.ch-dock__status,.qu) { background:var(--kb-bg); }
 .kb-main > .view > .empty:only-child { justify-content:center; height:100%; }
 .kb-app .recp__row button.t { text-align:left; }
 .kb-rec .recp .t, .recp__row .t { overflow-wrap:anywhere; }

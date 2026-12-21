@@ -8,8 +8,14 @@ const MAX_INSTRUCTIONS_CHARS = 32_768;
 const THREAD_ID = /^[A-Za-z0-9_-]{1,128}$/u;
 const GRANT = /^[A-Za-z0-9_-]{43}$/u;
 const RECEIPT_PREFIX = 'SKAZ transport receipt ';
+const DEFERRED_PREFIX = 'SKAZ deferred profile ';
+const PROFILE_BLOCK = /<skaz_me_turn>\n[\s\S]*?<\/skaz_me_turn>/gu;
 const RECEIPT = /^SKAZ transport receipt [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 const PROVIDERS = new Set(['codex', 'acp-hermes-agent', 'acp-opencode']);
+const wait = () => ({ action: /** @type {const} */ ('wait'), reason: 'Preparing the current SKAZ context.',
+  recheckAt: Date.now() + 1200 });
+const reject = () => ({ action: /** @type {const} */ ('reject'),
+  message: 'SKAZ memory or source access changed. Refresh this message before sending.' });
 
 /** @typedef {import('@get-bb/plugin-sdk').PluginAgentConfigurationContext} AgentContext */
 
@@ -71,9 +77,11 @@ export default function skazPlugin(bb) {
   if (!isAbsolute(dataDir)) { throw new Error('SKAZ requires a private BB data directory'); }
   const directory = join(dataDir, 'skaz-mcp-grants');
   bb.experimental_hooks.on('message.dispatch', async (context) => {
-    const candidate = context.input.blocks.find((part) => part.type === 'text' && part.visibility === 'agent-only'
+    const candidates = context.input.blocks.filter((part) => part.type === 'text' && part.visibility === 'agent-only'
       && typeof part.text === 'string' && part.text.startsWith(RECEIPT_PREFIX));
+    const candidate = candidates[0];
     if (!candidate) { return { action: 'proceed' }; }
+    if (candidates.length !== 1) { return reject(); }
     if (typeof candidate.text !== 'string' || !RECEIPT.test(candidate.text)) {
       return { action: 'wait', reason: 'Waiting for access to the original SKAZ library.', recheckAt: Date.now() + 2000 };
     }
@@ -81,14 +89,74 @@ export default function skazPlugin(bb) {
     const active = readGrant(directory, { ...context, provider });
     if (active) {
       const id = candidate.text.slice(RECEIPT_PREFIX.length).toLowerCase();
+      const threadId = context.thread.id;
+      const url = `http://127.0.0.1:${active.port}/kb/mcp/bb/${threadId}`;
+      const credentials = { Authorization: `Bearer ${active.grant}`, 'X-SKAZ-Dispatch-Key': active.dispatchKey };
+      const queued = context.queuedMessages?.length === 1 ? context.queuedMessages[0] : undefined;
+      const marker = DEFERRED_PREFIX + id;
+      const deferred = context.input.blocks.some((part) => part.type === 'text'
+        && part.visibility === 'agent-only' && part.text === marker);
+      // A dispatch hook also runs before BB checks thread-busy and host-offline waits.
+      // A waiting question must neither acquire the previous answer's budget nor reveal a profile.
+      const held = queued && (['active', 'starting', 'running', 'stopping'].includes(context.thread.status)
+        || context.thread.hasPendingInteraction || (queued.sendAt ?? 0) > Date.now());
       try {
         // A queue can contain several messages behind one provider connection. Switch
         // the budget only on dispatch. The second credential stays outside MCP.
-        const response = await fetch(`http://127.0.0.1:${active.port}/kb/mcp/bb/${context.thread.id}/dispatch/${id}`, {
-          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(1500),
-          headers: { Authorization: `Bearer ${active.grant}`, 'X-SKAZ-Dispatch-Key': active.dispatchKey },
-        });
-        if (response.status === 204) { return { action: 'proceed' }; }
+        const meBlocks = context.input.blocks.flatMap((part) =>
+          part.type === 'text' && part.visibility === 'agent-only' && typeof part.text === 'string'
+            ? (part.text.match(PROFILE_BLOCK) ?? []) : []);
+        if (held && !meBlocks.length) { return wait(); }
+        if (!held && !deferred) {
+          const profileHash = createHash('sha256').update(meBlocks.join('\n')).digest('hex');
+          const response = await fetch(`${url}/dispatch/${id}`, {
+            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(1500),
+            headers: { ...credentials, 'X-SKAZ-Profile-Hash': profileHash },
+          });
+          if (response.status === 204) { return { action: 'proceed' }; }
+          if (response.status !== 409) { return wait(); }
+          if (!queued || meBlocks.length !== 1 || (await response.json()).detail !== 'BB_ME_CHANGED') {
+            return reject();
+          }
+        }
+        if (!queued || queued.threadId !== threadId || meBlocks.length !== (deferred ? 0 : 1)) { return reject(); }
+        const last = queued.content.at(-1);
+        if (last?.type !== 'text' || last.visibility !== 'agent-only'
+          || (deferred ? last.text !== marker : !last.text.includes(meBlocks[0]))) { return reject(); }
+        const input = queued.content.slice(0, -1);
+        if (held) {
+          // Pre-upgrade drafts included source notes, the personal block and the delivery check
+          // in a single hidden part. Preserve the notes. The check is rebuilt at release.
+          const notes = last.text.slice(0, last.text.indexOf(meBlocks[0])).trimEnd();
+          if (notes) { input.push({ ...last, text: notes }); }
+          input.push({ ...last, text: marker });
+        } else {
+          const response = await fetch(`${url}/profile/${id}`, {
+            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(1500), headers: credentials,
+          });
+          if (response.status === 409) { return reject(); }
+          if (response.status !== 200) { return wait(); }
+          const result = await response.json();
+          if (typeof result.text !== 'string' || !result.text.trim()) { return reject(); }
+          const replacement = deferred ? result.text
+            : last.text.replaceAll(PROFILE_BLOCK, () => result.text.match(PROFILE_BLOCK)?.[0] ?? '');
+          input.push({ ...last, text: replacement });
+        }
+        const fingerprint = JSON.stringify(queued.content);
+        // BB disallows editing a claimed row. Returning wait releases that claim. CAS only the same
+        // unchanged row, then re-enter the normal hook. No call to send() may bypass the next check.
+        setTimeout(() => {
+          void (async () => {
+            const queue = bb.sdk.threads.queuedMessages;
+            const current = (await queue.list({ threadId })).find((row) => row.id === queued.id);
+            if (!current?.editable || current.threadId !== threadId || current.waitingOn?.kind !== 'plugin'
+              || current.waitingOn.pluginId !== bb.pluginId || JSON.stringify(current.content) !== fingerprint
+              || readGrant(directory, { ...context, provider })?.dispatchKey !== active.dispatchKey) { return; }
+            await queue.update({ threadId, queuedMessageId: queued.id, expectedUpdatedAt: current.updatedAt, input });
+            await bb.experimental_hooks.recheck('message.dispatch');
+          })().catch(() => { /* An edited, deleted or newly claimed row wins. BB retries its own wait. */ });
+        }, 0);
+        return wait();
       } catch { /* The service may still be starting. BB will recheck this receipt. */ }
     }
     return { action: 'wait', reason: 'Waiting for access to the original SKAZ library.', recheckAt: Date.now() + 2000 };

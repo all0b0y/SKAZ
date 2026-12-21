@@ -1,16 +1,15 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useChatPapers } from '../explore/ChatPapers'
 import Composer from '../composer'
-import { go, Icon, invalidate, Popover, report } from '../core'
+import { isEngine, modelName } from '../composer/models'
+import { Icon, invalidate, Popover, report, toast } from '../core'
 import type { BbChatMessage } from '../types'
-import { replaceEditedTab } from './catalog'
-import { Queue, Selection, WebGrant } from './controls'
+import { Queue, Selection, showQuote, WebGrant } from './controls'
 import { needsAnswer, useDecisions } from './decisions'
-import { productsByTurn } from './undo'
+import { productsByTurn, UNASSIGNED_TURN, UnassignedOperations } from './undo'
 import { ChangeDialog, ExportDialog, Overview } from './dialogs'
-import { editedInput, editNotice, inputForCopy } from './edit'
 import { FindBar, useHistory } from './history'
-import { archiveConversation, asTurns, chatRequest, forkForEdit, textOf } from './model';
+import { archiveConversation, asTurns, chatRequest, engineNames, turnOrigin } from './model';
 import type { Conversation, Draft, Entry } from './model';
 import type { LiveText } from './stream'
 import { PendingTurn, TurnView } from './turn';
@@ -25,6 +24,14 @@ type Props = {
 type DockProps = Pick<Props, 'onSend' | 'onStop'> & {
   chat: Conversation['chat']; busy: boolean
 }
+function ProviderBoundary({engine, model}: Pick<BbChatMessage,'engine'|'model'>) {
+  const title = engine ? 'Continued with ' + engineNames[engine] : 'Conversation continued'
+  const known = model?.trim()
+  const display = known && engine && isEngine(engine) ? modelName(engine,{id:known,displayName:known}) : known
+  const label = display ? title + ' · ' + display : title
+  return <div className="ch-continuation t-meta" role="separator" aria-label={label}>{label}</div>
+}
+
 // The editor consumes the model, plan and controls. Timeline fragments and
 // progress timestamps must not recreate its callbacks, queue, or text field.
 const ChatComposer = memo(function ChatComposer({chat, busy, onSend, onStop}: DockProps) {
@@ -37,7 +44,7 @@ const ChatComposer = memo(function ChatComposer({chat, busy, onSend, onStop}: Do
     a.id === b.id && a.engine === b.engine && a.model === b.model && a.effort === b.effort &&
     a.waiting_for_user === b.waiting_for_user && a.plan?.sourceSeq === b.plan?.sourceSeq && a.plan?.updated_at === b.plan?.updated_at &&
     a.plan?.turnId === b.plan?.turnId && a.plan?.ended === b.plan?.ended &&
-    (previous.busy || (a.messages.at(-1)?.state === 'cancelled') === (b.messages.at(-1)?.state === 'cancelled'))
+    (previous.busy || a.messages.at(-1)?.state === b.messages.at(-1)?.state)
 })
 
 export default function Thread({ conversation, entry, live, pending, frozen, onSend, onStop }: Props) {
@@ -48,33 +55,38 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
   const [overview, setOverview] = useState(false)
   const [dialog, setDialog] = useState<'export' | 'delete'>()
   const [menu, setMenu] = useState<HTMLElement>()
-  const [edit, setEdit] = useState<{ question: BbChatMessage; text: string; error?: string; forked?: boolean }>()
+  const [pinTarget, setPinTarget] = useState<string>()
+  const delivering = useRef(false)
   const [working, setWorking] = useState(false)
-  const history = useHistory(conversation, (find && scan) || overview)
+  const history = useHistory(conversation, (find && scan) || overview || !!pinTarget)
   const { setFollowing, screen: threadScreen } = history
+  useEffect(() => {
+    if (!pinTarget) {return}
+    setFollowing(false)
+    if (!showQuote(threadScreen, pinTarget)) {
+      if (history.hasOlder && !history.failure) {return}
+      toast(history.failure || 'This quoted answer is unavailable.')
+    }
+    setPinTarget(undefined)
+  }, [pinTarget, history.messages, history.hasOlder, history.failure, threadScreen, setFollowing])
   const submit = useCallback((draft: Draft) => {
     setFollowing(true)
     return onSend(draft)
   }, [setFollowing, onSend])
   const turns = useMemo(() => asTurns(history.messages), [history.messages])
-  const { decisions, questions, error } = useDecisions(conversation.source === 'bb' ? chat.id : undefined)
+  const { decisions, questions, error } = useDecisions(conversation.source === 'adoptable' ? undefined : chat.id, chat.chainIds, history.messages)
   const products = useMemo(() => productsByTurn(turns, decisions.product), [turns, decisions.product])
-  const waiting = needsAnswer(decisions)
+  const waiting = writable && needsAnswer(decisions)
   const answering = writable && (chat.state === 'answering' || !!chat.waiting_for_user || waiting)
   const papers = useChatPapers(chat.id, turns, decisions?.product.some(item =>
     item.status === 'allowed' && !!item.webSearch?.science) ?? false, answering)
   const locked = !!pending || answering || working
   const sendMessage = useCallback(async (text: string) => {
-    if (!writable || pending || working || edit) {throw new Error('This chat is busy or read-only.')}
+    if (!writable || pending || working) {throw new Error('This chat is busy or read-only.')}
     await submit({ input: { text, attachments: [], mentions: [], quotes: [] }, context: {} })
-  }, [writable, pending, working, edit, submit])
+  }, [writable, pending, working, submit])
   const followUp = useCallback((value: string) => sendMessage('Answer to the question: ' + value), [sendMessage])
-  const mounted = useRef(true)
   const id = chat.id
-  useLayoutEffect(() => {
-    mounted.current = true
-    return () => { mounted.current = false }
-  }, [])
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.code !== 'KeyF' || document.querySelector('.scrim')) {return}
@@ -105,63 +117,18 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
     } catch (error_) { report(error_) } finally { setWorking(false) }
   }
   const last = turns.at(-1)
-  function editLast() {
-    if (edit || !last?.question || !writable || locked) {return}
-    setEdit({ question: last.question, text: textOf(last.question) })
-  }
+  const awaitingFirstTurn = last && !!turnOrigin(last) && turnOrigin(last) !== id
   async function retry() {
-    if (locked) {return}
-    if (!retryMessageId) { editLast(); return }
+    if (locked || !writable || !retryMessageId || delivering.current) {return}
+    delivering.current = true
     setWorking(true)
     try {
-      await chatRequest({ op: 'retry', chatId: id, messageId: retryMessageId })
+      const reply = await chatRequest({ op: 'retry', chatId: id, messageId: retryMessageId })
+      if (reply.kind !== 'done' || !reply.delivery) {throw new Error('Delivery unconfirmed. Check the message before retrying.')}
+      if (reply.delivery === 'queued') {toast('Message queued')}
       invalidate('chats')
-    } catch (error_) { report(error_) } finally { setWorking(false) }
+    } catch (error_) { report(error_) } finally { delivering.current = false; setWorking(false) }
   }
-  async function sendEdit() {
-    if (!edit || edit.forked || !writable || locked || (!edit.text.trim() && !edit.question.input?.attachments.length)) {return}
-    const question = last?.question
-    if (!question || question.id !== edit.question.id || JSON.stringify(question.input) !== JSON.stringify(edit.question.input)) {
-      setEdit({ ...edit, error: 'The question changed. Check the latest message before editing again.' })
-      return
-    }
-    setWorking(true)
-    let target: string | undefined
-    try {
-      const prepared = await editedInput(chat, question, edit.text.trim(), history.messages)
-      if (!mounted.current) {return}
-      // BB only accepts immutable native turns. Fork at the preceding answer
-      // when available, otherwise include the initial question as context.
-      target = await forkForEdit(id, turns.at(-2)?.answers.at(-1)?.id ?? question.id)
-      if (!mounted.current) {return}
-      const input = await inputForCopy(chat, target, prepared)
-      if (!mounted.current) {return}
-      const requestId = crypto.randomUUID()
-      const result = await chatRequest({ op: 'send', requestId, chatId: target, input, context: {} })
-      if (result.kind !== 'sent' || result.chatId !== target || result.requestId !== requestId ||
-        (result.delivery !== 'sent' && result.delivery !== 'queued')) {
-        throw new Error('Delivery is unconfirmed. Check the edited chat before sending again.')
-      }
-      // Only a matching delivery receipt permits archiving. Once sent, an
-      // archive error must never leave the user with a second Send action.
-      try {
-        await archiveConversation(entry)
-      } catch {
-        report('The edit was sent, but the original chat could not be archived.')
-      }
-      if (mounted.current) {go('chats', { c: target })}
-      replaceEditedTab(id, target)
-      invalidate('chats:thread:' + id)
-    } catch (error_) {
-      // Navigating with a plain prompt would drop the structured draft.
-      const reason = error_ instanceof Error ? error_.message : 'Couldn’t send the edited question.'
-      if (mounted.current) {setEdit({ ...edit, error: reason, forked: !!target })}
-    } finally {
-      if (target) {invalidate('chats:catalog')}
-      setWorking(false)
-    }
-  }
-
   const count = turns.length
   const controls = <>
     <button type="button" className="ib" data-tip="More" data-tip-pos="below" aria-label="More" aria-haspopup="menu"
@@ -180,7 +147,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
     <header className="ch-head" onFocus={e => { if (e.currentTarget.parentElement) {e.currentTarget.parentElement.dataset.head = 'shown'} }}>
       <div className="ch-head__t"><h2>{chat.title}</h2></div>
       {writable && <span className="ch-meta ch-head__web"><WebGrant id={id} /></span>}
-      {!archived && count > 0 && <ChatActions find={toggleFind} overview={() => setOverview(!overview)}
+      {count > 0 && <ChatActions find={toggleFind} overview={() => setOverview(!overview)}
         exportChat={() => setDialog('export')} />}
       {controls}
     </header>
@@ -192,26 +159,39 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         {history.failure ? <button type="button" className="btn line sm" onClick={history.retry}>Retry · {history.failure}</button>
           : history.hasOlder && <div className="t-meta" role="status">Earlier messages</div>}
         {turns.map((turn, index) => {
-          const latest = turn === last && !pending
+          const owner = turnOrigin(turn) ?? id
+          const previous = turns[index - 1]
+          const boundary = previous && (turnOrigin(previous) ?? id) !== owner
+          const latest = turn === last && owner === id && !pending
+          const question = turn.question
+          const firstAnswer = turn.answers[0]
+          const engine = firstAnswer?.engine ?? question?.engine ?? (owner === id ? chat.engine : null)
+          const model = firstAnswer?.model ?? question?.model ?? null
           const product = products.get(turn.id)
           const hasDecisions = latest || product || decisions.resolved.some(r => turn.answers.some(m => m.id === r.part.messageId))
-          return <TurnView key={turn.id} turn={turn} index={index} first={index === 0 && !history.hasOlder} last={latest} chatId={id} engine={chat.engine}
+          return <Fragment key={owner + '/' + turn.id}>
+          {boundary && <ProviderBoundary engine={engine} model={model} />}
+          <TurnView turn={turn} index={index} first={index === 0 && !history.hasOlder} last={latest} chatId={id} engine={engine ?? chat.engine}
             papers={papers.get(turn.id)} plan={latest ? chat.plan : undefined} retryFailed={latest && !!retryMessageId}
             legacy={conversation.source === 'archive'}
             onStop={latest && writable ? onStop : undefined}
             writable={writable} live={latest && answering ? live : undefined} frozen={latest && frozen} waiting={latest && waiting}
             questions={questions.get(turn.answers.at(-1)?.id ?? '')}
-            followUp={latest && writable && !locked && !edit ? followUp : undefined}
+            followUp={latest && writable && !locked ? followUp : undefined}
             sendMessage={latest && writable ? sendMessage : undefined}
+            pendingDecisions={latest && writable ? decisions : undefined}
             decisions={hasDecisions ? { ...decisions, product: product ?? [] } : undefined}
-            edit={latest && writable && !locked ? editLast : undefined}
-            retry={latest && writable && !locked && (turn.question || retryMessageId) ? () => void retry() : undefined} />
+            retry={latest && writable && !locked && retryMessageId ? () => void retry() : undefined} />
+          </Fragment>
         })}
+        <UnassignedOperations items={products.get(UNASSIGNED_TURN) ?? []} chatId={id} writable={writable}
+          resolved={decisions.resolved.filter(item => !item.part.messageId)} />
+        {awaitingFirstTurn && <ProviderBoundary engine={chat.engine} model={chat.model} />}
         {pending && <PendingTurn pending={pending} frozen={frozen} onStop={onStop} />}
-        {!last && !pending && answering && <TurnView turn={{ id: 'initial', answers: [] }} index={0} last writable chatId={id} engine={chat.engine}
+        {(!last || awaitingFirstTurn) && !pending && answering && <TurnView turn={{ id: 'initial', answers: [] }} index={count} last writable chatId={id} engine={chat.engine}
           onStop={onStop} plan={chat.plan}
-          live={live} frozen={frozen} waiting={waiting} decisions={decisions} sendMessage={sendMessage} />}
-        {(waiting || chat.waiting_for_user) && error && <button type="button" className="btn line sm" onClick={() => invalidate('chats')}>Retry · {error.message}</button>}
+          live={live} frozen={frozen} waiting={waiting} pendingDecisions={decisions} decisions={decisions} sendMessage={sendMessage} />}
+        {(waiting || (writable && chat.waiting_for_user)) && error && <button type="button" className="btn line sm" onClick={() => invalidate('chats')}>Retry · {error.message}</button>}
       </div>
     </div>
     <div className="ch-rail" aria-label="Answers" hidden={count < 2} ref={history.rail}>
@@ -229,25 +209,12 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         <button type="button" className="btn ghost sm" onClick={() => setDialog('delete')}>Delete</button>
         <button type="button" className="btn fill sm" disabled={working} onClick={() => void archive()}><Icon name="archive-restore" />Restore</button>
       </div> : !writable ? <div className="arch"><Icon name="archive" /><span className="t"><b>This chat is read-only</b></span></div>
-        : <>
-          {edit && <form className="edit" onSubmit={e => { e.preventDefault(); void sendEdit() }}>
-            <textarea autoFocus aria-label="Edit message" aria-describedby="edit-info" readOnly={working} value={edit.text}
-              onChange={e => setEdit({ ...edit, text: e.target.value, error: edit.forked ? edit.error : undefined })}
-              onKeyDown={e => { if (e.key === 'Escape' && !working) {setEdit(undefined)} }} />
-            {edit.error && <div role="alert" className="t-meta">{edit.error}{edit.forked && ' Your draft is still here.'}</div>}
-            <div className="edit__foot"><span id="edit-info">{editNotice(edit.question.input)}</span>
-              <button type="button" className="btn ghost sm" data-act="edit-cancel" disabled={working} onClick={() => setEdit(undefined)}>Cancel</button>
-              <button type="submit" className="btn fill sm" data-act="edit-send"
-                disabled={locked || edit.forked || (!edit.text.trim() && !edit.question.input?.attachments.length)}>Send</button>
-            </div>
-          </form>}
-          <ChatComposer chat={chat} busy={answering || !!pending} onStop={onStop} onSend={submit} />
-        </>}
+        : <ChatComposer chat={chat} busy={answering || !!pending} onStop={onStop} onSend={submit} />}
     </div>
     {overview && <Overview conversation={{ ...conversation, chat: { ...chat, messages: history.messages } }}
       loading={history.hasOlder} onClose={() => setOverview(false)} />}
     {dialog === 'export' && <ExportDialog entry={entry} onClose={() => setDialog(undefined)} />}
     {dialog === 'delete' && <ChangeDialog kind="delete" rows={[entry]} onClose={() => setDialog(undefined)} />}
-    {writable && <Selection chatId={id} screen={threadScreen} />}
+    <Selection key={String(writable)} chatId={id} screen={threadScreen} readOnly={!writable} onSeek={setPinTarget} />
   </div>
 }

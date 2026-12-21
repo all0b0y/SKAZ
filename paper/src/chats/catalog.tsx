@@ -13,7 +13,7 @@ const start: Cursor = { offset: 0, legacy: undefined, archive: PAGE }
 
 // Scrolling retains the loaded prefix for rendering. Select All collects the
 // remaining summaries separately, using the existing BB and local API limits.
-async function loadPage(search: string, previous?: Page, collect = false): Promise<Page> {
+export async function loadPage(search: string, previous?: Page, collect = false): Promise<Page> {
   const pos = previous?.next ?? start
   const prefix = collect ? [] : previous?.rows ?? []
   if (pos.offset === null && pos.legacy === null && pos.archive !== null) {
@@ -35,13 +35,14 @@ async function loadPage(search: string, previous?: Page, collect = false): Promi
     pos.legacy === null ? [] : get<Array<KbChatSummary>>('/kb/chats', {
       q: search || undefined, legacy_only: true, limit: localLimit, paged: true,
       after_key: pos.legacy?.updated_at, after_id: pos.legacy?.id,
-    }),
+    }).catch((error: unknown) => { warning = error instanceof Error ? error : new Error('Can’t load saved chats.'); return [] }),
   ])
+  if (bb?.incompleteSearch) {warning = new Error('Search is incomplete. Some matches may be missing.')}
   const bound = new Set([...(previous?.bound ?? []), ...(bb?.boundChatIds ?? [])])
   const rows = [...prefix,
     ...local.filter(c => !bound.has(c.id)).map(c => ({ ...c, title: chatTitle(c.title), legacy: true })),
     ...(bb?.chats ?? []).map(c => ({ ...c, title: chatTitle(c.title) }))]
-  if (bb && !bb.chats.length && ((pos.offset ?? 0) > 0 || bb.total > 0)) {warning = new Error('The chat list changed. Reload and try again.')}
+  if (!warning && bb && !bb.chats.length && ((pos.offset ?? 0) > 0 || bb.total > 0)) {warning = new Error('The chat list changed. Reload and try again.')}
   const received = (pos.offset ?? 0) + (bb?.chats.length ?? 0)
   const offset = bb && bb.chats.length && received < bb.total ? received : null
   const legacy = local.length === localLimit ? local.at(-1) : null
@@ -167,7 +168,11 @@ function Tabs({ current, rows, bound }: { current?: Entry; rows: Array<Entry>; b
   const strip = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [menu, setMenu] = useState<HTMLElement | null>(null)
-  const id = current?.id
+  const [replacing, setReplacing] = useState<{chatId: string; nextChatId: string}>()
+  // Route changes and the new snapshot can be a render apart. Do not append
+  // the old row again while the continuation is taking its place.
+  const id = replacing && current?.id === replacing.chatId ? replacing.nextChatId : current?.id
+  if (replacing && current?.id !== replacing.chatId) {setReplacing(undefined)}
   if (id && !opened.includes(id)) { setOpened([...opened, id]) }
   useLayoutEffect(() => {
     const row = strip.current
@@ -193,11 +198,26 @@ function Tabs({ current, rows, bound }: { current?: Entry; rows: Array<Entry>; b
       const removed = e.detail
       setOpened(old => old.filter(key => !removed.includes(key)))
       // A retry can finish after the user has switched chats.
-      if (id && removed.includes(id)) {go('chats')}
+      if (id && removed.includes(id)) {
+        setReplacing({chatId:id, nextChatId:''})
+        go('chats')
+      }
     }
     window.addEventListener('paper:chats-removed', discard)
-    return () => window.removeEventListener('paper:chats-removed', discard)
+    function continuation({detail}: WindowEventMap['paper:continuation']) {
+      if (id === detail.chatId) {setReplacing(detail)}
+      replaceEditedTab(detail.chatId, detail.nextChatId)
+    }
+    window.addEventListener('paper:continuation', continuation)
+    return () => {
+      window.removeEventListener('paper:chats-removed', discard)
+      window.removeEventListener('paper:continuation', continuation)
+    }
   }, [id])
+  useEffect(() => {
+    if (!current?.chainIds) {return}
+    for (const previous of current.chainIds) {if (previous !== current.id) {replaceEditedTab(previous, current.id)}}
+  }, [current?.chainIds, current?.id])
   function close(key: string) {
     const left = opened.filter(tab => tab !== key)
     setOpened(left)
@@ -260,7 +280,7 @@ function status(entry: Entry, active: boolean) {
 }
 
 type Change = { kind: 'rename' | 'delete'; rows: Array<Entry> }
-export default function Catalog({ current }: { current?: Entry }) {
+export default function Catalog({ current, routeId = current?.id }: { current?: Entry; routeId?:string }) {
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
   const [change, setChange] = useState<Change>()
@@ -294,6 +314,16 @@ export default function Catalog({ current }: { current?: Entry }) {
       if (row) {setMenu({ row, anchor: e.currentTarget })}
     },
   })
+  // The sidebar survives navigation. Close its transient controls against the
+  // route immediately, even while the previous snapshot is still displayed.
+  const [activeRoute, setActiveRoute] = useState(routeId)
+  if (routeId !== activeRoute) {
+    setActiveRoute(routeId)
+    setMenu(undefined)
+    setChange(undefined)
+  }
+  const clearSelection = finder.clear
+  useLayoutEffect(() => clearSelection(), [routeId, clearSelection])
   function choose(keys: ReadonlySet<string>): Array<Entry> {
     if (!keys.size || stale) {return []}
     const candidates = finder.records ? [...finder.records.values()] : rows
@@ -313,6 +343,7 @@ export default function Catalog({ current }: { current?: Entry }) {
   }
   function ask(kind: Change['kind'], entries: Array<Entry>) {
     setMenu(undefined)
+    if (kind === 'rename' && (entries.length !== 1 || entries[0]?.archived || stale)) {return}
     if (!working && entries.length && (kind === 'rename' || ready(entries))) {setChange({ kind, rows: entries })}
   }
   async function archive() {
@@ -355,14 +386,30 @@ export default function Catalog({ current }: { current?: Entry }) {
       <label className="field sd-search"><Icon name="search" /><input type="search" placeholder="Search chats" aria-label="Search chats"
         value={search} maxLength={300} onChange={e => { finder.clear(); setSearch(e.target.value) }} /></label>
       <div className="sd-list" key={query}>
+        {error && <div role="alert" className="sd-foot">{error.message} <button type="button" className="btn line sm" onClick={reload}>Retry</button></div>}
         {rows.map((row, i) => {
           const label = groups[i]
           const header = groups[i - 1] !== label
           const active = row.id === current?.id
           const state = status(row, active)
+          const handlers = finder.row(row.id)
           return <Fragment key={row.id}>
             {header && <div className="sd-group">{label}</div>}
-            <button type="button" {...finder.row(row.id)} className="sd-row" aria-current={active || undefined} data-st53={state} data-chat-id={row.id}>
+            <button type="button" {...handlers} className="sd-row" aria-current={active || undefined} data-st53={state} data-chat-id={row.id}
+              onKeyDown={event => {
+                if (event.defaultPrevented || event.nativeEvent.isComposing) {return}
+                // Let the open rename bar handle Escape before Finder clears
+                // just the selection and consumes the event.
+                if (change?.kind === 'rename' && event.key === 'Escape') {return}
+                if (event.key === 'Enter' && !finder.isPending()) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (!event.repeat) {
+                    finder.clear()
+                    openChat(row.id)
+                  }
+                } else {handlers.onKeyDown?.(event)}
+              }}>
               {state === 'answering' || state === 'waiting' ? <WorkMark small waiting={state === 'waiting'} />
                 : <Icon name="message-circle" />}
               <span className="t">{row.title}</span>
@@ -372,13 +419,12 @@ export default function Catalog({ current }: { current?: Entry }) {
           </Fragment>
         })}
         {page?.next && <div style={{ height: 1 }} ref={end} />}
-        {error ? <button type="button" className="sd-foot" onClick={reload}>Retry · {error.message}</button>
-          : page && !page.next && !rows.length && <div className="sd-foot">No chats match.</div>}
+        {!error && page && !page.next && !rows.length && <div className="sd-foot">No chats match.</div>}
       </div>
     </Side>
     {menu && <Popover anchor={menu.anchor} onClose={() => setMenu(undefined)}><div role="menu">{actions(true)}</div></Popover>}
     <SelectionBar count={selected.length} onClose={finder.clear}>{actions(false)}</SelectionBar>
-    {change && <ChangeDialog {...change} onRemoved={finder.clear}
+    {change && <ChangeDialog key={change.kind + '/' + change.rows[0]?.id} {...change} onRemoved={finder.clear}
       onClose={() => { if (change.kind === 'rename') {finder.clear()} setChange(undefined) }} />}
   </>
 }

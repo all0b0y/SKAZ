@@ -15,6 +15,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from ...native_io import disk_call
+from .bb_bindings import BbBindingConflict
 from .bb_models import Identifier
 from .bb_runtime import BbChatMcp
 from .server import MAX_BODY_BYTES, UNAUTHORIZED, McpReply, McpServer
@@ -36,11 +37,28 @@ def _unauthorized() -> JSONResponse:
                         headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
 
 
+@router.post("/bb/{thread_id}/profile/{message_id}")
+async def bb_queued_profile(thread_id: str, message_id: Identifier, request: Request) -> Response:
+    app = request.app.state.runtime
+    runtime = cast(BbChatMcp, app.kb_bb_mcp)
+    headers = {"Cache-Control": "no-store"}
+    try:
+        text = await disk_call(runtime.queued_profile, thread_id, request.headers, message_id, app.kb_bb_me)
+    except BbBindingConflict as exc:
+        return JSONResponse({"detail": exc.code}, status_code=409, headers=headers)
+    if text is None:
+        return _unauthorized()
+    return JSONResponse({"text": text}, headers=headers)
+
+
 @router.post("/bb/{thread_id}/dispatch/{message_id}")
 async def bb_dispatch(thread_id: str, message_id: Identifier, request: Request) -> Response:
     runtime = cast(BbChatMcp, request.app.state.runtime.kb_bb_mcp)
-    if not await disk_call(runtime.dispatch_message, thread_id, request.headers, message_id):
-        return _unauthorized()
+    try:
+        if not await disk_call(runtime.dispatch_message, thread_id, request.headers, message_id):
+            return _unauthorized()
+    except BbBindingConflict as exc:
+        return JSONResponse({"detail": exc.code}, status_code=409, headers={"Cache-Control": "no-store"})
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 

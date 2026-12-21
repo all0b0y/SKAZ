@@ -1,7 +1,7 @@
 """Profile settings, plus local result bytes owned by a chat message."""
 
 NAME = "tools_files"
-VERSION = 1
+VERSION = 2
 SQL = """
 CREATE TABLE IF NOT EXISTS external_tools (
     id TEXT PRIMARY KEY,
@@ -21,3 +21,14 @@ CREATE TABLE IF NOT EXISTS chat_result_files (
 );
 CREATE INDEX IF NOT EXISTS result_file_message ON chat_result_files(message_id);
 """
+
+_GRANTS = """
+CREATE TABLE IF NOT EXISTS mcp_action_grants (
+    chat_id TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+    connection_id TEXT NOT NULL REFERENCES external_tools(id) ON DELETE CASCADE,
+    action_key TEXT NOT NULL,
+    PRIMARY KEY (chat_id, connection_id, action_key)
+);
+"""
+SQL += _GRANTS
+UPGRADES = {2: _GRANTS}

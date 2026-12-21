@@ -22,6 +22,8 @@ from ..keyed_locks import KeyedLocks
 from ..service import KnowledgeService
 from ..skills import skill
 from ..skills.settings import is_enabled, set_enabled
+from .consent import clean_text, public_recipient
+from .results import ChatResults
 from .skill_source import MAX_SKILL, assess, download_url
 from .transport import BeforeSend, Transport, address, local
 
@@ -63,6 +65,7 @@ class Extensions:
     def __init__(self, kb: KnowledgeService) -> None:
         self.kb = kb
         self.transport = Transport()
+        self.results = ChatResults()
         self.skill_sources = SKILL_SOURCES
         self.mcp_sources = MCP_SOURCES
         self._checks: dict[str, Check] = {}
@@ -195,6 +198,14 @@ class Extensions:
         item = self.get(ident)
         if not item["active"] or item["kind"] != "mcp":
             raise NameRejected("This MCP is inactive.")
+        label = clean_text(item.get("alias") or item["name"]).casefold()
+        with self.kb.db.read() as db:
+            other = db.execute(
+                "SELECT coalesce(nullif(json_extract(details, '$.alias'),''), "
+                "json_extract(details, '$.name')) AS display FROM external_tools "
+                "WHERE kind='mcp' AND active=1 AND json_valid(details) AND id!=?", (ident,),
+            )
+            item["ambiguous"] = any(clean_text(row["display"]).casefold() == label for row in other)
         return item
 
     async def refresh_mcp(self, ident: str, *, before_send: BeforeSend | None = None) -> dict[str, Any]:
@@ -204,11 +215,12 @@ class Extensions:
                 recipient = item["recipient"]
                 async with self.transport.session(recipient, before_send=before_send) as remote:
                     tools = await remote.tools()
-                return await disk_call(self._save_catalog, ident, recipient, tools)
+                return await disk_call(self._save_catalog, ident, recipient, tools, item.get("revision"))
         except TimeoutError as error:
             raise NameRejected("Refreshing the MCP tools timed out. Try again.") from error
 
-    def _save_catalog(self, ident: str, recipient: str, tools: list[dict[str, Any]]) -> dict[str, Any]:
+    def _save_catalog(self, ident: str, recipient: str, tools: list[dict[str, Any]],
+                      revision: str | None = None) -> dict[str, Any]:
         with self.kb.db.write() as db:
             row = db.execute(
                 "SELECT * FROM external_tools WHERE id=? AND kind='mcp' AND active=1", (ident,)
@@ -216,16 +228,37 @@ class Extensions:
             if row is None:
                 raise NameRejected("The connection was disabled or removed during the refresh.")
             details = json.loads(row["details"])
-            if details["recipient"] != recipient:
+            if details["recipient"] != recipient or details.get("revision") != revision:
                 raise NameRejected("The connection address changed during the refresh.")
             details["tools"] = tools
             db.execute("UPDATE external_tools SET details=? WHERE id=?", (json.dumps(details), ident))
         return {**details, "id": ident, "url": row["url"], "active": True}
 
+    def change_connection(self, ident: str, *, alias: str | None = None,
+                          revoke: bool = False, disable: bool = False) -> dict[str, Any]:
+        with self.kb.db.write() as db:
+            row = db.execute("SELECT details FROM external_tools WHERE id=? AND kind='mcp'",
+                             (ident,)).fetchone()
+            if row is None:
+                raise NotFound("This connection is unavailable.")
+            details = json.loads(row["details"])
+            if alias is not None:
+                display = clean_text(" ".join(alias.split()))
+                revoke = revoke or details.get("alias", "") != display
+                details["alias"] = display
+            if revoke or disable:
+                details["revision"] = secrets.token_hex(12)
+                db.execute("DELETE FROM mcp_action_grants WHERE connection_id=?", (ident,))
+            db.execute("UPDATE external_tools SET details=?, active=CASE WHEN ? THEN 0 ELSE active END "
+                       "WHERE id=?", (json.dumps(details), disable, ident))
+        return self.get(ident)
+
     def toggle(self, ident: str, active: bool) -> dict[str, Any]:
         if ident == "humanizer":
             set_enabled(self.kb.settings, ident, active)
             return self.settings_view()["skills"][0]
+        if not active and self.get(ident)["kind"] == "mcp":
+            return self.change_connection(ident, disable=True)
         with self.kb.db.write() as db:
             if not db.execute("UPDATE external_tools SET active=? WHERE id=?", (active, ident)).rowcount:
                 raise NotFound("This connection or skill is unavailable.")
@@ -331,17 +364,28 @@ class Extensions:
                 "SELECT 1 FROM external_tools WHERE id=? AND kind='skill' AND active=1", (ident,)
             ).fetchone() is not None
 
+    def active_catalog(self) -> list[dict[str, Any]]:
+        """One local snapshot for discovery. Calls recheck the exact tool and recipient."""
+        with self.kb.db.read() as db:
+            rows = db.execute(
+                "SELECT id,url,details,active FROM external_tools "
+                "WHERE kind='mcp' AND active=1 AND json_valid(details) ORDER BY rowid"
+            ).fetchall()
+        return [self._item(row) for row in rows]
+
+    @staticmethod
+    def connection_summary(item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": item["id"],
+            "name": clean_text(item["name"]),
+            "alias": clean_text(item.get("alias") or item["name"]),
+            "recipient": public_recipient(item["recipient"]),
+            "purpose": [clean_text(t.get("description") or t["name"])[:160] for t in item["tools"][:3]],
+            "tool_count": len(item["tools"]),
+        }
+
     def discover(self) -> list[dict[str, Any]]:
-        return [
-            {
-                "id": item["id"],
-                "name": item["name"],
-                "recipient": item["recipient"],
-                "tool_count": len(item["tools"]),
-            }
-            for item in self.settings_view()["mcp"]
-            if item["active"]
-        ]
+        return [self.connection_summary(item) for item in self.active_catalog()]
 
     def save_file(self, message_id: str, name: str, mime: str, content: bytes) -> FilePart:
         ident = new_id("file")

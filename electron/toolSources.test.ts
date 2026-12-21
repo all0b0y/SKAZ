@@ -54,6 +54,20 @@ describe('Privileged tool setup', () => {
     expect((await connect(consent, 'ticket')).ok).toBe(false);
   });
 
+  it('checks a typed skill path only after native confirmation and distinguishes cancel from failure', async () => {
+    const folder = resolve('Тест с пробелами');
+    const url = pathToFileURL(resolve(folder, 'SKILL.md')).href;
+    const { consent, check, post } = setup(url, 'skill');
+    consent.confirm.mockResolvedValueOnce(false);
+    expect(await check(consent, 'skill', folder)).toMatchObject({ ok: false, status: 499 });
+    expect(await check({ ...consent, chooseSkill: async () => null }, 'skill', null)).toMatchObject({ status: 499 });
+    expect(post).not.toHaveBeenCalled();
+    for (const value of [folder, resolve(folder, 'SKILL.md')]) {
+      expect((await check(consent, 'skill', value)).ok).toBe(true);
+      expect(post).toHaveBeenLastCalledWith('/kb/settings/tools/check', { kind: 'skill', url });
+    }
+  });
+
   it('checks only the skill selected in a native chooser', async () => {
     const url = pathToFileURL(resolve('SKILL.md')).href;
     const { consent, check, post } = setup(url, 'skill');

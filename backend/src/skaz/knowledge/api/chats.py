@@ -562,12 +562,6 @@ async def archived_chats(
     return KbArchivedChats(chats=[summary(view, badges.get(view.chat.id)) for view in views])
 
 
-@router.post("/{chat_id}/messages/{message_id}/branch", status_code=201)
-async def branch_chat(chat_id: str, message_id: str, chats: ChatsDep) -> KbChat:
-    view = await chats.branch(chat_id, message_id)
-    return await kb_call(full_chat, chats.kb, view, chats.study)
-
-
 @router.post("/{chat_id}/archive")
 async def archive_chat(chat_id: str, chats: ChatsDep) -> KbChatSummary:
     view = await chats.set_archived(chat_id, True)

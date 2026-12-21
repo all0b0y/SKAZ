@@ -1,13 +1,16 @@
 import { KIND } from './reference'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { PaperQuestion } from '../../../electron/paperContract'
-import { Icon, invalidate, mark, report, useData, useIncrementalData } from '../core'
+import { BB_HISTORY_RANGE } from '../../../frontend/src/api/bbChat'
+import { bbAssistantMessageId } from '../../../frontend/src/api/bbCanvas'
+import { Icon, invalidate, mark, report, toast, useData, useIncrementalData } from '../core'
 import type {
-  BbCapabilityRequest, BbCapabilityResponse, BbNativeAnswer, BbNativeInteraction, BbProductInteraction, BbResolvedApproval,
+  BbCapabilityRequest, BbCapabilityResponse, BbChatMessage, BbNativeAnswer, BbNativeInteraction, BbProductInteraction, BbResolvedApproval,
 } from '../types'
 import { capability } from './model'
 import { useChangeNotice } from './undo'
 import { WikiChange, wikiTitle, wikiVerb } from './WikiChange'
+import { ru } from './workLabels'
 import type { FollowUp } from './question'
 
 export type Decisions = {
@@ -34,7 +37,83 @@ async function readInteractions(chatId: string, previous?: InteractionHistory): 
     questions: [...questions.values()]}
 }
 
-export function useDecisions(chatId: string | undefined) {
+// One native turn may contain several answers after Send now. An approval
+// identifies a provider turn, and only sometimes a particular tool call.
+export function approvalAnchors(messages: ReadonlyArray<BbChatMessage>) {
+  const index = new Map<string,Array<BbChatMessage>>()
+  for (const message of messages) {
+    if (message.role !== 'assistant') {continue}
+    const id = message.bbAssistant ? bbAssistantMessageId(message.bbAssistant.turnId) : message.bbNativeId ?? message.id
+    const key = JSON.stringify([message.bbOriginChatId,id])
+    const entries = index.get(key)
+    if (entries) {entries.push(message)}
+    else {index.set(key,[message])}
+  }
+  return (part:BbResolvedApproval['part'], origin?:string):BbResolvedApproval['part'] => {
+    const group = index.get(JSON.stringify([origin,part.messageId]))
+    const first = group?.[0]
+    if (!group || !first) {return {...part,messageId:null}}
+    // Historical fragment sequences are shifted with their owning message.
+    const offset = origin ? Math.floor(first.seq / BB_HISTORY_RANGE) * BB_HISTORY_RANGE : 0
+    const seq = part.resolvedSeq === undefined ? undefined : part.resolvedSeq + offset
+    if (group.length === 1 && first.bbAssistant?.inputSeq === undefined) {
+      return {...part,messageId:first.id,resolvedSeq:seq}
+    }
+    if (!part.itemId) {return {...part,messageId:null}}
+    const matches = group.flatMap(message => (message.bbAssistant?.fragments ?? []).flatMap(fragment =>
+      fragment.callId === part.itemId ? [{message,fragment}] : []))
+    const exact = matches.length < 2 ? matches : matches.filter(({fragment}) =>
+      seq !== undefined && fragment.sourceSeqStart <= seq && seq <= fragment.sourceSeqEnd)
+    const owner = exact.length === 1 ? exact[0]?.message : undefined
+    const boundary = owner?.bbAssistant?.inputSeq
+    if (!owner || (boundary !== undefined && part.resolvedSeq !== undefined && part.resolvedSeq < boundary)) {
+      return {...part,messageId:null}
+    }
+    return {...part,messageId:owner.id,resolvedSeq:seq}
+  }
+}
+
+export function useDecisions(chatId: string | undefined, chainIds?: ReadonlyArray<string>, messages?: ReadonlyArray<BbChatMessage>) {
+  const parents = chainIds?.filter(id => id !== chatId) ?? []
+  const history = useData(chatId && parents.length ? 'chats:earlier:' + JSON.stringify(parents) : null, async () => {
+    const product: Array<BbProductInteraction> = []
+    const records: Array<{id:string; resolved:ReadonlyArray<BbResolvedApproval>; questions:ReadonlyArray<PaperQuestion>}> = []
+    for (const id of parents) {
+      const [bb, skaz] = await Promise.all([readInteractions(id), capability({op:'product.list',chatId:id})])
+      if (skaz.kind !== 'product') {throw new Error('Earlier decisions could not be loaded.')}
+      records.push({id, resolved:bb.resolved ?? [],questions:bb.questions ?? []})
+      for (const item of skaz.interactions) {
+        if (item.status !== 'pending') {product.push({...item, originChatId:id, undoable:false})}
+      }
+    }
+    return {records,product}
+  })
+  // An inherited provider may reuse a native ID already in use in the active chat.
+  // Resolve cached decisions against the visible page again as older pages arrive.
+  const anchorApproval = useMemo(() => approvalAnchors(messages ?? []),[messages])
+  const earlier = useMemo(() => {
+    const resolved: Array<BbResolvedApproval> = []
+    const questions: Array<PaperQuestion> = []
+    if (parents.length && history.data) {
+      const ids = new Map<string,string>()
+      for (const message of messages ?? []) {
+        if (message.bbOriginChatId && message.bbNativeId) {
+          ids.set(JSON.stringify([message.bbOriginChatId,message.bbNativeId]),message.id)
+        }
+      }
+      for (const row of history.data.records) {
+        const anchor = (id:string | null) => id && ids.get(JSON.stringify([row.id,id]))
+        for (const {part,decision} of row.resolved) {
+          resolved.push({decision,part:anchorApproval(part,row.id)})
+        }
+        for (const item of row.questions) {
+          const messageId=anchor(item.messageId)
+          if (messageId) {questions.push({...item,messageId})}
+        }
+      }
+    }
+    return {resolved,questions}
+  },[history.data,messages,parents.length,anchorApproval])
   const native = useIncrementalData<InteractionHistory>(chatId ? 'chats:interactions:' + chatId : null, async previous => {
     if (!chatId) { throw new Error('Missing chat.') }
     return readInteractions(chatId, previous)
@@ -48,18 +127,24 @@ export function useDecisions(chatId: string | undefined) {
   useChangeNotice(chatId, product.data?.interactions)
   const questions = useMemo(() => {
     const byMessage = new Map<string, Array<PaperQuestion>>()
-    for (const q of native.data?.questions ?? []) {
+    for (const q of [...earlier.questions, ...native.data?.questions ?? []]) {
       const current = byMessage.get(q.messageId)
       if (current) {current.push(q)}
       else {byMessage.set(q.messageId, [q])}
     }
     return byMessage
-  }, [native.data])
+  }, [native.data,earlier])
+  const all = useMemo(() => {
+    const current = (native.data?.resolved ?? []).map(({part,decision}) => ({decision,part:anchorApproval(part)}))
+    return parents.length && history.data ? {
+      resolved: [...earlier.resolved,...current],
+      product: [...history.data.product, ...product.data?.interactions ?? []],
+    } : {resolved: current,product: product.data?.interactions ?? []}
+  }, [native.data,product.data,history.data,parents.length,earlier,anchorApproval])
   return {
     questions,
-    decisions: { native: native.data?.interactions ?? [], resolved: native.data?.resolved ?? [],
-      product: product.data?.interactions ?? [] },
-    error: native.error ?? product.error,
+    decisions: { native: native.data?.interactions ?? [], ...all },
+    error: native.error ?? product.error ?? history.error,
   }
 }
 
@@ -71,6 +156,37 @@ type Approval = Extract<BbNativeInteraction, { kind: 'approval' }>
 type Question = Extract<BbNativeInteraction | BbProductInteraction, { kind: 'question' }>
 type Commit = (request: BbCapabilityRequest) => void
 
+export function readPermission(part: Approval) {
+  if (part.subject !== 'tool_use' || part.detail !== 'read') {return}
+  const skill = part.note === 'SKILL.md'
+  if (ru()) {
+    return skill ? {
+      title:'Прочитать SKILL.md?', label:'Чтение инструкций навыка · SKILL.md',
+      explanation:'Агент просит один раз прочитать инструкции навыка. Это разрешение не меняет настройки.',
+    } : {
+      title:'Прочитать файл?', label:'Чтение файла',
+      explanation:'Агент просит один раз прочитать файл. Имя файла скрыто.',
+    }
+  }
+  return skill ? {
+    title:'Read SKILL.md?', label:'Read skill instructions · SKILL.md',
+    explanation:'The agent wants to read the skill instructions once. This permission does not change your settings.',
+  } : {
+    title:'Read a file?', label:'File read',
+    explanation:'The agent wants to read a file once. The file name is hidden.',
+  }
+}
+
+export function approvalLabel(part: Approval) {
+  if (part.subject === 'tool_use') {return ru() ? 'Разрешение на вызов инструмента' : 'Tool permission'}
+  return part.reason || ({
+    command: ru() ? 'Выполнение команды' : 'Run a command',
+    file_change: ru() ? 'Изменение файла' : 'Change a file',
+    plan: ru() ? 'Согласование плана' : 'Plan approval',
+    permission_grant: ru() ? 'Запрос доступа' : 'Access request',
+  })[part.subject]
+}
+
 export function needsAnswer(decisions: Decisions) {
   return decisions.native.length > 0 || decisions.product.some(item =>
     item.status === 'pending' && (item.kind !== 'question' || !item.late))
@@ -80,46 +196,128 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
   item: Approval | Exclude<BbProductInteraction, Question>; chatId: string; commit: Commit; disabled: boolean
 }) {
   const native = item.kind === 'approval'
+  const russian = ru()
   const wiki = native ? undefined : item.wiki
-  const title = native ? titles[item.subject] : wiki ? wikiTitle(wiki, item.title) : item.title
+  const mcp = !native && item.mcp
+  const memory = !native && item.memory
+  const [scope, setScope] = useState<'this_chat' | 'all_chats'>()
+  const needsScope = memory && memory.scope === 'choose'
+  const read = native ? readPermission(item) : undefined
+  const tool = native && item.subject === 'tool_use'
+  const builtInTitle = tool && (
+    item.detail === 'skaz_web_search' ? (russian ? 'Разрешить запрос на поиск в интернете?' : 'Allow a web search request?') :
+    item.detail === 'skaz_web_read' ? (russian ? 'Разрешить чтение веб-страницы?' : 'Allow reading a web page?') :
+    item.detail === 'skaz_calculate' ? (russian ? 'Выполнить код Python в изолированной среде?' : 'Run Python code in an isolated environment?') : null)
+  const title = builtInTitle || (native ? read?.title ?? (russian && tool ? 'Разрешить вызов инструмента?' : titles[item.subject]) :
+    wiki ? wikiTitle(wiki, item.title) : mcp ? (russian ? 'Передать данные подключению?' : 'Share data with this connection?') :
+      russian && item.kind === 'web_search' ? 'Разрешить поиск в интернете?' : item.title)
   const kind = native ? ({ command: 'command', file_change: 'file', tool_use: 'tool', plan: 'plan',
     permission_grant: 'grant' } as const)[item.subject] : 'tool'
   const card = KIND[kind]
   const command = native && item.subject === 'command'
-  const reason = native ? item.reason : item.wikiFix?.reason
+  // Translate only the fixed bridge explanations. Never discard the query or a provider's custom note.
+  const appPrompt = tool && item.reason === 'The agent needs permission to request this action. SKAZ checks the destination and data separately.'
+  const webPrompt = tool && item.detail === 'skaz_web_search' && item.reason === 'Web search requires separate permission in SKAZ.'
+  const reason = native ? !read && !appPrompt && !webPrompt && item.reason : item.wikiFix?.reason
+  const note = appPrompt && item.note === 'This step only lets the agent ask SKAZ. A matching chat permission may already exist.'
+    ? (russian ? 'В этом чате уже может действовать подходящее разрешение.' : 'A matching chat permission may already exist.')
+    : native && item.note
   const fix = !native && item.wikiFix
-  const buttons = item.decisions
+  const buttons = item.decisions.filter(d => d !== 'allow_chat' || (native ? item.subject === 'tool_use' : !memory))
+  const persistent = buttons.some(d => d === 'allow_chat')
+  const always = russian ? 'Разрешить всегда в этом чате' : 'Always allow in this chat'
   return <div className="perm perm--act" role="group" aria-label={title} data-kind={kind} data-live="">
     <div className="perm__main">
-      <div className="perm__eyebrow"><span className="perm__live" aria-hidden="true" />{card.eyebrow}</div>
+      <div className="perm__eyebrow"><span className="perm__live" aria-hidden="true" />{russian ? 'Нужно ваше решение' : card.eyebrow}</div>
       <b className="perm__title">{title}</b>
+      {read && !persistent && <small className="perm__note">{read.explanation}</small>}
+      {tool && (!read || persistent) && <small className="perm__note">
+        {russian ? 'Агент получит право только запрашивать эту операцию. ' : 'This only lets the agent request this operation. '}
+        {appPrompt ? (russian ? 'SKAZ проверяет получателя и отдельно запрашивает разрешение на передачу данных.'
+          : 'SKAZ checks the destination and requests separate permission to share data.')
+          : (russian ? 'На передачу данных нужно отдельное разрешение SKAZ.' : 'Sharing data requires separate permission in SKAZ.')}
+        {persistent && (russian ? ' Постоянный доступ действует только для этой операции в текущем чате.'
+          : ' This permission applies only to this operation in this chat.')}
+      </small>}
+      {native && item.subject !== 'tool_use' && <small className="perm__note">{russian ? 'Только этот запрос' : 'Agent permission · Only this request'}</small>}
+      {mcp && <>
+        <p className="perm__why"><b>{mcp.name}</b> · {mcp.operation}</p>
+        <p className="perm__query"><bdi>{mcp.recipient}</bdi> · <bdi>{mcp.connectionId}</bdi></p>
+        {mcp.ambiguous && <p role="alert">{russian
+          ? 'У нескольких подключений одинаковое имя. Проверьте адрес и идентификатор. Чтобы выбрать другого получателя, отклоните запрос.'
+          : 'Several connections share this name. Verify the address and ID. Deny this request to choose a different destination.'}</p>}
+        <small className="perm__note">{russian ? 'SKAZ передаст этому подключению указанные аргументы.' : 'SKAZ will send these arguments to this connection.'}
+          {persistent && (russian ? ' В этом чате эта операция на указанном подключении сможет выполняться повторно с другими аргументами.'
+            : ' In this chat, this operation on this connection may run again with different arguments.')}
+        </small>
+      </>}
+      {!native && persistent && !mcp && <small className="perm__note">{item.kind === 'web_search' ?
+        (russian ? 'Следующие поисковые запросы в этом чате можно будет отправлять в интернет без подтверждения.'
+          : 'Further web searches in this chat can run without asking again.') :
+        (russian ? 'Разрешение действует только для этой операции в текущем чате.'
+          : 'This permission applies only to this operation in this chat.')}</small>}
+      {memory && <fieldset className="work-memory">
+        <legend>{memory.kind === 'instruction' ? 'Instruction' : 'Fact'} · Stored until you delete it</legend>
+        {needsScope ? (['this_chat','all_chats'] as const).map(choice => <label key={choice}>
+          <input type="radio" name={'memory-'+item.id} checked={scope === choice} onChange={() => setScope(choice)} disabled={disabled}/>
+          {choice === 'this_chat' ? 'Only this chat' : 'All chats'}
+        </label>) : memory.scope === 'this_chat' ? 'Only this chat' : 'All chats'}
+      </fieldset>}
       {reason && <p className="perm__why">{reason}</p>}
-      {fix ? <div className="ap53__diff">
+      {mcp && item.detail ? <details className="work-payload">
+        <summary className="chat-disclosure"><Icon name="chevron-right" size={14}/>
+          <span>{russian ? 'Все аргументы · символов ' : 'All arguments · '}{Array.from(item.detail).length.toLocaleString()}{!russian && ' characters'}</span></summary>
+        <pre tabIndex={0}>{item.detail}</pre>
+      </details> : fix ? <div className="ap53__diff">
         <div className="ap53__ln" data-m="del"><i aria-hidden="true">−</i><del>{fix.before}</del></div>
         <div className="ap53__ln" data-m="add"><i aria-hidden="true">+</i><ins>{fix.after}</ins></div>
-      </div> : !native && item.wiki ? <WikiChange card={item.wiki} title={item.title}/> : item.detail && <div className={'perm__query ' + (command ? 'ap53__cmd' : 'ap53__tool')}>
+      </div> : !native && item.wiki ? <WikiChange card={item.wiki} title={item.title}/> : !read && !builtInTitle && item.detail && <div className={'perm__query ' + (command ? 'ap53__cmd' : 'ap53__tool')}>
         {command && <span className="ap53__ps" aria-hidden="true">$</span>}<span style={{ whiteSpace: 'pre-wrap' }}>{item.detail}</span>
       </div>}
       {!native && item.webSearch?.query && item.webSearch.query !== item.detail && <div className="perm__query">{item.webSearch.query}</div>}
-      {native && item.note && <small className="perm__note">{item.note}</small>}
+      {!read && note && <small className="perm__note">{note}</small>}
     </div>
-    <div className="perm__acts">
+    <div className="perm__acts" onKeyDown={event => {
+      const deny = event.code === 'KeyN' || event.key.toLowerCase() === 'n'
+      if (!deny && event.key !== 'Enter' && event.key !== ' ') {return}
+      event.stopPropagation()
+      if ((deny || event.key === 'Enter') && event.target === event.currentTarget.querySelector('[data-decision="chat"]')) {
+        event.preventDefault()
+        return
+      }
+      if (disabled || event.repeat || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
+          event.shiftKey || event.target !== document.activeElement || document.querySelector('[role="dialog"],[role="menu"],.pop')) {
+        event.preventDefault()
+        return
+      }
+      if (deny) {
+        event.preventDefault()
+        event.currentTarget.querySelector<HTMLButtonElement>('[data-decision="deny"]')?.click()
+      }
+    }}>
       {[...buttons].sort((a, b) => Number(b === 'deny') - Number(a === 'deny') || Number(b === 'allow_chat') - Number(a === 'allow_chat')).map(d => {
         const deny = d === 'deny'
         const chat = d === 'allow_chat'
         const choose = () => {
-          if (native && (d === 'allow_once' || deny)) {commit({ op: 'interactions.resolve', chatId, interactionId: item.id, decision: d })}
-          if (!native && d !== 'allow_once') {commit({ op: 'product.decide', chatId, interactionId: item.id, decision: d })}
+          if (native && (d === 'allow_once' || deny || chat)) {commit({ op: 'interactions.resolve', chatId, interactionId: item.id, decision: d })}
+          if (!native && d !== 'allow_once' && (deny || !needsScope || scope)) {
+            commit({ op: 'product.decide', chatId, interactionId: item.id, decision: d,
+              ...(!deny && needsScope && scope && {memoryScope:scope}) })
+          }
         }
         const action = deny ? 'deny' : chat ? 'chat' : 'once'
         // A provider can offer a stricter one-use grant than the mock card.
         // Never translate that into broad consent for the whole chat.
         const row = card.acts.find(option => option[0] === action) ?? KIND.tool.acts.find(option => option[0] === action)
         if (!row) {return null}
-        const [value, label, style, key] = row
-        return <button type="button" key={d} disabled={disabled} onClick={choose} className={'btn ' + style + ' sm'}
+        const [value, label, style] = row
+        return <button type="button" key={d} disabled={disabled || (!deny && !!needsScope && !scope)}
+          aria-keyshortcuts={deny ? 'N' : undefined} onClick={event => {
+            if (event.detail <= 1 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {choose()}
+          }} className={'btn ' + style + ' sm'}
           data-act="perm" data-v={value} data-decision={action}>
-          {action === 'once' && wiki ? wikiVerb[wiki.action] : label}{key && <kbd>{key}</kbd>}
+          {chat ? always : action === 'once' && wiki ? wikiVerb[wiki.action] :
+            russian && kind === 'tool' ? (deny ? 'Отклонить' : 'Разрешить один раз') : label}{deny && <kbd>N</kbd>}
         </button>
       })}
     </div>
@@ -146,6 +344,32 @@ function QuestionCard({ item, chatId, agent, commit, disabled }: {
     else if (selected !== undefined) {
       commit({op:'product.answer', chatId, interactionId:item.id, optionIndex:Number(selected)})
     }
+  }
+  if ('purpose' in item && item.purpose === 'study_consent') {
+    const question = item.questions[0]
+    if (late || !question || item.questions.length !== 1 || question.options.length !== 2 ||
+      question.options[0]?.value !== '0' || question.options[1]?.value !== '1') {
+      return <div role="alert">Не удалось проверить разрешение на создание теста.</div>
+    }
+    const decide = (index: 0 | 1) => {
+      if (!disabled) {commit({op:'product.answer', chatId, interactionId:item.id, optionIndex:index})}
+    }
+    return <section className="study-consent" lang="ru" aria-label="Разрешение на создание теста">
+      <div className="study-consent__heading"><Icon name="graduation-cap"/>Учебный тест · {agent}</div>
+      <p>{question.prompt}</p>
+      <small>Разрешение действует только для этого теста.</small>
+      <div className="study-consent__actions" onKeyDown={event => {
+        if (event.key !== 'Enter' && event.key !== ' ') {return}
+        event.stopPropagation()
+        if (event.repeat || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
+          event.shiftKey || event.target !== document.activeElement || document.querySelector('[role="dialog"],[role="menu"],.pop')) {
+          event.preventDefault()
+        }
+      }}>
+        <button type="button" className="btn ghost sm" disabled={disabled} onClick={() => decide(1)}>Отмена</button>
+        <button type="button" className="btn fill sm" disabled={disabled} onClick={() => decide(0)}>Я согласен</button>
+      </div>
+    </section>
   }
   return <form onSubmit={e => { e.preventDefault(); if (valid) {answer(Object.values(values))} }}>
     {item.questions.map(q => {
@@ -181,7 +405,7 @@ function QuestionCard({ item, chatId, agent, commit, disabled }: {
           <input type="text" disabled={disabled} placeholder="Other answer…" aria-label="Other answer" maxLength={2000}
             value={current?.freeText ?? ''} onChange={e => setValues({ ...values,
               [q.id]: { questionId: q.id, selected: [], freeText: e.target.value },
-            })} /><kbd>↵</kbd></label>}
+            })} /><kbd aria-label="Enter"><Icon name="corner-down-left" size={12}/></kbd></label>}
         {q.options.length > 1 && <p className="q53__hint">1–{q.options.length} to pick · {late ? 'your next message also answers it' : 'the agent waits'}</p>}
       </section>
     })}
@@ -189,56 +413,58 @@ function QuestionCard({ item, chatId, agent, commit, disabled }: {
   </form>
 }
 
-export function Requests({ decisions, chatId, agent, onDecision, sendMessage }: {
+export function Requests(props: Parameters<typeof RequestList>[0]) {
+  return <RequestList key={props.chatId} {...props}/>
+}
+
+function RequestList({ decisions, chatId, agent, onDecision, sendMessage }: {
   decisions: Decisions; chatId: string; agent: string; onDecision: () => (() => void) | undefined
   sendMessage?: FollowUp
 }) {
   const [sending, setSending] = useState(false)
   const [handled, setHandled] = useState<Array<string>>([])
-  const holder = useRef<HTMLDivElement>(null)
-  const pending = [...decisions.native, ...decisions.product.filter(item => item.status === 'pending')]
-    .filter(item => !handled.includes(item.id))
+  const busy = useRef(false)
+  const pending = [...decisions.native.map(item => ({key:'native:'+item.id,item})),
+    ...decisions.product.filter(item => item.status === 'pending').map(item => ({key:'product:'+item.id,item}))]
+    .filter(row => !handled.includes(row.key))
   async function commit(request: BbCapabilityRequest) {
-    if (sending || !('interactionId' in request)) {return}
+    if (busy.current || !('interactionId' in request)) {return}
     const began = performance.now()
-    const source = pending.find(item => item.id === request.interactionId)
-    const cancel = source && 'late' in source && source.late ? undefined : onDecision()
+    const key = (request.op.startsWith('interactions.') ? 'native:' : 'product:') + request.interactionId
+    const source = pending.find(row => row.key === key)?.item
+    if (!source) {return}
+    busy.current = true
+    const cancel = 'late' in source && source.late ? undefined : onDecision()
     setSending(true)
     try {
       const response = await capability(request)
+      if (response.kind === 'toolGrantFailed') {
+        // The provider accepted the call. Retrying would submit the same decision twice.
+        toast(ru() ? 'Разрешено один раз. Не удалось сохранить разрешение для чата'
+          : 'Allowed once. Could not save permission for this chat.', 'error')
+      }
       if (response.kind === 'message') {
         cancel?.()
+        if ('purpose' in source && source.purpose === 'study_consent') {throw new Error('Разрешение истекло. Тест не создан.')}
         if (!sendMessage) {throw new Error('This chat is busy or read-only.')}
         await sendMessage(response.text)
       }
       mark('P15', performance.now() - began)
-      setHandled(old => [...old, request.interactionId])
+      setHandled(old => [...old, key])
       invalidate('chats')
       if (request.op === 'product.decide') {invalidate('wiki')}
-    } catch (error) { cancel?.(); report(error) } finally { setSending(false) }
+      if (source.kind === 'web_search') {invalidate('focus:' + chatId)}
+    } catch (error) { cancel?.(); report(error) } finally { busy.current = false; setSending(false) }
   }
-  useEffect(() => {
-    if (!pending.length || sending) {return}
-    function key(e: KeyboardEvent) {
-      if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) {return}
-      const target = document.activeElement ?? document.body
-      if (target.closest('.q53') || document.querySelector('[role="dialog"], [role="menu"], .pop') || target.closest('button,input,textarea,[contenteditable=true],.pl53-in')) {return}
-      const group = holder.current?.firstElementChild
-      const selector = e.key === 'Enter' ? '[data-decision="once"]' : e.key.toLowerCase() === 'n' ? '[data-decision="deny"]'
-        : /^[1-9]$/.test(e.key) ? '[aria-keyshortcuts="' + e.key + '"]' : ''
-      const button = selector && group?.querySelector<HTMLButtonElement>(selector)
-      if (!button || button.disabled) {return}
-      e.preventDefault()
-      e.stopPropagation()
-      button.click()
-    }
-    document.addEventListener('keydown', key, true)
-    return () => document.removeEventListener('keydown', key, true)
-  }, [pending.length, sending])
   if (!pending.length) {return null}
-  return <div ref={holder} className="th__ask">
-    {pending.map(item => item.kind === 'question'
-      ? <QuestionCard key={item.id} item={item} chatId={chatId} agent={agent} disabled={sending} commit={request => void commit(request)} />
-      : <ApprovalCard key={item.id} item={item} chatId={chatId} disabled={sending} commit={request => void commit(request)} />)}
+  const multiple = pending.length > 1
+  return <div className="th__ask" data-multiple={multiple || undefined}>
+    {multiple && <span className="work-requests" role="status">{pending.length} requests waiting for your decision</span>}
+    <div className="work-decisions" tabIndex={multiple ? 0 : undefined} role={multiple ? 'region' : undefined}
+      aria-label={multiple ? 'Pending requests' : undefined}>
+      {pending.map(({key,item}) => item.kind === 'question'
+        ? <QuestionCard key={key} item={item} chatId={chatId} agent={agent} disabled={sending} commit={request => void commit(request)} />
+        : <ApprovalCard key={key} item={item} chatId={chatId} disabled={sending} commit={request => void commit(request)} />)}
+    </div>
   </div>
 }

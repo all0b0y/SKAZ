@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { BB_PACKAGE_SUBDIR, BB_VERSION, prepareBbPolicy } from './bbRuntimePolicy';
-import { BbRuntime } from './bbRuntime';
+import { BbRuntime, launchingBbMarker } from './bbRuntime';
 
 const launch = vi.hoisted(() => vi.fn((_cmd:string, _args:Array<string>, _options:{env:NodeJS.ProcessEnv}) => {
   throw new Error('Captured launch');
@@ -45,6 +45,22 @@ function readPolicy(file: string) {
 }
 
 describe('bb access policy before listening', () => {
+  it('CH-27 waits only during a new launcher writing an incomplete marker and keeps preflight strict', () => {
+    const { dataDir, seed } = fixture();
+    mkdirSync(dataDir, {mode:0o700});
+    const marker = path.join(dataDir, 'bb-app-runtime.json');
+    for (const body of ['', '{"pid":']) {
+      writeFileSync(marker, body);
+      expect(() => prepareBbPolicy(dataDir, seed)).toThrow(SyntaxError);
+      expect(launchingBbMarker(dataDir)).toBeUndefined();
+    }
+    writeFileSync(marker, '{"pid":-1}');
+    expect(() => launchingBbMarker(dataDir)).toThrow('invalid launcher record');
+    writeFileSync(marker, JSON.stringify({pid:process.pid,version:BB_VERSION}));
+    expect(launchingBbMarker(dataDir)).toMatchObject({pid:process.pid,version:BB_VERSION});
+    expect(() => prepareBbPolicy(dataDir, seed)).toThrow('already running');
+  });
+
   it('checks provider health under the same private Codex account as app-server', async () => {
     const { dataDir, seed } = fixture();
     const runtimeRoot = path.dirname(seed);

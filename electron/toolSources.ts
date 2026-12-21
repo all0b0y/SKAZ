@@ -1,4 +1,5 @@
-import { basename, isAbsolute } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { JsonResponse } from '../frontend/src/api/bridge';
 import type { KbCheckedSource, KbExternalItem } from '../frontend/src/api/kb/types.gen';
@@ -63,7 +64,7 @@ function validUrl(source: string, kind: 'mcp' | 'skill') {
   } catch { return false; }
 }
 const refused = (detail: string) => ({ ok: false as const, status: 0, detail });
-const cancelled = () => refused('Cancelled. Nothing was added.');
+const cancelled = () => ({ ...refused('Cancelled. Nothing was added.'), status: 499 });
 
 /** No renderer-supplied destination, consent flag or arbitrary POST body reaches the backend. */
 export function toolSources(post: Post) {
@@ -85,15 +86,23 @@ export function toolSources(post: Post) {
       } else {
         if (typeof raw !== 'string' || raw.length > 4096 || hidden.test(raw)) { return refused('Invalid source.'); }
         source = raw.trim();
-        const local = kind === 'mcp' && source.length <= 240 && command.test(source);
-        if (!local && !validUrl(source, kind)) {
-          return refused(kind === 'mcp' ? 'Enter an HTTPS URL, a localhost URL or npx/uvx followed by a package name.'
-            : 'Enter an HTTPS skill URL or choose SKILL.md.');
-        }
-        if (!await consent.confirm(local ? 'Run this MCP package to list its tools?' : 'Check this source?',
-          source + (local ? '\n\nThis may download and run third-party code with your user permissions. Only run packages you trust.'
-            : '\n\nSKAZ will contact this address to check what it offers.'), local ? 'Run and check' : 'Check')) {
-          return cancelled();
+        if (kind === 'skill' && (source.startsWith('~/') || isAbsolute(source))) {
+          if (source.startsWith('//') || source.startsWith('\\')) { return refused('Choose a local SKILL.md file.'); }
+          const path = source.startsWith('~/') ? resolve(homedir(), source.slice(2)) : resolve(source);
+          const file = basename(path) === 'SKILL.md' ? path : resolve(path, 'SKILL.md');
+          if (!await consent.confirm('Check this local SKILL.md?', file, 'Check')) { return cancelled(); }
+          source = pathToFileURL(file).href;
+        } else {
+          const local = kind === 'mcp' && source.length <= 240 && command.test(source);
+          if (!local && !validUrl(source, kind)) {
+            return refused(kind === 'mcp' ? 'Enter an HTTPS URL, a localhost URL or npx/uvx followed by a package name.'
+              : 'Enter an HTTPS skill URL or choose SKILL.md.');
+          }
+          if (!await consent.confirm(local ? 'Run this MCP package to list its tools?' : 'Check this source?',
+            source + (local ? '\n\nThis may download and run third-party code with your user permissions. Only run packages you trust.'
+              : '\n\nSKAZ will contact this address to check what it offers.'), local ? 'Run and check' : 'Check')) {
+            return cancelled();
+          }
         }
       }
       const result = await post('/kb/settings/tools/check', { kind, url: source });

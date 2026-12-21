@@ -74,7 +74,7 @@ interface ResolvedQuestion {
 }
 type NativeResult = (ResolvedQuestion | BbResolvedApproval) & { chatId: string };
 
-function mergeResults(previous: NativeResult[], chatId: string, received: ReadonlyArray<ResolvedQuestion | BbResolvedApproval>) {
+function mergeResults(previous: Array<NativeResult>, chatId: string, received: ReadonlyArray<ResolvedQuestion | BbResolvedApproval>) {
   const ids = new Set(received.map(({ part }) => part.id));
   return [...received.map((r) => ({ ...r, chatId })), ...previous.filter((r) => r.chatId !== chatId || !ids.has(r.part.id))];
 }
@@ -85,7 +85,7 @@ export function BbChatCapabilities({ chatId, cursor, messages, hasWorkspaceArtif
   // Join the authoritative lifecycle history with immediate confirmations. The
   // sequence belongs to this chat only and starts over on a renderer restart.
   const through = useRef<{ chatId: string; seq: number } | null>(null);
-  const [results, setResults] = useState<NativeResult[]>([]);
+  const [results, setResults] = useState<Array<NativeResult>>([]);
   const [chatGrants, setChatGrants] = useState<Set<string>>(() => new Set());
   const resolved = useMemo(() => results.filter((r) => r.chatId === chatId), [results, chatId]);
   const approvals = useMemo(() => resolved.filter((r) => 'decision' in r), [resolved]);
@@ -133,7 +133,14 @@ export function BbChatCapabilities({ chatId, cursor, messages, hasWorkspaceArtif
     setError(null);
     try {
       const result = await call(request);
-      if (result.kind === 'ok') {
+      const onceOnly = result.kind === 'toolGrantFailed' &&
+        request.op === 'interactions.resolve' && request.decision === 'allow_chat';
+      if (result.kind === 'ok' || onceOnly) {
+        if (onceOnly) {
+          setError({chatId, id, message: document.documentElement.lang.toLowerCase().startsWith('ru')
+            ? 'Разрешено один раз. SKAZ не удалось сохранить разрешение для следующих запросов.'
+            : 'Allowed once. SKAZ could not save this permission for future requests.'});
+        }
         if (request.op === 'product.decide' && request.decision === 'allow_chat') {
           setChatGrants((previous) => new Set(previous).add(`${chatId}:${id}`));
           searchRulesChanged(chatId);
@@ -141,7 +148,7 @@ export function BbChatCapabilities({ chatId, cursor, messages, hasWorkspaceArtif
         if (request.op === 'interactions.resolve' || request.op === 'interactions.answer') {
           const part = state?.native.find((item) => item.id === id);
           if (part?.kind === 'approval' && request.op === 'interactions.resolve') {
-            setResults((previous) => mergeResults(previous, chatId, [{ part, decision: request.decision }]));
+            setResults((previous) => mergeResults(previous, chatId, [{ part, decision: onceOnly ? 'allow_once' : request.decision }]));
           } else if (part?.kind === 'question' && request.op === 'interactions.answer') {
             setResults((previous) => mergeResults(previous, chatId, [{ part, answers: request.answers }]));
           }
@@ -187,7 +194,7 @@ export function BbChatCapabilities({ chatId, cursor, messages, hasWorkspaceArtif
         return <AgentDecision key={part.id} part={part} loose={!messageId} blocked={busy !== null}
           busy={activeDecision?.interactionId === part.id ? activeDecision.decision : null}
           decide={(decision) => {
-            if (decision === 'allow_once' || decision === 'deny') {
+            if (decision !== 'allow' && part.decisions.includes(decision)) {
               void act(part.id, { op: 'interactions.resolve', chatId, interactionId: part.id, decision });
             }
           }} />;
@@ -207,7 +214,8 @@ export function BbChatCapabilities({ chatId, cursor, messages, hasWorkspaceArtif
     error={error?.chatId === chatId && error.id === part.id ? error.message : null}
     decide={(decision) => void act(part.id, { op: 'product.decide', chatId, interactionId: part.id, decision })} />);
 
-  const allowedInChat = (part: BbProductInteraction) => part.auto === true || chatGrants.has(`${chatId}:${part.id}`);
+  const allowedInChat = (part: BbProductInteraction) =>
+    part.mcp?.scope === 'chat' || part.auto === true || chatGrants.has(`${chatId}:${part.id}`);
   const product = (part: BbProductInteraction) => {
     if (part.status === 'pending') {
       return <AgentDecision key={part.id} part={part} loose blocked={busy !== null}

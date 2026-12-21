@@ -62,7 +62,6 @@ interface BbEventSubscription {
 
 type CapabilityThreads = BbCapabilitySdk['threads'];
 export interface BbThreads extends CapabilityThreads {
-  fork(args: ThreadRef & BbTurnOptions & { sourceSeqEnd?: number; visibility?: 'hidden' | 'visible' }): Promise<BbThread>;
   get(args: ThreadQuery): Promise<BbThread>;
   list(args: { projectId?: string; limit: number; offset?: number; includeHidden?: boolean; archived?: boolean }): Promise<BbJson>;
   search(args: { query: string; projectId?: string; limitPerGroup?: number | string }): Promise<BbJson>;

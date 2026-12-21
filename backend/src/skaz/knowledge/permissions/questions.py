@@ -34,6 +34,7 @@ LATE = "Answer to the question: {answer}"
 MAX_OPTIONS = 4
 MAX_ANSWER = 10_000
 ANSWERED = "This question is already answered."
+STUDY_CONSENT = "q-study-"
 
 
 class QuestionInvalid(KnowledgeError):
@@ -85,7 +86,7 @@ class QuestionBroker:
         return any(record.id in self._futures for record in self.store.pending_questions(chat_id=chat_id))
 
     async def ask(self, run: RunRef, question: str, options: Sequence[QuestionOption],
-                  *, wait_s: float | None = None) -> Reply:
+                  *, wait_s: float | None = None, study_consent: bool = False) -> Reply:
         text = " ".join(question.split())
         if not text:
             raise QuestionInvalid("The question is empty.")
@@ -96,7 +97,8 @@ class QuestionBroker:
         clean = tuple(sorted(clean, key=lambda option: not option.recommended))
         if wait_s is not None and len(clean) < 2:
             raise QuestionInvalid("Provide two to four non-empty choices.")
-        record = QuestionRecord(id=new_id("q"), chat_id=run.chat_id, message_id=run.message_id,
+        record = QuestionRecord(id=new_id("q-study" if study_consent else "q"),
+                                chat_id=run.chat_id, message_id=run.message_id,
                                 run_id=run.run_id, engine=run.engine, question=text[:4_000], options=clean,
                                 status="pending", answer=None, created_at=self._clock(), answered_at=None)
         future: asyncio.Future[Reply] = asyncio.get_running_loop().create_future()
@@ -111,7 +113,7 @@ class QuestionBroker:
                 # The answer and timeout race on the same conditional UPDATE. If the answer
                 # won, its callback will complete the future. Never deliver the answer twice.
                 late = await disk_call(self.store.update_question, record.id, expect=("pending",),
-                                       status="superseded")
+                                       status="cancelled" if study_consent else "superseded")
                 if late is not None:
                     self._notify(late)
                     return Reply("timed_out", None)
@@ -140,6 +142,10 @@ class QuestionBroker:
     async def answer(self, question_id: str, *, option_index: int | None = None,
                      text: str | None = None, live_only: bool = False) -> QuestionRecord:
         record = await disk_call(self.get, question_id)
+        if record.id.startswith(STUDY_CONSENT):
+            if option_index not in (0, 1) or text is not None:
+                raise QuestionInvalid("Choose one option on the study consent card.")
+            live_only = True
         chosen = self.choice(record, option_index, text)
         future = self._futures.get(question_id)
         if record.status == "pending" and future is not None and not future.done():
@@ -170,12 +176,16 @@ class QuestionBroker:
         closed: list[QuestionRecord] = []
         for record in await disk_call(self.store.pending_questions, chat_id=chat_id):
             future = self._futures.get(record.id)
-            updated = await disk_call(self.store.update_question, record.id, expect=("pending",),
-                                      status="superseded", answered_at=self._clock())
+            consent = record.id.startswith(STUDY_CONSENT)
+            updated = await disk_call(
+                self.store.update_question, record.id, expect=("pending",),
+                status="cancelled" if consent else "superseded", answered_at=self._clock(),
+            )
             if updated is None:
                 continue
             if future is not None and not future.done():
-                future.set_result(Reply("answered", OWN_WORDS.format(text=text)))
+                future.set_result(Reply("cancelled", None) if consent
+                                  else Reply("answered", OWN_WORDS.format(text=text)))
             log.info("Question %s closed by the user's own message", record.id)
             self._notify(updated)
             closed.append(updated)

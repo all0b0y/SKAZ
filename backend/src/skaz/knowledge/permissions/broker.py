@@ -110,7 +110,12 @@ class PermissionBroker:
             engine=run.engine, kind=kind, page_id=page_id, title=title, preview=dict(preview),
             status="pending", reason=None, auto=False, applied=False, created_at=now, decided_at=None,
         )
-        if honor_chat_grant and kind in GRANTABLE and await disk_call(self.store.granted, run.chat_id, kind):
+        # The old chat-wide MCP flag cannot identify the recipient or operation.
+        automatic = False
+        if honor_chat_grant and kind in GRANTABLE and not preview.get("ambiguous"):
+            automatic = (await disk_call(self.store.mcp_granted, base) if kind == "mcp_call"
+                         else await disk_call(self.store.granted, run.chat_id, kind))
+        if automatic:
             record = replace(base, status="allowed", auto=True, decided_at=now)
             await disk_call(self.store.add_permission, record)
             log.info("Permission %s (%s, %s) allowed by the chat's grant", record.id, kind, run.engine)
@@ -153,6 +158,16 @@ class PermissionBroker:
                                     if record.kind == "mcp_connect" else
                                     "Each skill installation requires separate approval."
                                     if record.kind == "skill_install" else ALWAYS_ASKS)
+        mcp = record.kind == "mcp_call"
+        if decision == "allow_chat" and mcp and record.preview.get("ambiguous"):
+            raise PermissionInvalid("Multiple apps share this name. Verify the recipient each time.")
+        if decision == "allow_chat" and mcp and not (
+            record.preview.get("connection_id") and record.preview.get("action_key")
+        ):
+            raise PermissionInvalid("This action needs separate approval.")
+        fields = {}
+        if mcp and record.preview.get("connection_id"):
+            fields["preview"] = {**record.preview, "chat_grant": decision == "allow_chat"}
         clean = (reason or "").strip()[:MAX_REASON] or None
         future = self._futures.get(permission_id)
         if future is None or future.done():
@@ -164,11 +179,14 @@ class PermissionBroker:
         status = "denied" if decision == "deny" else "allowed"
         updated = await disk_call(self.store.update_permission, permission_id, expect=("pending",),
                                   status=status, reason=clean if status == "denied" else None,
-                                  decided_at=self._clock())
+                                  decided_at=self._clock(), **fields)
         if updated is None:
             raise PermissionConflict(ALREADY, "ALREADY_DECIDED")
         if decision == "allow_chat":
-            await disk_call(self.store.grant, record.chat_id, record.kind, self._clock())
+            if mcp:
+                await disk_call(self.store.grant_mcp, record)
+            else:
+                await disk_call(self.store.grant, record.chat_id, record.kind, self._clock())
         log.info("Permission %s %s by the user (%s)", permission_id, status, decision)
         if not future.done():
             future.set_result(updated)

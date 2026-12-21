@@ -14,13 +14,15 @@ A bad site is refused with 422 and the reason; sites are stored normalised (``ex
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import replace
 from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, Request
 
 from ..chats.service import ChatService
-from ..errors import NotFound
+from ..errors import NameTaken, NotFound
 from ..permissions.search_rules import (
     BadSite,
     ChatRules,
@@ -110,16 +112,30 @@ def label(settings: WebRules, chat: ChatRules, beta: bool) -> str | None:
     return None
 
 
+def _revision(store: SearchRulesStore, chat_id: str, chat: ChatRules) -> str:
+    with store.db.read() as db:
+        grant = db.execute("SELECT granted_at FROM web_search_grants WHERE chat_id=?", (chat_id,)).fetchone()
+    state = [chat_id, chat.to_json(), grant[0] if grant else None]
+    return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
+
+
+def _fresh(current: str | None, expected: str | None) -> None:
+    if expected != current:
+        raise NameTaken("Web access changed. Reopen Focus and review the current settings.")
+
+
 def chat_rules(chats: ChatService, store: SearchRulesStore, chat_id: str) -> KbChatSearchRules:
     if chats.repo.get(chat_id) is None:
         raise NotFound("Chat not found.")
     kb = chats.kb
     settings = store.global_rules()
     beta = store.beta()
-    chat = store.chat(chat_id)
+    with store.db.read():
+        chat = store.chat(chat_id)
+        revision = _revision(store, chat_id, chat)
     text = label(settings, chat, beta)
     return KbChatSearchRules(
-        settings=_settings(kb, store), mode=chat.mode,
+        settings=_settings(kb, store), mode=chat.mode, web_revision=revision,
         web_mode=chat.web_mode, time_window=chat.time_window,
         web=_web_view(chat.web) if chat.web is not None else None,
         active=rules_in_force(active_rules(settings, chat, beta=beta)), sources_only=chat.sources_only,
@@ -139,6 +155,17 @@ async def search_settings(store: StoreDep, kb: KbDep) -> KbSearchSettings:
 @router.put("/settings/search")
 async def update_search_settings(body: KbSearchSettings, store: StoreDep, kb: KbDep) -> KbSearchSettings:
     def save() -> KbSearchSettings:
+        with store.db.read():  # Hold the database lock through validation and the settings write.
+            if body.source_chat_id is not None:
+                snapshot = chat_rules(kb, store, body.source_chat_id)
+                _fresh(snapshot.web_revision, body.source_web_revision)
+                if body.focus and body.focus.web_mode == "allow" and snapshot.web_mode != "allow":
+                    raise NameTaken("Review web access in Focus before enabling it for new chats.")
+            elif body.source_web_revision is not None:
+                raise NameTaken("Reopen the source chat to apply its settings.")
+            return apply()
+
+    def apply() -> KbSearchSettings:
         current = store.global_rules()
         fields = body.model_fields_set
         beta = body.beta if "beta" in fields else store.beta()
@@ -173,7 +200,13 @@ async def get_chat_search_rules(chat_id: str, kb: KbDep, store: StoreDep) -> KbC
 async def update_chat_search_rules(chat_id: str, body: KbChatSearchRulesUpdate, kb: KbDep,
                                    store: StoreDep) -> KbChatSearchRules:
     def save() -> KbChatSearchRules:
-        chat_rules(kb, store, chat_id)  # 404 first
+        with store.db.read():
+            snapshot = chat_rules(kb, store, chat_id)
+            if body.web_revision is not None:
+                _fresh(snapshot.web_revision, body.web_revision)
+            return apply()
+
+    def apply() -> KbChatSearchRules:
         current = store.chat(chat_id)
         settings = store.global_rules()
         web = _web(body.web) if body.web is not None else None

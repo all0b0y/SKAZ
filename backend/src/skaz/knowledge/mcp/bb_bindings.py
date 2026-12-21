@@ -29,8 +29,17 @@ _ENGINES: dict[ProviderId, EngineId] = {
     "acp-opencode": "opencode",
 }
 _SELECT = """
-SELECT b.*, c.title, c.model, c.recording_material_id
+WITH RECURSIVE leaves(ancestor, leaf) AS (
+    SELECT parent_chat_id, chat_id FROM bb_chat_continuations
+    WHERE chat_id NOT IN (SELECT parent_chat_id FROM bb_chat_continuations)
+    UNION ALL
+    SELECT k.parent_chat_id, a.leaf FROM bb_chat_continuations k JOIN leaves a ON a.ancestor = k.chat_id
+)
+SELECT b.*, c.title, c.title_auto, c.model, c.effort, c.recording_material_id, k.parent_chat_id,
+       k.expected_parent_scope_revision, k.continuation_version, k.include_history, l.leaf
 FROM bb_chat_bindings b JOIN chat_threads c ON c.id = b.chat_id
+LEFT JOIN bb_chat_continuations k ON k.chat_id = b.chat_id
+LEFT JOIN leaves l ON l.ancestor = b.chat_id
 """
 
 
@@ -78,6 +87,19 @@ class BbChatBindings:
     def _library(self) -> str:
         return active_library_id(self.kb)
 
+    def finding_owner(self, chat_id: str) -> str:
+        """Provider continuations share one immutable finding. A regular fork is a new conversation."""
+        with self.kb.db.read() as connection:
+            row = connection.execute(
+                "WITH RECURSIVE chain(id) AS (SELECT ? UNION SELECT k.parent_chat_id "
+                "FROM bb_chat_continuations k JOIN chain c ON k.chat_id = c.id) "
+                "SELECT id FROM chain WHERE id NOT IN (SELECT chat_id FROM bb_chat_continuations)",
+                (chat_id,),
+            ).fetchone()
+        if row is None:
+            raise BbBindingConflict("BB_BINDING_MISMATCH")
+        return str(row[0])
+
     def _source_ids(self, scope: BindingScope, chat_id: str) -> tuple[frozenset[str], frozenset[str]] | None:
         if scope.kind == "all":
             return None
@@ -87,7 +109,7 @@ class BbChatBindings:
                 raise BbBindingConflict("BB_SCOPE_REFERENCE_MISSING")
             return frozenset({material.id}), frozenset({material.folder_id})
         if scope.kind == "finding":
-            state = discuss_state(self.kb.db, chat_id)
+            state = discuss_state(self.kb.db, self.finding_owner(chat_id))
             if state is None or state.finding.id != scope.finding_id:
                 raise BbBindingConflict("BB_SCOPE_REFERENCE_MISSING")
             material = self.kb.material_repo.get(state.material_id) if state.material_id is not None else None
@@ -102,6 +124,18 @@ class BbChatBindings:
         ])
         return ids, frozenset({scope.folder_id})
 
+    def sources(self, scope: BindingScope, chat_id: str, rules: ChatRules) -> SourceScope | None:
+        base = scope_of(rules)
+        selected = self._source_ids(scope, chat_id)
+        if selected is None:
+            return base
+        ids, folders = selected
+        if base is not None and base.folders is not None:
+            folders &= base.folders
+        if base is not None and base.only is not None:
+            ids &= base.only
+        return SourceScope(ids, base.excluded if base is not None else frozenset(), folders)
+
     def _resolve(self, row: sqlite3.Row, *, require_access: bool,
                  allow_archived: bool = False) -> ResolvedBinding:
         scope = _SCOPE.validate_json(row["scope"])
@@ -112,22 +146,21 @@ class BbChatBindings:
                 raise BbBindingConflict("BB_BINDING_ARCHIVED")
             if row["library_id"] != self._library():
                 raise BbBindingConflict("BB_LIBRARY_MISMATCH")
-            selected = self._source_ids(scope, row["chat_id"])
-            if selected is not None:
-                ids, folders = selected
-                only = sources.only if sources is not None else None
-                excluded = sources.excluded if sources is not None else frozenset()
-                if sources is not None and sources.folders is not None:
-                    folders &= sources.folders
-                sources = SourceScope(ids if only is None else ids & only, excluded, folders)
+            sources = self.sources(scope, row["chat_id"], rules)
         revision = _revision(row, rules, scope_of(rules))
         recording_id = row["recording_material_id"]
         if (scope.kind != "session" and scope.kind != "material") or recording_id != scope.material_id:
             recording_id = None
         view = BbBinding(**_thread(row).model_dump(), library_id=row["library_id"], scope=scope,
                          scope_revision=revision, archived_at_ms=row["archived_at_ms"],
-                         title=row["title"], model=row["model"],
-                         discuss_finding=discuss_badge(self.kb.db, row["chat_id"])
+                         title=row["title"], title_auto=bool(row["title_auto"]),
+                         model=row["model"], effort=row["effort"],
+                         continuation_leaf_id=row["leaf"],
+                         continuation=row["parent_chat_id"] is not None, parent_chat_id=row["parent_chat_id"],
+                         expected_parent_scope_revision=row["expected_parent_scope_revision"],
+                         continuation_version=row["continuation_version"],
+                         include_history=bool(row["include_history"]),
+                         discuss_finding=discuss_badge(self.kb.db, self.finding_owner(row["chat_id"]))
                          if scope.kind == "finding" else None, recording_material_id=recording_id)
         return ResolvedBinding(view, sources, _revision(row, rules, sources))
 
@@ -175,6 +208,10 @@ class BbChatBindings:
         library_id = self._library()
         if request.search_rules is not None and request.search_rules.as_global:
             raise BbBindingConflict("BB_GLOBAL_SEARCH_RULES")
+        if request.continuation and not request.parent_chat_id:
+            raise BbBindingConflict("BB_BINDING_MISMATCH")
+        if (request.include_history or request.continuation_version) and not request.continuation:
+            raise BbBindingConflict("BB_BINDING_MISMATCH")
         if (request.parent_chat_id is None) != (request.expected_parent_scope_revision is None):
             raise BbBindingConflict("BB_BINDING_MISMATCH")
         with self.kb.db.write() as connection:
@@ -183,13 +220,18 @@ class BbChatBindings:
             present = connection.execute(_SELECT + " WHERE b.chat_id = ?", (request.chat_id,)).fetchone()
             if present is not None:
                 actual = self.resolve(connection, request).binding
-                if actual.scope != request.scope:
+                if (actual.scope != request.scope or actual.continuation != request.continuation
+                        or (request.continuation and (
+                            actual.parent_chat_id != request.parent_chat_id
+                            or actual.expected_parent_scope_revision != request.expected_parent_scope_revision
+                            or actual.include_history != request.include_history
+                            or actual.continuation_version != request.continuation_version))):
                     raise BbBindingConflict("BB_BINDING_MISMATCH")
                 return actual, False
             adoption = pending_adoption(connection, request.chat_id, library_id)
             inherited = None
             parent_chat_model: str | None = request.model
-            parent_chat_effort: str | None = None
+            parent_chat_effort: str | None = request.effort
             if request.parent_chat_id is not None:
                 if adoption is not None or request.search_rules is not None:
                     raise BbBindingConflict("BB_BINDING_MISMATCH")
@@ -197,10 +239,13 @@ class BbChatBindings:
                 parent = self._resolve(parent_row, require_access=True).binding
                 if (
                     parent.project_id != request.project_id or parent.host_id != request.host_id
-                    or parent.provider_id != request.provider_id or parent.scope != request.scope
+                    or (parent.provider_id != request.provider_id and not request.continuation)
+                    or parent.scope != request.scope
                     or parent.library_id != library_id
                 ):
                     raise BbBindingConflict("BB_BINDING_MISMATCH")
+                if request.continuation and parent.continuation_leaf_id is not None:
+                    raise BbBindingConflict("BB_CONTINUATION_EXISTS")
                 if parent.scope_revision != request.expected_parent_scope_revision:
                     raise BbBindingConflict("BB_SCOPE_CHANGED")
                 prior = self.rules.chat(parent.chat_id)
@@ -209,21 +254,23 @@ class BbChatBindings:
                 parent_row_chat = connection.execute(
                     "SELECT model, effort FROM chat_threads WHERE id = ?", (parent.chat_id,),
                 ).fetchone()
-                if parent_row_chat is not None:
+                if parent_row_chat is not None and not request.continuation:
                     if parent_chat_model is None:
                         parent_chat_model = parent_row_chat["model"]
-                    parent_chat_effort = parent_row_chat["effort"]
+                    if request.effort is None:
+                        parent_chat_effort = parent_row_chat["effort"]
             if adoption is not None:
-                if request.scope != adoption.scope:
+                if (request.scope != adoption.scope or (adoption.model is not None
+                                                       and request.provider_id != adoption.provider_id)):
                     raise BbBindingConflict("BB_BINDING_MISMATCH")
             elif connection.execute("SELECT 1 FROM chat_threads WHERE id = ?", (request.chat_id,)).fetchone():
                 raise BbBindingConflict("BB_LEGACY_CHAT")
-            elif request.scope.kind == "finding":
+            elif request.scope.kind == "finding" and not request.continuation:
                 raise BbBindingConflict("BB_ADOPTION_REQUIRED")
             if connection.execute("SELECT 1 FROM bb_chat_bindings WHERE thread_id = ?",
                                   (request.thread_id,)).fetchone():
                 raise BbBindingConflict("BB_THREAD_ALREADY_BOUND")
-            self._source_ids(request.scope, request.chat_id)
+            self._source_ids(request.scope, request.parent_chat_id or request.chat_id)
             if adoption is None:
                 now = utc_now()
                 title = (request.title or "").strip()
@@ -237,7 +284,8 @@ class BbChatBindings:
                 ChatRepository.insert(
                     connection,
                     Chat(
-                        id=request.chat_id, title=title or "New chat", title_auto=not title, pinned=False,
+                        id=request.chat_id, title=title or "New chat",
+                        title_auto=request.title_auto or not title, pinned=False,
                         engine=_ENGINES[request.provider_id], model=parent_chat_model,
                         effort=parent_chat_effort, recording_material_id=recording_id,
                         folder_ids=folders, unread=False, last_preview="", created_at=now, updated_at=now,
@@ -248,8 +296,10 @@ class BbChatBindings:
                 )
             else:
                 connection.execute(
-                    "UPDATE chat_threads SET engine = ?, model = ?, effort = NULL WHERE id = ?",
-                    (_ENGINES[request.provider_id], request.model, request.chat_id),
+                    "UPDATE chat_threads SET engine = ?, model = ?, effort = ? WHERE id = ?",
+                    (_ENGINES[request.provider_id], request.model or adoption.model,
+                     request.effort if "effort" in request.model_fields_set else adoption.effort,
+                     request.chat_id),
                 )
                 connection.execute("DELETE FROM bb_chat_adoptions WHERE chat_id = ?", (request.chat_id,))
             connection.execute(
@@ -259,6 +309,18 @@ class BbChatBindings:
                 (request.chat_id, request.thread_id, request.project_id, request.host_id, request.provider_id,
                  library_id, _SCOPE.dump_json(request.scope).decode("utf-8"), secrets.token_hex(16)),
             )
+            if request.continuation:
+                connection.execute(
+                    "INSERT INTO bb_chat_continuations "
+                    "(chat_id, parent_chat_id, expected_parent_scope_revision, continuation_version, "
+                    "include_history) VALUES (?, ?, ?, ?, ?)",
+                    (request.chat_id, request.parent_chat_id, request.expected_parent_scope_revision,
+                     request.continuation_version, request.include_history),
+                )
+                connection.execute(
+                    "UPDATE bb_chat_activations SET revoked = 1 WHERE chat_id = ? AND revoked = 0",
+                    (request.parent_chat_id,),
+                )
             return self.resolve(connection, request).binding, True
 
     def set_scope(self, request: BbSetScope) -> BbBinding:
@@ -284,27 +346,40 @@ class BbChatBindings:
                                (request.chat_id,))
             return self.resolve(connection, request).binding
 
+    @staticmethod
+    def _chain(connection: sqlite3.Connection, chat_id: str) -> tuple[str, ...]:
+        rows = connection.execute(
+            "WITH RECURSIVE family(id) AS (SELECT ? UNION SELECT k.parent_chat_id "
+            "FROM bb_chat_continuations k JOIN family f ON k.chat_id = f.id "
+            "UNION SELECT k.chat_id FROM bb_chat_continuations k JOIN family f ON k.parent_chat_id = f.id) "
+            "SELECT id FROM family", (chat_id,),
+        )
+        return tuple(str(row[0]) for row in rows)
+
     def archive(self, thread: BbThread, now_ms: int) -> BbBinding:
         with self.kb.db.write() as connection:
             self.matching_row(connection, thread)
+            ids = json.dumps(self._chain(connection, thread.chat_id))
             connection.execute("UPDATE bb_chat_bindings SET archived_at_ms = COALESCE(archived_at_ms, ?) "
-                               "WHERE chat_id = ?", (now_ms, thread.chat_id))
-            connection.execute("UPDATE bb_chat_activations SET revoked = 1 WHERE chat_id = ? AND revoked = 0",
-                               (thread.chat_id,))
+                               "WHERE chat_id IN (SELECT value FROM json_each(?))", (now_ms, ids))
+            connection.execute("UPDATE bb_chat_activations SET revoked = 1 WHERE revoked = 0 "
+                               "AND chat_id IN (SELECT value FROM json_each(?))", (ids,))
             return self._resolve(self.row(connection, thread.chat_id), require_access=False).binding
 
     def restore(self, thread: BbThread) -> BbBinding:
         with self.kb.db.write() as connection:
             self.matching_row(connection, thread)
-            if connection.execute("SELECT 1 FROM bb_chat_deletions WHERE chat_id = ?",
-                                  (thread.chat_id,)).fetchone():
+            ids = json.dumps(self._chain(connection, thread.chat_id))
+            if connection.execute("SELECT 1 FROM bb_chat_deletions "
+                                  "WHERE chat_id IN (SELECT value FROM json_each(?))", (ids,)).fetchone():
                 raise BbBindingConflict("BB_DELETE_PENDING")
-            connection.execute("UPDATE bb_chat_bindings SET archived_at_ms = NULL WHERE chat_id = ?",
-                               (thread.chat_id,))
+            connection.execute("UPDATE bb_chat_bindings SET archived_at_ms = NULL "
+                               "WHERE chat_id IN (SELECT value FROM json_each(?))", (ids,))
             return self.resolve(connection, thread).binding
 
     def sync_chat(
         self, chat_id: str, *, title: str | None = None,
+        provider_id: ProviderId | None = None,
         configure: bool = False, model: str | None = None, effort: str | None = None,
     ) -> None:
         library_id = self._library()
@@ -317,6 +392,15 @@ class BbChatBindings:
             ).fetchone()
             if allowed is None:
                 raise NotFound("BB chat was not found.")
+            if provider_id is not None:
+                row = connection.execute(
+                    "SELECT provider_id FROM bb_chat_bindings WHERE chat_id = ?", (chat_id,),
+                ).fetchone()
+                if row is not None and row["provider_id"] != provider_id:
+                    raise BbBindingConflict("BB_BINDING_MISMATCH")
+                if row is None and configure:
+                    connection.execute("UPDATE chat_threads SET engine = ? WHERE id = ?",
+                                       (_ENGINES[provider_id], chat_id))
             if title is not None:
                 clean = title.strip()[:200]
                 if clean:

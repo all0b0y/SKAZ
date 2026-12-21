@@ -37,8 +37,16 @@ from ..ids import utc_now as _now
 from ..store.database import KnowledgeDatabase
 from .broker import ALREADY, NOT_WAITING, RESTARTED, STOPPED, PermissionConflict
 from .browser_tunnel import BrowserFailure
-from .search_rules import ActiveRules, covered, engine_domains, normalize_site, restricted_query, screen
-from .store import RunRef
+from .search_rules import (
+    ActiveRules,
+    covered,
+    engine_domains,
+    normalize_site,
+    restricted_query,
+    revoke_web_grants,
+    screen,
+)
+from .store import RunRef, record_owner
 from .waits import RunWaits
 
 log = logging.getLogger(__name__)
@@ -191,6 +199,7 @@ class WebSearchStore:
                  json.dumps(record.rules.to_json(), ensure_ascii=False) if record.rules else None,
                  record.execution, record.started_at, record.duration_ms, record.execution_error,
                  record.call_id))
+            record_owner(connection, record.id, record.chat_id, record.run_id)
 
     def get(self, search_id: str) -> WebSearchRecord | None:
         with self.db.read() as connection:
@@ -264,8 +273,7 @@ class WebSearchStore:
 
     def revoke(self, chat_id: str) -> bool:
         with self.db.write() as connection:
-            deleted = connection.execute("DELETE FROM web_search_grants WHERE chat_id = ?", (chat_id,))
-            return deleted.rowcount > 0
+            return revoke_web_grants(connection, chat_id)
 
     def recover_unfinished(self) -> int:
         """After process death there is no executor left to establish an outcome or duration."""

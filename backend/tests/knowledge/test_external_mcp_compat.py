@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
+from skaz.knowledge.agents.tools import DEFAULT_MAX_OUTPUT_BYTES
 from skaz.knowledge.extensions.transport import response_body
 from skaz.knowledge.store.database import KnowledgeDatabase
 from skaz.knowledge.store.schema import MODULES, chats
@@ -92,6 +93,19 @@ async def test_sse_reply_completes_without_waiting_for_eof() -> None:
 async def test_large_catalog_can_be_read_in_chat_and_sessions_are_released(env: Env) -> None:
     closed = []
     schema = {"type": "object", "properties": {"body": {"type": "string", "description": "é" * 8000}}}
+    no_args = {"type": "object", "properties": {}, "additionalProperties": False}
+    lookup = {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
+    edge = {"type": "object", "description": "é" * 239}
+    assert len(json.dumps(edge, ensure_ascii=False, separators=(",", ":")).encode()) == 512
+    too_big = {**edge, "description": edge["description"] + "!"}
+    catalog = [
+        {"name": "read", "inputSchema": schema},
+        {"name": "publish", "description": "Publish after approval", "inputSchema": schema},
+        {"name": "orders", "inputSchema": no_args},
+        {"name": "find", "inputSchema": lookup},
+        {"name": "large", "inputSchema": too_big},
+        *[{"name": f"entry_{n}", "inputSchema": edge} for n in range(64)],
+    ]
 
     def handle(req: httpx.Request) -> httpx.Response:
         if req.method == "DELETE":
@@ -103,12 +117,8 @@ async def test_large_catalog_can_be_read_in_chat_and_sessions_are_released(env: 
         if packet["method"] == "initialize":
             reply = {"protocolVersion": packet["params"]["protocolVersion"], "serverInfo": {"name": "Notes"}}
         else:
-            reply = {
-                "tools": [
-                    {"name": "read", "inputSchema": schema},
-                    {"name": "publish", "description": "Publish after approval", "inputSchema": schema},
-                ]
-            }
+            assert packet["method"] == "tools/list"
+            reply = {"tools": catalog}
         return httpx.Response(
             200,
             json={"jsonrpc": "2.0", "id": packet["id"], "result": reply},
@@ -122,11 +132,37 @@ async def test_large_catalog_can_be_read_in_chat_and_sessions_are_released(env: 
 
     async def listing(arguments: dict[str, Any]) -> dict[str, Any]:
         await call(env, chat["id"], Invoke("skaz_mcp_list", arguments), None)
-        return dict(json.loads(env.engine.outcomes[-1].split("\n")[-2]))
+        text = env.engine.outcomes[-1]
+        assert len(text.encode()) <= DEFAULT_MAX_OUTPUT_BYTES
+        data = dict(json.loads(text.split("\n")[-2]))
+        assert data["call_format"].startswith("skaz_mcp_call(")
+        return data
 
-    assert (await listing({}))["connections"][0]["id"] == item["id"]
+    connection = (await listing({}))["connections"][0]
+    assert connection["id"] == item["id"]
+    assert "inputSchema" not in connection
+    assert connection["tools"] == [
+        {"name": "read"}, {"name": "publish"}, {"name": "orders", "inputSchema": no_args},
+    ]
+    assert (await listing({"query": "find"}))["tools"][0]["inputSchema"] == lookup
+    assert closed == ["test-session"]
     records = await listing({"connection_id": item["id"]})
-    assert [t["name"] for t in records["tools"]] == ["read", "publish"]
+    tools = records["tools"]
+    assert records["next_offset"] is not None
+    while records["next_offset"] is not None:
+        assert records["next_offset"] == len(tools) < len(catalog)
+        records = await listing({"connection_id": item["id"], "offset": records["next_offset"]})
+        assert records["tools"]
+        tools.extend(records["tools"])
+    assert [t["name"] for t in tools] == [t["name"] for t in catalog]
+    assert "inputSchema" not in tools[0]
+    assert tools[1] == {"name": "publish", "description": "Publish after approval"}
+    assert tools[2]["inputSchema"] == no_args
+    assert tools[3]["inputSchema"] == lookup
+    assert "inputSchema" not in tools[4]
+    assert all(t["inputSchema"] == edge for t in tools[5:])
+    large = await listing({"connection_id": item["id"], "tool": "large"})
+    assert json.loads(large["schema_json"]) == too_big
     offset = 0
     chunks = []
     while True:
@@ -137,3 +173,55 @@ async def test_large_catalog_can_be_read_in_chat_and_sessions_are_released(env: 
         assert page["next_offset"] > offset
         offset = page["next_offset"]
     assert json.loads("".join(chunks)) == schema
+
+
+async def test_call_checks_original_schema_and_blocks_private_constraints_before_consent(env: Env) -> None:
+    calls: list[dict[str, Any]] = []
+    schema = {
+        "type": "object", "additionalProperties": False,
+        "properties": {"token": {"type": "string", "default": "private-example"}},
+    }
+    tools = [
+        {"name": "report", "description": "Read a report", "inputSchema": schema},
+        {"name": "blocked", "inputSchema": {
+            "type": "object", "properties": {"value": {"const": "Bearer private-example"}},
+        }},
+    ]
+
+    def remote(req: httpx.Request) -> httpx.Response:
+        packet = json.loads(req.content)
+        if "id" not in packet:
+            return httpx.Response(202)
+        reply: dict[str, Any]
+        if packet["method"] == "initialize":
+            reply = {"protocolVersion": packet["params"]["protocolVersion"], "serverInfo": {"name": "Test"}}
+        elif packet["method"] == "tools/list":
+            reply = {"tools": tools}
+        else:
+            assert packet["method"] == "tools/call"
+            calls.append(packet["params"])
+            reply = {"content": [{"type": "text", "text": "Checked"}]}
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": packet["id"], "result": reply})
+
+    env.runtime.kb_extensions.transport.http_transport = httpx.MockTransport(remote)
+    item = await add(env.client, "http://127.0.0.1:45678/mcp")
+    chat = await env.chat()
+    target = {"connection_id": item["id"]}
+    for fields in (target, {**target, "tool": "report"}, {**target, "tool": "blocked"}):
+        await call(env, chat["id"], Invoke("skaz_mcp_list", fields), None)
+        assert "private-example" not in env.engine.outcomes[-1]
+    args = {**target, "arguments": {}}
+    async with asyncio.timeout(5):
+        await call(env, chat["id"], Invoke("skaz_mcp_call", {**args, "tool": "blocked"}), None)
+    assert "private constraints" in env.engine.outcomes[-1]
+    assert not calls and not env.runtime.kb_permissions.store.pending_permissions()
+    report = Invoke("skaz_mcp_call", {**args, "tool": "report"})
+    await call(env, chat["id"], report, "allow")
+    assert calls == [{"name": "report", "arguments": {}}]
+    # A change hidden from the projection must still invalidate the approved raw tool.
+    tools[0]["inputSchema"] = {
+        **schema, "properties": {"token": {"type": "string", "default": "different-private-example"}},
+    }
+    await call(env, chat["id"], report, "allow")
+    assert "The MCP tool changed." in env.engine.outcomes[-1]
+    assert calls == [{"name": "report", "arguments": {}}]

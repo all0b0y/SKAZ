@@ -6,7 +6,7 @@ import type { BbProductInteraction, BbWikiCard } from '../types'
 import { useDecisions } from './decisions'
 import { capability } from './model'
 import type { Turn } from './model'
-import { productsByTurn } from './undo'
+import { productsByTurn, UNASSIGNED_TURN } from './undo'
 import { TurnView } from './turn'
 
 vi.mock('../core', () => ({
@@ -24,6 +24,34 @@ vi.mock('./answer', () => ({
 }))
 
 afterEach(() => vi.resetAllMocks())
+
+function historyTurn(id: string, origin?: string): Turn {
+  return { id, answers: [{
+    id: 'assistant-' + id, seq: 1, role: 'assistant', engine: 'codex', state: 'done', model: null,
+    failure: null, saved_page_id: null, input: null, created_at: '2026-01-01T00:00:00.000Z',
+    bbOriginChatId: origin,
+    parts: [{ type: 'permission', id: 'record-edit', kind: 'edit', engine: 'codex', page_id: 'page',
+      title: 'Question', status: 'allowed', auto: false, reason: null, changes: [],
+      summary: { added: 0, changed: 0, removed: 1, user_notes_untouched: true } }],
+  }], question: {
+    id, seq: 0, role: 'user', engine: 'codex', state: 'done', model: null,
+    failure: null, saved_page_id: null, input: null, created_at: '2026-01-01T00:00:00.000Z',
+    bbOriginChatId: origin, bbRequestId: 'same-receipt', parts: [],
+  } }
+}
+
+it('scopes reused permission and receipt IDs to their original chat, even before that page arrives', () => {
+  const active = historyTurn('q-current')
+  const earlier = historyTurn('q-history', 'prior')
+  const records = [change('edit'), { ...change('me'), requestId: 'same-receipt' }]
+  const prior = records.map(item => ({ ...item, originChatId: 'prior', undoable: false }))
+  const partial = productsByTurn([active], [...prior, ...records])
+  expect(partial.get(UNASSIGNED_TURN)).toEqual(prior)
+  expect(partial.get(active.id)).toEqual(records)
+  const rows = productsByTurn([earlier, active], [...prior, ...records])
+  expect(rows.get(earlier.id)).toEqual(prior)
+  expect(rows.get(active.id)).toEqual(records)
+})
 
 type Action = BbWikiCard['action'] | 'me'
 function change(action: Action): BbProductInteraction {
@@ -120,7 +148,7 @@ it('attaches the change to its permission row by exact ID and reflects the autho
   const later = {id: 'later', answers: []}
   const turn = (record: BbProductInteraction, last: boolean) => {
     const rows = productsByTurn(last ? [original] : [original, later], last ? [record] : [record, change('edit')])
-    if (!last) {expect(rows.get(later.id)).toEqual([change('edit')])}
+    if (!last) {expect(rows.has(later.id)).toBe(false); expect(rows.get(UNASSIGNED_TURN)).toEqual([change('edit')])}
     return <TurnView index={0} last={last} chatId="chat" engine="codex" writable turn={original}
       decisions={{ native: [], resolved: [], product: rows.get(original.id) ?? [] }}/>
   }

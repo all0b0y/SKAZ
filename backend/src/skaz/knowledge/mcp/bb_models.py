@@ -59,11 +59,16 @@ class BbThread(_Input):
 class BbBind(BbThread):
     scope: BindingScope
     title: str | None = Field(default=None, max_length=300)
+    title_auto: bool = False
     model: str | None = Field(default=None, min_length=1, max_length=200)
     search_rules: KbChatSearchRulesUpdate | None = None
     parent_chat_id: Identifier | None = None
     expected_parent_scope_revision: Revision | None = None
     expected_library_id: Identifier | None = None
+    effort: str | None = Field(default=None, max_length=80)
+    continuation: bool = False
+    continuation_version: str | None = Field(default=None, max_length=256)
+    include_history: bool = False
 
 
 class BbActivate(BbThread):
@@ -89,7 +94,15 @@ class BbBinding(BbThread):
     scope_revision: str
     archived_at_ms: int | None
     title: str
+    title_auto: bool = False
     model: str | None
+    effort: str | None = None
+    continuation_leaf_id: Identifier | None = None
+    parent_chat_id: Identifier | None = None
+    expected_parent_scope_revision: Revision | None = None
+    continuation: bool = False
+    continuation_version: str | None = None
+    include_history: bool = False
     discuss_finding: KbDiscussFinding | None = None
     recording_material_id: str | None = None
 
@@ -114,6 +127,7 @@ class BbMaterialActivity(BbThread):
 
 MessageId = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[a-zA-Z0-9_.:-]+$")]
 MessageText = Annotated[str, Field(min_length=1, max_length=200_000)]
+NativeId = Annotated[str, Field(min_length=1, max_length=1024, pattern=r"^[^\x00-\x1f\x7f]+$")]
 
 
 class BbAnswerText(_Input):
@@ -121,11 +135,46 @@ class BbAnswerText(_Input):
     text: MessageText
 
 
-class BbCompose(BbThread):
+class BbContextMessage(_Input):
+    message_id: NativeId
+    role: Literal["user", "assistant"]
+    text: MessageText
+
+
+class BbContextChat(_Input):
+    chat_id: Identifier
+    messages: list[BbContextMessage] = Field(max_length=8)
+    truncated: bool = False
+
+
+class _Context(_Input):
+    chat_context: list[BbContextChat] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def bounded_context(self) -> _Context:
+        if sum(len(item.text) for chat in self.chat_context for item in chat.messages) > 2_000_000:
+            raise ValueError("The selected chats exceed the preview limit.")
+        if len({chat.chat_id for chat in self.chat_context}) != len(self.chat_context):
+            raise ValueError("A chat must appear only once.")
+        return self
+
+
+class BbPreview(_Context):
+    chat_id: Identifier | None = None
+    host_id: Identifier | None = None
+    project_id: Identifier | None = None
+    scope: BindingScope = AllSources(kind="all")
+    search_rules: KbChatSearchRulesUpdate | None = None
+    input: KbSend
+    answer: BbAnswerText | None = None
+
+
+class BbCompose(BbThread, _Context):
     request_id: Identifier | None = None
     input: KbSend
     answer: BbAnswerText | None = None
     plan_change: bool = Field(default=False, strict=True)
+    defer_profile: bool = Field(default=False, strict=True)
 
 
 class BbMessage(BbAnswerText):
@@ -162,7 +211,26 @@ class BbSaveAnswer(BbTranscript):
     aliases: list[MessageId] = Field(default_factory=list, max_length=1000)
 
 
+class BbTurnInputs(BbThread):
+    request_ids: list[Identifier] = Field(min_length=1, max_length=1000)
+
+
+class BbCheckDispatch(BbThread):
+    request_id: Identifier
+
+
+class BbRelease(BbCheckDispatch):
+    release_profile: bool = Field(default=False, strict=True)
+    profile_hash: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
+
+
+class BbComplete(BbCheckDispatch):
+    answer_id: NativeId
+    text: MessageText
+
+
 class BbSyncChat(_Input):
+    provider_id: ProviderId | None = None
     chat_id: Identifier
     title: str | None = Field(default=None, max_length=400)
     configure: bool = False

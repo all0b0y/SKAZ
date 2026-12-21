@@ -8,6 +8,27 @@ const send = {
 };
 
 describe('BB chat wire boundary', () => {
+  it('keeps agent changes scoped to a confirmed preview', () => {
+    const change = { op: 'continueWith', chatId: 'chat-a', requestId: send.requestId,
+      version: 'a'.repeat(64), includeHistory: false, providerId: 'codex' };
+    expect(isBbChatRequest({ op: 'previewContinuation', chatId: change.chatId })).toBe(true);
+    expect(isBbChatRequest(change)).toBe(true);
+    expect(isBbChatRequest({ ...change, version: '' })).toBe(false);
+    expect(isBbChatRequest({ ...change, messageId: 'first' })).toBe(false);
+    expect(isBbChatRequest({ ...change, includeHistory: undefined })).toBe(false);
+  });
+
+  it('limits early cancellation to the send nonce and only targets a stopped chat by its ID', () => {
+    const cancel = { op: 'cancelSend', requestId: send.requestId };
+    expect(isBbChatRequest(cancel)).toBe(true);
+    expect(isBbChatRequest({ ...cancel, chatId: 'chat-a' })).toBe(false);
+    expect(isBbChatRequest({ ...cancel, requestId: '' })).toBe(false);
+    const stop = { op: 'stop', chatId: 'chat-a' };
+    expect(isBbChatRequest(stop)).toBe(true);
+    expect(isBbChatRequest({ ...stop, requestId: send.requestId })).toBe(true);
+    expect(isBbChatRequest({ ...stop, requestId: 'wrong' })).toBe(false);
+  });
+
   it('allows structured input but refuses an attachment path and foreign model provider', () => {
     expect(isBbChatRequest(send)).toBe(true);
     expect(isBbChatRequest({ ...send, providerId: 'arbitrary-sdk-provider' })).toBe(false);

@@ -5,18 +5,22 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from ...native_io import disk_call
 from ..agents.tools import SkazTool, ToolContext, ToolInputError
+from ..api.chats import to_input
+from ..api.schemas_chats import KbMessageInput, KbSend
+from ..chats.model import MessageInput
+from ..extensions.intent import tool_settings_intent
 from ..me import MeError, MeNotFound
-from ..me.experience import ranked
-from ..me.graph import Area, GraphEdit, MeGraphStore
-from ..me.policy import NotOwnWords, own_span, profile_block, saved_text
+from ..me.experience import own_input, ranked
+from ..me.graph import Area, GraphEdit, GraphState, MeGraphStore
+from ..me.policy import NotOwnWords, TurnContext, own_span, resolve, saved_text, task_for
 from ..me.prompt import EDIT_TOOL
 from ..me.tools import (
     ME_OFF,
@@ -28,13 +32,10 @@ from ..me.tools import (
 )
 from ..permissions.broker import PermissionBroker
 from ..permissions.store import PermissionRecord, RunRef
-from .bb_models import BbCompose
 
 PREVIEW_KIND = "bb_me_source"
 NOT_AVAILABLE = "Me can save only from the user's own current message in this chat."
 SAVED_ALREADY = "This message already has a Me save."
-MAX_INTENTS = 128
-INTENT_TTL_S = 20 * 60
 
 
 @dataclass(frozen=True)
@@ -44,7 +45,36 @@ class _Turn:
     source_id: str
     text: str = field(repr=False)
     epoch: str
-    expires: float
+    request_id: str
+
+
+@dataclass
+class _Proposal:
+    quote: str = field(repr=False)
+    kind: str
+    scope: str
+
+
+def _destination(text: str) -> str:
+    # The model can suggest a scope but it cannot supply the user's intent.
+    if re.search(r"\b(?:не|нет|кроме|без|либо|или|никогда|no|not|never|except|or|without)\b"
+                 r"|n['’]t\b|[?«»“”\"]", text, re.I):
+        return "choose"
+    local = re.search(r"\b(?:this (?:chat|conversation|thread)|этом (?:чате|диалоге)|этой беседе)\b",
+                      text, re.I)
+    shared = re.search(r"\b(?:all (?:chats|conversations)|every chat|во всех (?:чатах|беседах|диалогах))\b",
+                       text, re.I)
+    if bool(local) == bool(shared):
+        return "choose"
+    return "this_chat" if local else "all_chats"
+
+
+def turn_profile(state: GraphState, chat_id: str, given: MessageInput) -> str:
+    """Apply the same named procedures and aggregate chat evidence as the local chat policy."""
+    clean = own_input(given) and not given.selection
+    text = given.text if clean else ""
+    context = TurnContext(chat_id, text, task_for(text), False, experience_allowed=clean)
+    return resolve(state, context).block
 
 
 class BbMeEdits:
@@ -54,65 +84,82 @@ class BbMeEdits:
         self.broker = broker
         self.runs = runs
         self._lock = threading.Lock()
-        #: The latest own message of each chat, by chat id: a newer turn replaces it.
-        self._turns: dict[str, _Turn | None] = {}
-        self._previews: dict[str, str] = {}
+        self._previews: dict[str, _Proposal] = {}
 
-    def clear_chat(self, chat_id: str) -> None:
-        with self._lock:
-            self._turns.pop(chat_id, None)
+    def _turn(self, ref: RunRef) -> _Turn:
+        with self.broker.store.db.read() as connection:
+            row = connection.execute(
+                "SELECT i.request_id, i.user_input, i.me_epoch FROM bb_chat_activations a "
+                "JOIN bb_chat_turn_inputs i ON i.chat_id = a.chat_id AND i.request_id = a.read_message_id "
+                "WHERE a.id = ? AND a.chat_id = ? AND a.revoked = 0 AND i.answer_id IS NULL",
+                (ref.run_id, ref.chat_id),
+            ).fetchone()
+        if not row:
+            raise ToolInputError(NOT_AVAILABLE)
+        given = KbMessageInput.model_validate_json(row["user_input"])
+        setting = tool_settings_intent(given.text)
+        if setting:
+            destination = {
+                "humanizer": "Skills > Humanizer",
+                "skill": "Skills",
+                "mcp": "Connections",
+            }[setting]
+            raise ToolInputError(
+                "This setting requires a manual change. No confirmation is pending and no setting or "
+                f"memory was changed. The user can open Settings > Tools > {destination} in SKAZ. "
+                "Retrying a memory write cannot change that setting."
+            )
+        if not row["me_epoch"]:
+            raise ToolInputError(NOT_AVAILABLE)
+        if given.quotes or given.attachments or given.mentions or given.selection or not given.text.strip():
+            raise ToolInputError(OWN_MESSAGE_ONLY)
+        source = hashlib.sha256(f"{ref.chat_id}|{row['request_id'].lower()}".encode()).hexdigest()
+        return _Turn("bb-note-" + source, given.text, row["me_epoch"], row["request_id"])
 
-    def register(self, request: BbCompose) -> None:
-        """Remember the turn's message for a save the agent may propose in it. A message with quotes,
-        attachments, mentions or a selection is no source: the agent is refused and told why."""
-        given = request.input
-        own = not (given.quotes or given.attachments or given.mentions or given.selection)
-        if not request.request_id or not given.text.strip():
-            return
-        try:
-            controls = self.graph.open().controls
-        except MeError:
-            return
-        if not controls.enabled:
-            return
-        now = time.monotonic()
-        source_id = "bb-note-" + hashlib.sha256(
-            f"{request.chat_id}|{request.request_id}".encode(),
-        ).hexdigest()
-        with self._lock:
-            self._turns = {key: val for key, val in self._turns.items()
-                           if val is not None and val.expires > now and key != request.chat_id}
-            if len(self._turns) >= MAX_INTENTS:
-                return
-            self._turns[request.chat_id] = (
-                _Turn(source_id, given.text, controls.epoch, now + INTENT_TTL_S) if own else None)
-
-    def profile(self, chat_id: str) -> str | None:
-        """The Me block of a turn in this chat (:func:`~skaz.knowledge.me.policy.profile_block`)."""
+    def profile(self, chat_id: str, given: KbSend) -> tuple[str | None, str | None]:
+        """A single snapshot supplies both the text and its revocation epoch."""
         try:
             state = self.graph.open()
         except MeError:
-            return None
-        return profile_block(state, chat_id) or None
+            return None, None
+        return turn_profile(state, chat_id, to_input(given)) or None, state.controls.epoch
+
+    def _proposal(self, record: PermissionRecord) -> _Proposal | None:
+        source = record.preview.get(PREVIEW_KIND)
+        return self._previews.get(source) if isinstance(source, str) else None
 
     def preview(self, record: PermissionRecord) -> str | None:
-        source = record.preview.get(PREVIEW_KIND)
-        if not isinstance(source, str):
-            return None
         with self._lock:
-            return self._previews.get(source)
+            proposal = self._proposal(record)
+            return proposal.quote if proposal else None
 
-    def _take(self, ref: RunRef, words: str) -> tuple[_Turn, str]:
+    def consent(self, record: PermissionRecord) -> dict[str, str] | None:
         with self._lock:
-            if ref.chat_id in self._turns and self._turns[ref.chat_id] is None:
-                raise ToolInputError(OWN_MESSAGE_ONLY)
-            turn = self._turns.get(ref.chat_id)
-            if turn is None or turn.expires <= time.monotonic() or turn.source_id in self._previews:
-                raise ToolInputError(NOT_AVAILABLE)
-            try:
-                start, end = own_span(turn.text, words)
-            except NotOwnWords as error:
-                raise ToolInputError(str(error)) from error
+            proposal = self._proposal(record)
+            if proposal is None:
+                return None
+            return {"kind": proposal.kind, "scope": proposal.scope, "retention": "until_deleted"}
+
+    def choose(self, record: PermissionRecord, choice: str | None) -> bool:
+        with self._lock:
+            proposal = self._proposal(record)
+            if proposal is None:
+                return False
+            if proposal.scope == "choose":
+                if choice not in ("this_chat", "all_chats"):
+                    return False
+                proposal.scope = choice
+            return choice is None or choice == proposal.scope
+
+    def _take(self, ref: RunRef, args: SaveToMeArgs) -> tuple[_Turn, _Proposal]:
+        turn = self._turn(ref)
+        try:
+            start, end = own_span(turn.text, args.text)
+        except NotOwnWords as error:
+            raise ToolInputError(str(error)) from error
+        with self._lock:
+            if turn.source_id in self._previews:
+                raise ToolInputError(SAVED_ALREADY)
             with self.broker.store.db.read() as connection:
                 prior = connection.execute(
                     "SELECT 1 FROM permission_requests WHERE chat_id = ? "
@@ -121,13 +168,12 @@ class BbMeEdits:
                 ).fetchone()
             if prior is not None:
                 raise ToolInputError(SAVED_ALREADY)
-            del self._turns[ref.chat_id]
-            text = saved_text(turn.text[start:end])
-            self._previews[turn.source_id] = text
-            return turn, text
+            proposal = _Proposal(turn.text[start:end], args.kind, _destination(turn.text))
+            self._previews[turn.source_id] = proposal
+            return turn, proposal
 
     def _write(self, ref: RunRef, turn: _Turn, text: str, area: Area, scoped: bool) -> str:
-        if not ref.same_run(self.runs(ref.run_id)):
+        if not ref.same_run(self.runs(ref.run_id)) or turn != self._turn(ref):
             raise ToolInputError(NOT_AVAILABLE)
         return self.graph.remember(
             text=text, area=area, chat_id=ref.chat_id, source_id=turn.source_id,
@@ -138,7 +184,7 @@ class BbMeEdits:
         ref = await disk_call(self.runs, context.run_id) if context is not None else None
         if ref is None:
             raise ToolInputError(NOT_AVAILABLE)
-        source, text = await disk_call(self._take, ref, args.text)
+        source, proposal = await disk_call(self._take, ref, args)
         try:
             try:
                 async with asyncio.timeout(240):
@@ -151,8 +197,11 @@ class BbMeEdits:
             if verdict.status != "allowed":
                 return {"status": verdict.status}
             try:
+                if proposal.scope == "choose":
+                    raise ToolInputError(NOT_AVAILABLE)
+                text = saved_text(proposal.quote)
                 edit_id = await disk_call(self._write, ref, source, text, SAVED_AREAS[args.kind],
-                                          args.scope == "this_chat")
+                                          proposal.scope == "this_chat")
             except asyncio.CancelledError:
                 await asyncio.shield(self.broker.settle(
                     verdict.permission.id, status="cancelled", reason="The answer was stopped.",

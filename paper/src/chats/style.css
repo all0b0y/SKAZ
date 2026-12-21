@@ -1,6 +1,5 @@
 ::highlight(chat-match) { background:var(--kb-warn-soft); color:inherit; }
 ::highlight(chat-current) { background:var(--kb-accent); color:var(--kb-on-accent); }
-.ch .ch-dock .edit { width:min(var(--dock-w),100%); max-width:none; }
 .ch .kb-md .kb-md { display:contents; }
 .ch .kb-md, .ch .q, .ch .perm__query, .ch .call__lb { overflow-wrap:anywhere; }
 .ch .msg--user p.q { white-space:pre-wrap; }
@@ -17,6 +16,5 @@
 .ch .ch-dot { flex:none; }
 .ch .ch-rail:has(> :nth-child(16)) { top:56px; pointer-events:auto; }
 .ch:has(.ch-find) .ch-rail:has(> :nth-child(16)) { top:110px; }
-.ch .ch-dock:has(> .edit) > :not(.edit) { display:none; }
 
 .kb-app[data-section=chats] { grid-template-columns:minmax(0, 1fr); }

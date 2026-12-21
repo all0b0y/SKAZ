@@ -4,6 +4,8 @@
  * waits for more text.
  */
 
+import type { KbCanvasBlock } from '../../types'
+
 export type DataUpdate = { path: string; value: unknown }
 
 /** The end of the JSON object or array that starts at `start`, or -1 when it isn't complete yet. */
@@ -29,9 +31,9 @@ function valueEnd(text: string, start: number) {
 
 const MSG_KEYS = new Set(['createSurface', 'updateDataModel', 'updateComponents'])
 
-type JsonObj = { [key: string]: unknown }
+export type JsonObj = NonNullable<KbCanvasBlock['data_model']>
 
-function isMsgRecord(value: unknown): value is JsonObj {
+export function isMsgRecord(value: unknown): value is JsonObj {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
@@ -61,7 +63,7 @@ function balanceComponent(raw: string): JsonObj | null {
     } else if (ch === '}' || ch === ']') {
       const expected = ch === '}' ? '{' : '['
       if (!stack.length) {
-        if (dropped >= 2) {break}
+        if (dropped >= 2) {return null}
         dropped++
         continue
       }
@@ -89,7 +91,9 @@ function balanceComponent(raw: string): JsonObj | null {
 
 function repairComponentsLine(line: string): JsonObj | null {
   const head = COMPONENTS_HEAD.exec(line)
-  if (!head) {return null}
+  // Only fix a brace miscount between components if the envelope is complete.
+  // A truncated last component must not disappear from the result unnoticed.
+  if (!head || !/\]\s*\}\s*\}\s*$/u.test(line)) {return null}
   const body = line.slice(head[0].length).trim()
   if (!body.startsWith('{')) {return null}
   const starts: Array<number> = [0]
@@ -125,7 +129,8 @@ function repairComponentsLine(line: string): JsonObj | null {
       chunk = chunk.replace(/\]\s*\}\s*\}\s*$/u, '').trimEnd()
     }
     const item = balanceComponent(chunk)
-    if (item) {recovered.push(item)}
+    if (!item) {return null}
+    recovered.push(item)
   }
   return recovered.length ? { updateComponents: { components: recovered } } : null
 }
@@ -159,16 +164,20 @@ function repairClosingBrackets(line: string): JsonObj | null {
     const parsed: unknown = JSON.parse(prefix + closing)
     if (!isMsgRecord(parsed)) {return null}
     const keys = Object.keys(parsed).filter(k => k !== 'version')
-    if (!keys.length || !keys.every(k => MSG_KEYS.has(k))) {return null}
+    if (keys.length !== 1 || !keys.every(k => MSG_KEYS.has(k))) {return null}
     return parsed
   } catch {
     return null
   }
 }
 
-/** The complete JSON values from `from` on and where reading stopped. Text that isn't JSON is skipped by line. */
-export function readValues(text: string, from = 0) {
+const NEXT_RECORD = /\s*\{\s*"(?:version|createSurface|updateDataModel|updateComponents)"\s*:/uy
+
+/** Prefer a complete value (including pretty JSON). Only repair at a record boundary:
+ * the next JSONL message or the closing fence, which consumes the final newline. */
+export function readValues(text: string, from = 0, closed = false) {
   const values: Array<unknown> = []
+  let skipped = 0
   let at = from
   while (at < text.length) {
     const char = text[at] ?? ''
@@ -176,43 +185,49 @@ export function readValues(text: string, from = 0) {
     if (char !== '{' && char !== '[') {
       const newline = text.indexOf('\n', at)
       if (newline < 0) {break}
+      skipped++
       at = newline + 1
       continue
     }
-    const nl = text.indexOf('\n', at)
     const end = valueEnd(text, at)
-    if (end < 0) {
-      if (nl >= 0) {
-        const rawLine = text.slice(at, nl).trim()
-        const repaired = repairClosingBrackets(rawLine) ?? repairComponentsLine(rawLine)
-        if (repaired) {
-          values.push(repaired)
-          at = nl + 1
-          continue
+    if (end >= 0) {
+      try {
+        const value: unknown = JSON.parse(text.slice(at, end))
+        if (Array.isArray(value)) {
+          for (const item of value) {values.push(item)}
+        } else {
+          values.push(value)
         }
+        at = end
+        continue
+      } catch {
+        // An extra brace may make valueEnd stop in the middle of a record.
+        // Do not commit that prefix to the reader while it can still grow.
       }
+    }
+    const nl = text.indexOf('\n', at)
+    if (nl < 0 && !closed) {break}
+    const rawLine = text.slice(at, nl < 0 ? text.length : nl).trim()
+    // An object following a colon, comma or opening bracket may be part of
+    // the same pretty-printed value, even when it starts with "version".
+    NEXT_RECORD.lastIndex = nl + 1
+    const more = nl >= 0 && char === '{' && !/[{[:,]$/u.test(rawLine) && NEXT_RECORD.test(text)
+    if (!closed && end < 0 && !more) {break}
+    const repaired = repairClosingBrackets(rawLine) ?? repairComponentsLine(rawLine)
+    if (repaired) {
+      values.push(repaired)
+      at = nl < 0 ? text.length : nl + 1
+    } else if (more) {
+      skipped++
+      at = nl + 1
+    } else if (end >= 0) {
+      skipped++
+      at = end
+    } else {
       break
     }
-    try {
-      const value: unknown = JSON.parse(text.slice(at, end))
-      if (Array.isArray(value)) {
-        for (const item of value) {values.push(item)}
-      } else {
-        values.push(value)
-      }
-      at = end
-    } catch {
-      const rawLine = nl >= 0 ? text.slice(at, nl).trim() : ''
-      const repaired = rawLine ? (repairClosingBrackets(rawLine) ?? repairComponentsLine(rawLine)) : null
-      if (repaired) {
-        values.push(repaired)
-        at = nl + 1
-      } else {
-        at = end
-      }
-    }
   }
-  return { values, next: at }
+  return { values, next: at, skipped }
 }
 
 /** Index immediately after `[` for `"<key>": [` outside string literals, or -1 if not found. */
@@ -301,7 +316,8 @@ export function dataUpdatesOf(values: ReadonlyArray<unknown>): Array<DataUpdate>
   return updates
 }
 
-const FENCE = /^[ \t]{0,12}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})?(`{3,})([^`]*)$/u
+const FENCE = /^[ \t]{0,12}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})?(`{3,}|~{3,})([^`]*)$/u
+const KNOWLEDGE_PREFIX = /^[ \t]{0,12}⟦knowledge⟧(?=[ \t]*(?:`{3,}|~{3,}))/u
 export type Piece = { kind: 'text'; text: string } | { kind: 'canvas'; body: string; closed: boolean }
 
 /**
@@ -309,7 +325,7 @@ export type Piece = { kind: 'text'; text: string } | { kind: 'canvas'; body: str
  * fence label that could still become `skaz-canvas` is held back so it never shows as code.
  */
 export function splitCanvas(text: string): Array<Piece> {
-  if (!text.includes('```')) {return [{ kind: 'text', text }]}
+  if (!text.includes('```') && !text.includes('~~~')) {return [{ kind: 'text', text }]}
   const lines = text.split('\n')
   const pieces: Array<Piece> = []
   let prose: Array<string> = []
@@ -319,21 +335,28 @@ export function splitCanvas(text: string): Array<Piece> {
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? ''
-    const open = FENCE.exec(line)
+    const prefix = KNOWLEDGE_PREFIX.exec(line)?.[0]
+    const open = FENCE.exec(prefix ? line.slice(prefix.length) : line)
     const label = open?.[2]?.trim().toLowerCase() ?? ''
-    const final = i === lines.length - 1
-    if (open && final && label && 'skaz-canvas'.startsWith(label) && label !== 'skaz-canvas') {
+    const partial = i === lines.length - 1 && label && 'skaz-canvas'.startsWith(label) && label !== 'skaz-canvas'
+    if (prefix && (partial || label === 'skaz-canvas')) {prose.push(prefix)}
+    if (partial) {
       flush()
       pieces.push({ kind: 'canvas', body: '', closed: false })
       break
     }
-    if (!open || label !== 'skaz-canvas') {prose.push(line); continue}
+    if (!open) {prose.push(line); continue}
     const ticks = open[1] ?? '```'
     let end = i + 1
     while (end < lines.length) {
       const body = lines[end]?.trim() ?? ''
-      if (body.startsWith(ticks) && /^`+$/u.test(body)) {break}
+      if (body.startsWith(ticks) && /^(`+|~+)$/u.test(body)) {break}
       end++
+    }
+    if (label !== 'skaz-canvas') {
+      for (; i <= end && i < lines.length; i++) {prose.push(lines[i] ?? '')}
+      i--
+      continue
     }
     flush()
     const closed = end < lines.length

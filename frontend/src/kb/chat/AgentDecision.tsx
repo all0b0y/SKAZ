@@ -49,9 +49,11 @@ function Detail({ kind, detail, file }: { kind: string; detail: string; file?: s
 }
 
 const labels = { allow: 'Allowed once', allow_once: 'Allowed once', allow_chat: 'Allowed in this chat', deny: 'Denied' };
+const russianLabels = { allow: 'Разрешено один раз', allow_once: 'Разрешено один раз', allow_chat: 'Разрешено в этом чате', deny: 'Отклонено' };
+const russian = () => document.documentElement.lang.toLowerCase().startsWith('ru');
 
 export function DecisionTag({ decision }: { decision: Decision }) {
-  return <span className="call__tag" data-tone={decision === 'deny' ? 'danger' : 'ok'}>{labels[decision]}</span>;
+  return <span className="call__tag" data-tone={decision === 'deny' ? 'danger' : 'ok'}>{(russian() ? russianLabels : labels)[decision]}</span>;
 }
 
 export const BbToolApprovals = createContext<ReadonlyArray<BbResolvedApproval>>([]);
@@ -107,7 +109,9 @@ export function AgentDecision({ part, blocked, busy, loose, decide }: Props) {
   const file = kind === 'file' && part.detail && /^[+-]/mu.test(part.detail) ? note : null;
   const offered: ReadonlyArray<Decision> = part.decisions;
   const once = part.kind === 'approval' ? 'allow_once' : 'allow';
-  const primary = offered.includes(once) ? once : 'allow_chat';
+  const primary = offered.includes(once) ? once : null;
+  const tool = (part.kind === 'approval' && part.subject === 'tool_use') || part.kind === 'mcp_call';
+  const ru = tool && russian();
   const actions = (['deny', 'allow_chat', once] as const).filter((value) => offered.includes(value));
   const present = useIsPresent();
   const still = useReducedMotion();
@@ -121,7 +125,7 @@ export function AgentDecision({ part, blocked, busy, loose, decide }: Props) {
         opacity: 0, height: 0, marginTop: 0, marginBottom: 0, transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] },
       }}
       onKeyDown={(event) => {
-        if (disabled || event.target !== event.currentTarget || event.repeat || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) { return; }
+        if (disabled || event.target !== event.currentTarget || event.repeat || event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) { return; }
         const value = event.key === 'Enter' ? primary : event.key.toLowerCase() === 'n' ? 'deny' : null;
         if (value && offered.includes(value)) {
           event.preventDefault();
@@ -141,11 +145,16 @@ export function AgentDecision({ part, blocked, busy, loose, decide }: Props) {
         {actions.map((value) => {
           const deny = value === 'deny';
           const style = deny ? 'ghost' : value === primary ? 'fill' : 'line';
-          const label = deny ? kind === 'plan' ? 'Keep planning' : 'Deny'
-            : value === 'allow_chat' ? 'Allow in this chat' : kind === 'plan' ? 'Start' : 'Allow once';
+          const label = deny ? kind === 'plan' ? 'Keep planning' : ru ? 'Отклонить' : 'Deny'
+            : value === 'allow_chat' ? ru ? 'Разрешить всегда в этом чате' : tool ? 'Always allow in this chat' : 'Allow in this chat'
+              : kind === 'plan' ? 'Start' : ru ? 'Разрешить один раз' : 'Allow once';
           const key = deny ? 'N' : value === primary ? 'Enter' : null;
           return <button type="button" key={value} className={`btn ${style} sm`}
             aria-keyshortcuts={key ?? undefined} aria-busy={busy === value || undefined}
+            onKeyDown={event => {
+              if ((event.key === 'Enter' || event.key === ' ') && (event.repeat || event.nativeEvent.isComposing ||
+                  event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)) {event.preventDefault();}
+            }}
             disabled={disabled} onClick={() => decide(value)}>
             {label}{key && <kbd aria-hidden="true">{deny ? 'N' : '↵'}</kbd>}
           </button>;

@@ -50,7 +50,7 @@ html[data-glass-field=on] .ch-dock > * { pointer-events: auto; }
 html[data-glass-field=on] .ch-col { padding-bottom: calc(var(--dock-h, 140px) + 36px); }
 html[data-glass-field=on] .ch-rail { bottom: var(--dock-h, 140px); }
 html[data-glass-field=on] .ch-dock .cmp { background: color-mix(in oklab, var(--kb-over) 56%, transparent); }
-html[data-glass-field=on] .ch-dock__status, html[data-glass-field=on] .ch-dock .hm-chips .chip,
+html[data-glass-field=on] .ch-dock__status,
 html[data-glass-field=on] .ch-dock .qu {
   background: color-mix(in oklab, var(--kb-bg) 70%, transparent); }
 html[data-glass-field=on] .ch-dock__status { padding: 2px 10px; border-radius: 999px; }
@@ -195,10 +195,6 @@ mark.fd { background: none; text-decoration: underline dotted var(--kb-muted); t
 .hm-modes__ink { top: 2px; height: 28px; background: var(--kb-raise); }
 .hm-center .cmp { box-shadow: var(--edge-line); }
 .hm-center .cmp:focus-within { box-shadow: var(--edge-ink); }
-.hm-chips { margin-top: 14px; gap: 4px 18px; }
-.hm-chips .chip { height: 24px; padding: 0; background: none; box-shadow: none; color: var(--kb-muted); font-size: 12.5px; }
-.hm-chips .chip > .i { display: none; }
-.hm-chips .chip:hover { color: var(--kb-text); background: none; box-shadow: none; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--kb-line-strong); }
 
 /* ---------------------------------------------------------------- line length (Settings → Window, reader Aa) */
 html[data-measure=narrow] { --kb-measure: 56ch; }

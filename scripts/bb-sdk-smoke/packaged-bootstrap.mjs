@@ -55,7 +55,7 @@ export async function assertPackagedBootstrap(page, profile, launch) {
     assert.equal(projects.length, 1, 'Expected one local Agent Workspace project on each launch');
     const plugin = sqlite.prepare("SELECT version, enabled FROM plugins WHERE id = 'skaz'").get();
     assert.equal(plugin?.enabled, 1);
-    assert.equal(plugin?.version, '0.4.3');
+    assert.equal(plugin?.version, '0.4.4');
     const settings = sqlite.prepare("SELECT value FROM plugin_settings WHERE plugin_id = 'provider-codex' AND key = 'memoryEnabled'").get();
     assert.equal(JSON.parse(settings.value), false);
     return { phase: 'ready', projectId: projects[0].id, libraryId: ownerLibrary, codexMemory: false, plugin: 'skaz' };

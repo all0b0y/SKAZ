@@ -57,3 +57,31 @@ it('does not offer missing privileges, reasons or details', () => {
   fireEvent.keyDown(tool, { key: 'n' });
   expect(decide).not.toHaveBeenCalled();
 });
+
+it('offers a lasting chat decision only when supplied and never uses it as a card shortcut', () => {
+  const decide = vi.fn();
+  const part = { ...request, subject: 'tool_use' as const, detail: 'Search', reason: null };
+  const { rerender } = render(<AgentDecision part={part} blocked={false} decide={decide} />);
+  const name = 'Always allow in this chat';
+  expect(screen.queryByRole('button', { name })).toBeNull();
+  rerender(<AgentDecision part={{ ...part, decisions: ['allow_chat', 'deny'] }} blocked={false} decide={decide} />);
+  const grant = screen.getByRole('button', { name });
+  expect(grant).not.toHaveAttribute('aria-keyshortcuts');
+  fireEvent.keyDown(screen.getByRole('group', { name: 'Use a tool?' }), { key: 'Enter' });
+  expect(decide).not.toHaveBeenCalled();
+  fireEvent.click(grant);
+  expect(decide).toHaveBeenCalledExactlyOnceWith('allow_chat');
+});
+
+it('translates the offered chat scope and keeps the one-time option separate', () => {
+  const lang = document.documentElement.lang;
+  document.documentElement.lang = 'ru-RU';
+  try {
+    const decide = vi.fn();
+    render(<AgentDecision part={{ ...request, subject:'tool_use', detail:'Search', decisions:['allow_chat','allow_once','deny'] }}
+      blocked={false} decide={decide}/>);
+    expect(screen.getByRole('button', { name: 'Разрешить всегда в этом чате' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Разрешить один раз' }));
+    expect(decide).toHaveBeenCalledExactlyOnceWith('allow_once');
+  } finally { document.documentElement.lang = lang; }
+});

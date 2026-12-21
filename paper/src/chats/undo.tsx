@@ -1,27 +1,34 @@
 import { useEffect, useRef, useState } from 'react'
-import { invalidate, report, toast } from '../core'
-import type { BbProductInteraction } from '../types'
+import { Icon, invalidate, report, toast } from '../core'
+import type { BbProductInteraction, BbResolvedApproval } from '../types'
 import { capability } from './model'
 import type { Turn } from './model'
 
 // Only an exact permission ID links a product record to an answer. BB may
 // provide just the chat's product list. Keep those in the existing last trace.
+export const UNASSIGNED_TURN = Symbol('conversation operations')
+
+const localId = (origin: string | undefined, id: string) => JSON.stringify([origin, id])
+
 export function productsByTurn(turns: ReadonlyArray<Turn>, product: ReadonlyArray<BbProductInteraction>) {
-  const byTurn = new Map<string, Array<BbProductInteraction>>()
-  const latest = turns.at(-1)
-  if (!latest || !product.length) {return byTurn}
+  const byTurn = new Map<string | typeof UNASSIGNED_TURN, Array<BbProductInteraction>>()
+  if (!product.length) {return byTurn}
+  const requests = new Map<string, string>()
   const owners = new Map<string, string>()
   for (const turn of turns) {
+    const question = turn.question
+    if (question?.bbRequestId) {requests.set(localId(question.bbOriginChatId, question.bbRequestId), turn.id)}
     for (const answer of turn.answers) {
+      if (answer.bbAssistant?.requestId) {requests.set(localId(answer.bbOriginChatId, answer.bbAssistant.requestId), turn.id)}
       for (const part of answer.parts) {
-        if (part.type === 'permission' || part.type === 'web_search') {owners.set(part.id, turn.id)}
+        if (part.type === 'permission' || part.type === 'web_search') {owners.set(localId(answer.bbOriginChatId, part.id), turn.id)}
       }
     }
   }
   for (const item of product) {
-    const anchor = item.status !== 'pending' && (item.kind === 'wiki_edit' || item.kind === 'me_edit' || item.kind === 'web_search')
-      ? owners.get(item.id) : undefined
-    const id = anchor ?? latest.id
+    if (item.status === 'pending') {continue}
+    const id = owners.get(localId(item.originChatId, item.id))
+      ?? (item.requestId && requests.get(localId(item.originChatId, item.requestId)) || UNASSIGNED_TURN)
     const rows = byTurn.get(id)
     if (rows) {rows.push(item)}
     else {byTurn.set(id, [item])}
@@ -30,7 +37,7 @@ export function productsByTurn(turns: ReadonlyArray<Turn>, product: ReadonlyArra
 }
 
 export function canUndo(item: BbProductInteraction) {
-  return (item.kind === 'wiki_edit' || item.kind === 'me_edit') &&
+  return !item.originChatId && (item.kind === 'wiki_edit' || item.kind === 'me_edit') &&
     item.status === 'allowed' && item.effect === 'applied' && item.undoable
 }
 
@@ -85,4 +92,19 @@ export function useChangeNotice(chatId: string | undefined, product: ReadonlyArr
     const latest = changes[0]
     if (latest) {toast(changeLabel(latest), 'ok', { label: 'Undo', onClick: () => undo(chatId, latest) })}
   }, [chatId, product])
+}
+
+export function UnassignedOperations({items, resolved, chatId, writable}: {
+  items?: ReadonlyArray<BbProductInteraction>; resolved?: ReadonlyArray<BbResolvedApproval>; chatId:string; writable:boolean
+}) {
+  if (!items?.length && !resolved?.length) {return null}
+  return <details className="work-unlinked">
+    <summary className="chat-disclosure"><Icon name="chevron-right" size={14}/>
+      <span>Earlier activity without a linked message · {(items?.length ?? 0)+(resolved?.length ?? 0)}</span></summary>
+    <ul>{items?.map(item => <li key={localId(item.originChatId,item.id)}>
+      {item.title} · {item.effect === 'failed' ? 'Failed' : item.status}
+      {writable && canUndo(item) && <UndoButton chatId={chatId} item={item}/>}
+    </li>)}
+    {resolved?.map(({part,decision}) => <li key={part.id}>{part.reason ?? 'Agent permission'} · {decision === 'deny' ? 'Denied' : 'Allowed once'}</li>)}</ul>
+  </details>
 }

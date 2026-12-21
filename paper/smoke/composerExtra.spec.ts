@@ -19,20 +19,21 @@ async function openNotes(page: Page) {
   return page.locator('textarea.cmp__field')
 }
 
-test('each remaining home suggestion sends the displayed question with its own focus', async ({ app, page }) => {
+test('the home field keeps typed text while switching focus without suggesting or sending questions', async ({ app, page }) => {
   const expected: Array<{searchRules:{mode:string};input:{text:string}}> = []
   for (const mode of ['library','materials','wiki','agent']) {
-    // The first Materials prompt already has a dedicated case in composer-chat.
-    for (let i = mode === 'materials' ? 1 : 0; i < 3; i++) {
-      if (expected.length) {await page.locator('.sd-head').getByLabel('New chat').click()}
-      await expect(page.locator('.cmp--home')).toHaveAttribute('data-context-ready','true')
-      await page.locator('.hm-mode[data-v=' + mode + ']').click()
-      const chip = page.locator('.hm-chips .chip').nth(i)
-      const text = await chip.innerText()
-      await chip.click()
-      await expect(page.locator('.turn .msg--user[data-message-id] .q')).toHaveText(text)
-      expected.push({searchRules:{mode},input:{text}})
-    }
+    if (expected.length) {await page.locator('.sd-head').getByLabel('New chat').click()}
+    await expect(page.locator('.cmp--home')).toHaveAttribute('data-context-ready','true')
+    const field = page.locator('textarea.cmp__field')
+    const text = 'My draft for ' + mode
+    await field.fill(text)
+    await page.locator('.hm-mode[data-v=' + mode + ']').click()
+    await expect(page.locator('.hm-chips,[data-act=chip]')).toHaveCount(0)
+    await expect(field).toHaveValue(text)
+    expect(await sends(app)).toHaveLength(expected.length)
+    await field.press('Enter')
+    await expect(page.locator('.turn .msg--user[data-message-id] .q')).toHaveText(text)
+    expected.push({searchRules:{mode},input:{text}})
   }
   expect(await sends(app)).toMatchObject(expected)
 })
@@ -418,7 +419,7 @@ test('Context New chat opens an empty composer and leaves the current chat in it
   await tabs.click()
   await expect(page.locator('.ch-head h2')).toHaveText('Reading notes')
   await expect(page.locator('.turn .msg--user .q')).toHaveText(['What is in my library?','Compare these'])
-  expect(await app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.op === 'fork' || r.op === 'archive'))).toEqual([])
+  expect(await app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.op === 'archive'))).toEqual([])
   expect(await sends(app)).toEqual([])
 })
 

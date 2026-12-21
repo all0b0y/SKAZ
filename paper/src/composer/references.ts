@@ -45,7 +45,7 @@ export function usePause(value: string | null, delay = 95) {
 }
 
 // Keep typing responsive. One bounded catalog lookup per pause, with no blocks or transcription text.
-export function useSuggestions(query: string | null, limit = 12) {
+export function useSuggestions(query: string | null, limit = 12, chatId?:string, chain?:ReadonlyArray<string>) {
   const q = usePause(query?.trim().slice(0, 200) ?? null)
   const data = useData(q === null ? null : 'mentions:' + limit + ':' + q, async () => {
     return get<Suggestions>('/kb/paper/mentions', { q: q || undefined, limit })
@@ -76,9 +76,9 @@ export function useSuggestions(query: string | null, limit = 12) {
         return refItem('wiki', r.id, r.title, 'Wiki · ' + word)
       }),
       ...found.folders.map(r => refItem('folder', r.id, r.name, 'Folder · ' + r.material_count + (r.material_count === 1 ? ' material' : ' materials'))),
-      ...found.chats.map(r => refItem('chat', r.id, chatTitle(r.title))),
+      ...found.chats.filter(r => r.id !== chatId && !chain?.includes(r.id)).map(r => refItem('chat', r.id, chatTitle(r.title))),
     ]
-  }, [found])
+  }, [found,chatId,chain])
   return { items, loading: data.loading || (query !== null && q === null), error: data.error }
 }
 
@@ -88,11 +88,11 @@ export function tokenLabel(title: string, length = 28) {
 }
 
 // Track the exact occurrence. Re-typing a matching label never silently re-attaches a deleted source.
-export function reconcile(previous: string, text: string, tokens: Array<Token>) {
+export function reconcile(previous: string, text: string, tokens: Array<Token>, caret = text.length) {
   if (!tokens.length || text === previous) {return tokens}
   let a = 0, end = previous.length
   const difference = text.length - previous.length
-  while (a < Math.min(previous.length, text.length) && previous[a] === text[a]) {a++}
+  while (a < Math.min(previous.length, text.length, caret) && previous[a] === text[a]) {a++}
   while (end > a && end + difference > a && previous[end - 1] === text[end + difference - 1]) {end--}
   return tokens.flatMap(t => t.start + t.label.length <= a ? [t] : t.start >= end ? [{ ...t, start: t.start + difference }] : [])
 }

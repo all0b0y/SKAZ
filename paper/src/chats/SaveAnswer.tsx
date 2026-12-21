@@ -1,14 +1,14 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { get, go, Icon, invalidate, Popover, report, RequestError, send, useData } from '../core'
 import type { BbChatMessage, KbSavedAnalysis } from '../types'
 import { useCatalog, WIKI } from '../wiki/data'
 import type { PageName } from '../wiki/data'
-import { chatPath, chatRequest, textOf } from './model'
+import { chatPath, chatRequest, copy, copyTextOfAnswers, textOf } from './model'
 import { AnswerActions } from './reference'
 
 type Source = 'legacy' | 'bb'
 type Props = {
-  i: number; copy: () => void; retry?: () => void; chatId: string; source?: Source
+  i: number; messages: ReadonlyArray<BbChatMessage>; chatId: string; source?: Source
   question?: BbChatMessage; answer: BbChatMessage
 }
 
@@ -46,12 +46,13 @@ function Saved({ id, saved }: { id: string; saved?: KbSavedAnalysis }) {
     onClick={e => { e.preventDefault(); go('wiki', { p: id }) }}>{title}</a>.{saved?.warning && ' ' + saved.warning}</p>
 }
 
-export function AnswerFooter({ i, copy, retry, chatId, source, answer, question }: Props) {
+export function AnswerFooter({ i, messages, chatId, source, answer, question }: Props) {
   const [anchor, setAnchor] = useState<HTMLElement>()
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState<KbSavedAnalysis>()
   const id = saved?.id ?? answer.saved_page_id
-  const canSave = source && answer.state === 'done' && !busy && !id
+  const hasContent = useMemo(() => !!copyTextOfAnswers(messages, chatId), [messages, chatId])
+  const canSave = source && hasContent && answer.state === 'done' && !busy && !id
   async function save(pageId?: string) {
     if (!source || !canSave) {return}
     setAnchor(undefined)
@@ -68,7 +69,8 @@ export function AnswerFooter({ i, copy, retry, chatId, source, answer, question 
     }
   }
   return <>
-    <AnswerActions i={i} copy={copy} retry={retry} wiki={canSave ? setAnchor : undefined} />
+    <AnswerActions i={i} copy={hasContent ? () => void copy(copyTextOfAnswers(messages, chatId)).catch(report) : undefined}
+      wiki={canSave ? setAnchor : undefined} />
     {anchor && canSave && <Popover className="m54-save" anchor={anchor} label="Save to wiki" onClose={() => setAnchor(undefined)}>
       <Destinations question={question} save={pageId => void save(pageId)} />
     </Popover>}

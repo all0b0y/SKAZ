@@ -1,25 +1,30 @@
+import { createHash } from 'node:crypto';
 import { chmodSync } from 'node:fs';
 import { join } from 'node:path';
-import type { BbChatCursor, BbChatMessage } from '../../frontend/src/api/bbChat';
+import type { BbChatCursor, BbChatMessage, BbChatSend, BbPreviewRequest, BbSourcePreview } from '../../frontend/src/api/bbChat';
 import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import { mergeBbChatMessages } from '../../frontend/src/kb/api/bbChatClient';
-import type { KbCitation, KbMessagePart, KbStudyPart } from '../../frontend/src/api/kb/types.gen';
+import type { KbCitation, KbMessagePart, KbMessageInput, KbOpenContext, KbStudyPart } from '../../frontend/src/api/kb/types.gen';
 import { BbBackendError } from './backend';
 import type { BbBackend } from './backend';
+import type { ObserveChat } from './chatActivity';
 import type { BbLibraryReply, BbSession } from './bootstrap';
 import { privateBbText } from '../bbRuntimePolicy';
 import type { BbChatBinding, BbChatBindings, BbChatTuple } from './chatBindings';
 import { boundPendingSends, pendingNativeSends } from './chatGrantRecovery';
 import { openBbChatOutbox } from './chatOutbox';
 import { earlierCursor, readBbChatPage, readTurnOutcomes } from './chatPages';
+import { conversationChain, historicalId, shareableMessageText } from './chatContinuation';
 import { hasBbChatSdk } from './chatSdk';
 import { BbChatError, createBbChatService } from './chatService';
 import { projectChatRows } from './chatTimeline';
+import { readChatReceipts } from './chatReceipts';
 import type { BbAnswerPresentation, BbSourceRef } from './chatTimeline';
 import { hasLiveSkazMcpGrant, keepSkazMcpInstructions, removeSkazMcpGrant, skazMcpGrantChange, writeSkazMcpGrant } from './grants';
 import type { SkazMcpGrant } from './grants';
 
 interface ProductChatOptions {
+  observe?: ObserveChat;
   warn?: (message: string) => void;
   bootstrap: { getSession(): BbSession | undefined };
   backend: BbBackend;
@@ -85,7 +90,7 @@ export function createProductBbChatService(options: ProductChatOptions) {
     binding: BbChatBinding, requestId: string, signal: AbortSignal, messageId?: string, replaceActive?: boolean,
   ) => backend.request<ChatActivation>(
     'POST', `${BASE}/activate`, { ...tuple(binding), request_id: requestId, expected_scope_revision: binding.scope_revision,
-      dispatch_message_id: messageId, ...(replaceActive ? { replace_active: true } : {}) }, signal,
+      dispatch_message_id: messageId, ...(replaceActive && { replace_active: true }) }, signal,
   );
 
   async function activate(binding: BbChatBinding, signal: AbortSignal, guardRunning?: () => boolean): Promise<ChatActivation> {
@@ -123,6 +128,7 @@ export function createProductBbChatService(options: ProductChatOptions) {
     const current = boundPendingSends(native, bindings, library.library_id, hostId);
     const grants: Array<SkazMcpGrant> = [];
     for (const binding of current) {
+      if (binding.continuation_leaf_id) { continue; }
       signal.throwIfAborted();
       if (currentBackend() !== backendHandle) { throw new BbChatError('BB_NOT_READY', 'The library service restarted.'); }
       grants.push(verifiedGrant(binding, await activate(binding, signal), backendHandle.port));
@@ -182,7 +188,174 @@ export function createProductBbChatService(options: ProductChatOptions) {
     writeSkazMcpGrant(session.dataDir, nextGrant);
   }
 
+  async function selectedAnswer(binding: BbChatBinding, request: BbPreviewRequest | BbChatSend) {
+    let answer: { message_id: string; text: string } | undefined;
+    const selection = request.input.selection;
+    const quote = request.input.quotes.find((item) => item.source === 'chat' && item.id === binding.chat_id);
+    const answerId = selection?.kind === 'study' ? undefined : selection?.message_id ?? quote?.message_id;
+    if (answerId) {
+      const session = requireSession();
+      if (!hasBbChatSdk(session.client)) { throw new BbChatError('BB_SDK_UNAVAILABLE', 'The chat engine is unavailable.'); }
+      const { threads } = session.client;
+      const prior = answerId.startsWith('bb-history:');
+      const candidates = prior ? (await conversationChain(binding, id => bindings.find(id))).slice(0,-1).reverse() : [binding];
+      for (const source of candidates) {
+        if (session !== bootstrap.getSession()) { throw new BbChatError('BB_LIBRARY_CHANGED', 'The active library changed.'); }
+        const threadId = source.thread_id;
+        const thread = await threads.get({ threadId });
+        if (thread.id !== threadId || thread.projectId !== source.project_id || thread.providerId !== source.provider_id
+          || source.archived_at_ms !== null || thread.visibility === 'hidden' || typeof thread.archivedAt === 'number') {
+          throw new BbChatError('BB_CHAT_MISMATCH', 'The chat engine reported a different chat.');
+        }
+        let cursor: BbChatCursor | undefined;
+        let collected: BbChatMessage | undefined;
+        const visited = new Set<string>();
+        for (let page = 0; page < 25; page += 1) {
+          if (cursor) { visited.add(JSON.stringify(cursor)); }
+          const timeline = await readBbChatPage(threads, threadId, cursor);
+          const [outcome, receipts] = await Promise.all([
+            readTurnOutcomes(threads, threadId, timeline),
+            readChatReceipts(threads, threadId, timeline, new Map(), !!cursor),
+          ]);
+          const completed = new Set([...outcome].flatMap(([id, state]) => state === 'done' ? [id] : []));
+          const messages = await projectChatRows(timeline.rows, {
+            engine: null, model: null, live: false, threadId, beforePartialTurnId: timeline.beforePartialTurnId,
+            completedAnswerTurns: completed, turnOutcomes: outcome, inputBoundaries: receipts.boundaries, resolveSources: async () => [],
+          });
+          const match = messages.find(item => item.role === 'assistant' && item.state === 'done' && (prior
+            ? historicalId(source.chat_id, item.id) === answerId
+              || item.bbAssistant?.fragments.some(({ id }) => historicalId(source.chat_id, id) === answerId)
+            : item.id === (collected?.id ?? answerId) || item.bbAssistant?.fragments.some(({ id }) => id === answerId)));
+          if (match) { collected = collected ? mergeBbChatMessages([match], [collected])[0] : match; }
+          const older = timeline.timelinePage.olderCursor;
+          const reachedStart = collected && (!collected.bbAssistant?.beforePartial || (!match && timeline.rows.length > 0) || !older);
+          if (collected && reachedStart) {
+            // Paper renders each saved fragment separately. Keep its citations from
+            // attaching to words before an intervening tool call or native row.
+            const separator = selection?.kind === 'text' ? '\n\n' : '\n';
+            const text = collected.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join(separator);
+            if (text) { answer = { message_id: answerId, text }; }
+            break;
+          }
+          if (!older || (cursor && !earlierCursor(cursor, older, visited))) { break; }
+          cursor = older;
+        }
+        if (session !== bootstrap.getSession()) { throw new BbChatError('BB_LIBRARY_CHANGED', 'The active library changed.'); }
+        if (answer) { break; }
+      }
+      if (!answer) { throw new BbChatError('BB_SELECTION_UNAVAILABLE', 'The selected answer is unavailable. Your draft is still here.'); }
+    }
+    return answer;
+  }
+  interface StoredInputs {
+    inputs: Record<string, KbMessageInput>; contexts?: Record<string, KbOpenContext>; study_ids?: Record<string, Array<string>>;
+    files?: Record<string, Array<{id: string; name: string}>>;
+  }
+  const readInputs = (binding: BbChatBinding, ids: Array<string>) =>
+    backend.request<StoredInputs>('POST', `${BASE}/turn-inputs`, { ...tuple(binding), request_ids: ids });
+  const completed = new Set<string>();
+  async function contextForChats(request: BbChatSend | BbPreviewRequest, self?: BbChatBinding) {
+    const ids = new Set(request.input.mentions.filter(item => item.type === 'chat' && item.id !== request.chatId).map(item => item.id));
+    if (!ids.size) { return undefined; }
+    const session = requireSession();
+    if (!hasBbChatSdk(session.client)) { throw new BbChatError('BB_SDK_UNAVAILABLE', 'The chat engine is unavailable.'); }
+    const { threads } = session.client;
+    const contexts = [];
+    for (const chat_id of ids) {
+      const other = await bindings.find(chat_id);
+      if (!other || other.archived_at_ms !== null || other.library_id !== session.libraryId || other.project_id !== session.projectId
+        || other.host_id !== session.hostId || chat_id !== other.chat_id || other.thread_id === self?.thread_id) { continue; }
+      const threadId = other.thread_id;
+      const thread = await threads.get({ threadId }).catch(() => null);
+      if (!thread || thread.id !== threadId || thread.providerId !== other.provider_id || thread.projectId !== session.projectId
+        || thread.visibility === 'hidden' || typeof thread.archivedAt === 'number') { continue; }
+      const page = await readBbChatPage(threads, threadId);
+      const [outcomes, receipts] = await Promise.all([
+        readTurnOutcomes(threads, threadId, page),
+        readChatReceipts(threads, threadId, page, new Map()),
+      ]);
+      const ready = new Set([...outcomes].flatMap(([id, state]) => state === 'done' ? [id] : []));
+      const publicRows = await projectChatRows(page.rows, { engine: null, model: null, live: false, threadId, turnOutcomes: outcomes,
+        completedAnswerTurns: ready, inputBoundaries: receipts.boundaries, resolveSources: async () => [] });
+      let truncated = !!page.timelinePage.olderCursor || publicRows.length > 8;
+      const messages = publicRows.flatMap(message => {
+        if (message.role === 'system' || message.state !== 'done' || message.bbAssistant?.beforePartial) { return []; }
+        const body = shareableMessageText(message);
+        if (!body.trim()) { return []; }
+        if (body.length > 4000) { truncated = true; }
+        return [{ role: message.role, message_id: message.id, text: body.slice(0, 4000) }];
+      }).slice(-8);
+      if (messages.length) { contexts.push({ chat_id, messages, truncated }); }
+      if (bootstrap.getSession() !== session) { throw new BbChatError('BB_LIBRARY_CHANGED', 'The active library changed.'); }
+    }
+    return contexts;
+  }
+
   const bindings: BbChatBindings = {
+    async preview(request) {
+      const session = requireSession();
+      const bound = request.chatId ? await bindings.find(request.chatId) : null;
+      const adoption = request.chatId && !bound ? await bindings.adoption?.(request.chatId) : null;
+      if (request.chatId && !bound && !adoption) {
+        throw new BbChatError('BB_CHAT_UNAVAILABLE', 'Reopen this chat to preview the sources.');
+      }
+      if (bound && (bound.chat_id !== request.chatId || bound.host_id !== session.hostId || bound.project_id !== session.projectId
+        || bound.library_id !== session.libraryId || bound.archived_at_ms !== null || bound.continuation_leaf_id)) {
+        throw new BbChatError('BB_CHAT_UNAVAILABLE', 'Reopen this chat to preview the sources.');
+      }
+      const answer = bound ? await selectedAnswer(bound, request).catch((error: unknown) => {
+        if (error instanceof BbChatError && error.code === 'BB_SELECTION_UNAVAILABLE') { return; }
+        throw error;
+      }) : undefined;
+      const chat_context = await contextForChats(request, bound ?? undefined);
+      if (session !== bootstrap.getSession()) { throw new BbChatError('BB_LIBRARY_CHANGED', 'The active library changed.'); }
+      const preview = await backend.request<Omit<BbSourcePreview, 'kind'>>('POST', `${BASE}/preview`, {
+        chat_id: bound?.chat_id ?? (adoption ? request.chatId : undefined), input: { ...request.input, context: request.context }, chat_context, answer,
+        ...(!bound && { scope: adoption?.scope ?? request.scope, search_rules: request.searchRules,
+          project_id: session.projectId, host_id: session.hostId }),
+      });
+      return { ...preview, kind: 'sources' };
+    },
+    inputs: readInputs,
+    async cancelQueued(binding, requestId) {
+      await backend.request('POST', `${BASE}/cancel-turn`, {...tuple(binding), request_id: requestId});
+    },
+    async recompose(binding, requestId) {
+      const saved = await readInputs(binding, [requestId]);
+      const input = saved.inputs[requestId];
+      return input ? { input, context: saved.contexts?.[requestId] ?? {} } : null;
+    },
+    async releaseProfile(binding, requestId) {
+      const released = await backend.request<{text: string}>('POST', `${BASE}/check-dispatch`,
+        { ...tuple(binding), request_id: requestId, release_profile: true });
+      if (!released?.text) { throw new BbChatError('BB_ME_CHANGED', 'Review your memory settings before sending.'); }
+      return released.text;
+    },
+    async checkDispatch(binding, requestId, profile) {
+      const blocks = profile?.match(/<skaz_me_turn>\n[\s\S]*?<\/skaz_me_turn>/gu) ?? [];
+      try { await backend.request('POST', `${BASE}/check-dispatch`, { ...tuple(binding), request_id: requestId,
+        ...(profile !== undefined && {profile_hash: createHash('sha256').update(blocks.join('\n')).digest('hex')}) }); }
+      catch (error) {
+        if (error instanceof BbBackendError && error.code === 'BB_SCOPE_CHANGED') {
+          throw new BbChatError(error.code, 'Access to this chat changed. Review your sources before sending again.');
+        }
+        if (error instanceof BbBackendError && error.code === 'BB_ME_CHANGED') {
+          throw new BbChatError(error.code, 'Your memory settings changed. Review this question and send it again.');
+        }
+        throw error;
+      }
+    },
+    async completed(binding, requestId, answerId, text) {
+      const key = JSON.stringify([binding.library_id, binding.thread_id, requestId, answerId]);
+      if (completed.has(key)) { return; }
+      completed.add(key);
+      try {
+        await backend.request('POST', `${BASE}/complete-turn`, {
+          ...tuple(binding), request_id: requestId, answer_id: answerId, text: text.slice(0, 100_000),
+        });
+      } catch (error) { completed.delete(key); throw error; }
+      if (completed.size > 256) { const old = completed.values().next().value; if (old) { completed.delete(old); } }
+    },
     async find(chatId) {
       try { return await backend.request('GET', `${BASE}/bindings/${chatId}`); }
       catch (error) {
@@ -205,6 +378,29 @@ export function createProductBbChatService(options: ProductChatOptions) {
       const binding = await backend.request<BbChatBinding>('POST', `${BASE}/bind`, input);
       checkTuple(input, binding);
       return binding;
+    },
+    retireGrant(binding) {
+      const session = requireSession();
+      if (session.hostId !== binding.host_id || session.projectId !== binding.project_id || session.libraryId !== binding.library_id) {
+        throw new BbChatError('BB_LIBRARY_CHANGED', 'The active library changed.');
+      }
+      removeSkazMcpGrant(session.dataDir, binding.thread_id);
+    },
+    async hasPendingDecision(binding) {
+      const session = requireSession();
+      let offset = 0;
+      for (;;) {
+        if (session !== bootstrap.getSession()) { throw new BbChatError('BB_LIBRARY_CHANGED', 'The active library changed.'); }
+        const page = await backend.request<{
+          interactions: Array<{ status: string; late?: boolean }>; nextOffset?: number;
+        }>('GET', BASE + '/product/' + binding.chat_id + (offset ? '?offset=' + offset : ''));
+        if (page.interactions.some(row => row.status === 'pending' && !row.late)) { return true; }
+        // SKAZ returns open decisions before closed ones. Superseded questions
+        // are historical and may occupy a page before a pending decision.
+        if (!page.nextOffset || page.interactions.some(row => row.status !== 'pending' && row.status !== 'superseded')) { return false; }
+        if (page.nextOffset !== offset + 100) { throw new Error('Invalid SKAZ history page.'); }
+        offset = page.nextOffset;
+      }
     },
     authorize(binding) {
       const pending = authorizing.get(binding.thread_id);
@@ -248,49 +444,7 @@ export function createProductBbChatService(options: ProductChatOptions) {
       return parts.filter((part): part is KbStudyPart => part.type === 'study');
     },
     async compose(binding, request) {
-      let answer: { message_id: string; text: string } | undefined;
-      const selection = request.input.selection;
-      const quote = request.input.quotes.find((item) => item.source === 'chat' && item.id === binding.chat_id);
-      const answerId = selection?.kind === 'study' ? undefined : selection?.message_id ?? quote?.message_id;
-      if (answerId) {
-        const session = requireSession();
-        if (!hasBbChatSdk(session.client)) { throw new BbChatError('BB_SDK_UNAVAILABLE', 'The chat engine is unavailable.'); }
-        const { threads } = session.client;
-        const threadId = binding.thread_id;
-        const thread = await threads.get({ threadId });
-        if (thread.id !== threadId || thread.projectId !== binding.project_id || thread.providerId !== binding.provider_id) {
-          throw new BbChatError('BB_CHAT_MISMATCH', 'The chat engine reported a different chat.');
-        }
-        let cursor: BbChatCursor | undefined;
-        let collected: BbChatMessage | undefined;
-        const visited = new Set<string>();
-        for (let page = 0; page < 25; page += 1) {
-          if (cursor) { visited.add(JSON.stringify(cursor)); }
-          const timeline = await readBbChatPage(threads, threadId, cursor);
-          const outcome = await readTurnOutcomes(threads, threadId, timeline);
-          const completed = new Set([...outcome].flatMap(([id, state]) => state === 'done' ? [id] : []));
-          const messages = await projectChatRows(timeline.rows, {
-            engine: null, model: null, live: false, threadId, beforePartialTurnId: timeline.beforePartialTurnId,
-            completedAnswerTurns: completed, turnOutcomes: outcome, resolveSources: async () => [],
-          });
-          const match = messages.find((item) => item.role === 'assistant' && item.state === 'done'
-            && (item.id === (collected?.id ?? answerId) || item.bbAssistant?.fragments.some(({ id }) => id === answerId)));
-          if (match) { collected = collected ? mergeBbChatMessages([match], [collected])[0] : match; }
-          const older = timeline.timelinePage.olderCursor;
-          const reachedStart = collected && (!collected.bbAssistant?.beforePartial || (!match && timeline.rows.length > 0) || !older);
-          if (collected && reachedStart) {
-            // Paper renders each saved fragment separately. Keep its citations from
-            // attaching to words before an intervening tool call or native row.
-            const separator = selection?.kind === 'text' ? '\n\n' : '\n';
-            const text = collected.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join(separator);
-            if (text) { answer = { message_id: answerId, text }; }
-            break;
-          }
-          if (!older || (cursor && !earlierCursor(cursor, older, visited))) { break; }
-          cursor = older;
-        }
-        if (!answer) { throw new BbChatError('BB_SELECTION_UNAVAILABLE', 'The selected answer is unavailable. Your draft is still here.'); }
-      }
+      const answer = await selectedAnswer(binding, request);
       // A plan edit is sent separately from any accompanying user message.
       // It may steer an active turn or resume a chat after the agent stops.
       const { input } = request;
@@ -299,7 +453,7 @@ export function createProductBbChatService(options: ProductChatOptions) {
       try {
         const { text } = await backend.request<{ text: string }>('POST', `${BASE}/compose`, {
           ...tuple(binding), request_id: request.requestId, input: { ...request.input, context: request.context }, answer,
-          ...(planEdit && { plan_change: true }),
+          ...(planEdit ? { plan_change: true } : { defer_profile: true }), chat_context: await contextForChats(request, binding),
         });
         return text;
       } catch (error) {
@@ -309,17 +463,32 @@ export function createProductBbChatService(options: ProductChatOptions) {
         if (error instanceof BbBackendError && error.code === 'BB_VISUAL_TEXT_UNAVAILABLE') {
           throw new BbChatError(error.code, 'The selected source has no available transcript for this agent. Your draft is still here.');
         }
+        if (error instanceof BbBackendError && error.code && [
+          'BB_MENTION_UNAVAILABLE', 'BB_QUOTE_UNAVAILABLE', 'BB_ATTACHMENT_UNAVAILABLE', 'BB_SELECTION_UNAVAILABLE',
+          'BB_CONTEXT_LIMIT', 'BB_ME_CHANGED',
+        ].includes(error.code)) {
+          throw new BbChatError(error.code, 'The selected context changed. Review your sources and try again. Your draft is still here.');
+        }
         throw error;
       }
     },
   };
-  const service = createBbChatService({ bindings, outbox: ledger, warn: options.warn, getSession() {
+  const service = createBbChatService({ bindings, outbox: ledger, warn: options.warn, observe:options.observe, getSession() {
     const session = bootstrap.getSession();
     if (!session) { return undefined; }
     if (!hasBbChatSdk(session.client)) { throw new BbChatError('BB_SDK_UNAVAILABLE', 'The chat engine is unavailable.'); }
     return { ...session, client: session.client };
   } });
-  const busy = () => preparing.size > 0 || authorizing.size > 0 || ledger.releasedCandidates().length > 0;
+  const changingAccess = () => preparing.size > 0 || authorizing.size > 0 || stopping.signal.aborted;
+  let checking: Promise<boolean> | undefined;
+  function busy(): Promise<boolean> {
+    if (changingAccess()) {return Promise.resolve(true);}
+    // A stale or unreachable session is never evidence that it is safe to stop.
+    checking ??= service.deliveryBusy(AbortSignal.any([stopping.signal,AbortSignal.timeout(5000)]))
+      .then(pending => pending || changingAccess(), () => true)
+      .finally(() => {checking = undefined;});
+    return checking;
+  }
   return { ...service, prepareRuntimeGrants, busy, async close() {
     stopping.abort();
     await Promise.allSettled([...preparing, ...authorizing.values()]);

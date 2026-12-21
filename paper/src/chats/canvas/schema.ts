@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ChildListSchema, ChildSchema, DynamicBooleanSchema, DynamicNumberSchema, DynamicStringSchema } from '@a2ui/web_core/v1_0'
+import type { JsonObj } from './messages'
 import { isSafeExpr, isSafeSvgPath } from './expr'
 
 /** The same catalog and limits as the backend check (`answer_blocks/canvas.py`). */
@@ -15,22 +16,25 @@ const MAX_SCENE_GROUP_DEPTH = 3
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype', '..'])
 const POINTER_RE = /^\/[A-Za-z0-9_./-]{1,80}$/u
 
-function safePointer(path: string): boolean {
+export function safePointer(path: string): boolean {
   if (path === '/') {return true}
   if (!POINTER_RE.test(path) || path.includes('//')) {return false}
   return path.slice(1).split('/').every(seg => seg.length > 0 && !FORBIDDEN.has(seg))
 }
 
 const id = z.string().regex(/^[A-Za-z0-9_.:-]{1,64}$/u)
-const line = (max: number) => z.string().max(max).trim().min(1)
+const lengthAtMost = (max: number) => (s: string) => s.length <= max || Array.from(s).length <= max
+const line = (max: number) => z.string().refine(lengthAtMost(max)).transform(value=>value.trim()).refine(Boolean)
 const finite = z.number().finite()
-const cell = z.union([z.string().max(200), finite, z.null()])
+const cell = z.union([z.string().refine(lengthAtMost(200)), finite, z.null()])
 const variant = z.enum(['title', 'subtitle', 'body', 'caption'])
 
 export const DataPathSchema = z.object({ '@path': z.string().refine(safePointer) }).strict()
 
-const callArgSchema: z.ZodType<unknown> = z.lazy(() => z.union([
-  z.string().max(400),
+type CallArg = string | number | boolean | null | z.infer<typeof DataPathSchema> | CanvasCall
+type CanvasCall = { '@call': 'calc' | 'format' | 'when'; args?: Record<string, CallArg> }
+const callArgSchema: z.ZodType<CallArg> = z.lazy(() => z.union([
+  z.string().refine(lengthAtMost(400)),
   finite,
   z.boolean(),
   z.null(),
@@ -38,7 +42,7 @@ const callArgSchema: z.ZodType<unknown> = z.lazy(() => z.union([
   FuncCallSchema,
 ]))
 
-export const FuncCallSchema: z.ZodType<{ '@call': 'calc' | 'format' | 'when'; args?: Record<string, unknown> }> = z.object({
+export const FuncCallSchema: z.ZodType<CanvasCall> = z.object({
   '@call': z.enum(['calc', 'format', 'when']),
   args: z.record(z.string().min(1).max(40), callArgSchema).optional(),
 }).strict().superRefine((val, ctx) => {
@@ -78,7 +82,7 @@ const dynStroke = z.union([STROKE, DataPathSchema, FuncCallSchema])
 
 const selectSchema = z.object({
   path: z.string().refine(safePointer),
-  value: z.union([z.string().max(120), finite, z.boolean()]),
+  value: z.union([z.string().refine(lengthAtMost(120)), finite, z.boolean()]),
 }).strict()
 
 const styledFields = {
@@ -178,7 +182,7 @@ function countScene(elements: ReadonlyArray<SceneElement>, depth: number): numbe
   return total
 }
 
-const tab = (child: z.ZodTypeAny) => z.object({ title: line(60), child }).strict()
+const tab = <T extends z.ZodTypeAny>(child: T) => z.object({ title: line(60), child }).strict()
 const choiceOption = z.object({ label: line(60), value: line(60) }).strict()
 
 // Each component once with plain child ids and once with A2UI's dynamic/child schemas
@@ -201,11 +205,11 @@ function fields<C extends z.ZodTypeAny, R extends z.ZodTypeAny, H extends z.ZodT
     Card: { title: (wired ? DynamicStringSchema : dynString(120)).nullish(), child, visible: b.nullish() },
     Tabs: { tabs: z.array(tab(child)).min(1).max(6), visible: b.nullish() },
     Divider: { visible: b.nullish() },
-    Text: { text: wired ? DynamicStringSchema : z.union([z.string().max(4000).trim().min(1), DataPathSchema, FuncCallSchema]), variant: variant.nullish(), visible: b.nullish() },
+    Text: { text: wired ? DynamicStringSchema : z.union([line(4000), DataPathSchema, FuncCallSchema]), variant: variant.nullish(), visible: b.nullish() },
     List: { items: z.array(line(500)).min(1).max(50), ordered: z.boolean().nullish(), visible: b.nullish() },
     Table: { columns: z.array(line(80)).min(1).max(8), rows: z.array(z.array(cell)).min(1).max(100), visible: b.nullish() },
     Chart: {
-      variant: z.enum(['bar', 'line', 'plot']).nullish(),
+      variant: z.enum(['bar', 'line', 'plot']).optional(),
       labels: z.array(line(60)).min(1).max(40).nullish(),
       series: z.array(seriesSchema).min(1).max(6),
       unit: line(16).nullish(),
@@ -266,14 +270,40 @@ function isName(value: unknown): value is Name {
   return typeof value === 'string' && NAME_SET.has(value)
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is JsonObj {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 type Checked = { [K in Name]: z.infer<z.ZodObject<(typeof plain)[K]>> & { id: string; component: K } }
 export type Component = Checked[Name]
 
-const checks: Record<Name, z.ZodTypeAny> = {
+// SKAZ permits ASCII punctuation and a leading digit. The A2UI processor
+// rejects an entire update if a component id is not a UAX #31 identifier.
+// Escape underscores as well so a literal "_2d" never aliases a dash.
+function runtimeId(value:string) {
+  return value.replaceAll(/^[0-9]|[_.:-]/gu, char => '_' + char.charCodeAt(0).toString(16))
+}
+
+export function originalId(value:string) {
+  return value.replaceAll(/_([0-9a-f]{2})/gu, (_,hex:string) => String.fromCodePoint(Number.parseInt(hex,16)))
+}
+
+/** Translate definitions and references together, leaving data paths and displayed text intact. */
+export function runtimeComponent(component:Component): Component {
+  const key=runtimeId(component.id)
+  switch(component.component) {
+    case 'Column': case 'Row':
+      return {...component,id:key,children:component.children.map(runtimeId)}
+    case 'Card':
+      return {...component,id:key,child:runtimeId(component.child)}
+    case 'Tabs':
+      return {...component,id:key,tabs:component.tabs.map(item=>({...item,child:runtimeId(item.child)}))}
+    default:
+      return key===component.id ? component : {...component,id:key}
+  }
+}
+
+const checks = {
   Column: z.object({ ...plain.Column, id, component: z.literal('Column') }).strict(),
   Row: z.object({ ...plain.Row, id, component: z.literal('Row') }).strict(),
   Card: z.object({ ...plain.Card, id, component: z.literal('Card') }).strict(),
@@ -288,24 +318,48 @@ const checks: Record<Name, z.ZodTypeAny> = {
   Choice: z.object({ ...plain.Choice, id, component: z.literal('Choice') }).strict(),
   Toggle: z.object({ ...plain.Toggle, id, component: z.literal('Toggle') }).strict(),
   Scene: z.object({ ...plain.Scene, id, component: z.literal('Scene') }).strict(),
-}
+} satisfies Record<Name, z.ZodTypeAny>
 
 /** The component if it fits its schema, else undefined (it is left out, as the backend does). */
-export function check(raw: Record<string, unknown>): Component | undefined {
+function validShapes(elements: Array<unknown>, path: string, issues: Array<string>, depth = 1): Array<SceneElement> {
+  const valid: Array<SceneElement> = []
+  elements.forEach((item, i) => {
+    const here = path + '.elements[' + i + ']'
+    if (i >= (depth === 1 ? 80 : 60)) {issues.push(here); return}
+    if (depth < MAX_SCENE_GROUP_DEPTH && isRecord(item) && item.shape === 'group' && Array.isArray(item.elements)) {
+      const children = validShapes(item.elements, here, issues, depth + 1)
+      if (item.elements.length && !children.length) {return}
+      item = { ...item, elements: children }
+    }
+    const parsed = sceneElementSchema.safeParse(item)
+    if (parsed.success) {valid.push(parsed.data)}
+    else {issues.push(here)}
+  })
+  return valid
+}
+
+export function check(raw: unknown, issues: Array<string> = []): Component | undefined {
+  if (!isRecord(raw)) {return undefined}
   const name = raw.component
   if (!isName(name)) {return undefined}
   let result = checks[name].safeParse(raw)
   if (!result.success && name === 'Scene' && Array.isArray(raw.elements)) {
-    const validElements = raw.elements.flatMap(el => {
-      const parsed = sceneElementSchema.safeParse(el)
-      return parsed.success ? [parsed.data] : []
-    }).slice(0, 80)
+    const validElements = validShapes(raw.elements, String(raw.id), issues)
     if (validElements.length) {
       result = checks.Scene.safeParse({ ...raw, elements: validElements })
     }
   }
-  if (!result.success) {return undefined}
+  if (!result.success) {
+    if (name === 'Text' && typeof raw.text === 'string' && !lengthAtMost(4000)(raw.text)) {
+      issues.push(String(raw.id) + ': Text exceeds 4000 characters')
+    }
+    return undefined
+  }
   const component: Component = result.data
+  if (component.component === 'Choice' && new Set(component.options.map(opt => opt.value)).size !== component.options.length) {
+    issues.push(component.id + ': Choice values must be unique')
+    return undefined
+  }
   if (component.component === 'Table' && component.rows.some(row => row.length !== component.columns.length)) {return undefined}
   if (component.component === 'Chart') {
     const hasExpr = component.series.some(s => s.expr !== null && s.expr !== undefined)
@@ -316,6 +370,7 @@ export function check(raw: Record<string, unknown>): Component | undefined {
     if (hasExpr) {
       if (component.variant === 'bar') {return undefined}
       if (!component.xRange || component.xRange[1] <= component.xRange[0]) {return undefined}
+      component.variant ??= 'plot'
     } else {
       const labelCount = component.labels?.length ?? 0
       if (!labelCount) {return undefined}
@@ -362,7 +417,9 @@ const IGNORED = new Set(['@accessibility', '@metadata', '@catalogId', 'weight'])
  * backend allows. A child that hasn't arrived yet is left out until it does.
  */
 export class Draft {
-  private readonly raw = new Map<string, Record<string, unknown>>()
+  private readonly raw = new Map<string, JsonObj>()
+  private readonly checked = new WeakMap<object, { value?: Component; issues: Array<string> }>()
+  readonly issues: Array<string> = []
   clone(): Draft {
     const copy = new Draft()
     for (const [key, value] of this.raw) {copy.raw.set(key, value)}
@@ -375,7 +432,7 @@ export class Draft {
       this.raw.set(item.id, Object.fromEntries(Object.entries(item).filter(([key]) => !IGNORED.has(key))))
     }
   }
-  private resolveRaw(): Map<string, Record<string, unknown>> {
+  private resolveRaw(): Map<string, JsonObj> {
     if (this.raw.has(ROOT)) {return this.raw}
     const referenced = new Set<string>()
     const candidates: Array<string> = []
@@ -398,7 +455,7 @@ export class Draft {
     if (roots.length !== 1) {return this.raw}
     const oldId = roots[0]
     if (!oldId) {return this.raw}
-    const promoted = new Map<string, Record<string, unknown>>()
+    const promoted = new Map<string, JsonObj>()
     for (const [cid, data] of this.raw) {
       if (cid === oldId) {
         promoted.set(ROOT, { ...data, id: ROOT })
@@ -415,17 +472,22 @@ export class Draft {
     return promoted
   }
   tree(): Array<Component> {
+    this.issues.length = 0
     const source = this.resolveRaw()
-    const valid = new Map<string, Component>()
     const kept = new Map<string, Component>()
     const placed = new Set<string>()
     const valid_ = (cid: string) => {
-      if (!valid.has(cid)) {
-        const raw = source.get(cid)
-        const component = raw && check(raw)
-        if (component) {valid.set(cid, component)}
+      const raw = source.get(cid)
+      if (!raw) {return undefined}
+      let checked = this.checked.get(raw)
+      if (!checked) {
+        const issues: Array<string> = []
+        checked = { value: check(raw, issues), issues }
+        this.checked.set(raw, checked)
       }
-      return valid.get(cid)
+      if (!checked.value && !checked.issues.length) {this.issues.push(cid)}
+      this.issues.push(...checked.issues)
+      return checked.value
     }
     const draw = (cid: string, depth: number): boolean => {
       if (placed.has(cid) || depth > MAX_DEPTH) {return false}

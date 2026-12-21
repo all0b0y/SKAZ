@@ -18,6 +18,7 @@ type NativeResolution =
 interface NativeTarget { threadId: string; interactionId: string }
 
 export interface BbCapabilityBinding {
+  archived?: boolean;
   threadId: string;
   projectId: string;
   providerId: string;
@@ -40,15 +41,21 @@ export interface BbCapabilitySdk extends BbSkillSdk {
 export interface BbProductCapabilities {
   answer(request: BbProductAnswer): Promise<BbAnswerResult>;
   list(chatId: string): Promise<ReadonlyArray<BbProductInteraction>>;
-  decide(chatId: string, interactionId: string, decision: BbProductDecision): Promise<void>;
+  decide(chatId: string, interactionId: string, decision: BbProductDecision,
+    memoryScope?: 'this_chat' | 'all_chats'): Promise<void>;
+  saveFile?(chatId: string, interactionId: string, fileId: string): Promise<void>;
+  connectionName?(connectionId: string): Promise<string | null>;
   undo(chatId: string, interactionId: string): Promise<void>;
 }
 
 export interface BbCapabilitiesDependencies {
   getClient(): Promise<BbCapabilitySdk> | BbCapabilitySdk;
+  assertSession(): void;
   resolveBinding(chatId: string): Promise<BbCapabilityBinding>;
   product: BbProductCapabilities;
   skills: BbSkillPolicy;
+  toolGrants?(this: void, chatId: string, binding: BbCapabilityBinding, action: 'list' | 'clear' | 'grant',
+    key?: string): Promise<{ keys: Array<string>; productCount: number }>;
   saveArtifact?(chatId: string, binding: BbCapabilityBinding): Promise<void>;
 }
 
@@ -88,7 +95,8 @@ export function parseBbCapabilityRequest(candidate: unknown): BbCapabilityReques
       const afterSeq = count(input.afterSeq);
       if (afterSeq !== null) { return { op, chatId, afterSeq }; }
     }
-    if (op === 'usage.get' || op === 'artifacts.save' || op === 'skills.list' || op === 'product.list') {
+    if (op === 'usage.get' || op === 'artifacts.save' || op === 'skills.list' || op === 'product.list'
+      || op === 'toolGrants.list' || op === 'toolGrants.clear') {
       if (keys(input, base)) {return { op, chatId };}
     }
     if (op === 'skills.get' || op === 'skills.setEnabled') {
@@ -108,8 +116,16 @@ export function parseBbCapabilityRequest(candidate: unknown): BbCapabilityReques
         const reply = text(input.text, 10_000);
         if (keys(input, [...target, 'text']) && reply) { return { op, chatId, interactionId, text: reply }; }
       }
+      if (op === 'product.saveFile' && keys(input, [...target, 'fileId']) && identity(input.fileId)
+        && /^file-[a-f0-9]{12}$/u.test(input.fileId)) {return { op, chatId, interactionId, fileId: input.fileId };}
+      if (op === 'product.decide' && input.decision === 'allow'
+        && (input.memoryScope === 'this_chat' || input.memoryScope === 'all_chats')
+        && keys(input, [...target, 'decision', 'memoryScope'])) {
+        return { op, chatId, interactionId, decision: input.decision, memoryScope: input.memoryScope };
+      }
       if (op === 'product.undo' && keys(input, target)) {return { op, chatId, interactionId };}
-      if (op === 'interactions.resolve' && nativeDecision(input.decision) && keys(input, [...target, 'decision'])) {
+      if (op === 'interactions.resolve' && (nativeDecision(input.decision) || input.decision === 'allow_chat')
+        && keys(input, [...target, 'decision'])) {
         return { op, chatId, interactionId, decision: input.decision };
       }
       if (op === 'product.decide' && productDecision(input.decision) && keys(input, [...target, 'decision'])) {
@@ -162,16 +178,28 @@ function requestedAccess(subject: CapabilityObject): string | null {
   return text(lines.join('\n'), 16_384);
 }
 
-function approvalDetail(subject: CapabilityObject): { subject: BbNativeApprovalKind; detail: string | null; note?: string } | null {
+function approvalDetail(subject: CapabilityObject, rawReason: unknown): {
+  subject: BbNativeApprovalKind; detail: string | null; reason: string | null; note?: string;
+} | null {
+  const reason = text(rawReason);
   switch (subject.kind) {
-    case 'command': return { subject: subject.kind, detail: text(subject.command, 16_384), note: text(subject.cwd) ?? undefined };
-    case 'file_change': return { subject: subject.kind, detail: text(subject.writeScope, 16_384) };
-    case 'tool_use': return { subject: subject.kind, detail: text(subject.tool), note: text(record(subject.presentation)?.detail) ?? undefined };
-    case 'plan': return { subject: subject.kind, detail: text(subject.plan, 16_384), note: text(subject.planFilePath) ?? undefined };
+    case 'command': return { subject: subject.kind, detail: text(subject.command, 16_384), note: text(subject.cwd) ?? undefined, reason };
+    case 'file_change': return { subject: subject.kind, detail: text(subject.writeScope, 16_384), reason };
+    case 'tool_use': {
+      const presentation = record(subject.presentation);
+      // A read can include private paths in the reason, title, detail or arguments.
+      // Forward only the exact public skill manifest name. This never grants access.
+      if (subject.tool === 'read') {
+        return { subject: subject.kind, detail: 'read', reason: null,
+          ...(presentation?.title === 'SKILL.md' && { note: 'SKILL.md' }) };
+      }
+      return { subject: subject.kind, detail: text(subject.tool), note: text(presentation?.detail) ?? undefined, reason };
+    }
+    case 'plan': return { subject: subject.kind, detail: text(subject.plan, 16_384), note: text(subject.planFilePath) ?? undefined, reason };
     case 'permission_grant': {
       const scopes = requestedAccess(subject);
       const tool = text(subject.toolName);
-      return { subject: subject.kind, detail: scopes ?? tool, note: scopes && tool ? tool : undefined };
+      return { subject: subject.kind, detail: scopes ?? tool, note: scopes && tool ? tool : undefined, reason };
     }
     default: return null;
   }
@@ -187,7 +215,19 @@ function codexTool(payload: CapabilityObject | null, providerId: string) {
   if (!tool || !/^skaz_[a-z0-9_]+$/u.test(tool)) {return;}
   const query = Array.isArray(data.params) && tool === 'skaz_web_search'
     ? data.params.map(record).find(field => field?.name === 'query') : undefined;
-  return { tool, query: text(query?.value, 1024) };
+  const params = Array.isArray(data.params) ? data.params.map(record) : [];
+  const param = (name: string, limit: number) => {
+    const matches = params.filter(field => field?.name === name);
+    const raw = matches.length === 1 ? text(matches[0]?.value, limit + 2) : null;
+    if (!raw) { return null; }
+    if (!raw.startsWith('"')) { return text(raw, limit); }
+    try { return text(JSON.parse(raw), limit); } catch { return null; }
+  };
+  const id = param('connection_id', 128);
+  const operation = param('tool', 256);
+  return { tool, query: text(query?.value, 1024),
+    connectionId: id && /^ext-[0-9a-f]{12}$/u.test(id) ? id : null,
+    operation: operation && /^[A-Za-z0-9._:-]+$/u.test(operation) ? operation : null };
 }
 
 function pendingQuestions(payload: CapabilityObject, interactionId: string) {
@@ -220,19 +260,20 @@ function normalizeNative(value: unknown, binding: BbCapabilityBinding): (BbNativ
   const elicitation = codexTool(payload, binding.providerId);
   if (elicitation) {
     return { kind: 'approval', id: row.id, subject: 'tool_use', detail: elicitation.tool,
-      reason: elicitation.tool === 'skaz_web_search' ? 'Web search requires separate permission in SKAZ.' : null,
+      reason: elicitation.tool === 'skaz_web_search' ? 'Web search requires separate permission in SKAZ.'
+        : elicitation.tool === 'skaz_mcp_call' ? 'The agent needs permission to request this action. SKAZ checks the destination and data separately.' : null,
       note: elicitation.query ?? undefined, decisions: ['allow_once', 'deny'], messageId, itemId: null };
   }
   if (payload?.kind === 'user_question') {
     return { id: row.id, kind: 'question', ...pendingQuestions(payload, row.id), messageId, itemId: null };
   }
   const subject = record(payload?.subject);
-  const detail = subject && approvalDetail(subject);
+  const detail = subject && approvalDetail(subject, payload?.reason);
   if (payload?.kind !== 'approval' || !detail || !Array.isArray(payload.availableDecisions)) {return null;}
   const decisions = [...new Set(payload.availableDecisions.filter(nativeDecision))].filter(
     (decision) => decision === 'deny' || (detail.subject !== 'permission_grant' && detail.detail !== null),
   );
-  return { kind: 'approval', id: row.id, ...detail, decisions, reason: text(payload.reason),
+  return { kind: 'approval', id: row.id, ...detail, decisions,
     messageId, itemId: text(subject?.itemId, 256) };
 }
 
@@ -246,12 +287,22 @@ function resolvedApproval(event: CapabilityObject, binding: BbCapabilityBinding)
     || origin.providerId !== binding.providerId || (scope?.kind !== 'turn' && scope?.kind !== 'thread')) { return null; }
   const turnId = scope.kind === 'turn' ? text(scope.turnId, 256) : null;
   if (scope.kind === 'turn' && !turnId) { return null; }
-  const decision = record(row.resolution)?.decision;
+  const resolution = record(row.resolution);
+  const decision = resolution?.decision;
   const payload = record(row.payload);
+  const elicitation = codexTool(payload, binding.providerId);
+  const action = resolution?.kind === 'request_answer' ? record(resolution.value)?.action : null;
+  if (elicitation && (action === 'accept' || action === 'decline')) {
+    return { decision: action === 'accept' ? 'allow_once' : 'deny', part: {
+      kind: 'approval', id: row.id, subject: 'tool_use', decisions: [], itemId: null,
+      messageId: turnId ? `bb-turn:${turnId}` : null,
+      detail: elicitation.operation ?? elicitation.tool, reason: 'Agent permission only',
+    } };
+  }
   const subject = record(payload?.subject);
-  const detail = subject && approvalDetail(subject);
+  const detail = subject && approvalDetail(subject, payload?.reason);
   if (payload?.kind !== 'approval' || !detail || !nativeDecision(decision)) { return null; }
-  return { decision, part: { kind: 'approval', id: row.id, ...detail, reason: text(payload.reason), decisions: [],
+  return { decision, part: { kind: 'approval', id: row.id, ...detail, decisions: [],
     messageId: turnId ? `bb-turn:${turnId}` : null, itemId: text(subject?.itemId, 256) } };
 }
 
@@ -315,7 +366,12 @@ async function approvalHistory(sdk: BbCapabilitySdk, binding: BbCapabilityBindin
       if (event?.threadId !== binding.threadId || event.type !== 'system/interaction/lifecycle' || seq === null || seq <= start) { continue; }
       throughSeq = Math.max(throughSeq, seq);
       const approval = resolvedApproval(event, binding);
-      if (approval) { resolved.set(approval.part.id, approval); }
+      if (approval) {
+        approval.part.resolvedSeq = seq;
+        const at = count(event.createdAt);
+        if (at !== null && at <= 8.64e15) { approval.part.resolvedAt = at; }
+        resolved.set(approval.part.id, approval);
+      }
       else { for (const item of questionHistory(event, binding)) { questions.set(item.id, item); } }
     }
     if (events.length < 100 || throughSeq === start) { break; }
@@ -342,6 +398,85 @@ function resolveAnswers(questions: ReadonlyArray<BbNativeQuestion>, supplied: Re
   ])) };
 }
 
+// The renderer cannot name a scope. In particular a generic read of "SKILL.md"
+// does not identify a path, and cannot authorize future reads of other files.
+function grantKey(raw: unknown, binding: BbCapabilityBinding): string | null {
+  const fields = codexTool(record(record(raw)?.payload), binding.providerId);
+  switch (fields?.tool) {
+    case 'skaz_web_search': return 'web_search';
+    case 'skaz_web_read': return 'web_read';
+    case 'skaz_calculate': return 'calculate';
+    case 'skaz_mcp_call': return fields.connectionId && fields.operation
+      ? 'mcp:' + fields.connectionId + ':' + fields.operation : null;
+    default: return null;
+  }
+}
+
+// Main can receive overlapping polls from multiple windows. Revalidate in
+// order with revocations. This cache holds no authority to use a tool.
+class ToolDecisions {
+  private readonly queues = new Map<string, Promise<void>>();
+  private readonly shown = new Map<string, string | null>();
+  async run<T>(chatId: string, work: () => Promise<T>): Promise<T> {
+    const result = (this.queues.get(chatId) ?? Promise.resolve()).then(work);
+    const done = result.then(() => {}, () => {});
+    this.queues.set(chatId, done);
+    try { return await result; }
+    finally { if (this.queues.get(chatId) === done) { this.queues.delete(chatId); } }
+  }
+  remember(id: string, value: string | null) {
+    this.shown.set(id, value);
+    if (this.shown.size > 512) {
+      const oldest = this.shown.keys().next().value;
+      if (oldest) { this.shown.delete(oldest); }
+    }
+  }
+  previous(id: string) { return this.shown.get(id); }
+}
+const decisionsByClient = new WeakMap<BbCapabilitySdk, ToolDecisions>();
+function decisionsFor(sdk: BbCapabilitySdk) {
+  let state = decisionsByClient.get(sdk);
+  if (!state) { state = new ToolDecisions(); decisionsByClient.set(sdk, state); }
+  return state;
+}
+
+function pendingScope(chatId: string, binding: BbCapabilityBinding, interactionId: string) {
+  return [chatId, binding.threadId, binding.providerId, interactionId].join('/');
+}
+
+async function applyToolGrant(deps: BbCapabilitiesDependencies, sdk: BbCapabilitySdk, chatId: string,
+  binding: BbCapabilityBinding, key: string, item: Extract<BbNativeInteraction, {kind: 'approval'}>,
+): Promise<BbNativeInteraction | null> {
+  const grants = deps.toolGrants;
+  if (!grants || binding.archived || !item.decisions.includes('allow_once')) { return item; }
+  const state = decisionsFor(sdk);
+  const scope = pendingScope(chatId, binding, item.id);
+  return state.run(chatId, async () => {
+    if (state.previous(scope) === null) { return null; }
+    try {
+      const saved = await grants(chatId, binding, 'list');
+      deps.assertSession();
+      if (!saved.keys.includes(key)) {
+        state.remember(scope, key);
+        return { ...item, decisions: ['allow_once', 'allow_chat', 'deny'] as const };
+      }
+      const target = {threadId: binding.threadId, interactionId: item.id};
+      const current = await sdk.threads.interactions.get(target);
+      const checked = normalizeNative(current, binding);
+      if (checked?.kind !== 'approval' || checked.id !== item.id || !checked.decisions.includes('allow_once')
+        || grantKey(current, binding) !== key) { return item; }
+      deps.assertSession();
+      await sdk.threads.interactions.resolve({ ...target, resolution: {kind:'request_answer', value:{action:'accept'}} });
+      state.remember(scope, null);
+      return null;
+    } catch {
+      deps.assertSession();
+      // A disconnected permission store must leave one-time decisions usable.
+      return item;
+    }
+  });
+}
+
 export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
   return async (candidate: unknown): Promise<BbCapabilityResponse> => {
     const input = parseBbCapabilityRequest(candidate);
@@ -349,7 +484,16 @@ export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
     if (input.op === 'product.answer') {return deps.product.answer(input);}
     if (input.op === 'product.list') {return { kind: 'product', interactions: await deps.product.list(input.chatId) };}
     if (input.op === 'product.decide') {
-      await deps.product.decide(input.chatId, input.interactionId, input.decision);
+      if (input.memoryScope) {
+        await deps.product.decide(input.chatId, input.interactionId, input.decision, input.memoryScope);
+      } else {
+        await deps.product.decide(input.chatId, input.interactionId, input.decision);
+      }
+      return { kind: 'ok' };
+    }
+    if (input.op === 'product.saveFile') {
+      if (!deps.product.saveFile) { throw new Error('The original file is unavailable.'); }
+      await deps.product.saveFile(input.chatId, input.interactionId, input.fileId);
       return { kind: 'ok' };
     }
     if (input.op === 'product.undo') {
@@ -364,6 +508,17 @@ export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
     const sdk = await deps.getClient();
     const { threadId } = binding;
     switch (input.op) {
+      case 'toolGrants.list':
+      case 'toolGrants.clear': {
+        const grants = deps.toolGrants;
+        if (!grants || binding.archived) { throw new Error('Tool permissions are unavailable.'); }
+        return decisionsFor(sdk).run(input.chatId, async () => {
+          const clear = input.op === 'toolGrants.clear';
+          const result = await grants(input.chatId, binding, clear ? 'clear' : 'list');
+          return clear ? {kind:'ok'} as const :
+            { kind:'toolGrants', nativeCount: result.keys.length, productCount:result.productCount } as const;
+        });
+      }
       case 'usage.get': return { kind: 'usage', usage: await readBbUsage(sdk.threads, threadId) };
       case 'skills.list': return { kind: 'skills', skills: await readBbSkills(sdk, binding, deps.skills) };
       case 'skills.get': return { kind: 'skill', content: await readBbSkill(sdk, binding, input.skillId) };
@@ -372,16 +527,58 @@ export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
         return { kind: 'ok' };
       case 'interactions.list': {
         const [rows, history] = await Promise.all([
-          sdk.threads.interactions.list({ threadId }),
+          binding.archived ? [] : sdk.threads.interactions.list({ threadId }),
           // History is optional. Keep pending actions available and retry on the next poll.
           approvalHistory(sdk, binding, input.afterSeq).catch(() => undefined),
         ]);
         if (!Array.isArray(rows)) {throw new Error('Invalid agent interactions.');}
-        return { kind: 'interactions', interactions: rows.flatMap((row) => normalizeNative(row, binding) ?? []), ...history };
+        const interactions = await Promise.all(rows.map(async (row) => {
+          let item = normalizeNative(row, binding);
+          const key = grantKey(row, binding);
+          if (key && item?.kind === 'approval') {
+            item = await applyToolGrant(deps, sdk, input.chatId, binding, key, item);
+          }
+          if (item?.kind !== 'approval' || item.detail !== 'skaz_mcp_call') {return item;}
+          const fields = codexTool(record(record(row)?.payload), binding.providerId);
+          const id = fields?.connectionId;
+          const name = id ? await deps.product.connectionName?.(id).catch(() => null) : null;
+          const app = name ?? id ?? 'Connected app';
+          return { ...item, detail: app + ' · ' + (fields?.operation ?? 'Request an action'),
+            note: 'This step only lets the agent ask SKAZ. A matching chat permission may already exist.' };
+        }));
+        return { kind: 'interactions', interactions: interactions.flatMap(item => item ?? []), ...history };
       }
       default: {
         const target = { threadId, interactionId: input.interactionId };
+        if (input.op === 'interactions.resolve' && input.decision === 'allow_chat') {
+          const grants = deps.toolGrants;
+          if (!grants || binding.archived) { throw new Error('This decision is unavailable.'); }
+          const state = decisionsFor(sdk);
+          return state.run(input.chatId, async () => {
+            const scope = pendingScope(input.chatId, binding, input.interactionId);
+            const pending = await sdk.threads.interactions.get(target);
+            const current = normalizeNative(pending, binding);
+            const key = grantKey(pending, binding);
+            if (!key || state.previous(scope) !== key || current?.kind !== 'approval'
+              || current.id !== input.interactionId || !current.decisions.includes('allow_once')) {
+              throw new Error('The requested tool has changed.');
+            }
+            deps.assertSession();
+            await sdk.threads.interactions.resolve({...target, resolution:{kind:'request_answer', value:{action:'accept'}}});
+            state.remember(scope, null);
+            deps.assertSession();
+            try { await grants(input.chatId, binding, 'grant', key); }
+            catch {
+              deps.assertSession();
+              return {kind:'toolGrantFailed'} as const;
+            }
+            return {kind:'ok'} as const;
+          });
+        }
         const raw = await sdk.threads.interactions.get(target);
+        // The pending record may have arrived after the user closed its library.
+        // Validate the owner immediately before either native write.
+        deps.assertSession();
         const row = record(raw);
         const interrupted = input.op === 'interactions.answer' && row?.status === 'interrupted';
         const current = normalizeNative(interrupted ? { ...row, status: 'pending' } : raw, binding);
@@ -399,9 +596,11 @@ export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
               // Never duplicate an uncertain network response.
               const status = record(error)?.status;
               if (status !== 400 && status !== 404 && status !== 409) {throw error;}
+              deps.assertSession();
               if (status === 409) {
                 // A concurrent answer may have won. Only retry an expired question as a message.
                 const latest = record(await sdk.threads.interactions.get(target));
+                deps.assertSession();
                 if (latest?.status !== 'interrupted' || latest.id !== current.id || latest.threadId !== threadId
                   || latest.providerId !== binding.providerId) {throw error;}
               }

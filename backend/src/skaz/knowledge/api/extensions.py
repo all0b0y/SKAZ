@@ -8,6 +8,8 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...native_io import disk_call
+from ..errors import NameRejected
+from ..extensions.consent import clean_text, public_recipient, public_value
 from ..extensions.service import Extensions
 from .chats import ChatRoute
 
@@ -30,6 +32,8 @@ class KbToolSource(BaseModel):
 
 
 class KbExternalItem(KbToolSource):
+    alias: str | None = None
+    description: str | None = None
     id: str
     url: str | None = None
     active: bool
@@ -60,7 +64,9 @@ class KbConnectSource(BaseModel):
 
 class KbSetToolActive(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    active: bool
+    active: bool | None = None
+    alias: str | None = Field(default=None, max_length=100)
+    revoke: bool = False
 
 
 class PaperToolUndo(BaseModel):
@@ -84,31 +90,58 @@ Ext = Annotated[Extensions, Depends(extensions)]
 router = APIRouter(prefix="/kb", tags=["kb"], route_class=ChatRoute)
 
 
+def _public_source(raw: dict[str, Any]) -> dict[str, Any]:
+    # Keep the exact source in main and in the backend ticket. Render only public metadata.
+    output = dict(raw)
+    for field in ("name", "description", "alias", "warning", "publisher"):
+        if isinstance(output.get(field), str):
+            output[field] = clean_text(output[field])
+    for field in ("url", "recipient"):
+        value = output.get(field)
+        if isinstance(value, str):
+            if value.startswith("file:"):
+                output[field] = "SKILL.md" if field == "recipient" else None
+            elif value.startswith(("http://", "https://", "npx ", "uvx ")):
+                output[field] = public_recipient(value)
+    if raw.get("tools"):
+        output["tools"] = public_value(raw["tools"])
+    return output
+
+
 @router.get("/settings/tools")
 async def list_tools(service: Ext) -> KbToolsSettings:
-    return KbToolsSettings.model_validate(await disk_call(service.settings_view))
+    settings = await disk_call(service.settings_view)
+    return KbToolsSettings.model_validate({
+        key: [_public_source(item) for item in items] for key, items in settings.items()
+    })
 
 
 @router.post("/settings/tools/check")
 async def check_source(body: KbCheckSource, service: Ext) -> KbCheckedSource:
-    return KbCheckedSource.model_validate(await service.check_desktop(body.kind, body.url))
+    source = await service.check_desktop(body.kind, body.url)
+    return KbCheckedSource.model_validate(_public_source(source))
 
 
 @router.post("/settings/tools", status_code=201)
 async def add_source(body: KbConnectSource, service: Ext) -> KbExternalItem:
-    return KbExternalItem.model_validate(
-        await service.add(body.url, body.check_id, body.acknowledge_unverified)
-    )
+    item = await service.add(body.url, body.check_id, body.acknowledge_unverified)
+    return KbExternalItem.model_validate(_public_source(item))
 
 
 @router.patch("/settings/tools/{item_id}")
 async def set_active(item_id: str, body: KbSetToolActive, service: Ext) -> KbExternalItem:
-    return KbExternalItem.model_validate(await disk_call(service.toggle, item_id, body.active))
+    if sum((body.active is not None, body.alias is not None, body.revoke)) != 1:
+        raise NameRejected("Choose one change at a time.")
+    if body.active is not None:
+        item = await disk_call(service.toggle, item_id, body.active)
+    else:
+        item = await disk_call(service.change_connection, item_id, alias=body.alias, revoke=body.revoke)
+    return KbExternalItem.model_validate(_public_source(item))
 
 
 @router.post("/settings/tools/{item_id}/refresh")
 async def refresh_tools(item_id: str, service: Ext) -> KbExternalItem:
-    return KbExternalItem.model_validate(await service.refresh_mcp(item_id))
+    return KbExternalItem.model_validate(_public_source(await service.refresh_mcp(item_id)))
 
 
 @router.delete("/settings/tools/{item_id}", status_code=204)

@@ -1,4 +1,5 @@
-import { createElement, Fragment, lazy, Suspense } from 'react';
+import { createElement, Fragment, lazy, Suspense, useContext } from 'react';
+import { LocalMarkdown } from './localMarkdown';
 import type { ReactNode } from 'react';
 import { mathematical } from './markdown';
 import { diagramFence } from './diagramHeader';
@@ -138,14 +139,41 @@ function shieldMath(source: string): ShieldedMath {
   return { text: out, formulas } satisfies ShieldedMath;
 }
 
+// Very long runs of mixed scripts and fallback fonts can take seconds to
+// shape in Chromium. Keep the Markdown paragraph and every original space,
+// but give layout smaller inline runs after parsing the markup.
+function chatProse(value: string): ReactNode {
+  if (value.length <= 8192) {return value;}
+  const run = 1024;
+  const pieces: Array<ReactNode> = [];
+  let graphemes: Intl.Segments | undefined;
+  let start = 0;
+  while (value.length - start > run) {
+    const gap = value.slice(start,start + run).lastIndexOf(' ');
+    let end = start + gap + 1;
+    if (gap < run / 2) {
+      graphemes ??= new Intl.Segmenter().segment(value);
+      const cluster = graphemes.containing(start + run);
+      if (!cluster) {break;}
+      end = cluster.index > start ? cluster.index : start + cluster.segment.length;
+    }
+    pieces.push(<span key={start}>{value.slice(start,end)}</span>);
+    start = end;
+  }
+  if (start < value.length) {pieces.push(<span key={start}>{value.slice(start)}</span>);}
+  return pieces;
+}
+
 /** `marks` are the nodes behind the marks of liveMarkdown.ts. */
 export default function Rich({text:source,inline,chatId,marks}:{text:string;inline:boolean;chatId?:string;marks?:ReadonlyArray<ReactNode>}) {
+  const local = useContext(LocalMarkdown);
   const { text: shielded, formulas } = shieldMath(source);
   const text = inline ? shielded : repair(shielded);
   const raw = (node:Node) => text.slice(node.from,node.to);
+  const run = (part: string) => chatId || marks ? chatProse(part) : part;
   function words(value:string):ReactNode {
-    if (!MARK.test(value)) {return value;}
-    return value.split(MARK).map((piece,i) => i % 2 === 0 ? piece : <Fragment key={'m'+i}>
+    if (!MARK.test(value)) {return run(value);}
+    return value.split(MARK).map((piece,i) => i % 2 === 0 ? run(piece) : <Fragment key={'m'+i}>
       {piece === CARET ? <span className="tx-caret has-on" aria-hidden="true"/> : marks?.[markIndex(piece)]}</Fragment>);
   }
   const renderMathOrWords = (value: string): ReactNode => {
@@ -195,7 +223,7 @@ export default function Rich({text:source,inline,chatId,marks}:{text:string;inli
     if (name==='InlineCode') {return <code>{words(raw(node).replaceAll(/^\u0060+|\u0060+$/g,''))}</code>;}
     if (name==='CodeBlock'||name==='FencedCode') {
       const source = node.getChildren('CodeText').map(raw).join('\n');
-      if (!inline && name==='FencedCode' && node.getChildren('CodeMark').length >= 2) {
+      if (!local && !inline && name==='FencedCode' && node.getChildren('CodeMark').length >= 2) {
         const info = node.getChild('CodeInfo');
         if (diagramFence(info ? raw(info) : undefined, source)) {
           return <Suspense fallback={null}><Diagram source={source} chatId={chatId}/></Suspense>;
@@ -210,7 +238,7 @@ export default function Rich({text:source,inline,chatId,marks}:{text:string;inli
       const label = name==='Link'?content(node,depth):href;
       // A citation that follows a bare address is not part of the address.
       const after = name==='Link' ? null : words(written.slice(href.length));
-      return <>{/^https?:\/\/[^\s]+$/i.test(href) ?
+      return <>{!local && /^https?:\/\/[^\s]+$/i.test(href) ?
         <a target="_blank" rel="noopener noreferrer" href={href}>{label}</a> : label}{after}</>;
     }
     if (name==='Image') {return content(node,depth);}

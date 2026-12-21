@@ -17,10 +17,12 @@ from skaz.knowledge.permissions.search_rules import WebRules
 from skaz.knowledge.permissions.web_passages import passage_refs
 from skaz.knowledge.service import KnowledgeService
 
-from .test_browser_tools import CHILD, PAGE, Browsing
+from .test_browser_policy import PAGE
+from .test_browser_tools import CHILD, Browsing
 from .test_web_read import payload
 
 PARAGRAPH = "В опыте участвовали 74 человека. В контрольную группу вошли 36 из них."
+UNAVAILABLE = (TextPart("[Web source unavailable]"),)
 
 
 @pytest.fixture
@@ -72,8 +74,8 @@ async def test_issued_passage_projects_offline_only_in_origin_chat(
     key = token[3:-1]
     stream = StreamParser()
     assert [item for ch in token for item in stream.feed(ch)] == [WebCiteToken(key)]
-    assert not project_answer(reader, None, "other", token)
-    assert not project_answer(reader, None, "chat", "⟦w:wp-aaaaaaaaaaaa⟧")
+    assert project_answer(reader, None, "other", token) == UNAVAILABLE
+    assert project_answer(reader, None, "chat", "⟦w:wp-aaaaaaaaaaaa⟧") == UNAVAILABLE
     assert not project_answer(reader, None, "chat", token[:-1] + "|fake quote⟧")
     with ready.db.read() as db:
         assert db.execute("SELECT count(*) FROM web_citations").fetchone()[0] == 0
@@ -88,13 +90,31 @@ async def test_issued_passage_projects_offline_only_in_origin_chat(
     assert Presenter(ready).part(expected).model_dump() == part_to_json(expected)
     assert agent_text(parts) == "36 из 74." + token
     assert project_answer(reader, None, "chat", token) == (expected,)
-    assert not project_answer(reader, None, "other", token)
+    assert project_answer(reader, None, "other", token) == UNAVAILABLE
     assert len(browser.desktop.requests) == n
     with ready.db.write() as db:
         assert db.execute("SELECT count(*) FROM web_citations").fetchone()[0] == 1
         db.execute("DELETE FROM chat_threads WHERE id='chat'")
         assert db.execute("SELECT count(*) FROM web_citations").fetchone()[0] == 0
-    assert not project_answer(reader, None, "chat", token)
+    assert project_answer(reader, None, "chat", token) == UNAVAILABLE
+    with ready.db.read() as db:
+        assert db.execute("SELECT count(*) FROM web_citations").fetchone()[0] == 0
+
+
+def test_adjacent_unverified_citations_share_one_notice_without_creating_a_source(
+    ready: KnowledgeService,
+) -> None:
+    reader = MaterialReader(ready)
+    marker = "⟦w:wp-aaaaaaaaaaaa⟧"
+    native = "\ue200cite\ue202turn0search0\ue201"
+    group = f"{marker}{marker}, {native} citeturn1view1"
+    assert project_answer(reader, None, "chat", group) == UNAVAILABLE
+    assert project_answer(reader, None, "chat", f"One {group}. Two {marker}.") == (
+        TextPart("One [Web source unavailable]. Two [Web source unavailable]."),
+    )
+    assert not project_answer(reader, None, "chat", "⟦w:wp-aaaaaaaaaaaa|made up⟧")
+    with ready.db.read() as db:
+        assert db.execute("SELECT count(*) FROM web_citations").fetchone()[0] == 0
 
 
 async def test_follow_cites_final_page_and_rechecks_permissions(
@@ -107,7 +127,9 @@ async def test_follow_cites_final_page_and_rechecks_permissions(
     token = child["passages"][0]["cite"]
     reader = MaterialReader(ready)
     browser.rules.set_global(WebRules(never=("python.org",)))
-    assert not project_answer(reader, None, "chat", token)
+    assert project_answer(reader, None, "chat", token) == UNAVAILABLE
+    with ready.db.read() as db:
+        assert db.execute("SELECT count(*) FROM web_citations").fetchone()[0] == 0
     browser.rules.set_global(WebRules())
     part, = project_answer(reader, None, "chat", token)
     assert isinstance(part, WebCitePart) and part.url == CHILD and part.text == PARAGRAPH

@@ -32,8 +32,8 @@ MAX_TOKEN_CHARS = 1200
 MAX_FENCE_CHARS = 48_000
 _LIST_MARKER = r"(?:[-+*]|[0-9]{1,9}[.)])"
 _FENCE_PREFIX = rf"[ \t]{{0,12}}(?:{_LIST_MARKER}[ \t]{{1,4}})?"
-_FENCE_OPEN = re.compile(rf"^{_FENCE_PREFIX}(`{{3,}})([^`\r\n]*)\r?\n", re.MULTILINE)
-_FENCE_TAIL = re.compile(_FENCE_PREFIX + r"(?:[-+*]|[0-9]{1,9}[.)]?|`{1,2}|`{3,}[^`\n]*)?")
+_FENCE_OPEN = re.compile(rf"^{_FENCE_PREFIX}(`{{3,}}|~{{3,}})([^`\r\n]*)\r?\n", re.MULTILINE)
+_FENCE_TAIL = re.compile(_FENCE_PREFIX + r"(?:[-+*]|[0-9]{1,9}[.)]?|`{1,2}|~{1,2}|(?:`{3,}|~{3,})[^`\n]*)?")
 _FENCE_CLOSE = re.compile(r"^[ \t]{0,12}`{3,}[ \t]*\r?$", re.MULTILINE)
 _Fence = Literal["connection", "block", "canvas", "possible", "candidate", "code"]
 _MATERIAL = re.compile(r"(mat-[A-Za-z0-9-]{1,80}):(?:seg-)?([1-9]\d{0,8})(?:\|(.*))?", re.DOTALL)
@@ -138,6 +138,7 @@ class StreamParser:
         self._buffer = ""
         #: Whether ``_buffer`` starts at the beginning of a line (fences open only there).
         self._line_start = True
+        self._after_disclosure = False
         self._fence: _Fence | None = None
         self._opening = ""
         self._close = _FENCE_CLOSE
@@ -174,6 +175,7 @@ class StreamParser:
         return [TextOut(text)]
 
     def _consume(self, length: int) -> str:
+        self._after_disclosure = False
         taken, self._buffer = self._buffer[:length], self._buffer[length:]
         return taken
 
@@ -188,15 +190,20 @@ class StreamParser:
             if self._fence == "code":
                 self._fence = None
                 return self._emit_text(self._consume(fence.end() + 1))
+            after_disclosure = self._after_disclosure and fence.start() == 0
             before = self._consume(fence.start())
             self._opening = self._consume(fence.end() - fence.start())
             ticks, info = fence.groups()
             # An ordinary code fence's closing line must not open an unlabelled JSON fence.
-            self._close = (_FENCE_CLOSE if len(ticks) == 3 else
-                           re.compile(r"^[ \t]{0,12}" + ticks + r"`*[ \t]*\r?$", re.MULTILINE))
+            self._close = (_FENCE_CLOSE if ticks == "```" else
+                           re.compile(r"^[ \t]{0,12}" + ticks + ticks[0] + r"*[ \t]*\r?$", re.MULTILINE))
             self._line_start = True
             opened = self._emit_text(before)
             label = info.strip().lower()
+            # Paper also recognises tildes for canvases. Other ~ fences
+            # remain ordinary examples and must shield nested backticks.
+            if (ticks[0] == "~" or after_disclosure) and label != CANVAS_FENCE_INFO:
+                label = "code"
             if label in (BLOCK_FENCE_INFO, CANVAS_FENCE_INFO):
                 self._fence = "block" if label == BLOCK_FENCE_INFO else "canvas"
                 opened.append(BlockStart())
@@ -218,8 +225,13 @@ class StreamParser:
                 return self._orphan(reopened)  # another "⟦" before any "⟧": the first one is no token
             if close >= 0 and (newline < 0 or close < newline):
                 body = self._consume(close + 1)[1:-1]
-                self._line_start = False
                 token = parse_token(body)
+                # A leading disclosure can be immediately followed by a canvas
+                # opener, even across deltas. Other fences remain literal code.
+                self._after_disclosure = (
+                    self._line_start and self._fence is None and isinstance(token, KnowledgeOut)
+                )
+                self._line_start = self._after_disclosure
                 return [token] if token is not None else [TextOut("")]
             if newline >= 0:
                 return self._orphan(newline)

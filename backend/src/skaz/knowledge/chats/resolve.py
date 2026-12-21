@@ -287,6 +287,7 @@ _TOOL_ACTIONS: dict[str, str] = {
     "skaz_mcp_propose": "Propose MCP Connection",
     "skaz_mcp_call": "Call MCP Tool",
     "skaz_ask_user": "Ask Question",
+    "skaz_calculate": "Run Python Code",
     "skaz_web_search": "Search Web",
     "skaz_science_search": "Search Scientific Publications",
     "skaz_web_read": "Read Web Page",

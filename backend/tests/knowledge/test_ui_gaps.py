@@ -199,50 +199,27 @@ async def test_archived_chats_leave_the_list_and_come_back(kb_client: httpx.Asyn
     assert (await kb_client.get("/kb/chats/archived")).json()["chats"] == []
 
 
-async def test_branching_needs_a_real_message(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
-    _routes(kb_app, "POST /kb/chats/{chat_id}/messages/{message_id}/branch")
-    await kb_client.post("/kb/library", json={})
-    chat = (await kb_client.post("/kb/chats", json={"title": "Spacing"})).json()
-    assert (
-        await kb_client.post(f"/kb/chats/{chat['id']}/messages/msg-missing/branch")
-    ).status_code == 404
-
-
-async def test_branch_keeps_only_the_prefix(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+async def test_saved_chat_keeps_its_messages_and_export(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    """[feature:chat.history] Existing conversations keep their message IDs and reply links."""
     from skaz.knowledge.chats.model import Message, MessageInput, TextPart
-    from skaz.knowledge.permissions.search_rules import ChatRules, SearchRulesStore
 
     await kb_client.post("/kb/library", json={})
     chat = (await kb_client.post("/kb/chats", json={"title": "Spacing"})).json()
-    source = chat["id"]
+    chat_id, now = chat["id"], chat["created_at"]
     repo = kb_app.state.runtime.kb_chats.repo
-    kb = kb_app.state.runtime.kb
-    rules = SearchRulesStore(kb.db, kb.settings)
-    rules.set_chat(source, ChatRules(excluded=("mat-other",), everywhere_once=True))
-    now = chat["created_at"]
     repo.add_messages([
-        Message("q", source, 0, "user", "done", now, (TextPart("Why?"),), input=MessageInput("Why?")),
-        Message("a", source, 0, "assistant", "done", now, (TextPart("Recall."),), reply_to="q"),
-        Message("later", source, 0, "user", "done", now, (TextPart("When?"),)),
+        Message("q", chat_id, 0, "user", "done", now, (TextPart("Why?"),), input=MessageInput("Why?")),
+        Message("a", chat_id, 0, "assistant", "done", now, (TextPart("Recall."),), reply_to="q"),
     ], {})
-    before = (await kb_client.get(f"/kb/chats/{source}")).json()
-    result = await kb_client.post(f"/kb/chats/{source}/messages/a/branch")
-    assert result.status_code == 201
-    branch = result.json()
-    assert branch["id"] != source
-    assert branch["branch_of"] == {"id": source, "title": "Spacing", "seq": 2}
-    assert rules.chat(source).everywhere_once
-    assert rules.chat(branch["id"]).excluded == ("mat-other",)
-    assert not rules.chat(branch["id"]).everywhere_once
-    first, second = branch["messages"]
-    assert first["input"]["text"] == "Why?" and second["parts"][0]["text"] == "Recall."
-    assert first["id"] != "q" and second["id"] != "a"
-    assert repo.message(branch["id"], second["id"]).reply_to == first["id"]
-    assert (await kb_client.get(f"/kb/chats/{source}")).json() == before
-    assert (await kb_client.post(f"/kb/chats/{branch['id']}/messages/q/branch")).status_code == 404
-    assert (await kb_client.delete(f"/kb/chats/{source}")).status_code == 204
-    kept = (await kb_client.get(f"/kb/chats/{branch['id']}")).json()
-    assert kept["branch_of"] is None and kept["messages"] == branch["messages"]
+    url = f"/kb/chats/{chat_id}"
+    saved = (await kb_client.get(url)).json()
+    first, second = saved["messages"]
+    assert first["id"] == "q" and first["input"]["text"] == "Why?"
+    assert second["id"] == "a" and second["parts"][0]["text"] == "Recall."
+    assert repo.message(chat_id, second["id"]).reply_to == first["id"]
+    exported = (await kb_client.get(f"{url}/export")).json()["content"]
+    assert "Why?" in exported and "Recall." in exported
+    assert (await kb_client.get(url)).json() == saved
 
 
 async def test_notification_rules_are_kept(kb_client: httpx.AsyncClient, kb_app: Any) -> None:

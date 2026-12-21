@@ -48,6 +48,18 @@ await test('BB dispatch selects the actual receipt; the extra credential never r
   assert.equal(options.headers['X-SKAZ-Dispatch-Key'], dispatchKey);
   assert.equal(options.headers.Authorization, `Bearer ${grant}`);
   assert.equal(options.redirect, 'error');
+  assert.equal(options.headers['X-SKAZ-Profile-Hash'], createHash('sha256').update('').digest('hex'));
+  const me = '<skaz_me_turn>\nPrivate synthetic text.\n</skaz_me_turn>';
+  http.mock.mockImplementation(async () => ({ status: 409 }));
+  const stale = await dispatch({ ...context, input: { blocks: [
+    { type: 'text', visibility: 'agent-only', text },
+    { type: 'text', visibility: 'visible', text: me },
+    { type: 'text', visibility: 'agent-only', text: 'Header\n' + me + '\nTrailer' },
+  ] } });
+  assert.equal(stale.action, 'reject');
+  const [, staleOptions] = http.mock.calls.at(-1).arguments;
+  assert.equal(staleOptions.headers['X-SKAZ-Profile-Hash'], createHash('sha256').update(me).digest('hex'));
+  assert.ok(!JSON.stringify(staleOptions).includes('Private synthetic text.'));
   const exposed = servers({ ...context, provider: { id: 'codex' } });
   assert.deepEqual(exposed[0].headers, { Authorization: `Bearer ${grant}` });
   assert.ok(!JSON.stringify(exposed).includes(dispatchKey));
@@ -68,6 +80,95 @@ await test('BB dispatch selects the actual receipt; the extra credential never r
     input: { blocks: [{ type: 'text', visibility: 'agent-only', text: 'SKAZ transport receipt not-a-uuid' }] },
   });
   assert.equal(malformedRes.action, 'wait');
+
+  await t.test('queued profiles are released once, after rechecking revocations and legacy drafts', async () => {
+    const marker = { type: 'text', visibility: 'agent-only', text: 'SKAZ deferred profile ' + request };
+    const receipt = { ...marker, text };
+    const visible = { type: 'text', text: 'Question' };
+    const rules = '<reply_check>rules</reply_check>';
+    const row = { id: 'queue-id', threadId: 'thread', content: [visible, receipt, marker],
+      editable: true, sendAt: null, updatedAt: 1, waitingOn: {kind: 'plugin', pluginId: 'skaz'} };
+    let recheck, releases = 0, profile = me;
+    const sdk = { threads: { queuedMessages: {
+      list: async () => [row],
+      async update(options) {
+        assert.equal(options.expectedUpdatedAt, row.updatedAt);
+        assert.equal(options.queuedMessageId, row.id);
+        assert.equal(options.threadId, row.threadId);
+        row.content = options.input;
+        row.updatedAt++;
+        return row;
+      },
+    } } };
+    plugin({ pluginId: 'skaz', server: { experimental_dataDir: dataDir }, sdk,
+      experimental_hooks: { on(_name, callback) { dispatch = callback; },
+        async recheck() { recheck?.(); } },
+      agents: { configure() {}, experimental_contributeMcpServers() {} },
+    });
+    http.mock.mockImplementation(async (url, {headers}) => {
+      assert.equal(headers['X-SKAZ-Dispatch-Key'], dispatchKey);
+      if (url.endsWith('/profile/' + request)) {
+        releases++;
+        return { status: 200, json: async () => ({text: [profile, rules].filter(Boolean).join('\n\n')}) };
+      }
+      assert.ok(url.endsWith('/dispatch/' + request));
+      const verified = headers['X-SKAZ-Profile-Hash'] === createHash('sha256').update(profile).digest('hex');
+      return {status: verified ? 204 : 409, json: async () => ({ detail: 'BB_ME_CHANGED' })};
+    });
+    const submit = (status = 'idle') => dispatch({ ...context, thread:{...context.thread, status},
+      queuedMessages:[{...row, editable:false}], input:{blocks:row.content} });
+    const refresh = async (status = 'idle') => {
+      let timer;
+      const changed = new Promise((resolve, reject) => {
+        recheck = resolve;
+        timer = setTimeout(() => reject(new Error('Queue was not refreshed')), 1500);
+      });
+      try {
+        assert.equal((await submit(status)).action, 'wait');
+        await changed;
+      } finally { clearTimeout(timer); }
+    };
+    assert.equal((await submit('active')).action, 'wait');
+    assert.equal(releases, 0);
+    await refresh();
+    assert.ok(row.content.at(-1).text.includes(me));
+    profile = '';
+    await refresh();
+    assert.ok(!JSON.stringify(row.content).includes('Private synthetic'));
+    assert.equal((await submit()).action, 'proceed');
+    assert.equal(releases, 2);
+    row.content = [visible, receipt, {...marker,text: 'Sources\n\n' + me + '\n\n' + rules}];
+    await refresh();
+    assert.ok(!JSON.stringify(row.content).includes('Private synthetic'));
+    assert.equal(row.content[0].text, 'Question');
+    assert.ok(row.content.at(-1).text.startsWith('Sources'));
+    assert.equal(row.content.at(-1).text.split(rules).length, 2);
+    assert.equal((await submit()).action, 'proceed');
+    // An older sealed BB row can still be waiting behind a different answer after restart.
+    row.content = [visible, receipt, {...marker,text: 'Sources\n\n' + me + '\n\n' + rules}];
+    await refresh('active');
+    assert.ok(!JSON.stringify(row.content).includes('Private synthetic'));
+    assert.equal(row.content.at(-1).text, marker.text);
+    await refresh();
+    assert.ok(row.content.some(part => part.text === 'Sources'));
+    assert.equal((await submit()).action, 'proceed');
+
+    // An explicit Send now or edit wins the race between the hook's wait and the SDK lookup.
+    row.content = [visible, receipt, marker];
+    const previous = row.updatedAt;
+    let lookedUp;
+    const listed = new Promise(resolve => { lookedUp = resolve; });
+    sdk.threads.queuedMessages.list = async () => {
+      row.content = [visible, receipt, {...marker, text: 'manual release'}];
+      lookedUp();
+      return [row];
+    };
+    assert.equal((await submit()).action, 'wait');
+    await listed;
+    await new Promise(resolve => { setImmediate(resolve); });
+    assert.equal(row.updatedAt, previous);
+    assert.equal(row.content.at(-1).text, 'manual release');
+  });
 });
 
 await test('BB configure forwards session instructions to all providers and appends Hermes tool-name hint', (t) => {

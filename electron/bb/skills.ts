@@ -70,6 +70,7 @@ export async function readBbSkills(sdk: BbSkillSdk, binding: SkillBinding, polic
   const enabled = entries.some(({ own }) => own) ? await policy.isHumanizerEnabled() : null;
   return entries.map(({ id, name, description, scope, providers, own }) => ({
     id, name, description, scope, providers, enabled: own ? enabled : null,
+    ...(own && { skazSetting: 'humanizer' as const }),
     command: available.has(name) && (!providers.length || providers.includes(binding.providerId))
       && !(own && enabled === false) ? '/' + name : null,
   }));
@@ -82,7 +83,7 @@ export async function readBbSkill(sdk: BbSkillSdk, binding: SkillBinding, skillI
   const files = record(await sdk.skills.listFiles(target))?.files;
   const preferred = skill.markdown;
   const path = Array.isArray(files) && preferred && /^[A-Za-z0-9_.-]+\.md$/iu.test(preferred) && files.includes(preferred)
-    ? preferred : null;
+    ? preferred : Array.isArray(files) && files.includes('SKILL.md') ? 'SKILL.md' : null;
   if (!path) {throw new Error('This skill has no readable instructions.');}
   const result = record(await sdk.skills.getContent({ ...target, path }));
   if (typeof result?.content !== 'string' || result.content.length > 256 * 1024) {

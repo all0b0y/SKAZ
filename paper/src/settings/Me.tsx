@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Dialog, formatDate, get, Icon, invalidate, send, toast, useData } from '../core';
 import type { KbGraphEntries, KbGraphEntry, KbGraphHistory, KbGraphMe, KbMe } from '../types';
 import { Failure, Row, Switch, useJob, useProgress } from './controls';
+import { RequestError } from '../shared/network';
 
 import { AREA as areas, STATUS } from './paperObjects';
 const states = {...STATUS, needs_context:'Needs context'};
@@ -25,32 +26,40 @@ function History({ id }: { id: string }) {
   </>;
 }
 
-function Entry({ item, mode, onOpen, revision, refresh, disabled }: {
-  item: KbGraphEntry; mode?: Mode; onOpen: (mode?: Mode) => void; revision: number; refresh: () => void; disabled: boolean;
+function Entry({ item: initial, mode, onOpen, refresh, disabled }: {
+  item: KbGraphEntry; mode?: Mode; onOpen: (mode?: Mode) => void; refresh: () => void; disabled: boolean;
 }) {
   const { busy, run } = useJob();
+  const [latest, setLatest] = useState<KbGraphEntry>();
+  const item = latest ?? initial;
   const field = useRef<HTMLTextAreaElement>(null);
   const title = areas[item.area];
   const status = states[item.status];
   const observed = item.kind === 'observed';
   const path = base + '/' + encodeURIComponent(item.id);
+  async function change(action: () => Promise<void>) {
+    try {
+      await action();
+      refresh();
+    } catch (error) {
+      if (!(error instanceof RequestError) || error.status !== 409) {throw error;}
+      // Preserve the mounted textarea and let the user compare before explicitly retrying.
+      setLatest(await get<KbGraphEntry>(path));
+    }
+  }
   function save() {
     const text = field.current?.value.trim();
     if (!text) { field.current?.focus(); return; }
-    run(async () => {
-      try {
-        await send('PATCH',path,{expected_revision:revision, text});
-        toast('Entry saved.', 'ok');
-      } finally { refresh(); }
-    });
+    run(() => change(async () => {
+      await send('PATCH',path,{expected_revision:item.revision, text});
+      toast('Entry saved.', 'ok');
+    }));
   }
   function forget() {
-    run(async () => {
-      try {
-        await send('DELETE',path,undefined,{expected_revision:revision});
-        toast('Forgotten — agents won’t see it', 'ok');
-      } finally { refresh(); }
-    });
+    run(() => change(async () => {
+      await send('DELETE',path,undefined,{expected_revision:item.revision});
+      toast('Entry removed from Me.', 'ok');
+    }));
   }
   const cancel = <button type="button" className="btn ghost sm" disabled={busy} onClick={() => onOpen('why')}>Cancel</button>;
   return <>
@@ -60,13 +69,16 @@ function Entry({ item, mode, onOpen, revision, refresh, disabled }: {
       </button>
     </div>
     {mode && <div className="s51-me__in">
+      {latest && (mode === 'edit' || mode === 'forget') && <p role="alert">This entry changed.
+        Review the saved version before trying again. <b>{latest.text}</b></p>}
       {mode === 'edit' ? <>
         <textarea autoFocus className="s51-me__ed" rows={2} ref={field} aria-label="Edit entry" defaultValue={item.text}/>
         <div className="s51-me__a"><button type="button" className="btn fill sm" disabled={busy || disabled} onClick={save}>Save</button>{cancel}</div>
       </> : mode === 'history' ? <>
         <History id={item.id}/><div className="s51-me__a"><button type="button" className="btn ghost sm" onClick={() => onOpen('why')}>Back</button></div>
       </> : mode === 'forget' ? <>
-        <p>Forget this entry and its history? This can’t be undone.</p>
+        <p>Forget this entry and its history? This can’t be undone. Existing conversations may still contain
+          details already sent to the provider. Start a new chat for a fresh context.</p>
         <div className="s51-me__a"><button type="button" className="btn danger sm" disabled={busy || disabled} onClick={forget}>Forget</button>{cancel}</div>
       </> : <>
         <p>{item.why}</p>
@@ -107,7 +119,7 @@ function Entries({ revision, refresh, disabled, learn }: { revision: number; ref
     return () => { current = false; observer.disconnect(); };
   }, [next, error]);
   function render(item: KbGraphEntry) {
-    return <Entry key={item.id} item={item} revision={revision} disabled={disabled || busy} refresh={refresh}
+    return <Entry key={item.id} item={item} disabled={disabled || busy} refresh={refresh}
       mode={open?.id === item.id ? open.mode : undefined} onOpen={mode => setOpen(mode && {id:item.id,mode})}/>;
   }
   return <>

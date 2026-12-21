@@ -126,6 +126,10 @@ async def test_bb_exposes_me_search_external_tools_and_approves_mcp_call(
     listed = (await _mcp(client, token, fields["thread_id"], "tools/list")).json()["result"]["tools"]
     names = {t["name"] for t in listed}
     assert {"skaz_me_search", "skaz_mcp_list", "skaz_mcp_call", "skaz_skill_read"} <= names
+    # The discovery entry is also the only index a provider can search before
+    # opening the catalog. Expose its disambiguation fields, never live values.
+    listing = next(t["description"] for t in listed if t["name"] == "skaz_mcp_list")
+    assert all(field in listing for field in ("alias", "purpose", "connection_id"))
 
     # Stub an active external MCP connection and remote session.
     tool_spec = {

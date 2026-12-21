@@ -1,0 +1,101 @@
+import { createHash } from 'node:crypto';
+import { BB_HISTORY_RANGE } from '../../frontend/src/api/bbChat';
+import type { BbChatMessage, BbChatResponse } from '../../frontend/src/api/bbChat';
+import type { BbChatBinding, BbChatBindings } from './chatBindings';
+
+type Snapshot = Extract<BbChatResponse, { kind: 'snapshot' }>;
+const MAX_CONTEXT_CHARS = 12_000;
+const MAX_CONTEXT_ROWS = 12;
+
+// Only explicit provider transitions share a conversation. Older records
+// with a parent link alone never grant access to that parent's transcript.
+export async function conversationChain(leaf: BbChatBinding, find: BbChatBindings['find']) {
+  const rows = [leaf];
+  const visited = new Set([leaf.chat_id]);
+  let current = leaf;
+  while (current.continuation) {
+    const parentId = current.parent_chat_id;
+    if (!parentId || visited.has(parentId) || !/^[a-zA-Z0-9_][a-zA-Z0-9_.:@-]{0,191}$/u.test(parentId)) {
+      throw new Error('Invalid conversation link.');
+    }
+    const parent = await find(parentId);
+    if (!parent || parent.chat_id !== parentId || parent.library_id !== leaf.library_id || parent.host_id !== leaf.host_id
+      || parent.project_id !== leaf.project_id || (parent.archived_at_ms === null) !== (leaf.archived_at_ms === null)
+      || (current.expected_parent_scope_revision && parent.scope_revision !== current.expected_parent_scope_revision)
+      || JSON.stringify(parent.scope) !== JSON.stringify(leaf.scope)) {
+      throw new Error('Conversation scope changed.');
+    }
+    rows.unshift(parent);
+    visited.add(parentId);
+    current = parent;
+  }
+  return rows;
+}
+
+export function historicalId(chatId: string, messageId: string) {
+  return 'bb-history:' + createHash('sha256').update(JSON.stringify([chatId, messageId])).digest('hex');
+}
+
+// Native event sequences start over in each thread. Move only older pages into
+// separate ranges, preserving the active thread's cursor and native turn ids.
+export function historicalMessages(messages: Array<BbChatMessage>, origin: string, distance: number) {
+  const shift = distance * BB_HISTORY_RANGE;
+  for (const message of messages) {
+    if (message.seq >= BB_HISTORY_RANGE || !Number.isSafeInteger(message.seq - shift)) {
+      throw new Error('Conversation sequence outside the supported range.');
+    }
+    message.bbOriginChatId = origin;
+    message.bbNativeId = message.id;
+    message.id = historicalId(origin, message.id);
+    if (message.bbReplyTo) { message.bbReplyTo = historicalId(origin, message.bbReplyTo); }
+    if (message.input?.quotes.length) {
+      message.input = { ...message.input, quotes: message.input.quotes.map(quote =>
+        quote.source === 'chat' && quote.id === origin && quote.message_id
+          ? { ...quote, message_id: historicalId(origin, quote.message_id) } : quote) };
+    }
+    message.seq -= shift;
+    for (const fragment of message.bbAssistant?.fragments ?? []) {
+      fragment.sourceSeqStart -= shift;
+      fragment.sourceSeqEnd -= shift;
+    }
+  }
+  return messages;
+}
+
+// Do not transfer credential-bearing lines or private dispatch envelopes,
+// even if a provider printed them into a visible reply.
+function sharedText(value: string): string {
+  const hidden = /<\/?skaz_me_turn\b|SKAZ transport receipt|BEGIN [A-Z ]*PRIVATE KEY|\b(?:authorization|proxy-authorization|cookie|set-cookie|password|api[_ -]?key|access[_ -]?token)\s*[:=]|\b(?:bearer\s+|sk-(?:proj-)?|gh[pousr]_|github_pat_|xox[baprs]-|bbl_)[\w.\-+/=]{12,}/iu;
+  return hidden.test(value) ? '' : value;
+}
+
+export function shareableMessageText(message: BbChatMessage) {
+  const fragments = message.bbAssistant?.fragments ?? [];
+  return sharedText(message.parts.flatMap((part, index) => {
+    if (part.type !== 'text' || fragments.some(f => f.phase === 'commentary' && f.partStart <= index && index < f.partEnd)) { return []; }
+    return [part.text];
+  }).join('\n').trim());
+}
+
+export function continuationPreview(binding: BbChatBinding, page: Snapshot) {
+  const lines: Array<string> = [];
+  const included: Array<string> = [];
+  let remaining = MAX_CONTEXT_CHARS;
+  for (const message of [...page.chat.messages].reverse()) {
+    if (message.role === 'system' || message.state !== 'done' || message.bbAssistant?.beforePartial) { continue; }
+    const body = shareableMessageText(message);
+    if (!body) { continue; }
+    const prefix = message.role === 'user' ? 'User: ' : 'Assistant: ';
+    const line = prefix + body;
+    if (line.length > remaining && lines.length) { break; }
+    lines.unshift(line.length <= remaining ? line : line.slice(0, remaining - 1).replace(/[\uD800-\uDBFF]$/u, '') + '…');
+    included.unshift(message.id);
+    remaining -= line.length + 2;
+    if (remaining < 20 || lines.length === MAX_CONTEXT_ROWS) { break; }
+  }
+  const text = lines.join('\n\n');
+  const version = createHash('sha256').update(JSON.stringify([
+    binding.library_id, binding.chat_id, binding.thread_id, binding.scope_revision, page.chat.cursor, included, text,
+  ])).digest('hex');
+  return { kind: 'continuation' as const, text, version };
+}

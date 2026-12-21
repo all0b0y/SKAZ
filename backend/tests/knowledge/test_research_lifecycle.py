@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,30 @@ def dispatch(bb: BbChatMcp, grant: BbGrant, receipt: str) -> bool:
     return bb.dispatch_message(REQUEST.thread_id, headers, receipt)
 
 
+def test_every_new_dispatch_refreshes_the_same_grant_but_retry_keeps_its_deadline(
+    ready: KnowledgeService,
+) -> None:
+    clock = [10_000]
+    bb = BbChatMcp(ready, port=8765, ttl_s=10, clock_ms=lambda: clock[0])
+    bb.bindings.bind(BbBind(**THREAD.model_dump(), scope=AllSources(kind="all")))
+    grant = bb.activate(REQUEST)
+    clock[0] += 26
+    assert dispatch(bb, grant, "two")
+    idle = REQUEST.model_copy(update={"dispatch_message_id": None})
+    assert bb.activate(idle) == replace(grant, expires_at_ms=clock[0] + 10_000)
+    clock[0] += 26
+    renewed = bb.activate(REQUEST)
+    assert renewed == replace(grant, expires_at_ms=clock[0] + 10_000)
+    assert bb.activate(idle) == renewed
+    clock[0] += 5_000
+    assert dispatch(bb, grant, "three")
+    after = bb.activate(idle)
+    assert after.grant == grant.grant and after.activation_id == grant.activation_id
+    assert after.expires_at_ms == clock[0] + 10_000
+    clock[0] += 50
+    assert dispatch(bb, grant, "three") and bb.activate(idle) == after
+
+
 async def reads(registry: ToolRegistry, ctx: ToolContext) -> int:
     state = payload(await registry.call(STATUS, {}, ctx))
     if state["read"] == 0:
@@ -72,7 +97,9 @@ async def test_bb_queue_retry_and_actual_dispatch(ready: KnowledgeService, mater
     assert await reads(tools, ctx) == 0
     await remember(tools, ctx, material)
     # Explicit Send now uses the other dispatch path. Never revive an old receipt's notes.
-    assert bb.activate(REQUEST) == grant
+    sent = bb.activate(REQUEST)
+    assert sent == replace(grant, expires_at_ms=sent.expires_at_ms)
+    assert sent.expires_at_ms >= grant.expires_at_ms and bb.activate(REQUEST) == sent
     assert await reads(tools, ctx) == 0
 
 

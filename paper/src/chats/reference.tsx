@@ -5,11 +5,11 @@ import { Icon } from '../core'
 
 // js/chat53.js, decision cards, result file kinds and sidebar state marks
 export const KIND = {
-    command: { eyebrow: 'Needs your decision', acts: [['deny', 'Deny', 'ghost', 'N'], ['once', 'Allow once', 'fill', '↵']] },
-    file: { eyebrow: 'Needs your decision', acts: [['deny', 'Deny', 'ghost', 'N'], ['once', 'Allow once', 'fill', '↵']] },
-    plan: { eyebrow: 'Needs your decision', acts: [['deny', 'Keep planning', 'ghost', 'N'], ['once', 'Start', 'fill', '↵']] },
-    tool: { eyebrow: 'Needs your decision', acts: [['deny', 'Deny', 'ghost', 'N'], ['chat', 'Allow in this chat', 'line'], ['once', 'Allow once', 'fill', '↵']] },
-    grant: { eyebrow: 'Needs your decision', acts: [['deny', 'Deny', 'ghost', 'N'], ['chat', 'Allow in this chat', 'fill', '↵']] },
+    command: { eyebrow: 'Needs your decision', acts: [['deny', 'Deny', 'ghost'], ['once', 'Allow once', 'fill']] },
+    file: { eyebrow: 'Needs your decision', acts: [['deny', 'Deny', 'ghost'], ['once', 'Allow once', 'fill']] },
+    plan: { eyebrow: 'Needs your decision', acts: [['deny', 'Keep planning', 'ghost'], ['once', 'Start', 'fill']] },
+    tool: { eyebrow: 'Needs your decision', acts: [['deny', 'Deny', 'ghost'], ['chat', 'Allow in this chat', 'line'], ['once', 'Allow once', 'fill']] },
+    grant: { eyebrow: 'Needs your decision', acts: [['deny', 'Deny', 'ghost'], ['chat', 'Allow in this chat', 'fill']] },
   } as const;
 export const RF_KIND = { csv: 'Table', png: 'Chart', ics: 'Calendar', md: 'Text', json: 'Data' } as const;
 export const WORD = { answering: 'Working', waiting: 'Needs you', new: 'New answer' } as const;
@@ -28,12 +28,12 @@ export function ChatActions({find, overview, exportChat}: {
 }
 
 // js/chat.js, answerActsHTML(), with the Save to wiki action from r054 J1.
-export function AnswerActions({i, copy, retry, wiki}: {
-  i: number; copy: () => void; retry?: () => void; wiki?: (anchor: HTMLElement) => void
+export function AnswerActions({i, copy, wiki}: {
+  i: number; copy?: () => void; wiki?: (anchor: HTMLElement) => void
 }) {
   return <div className="msg__row">
-    <button type="button" onClick={copy} className="ib sm" data-act="copy-a" data-i={i} data-tip="Copy" aria-label="Copy answer"><Icon name="copy" /></button>
-    {retry && <button type="button" onClick={retry} className="ib sm" data-act="retry" data-i={i} data-tip="Retry" aria-label="Retry"><Icon name="rotate-ccw" /></button>}
+    <button type="button" onClick={copy} disabled={!copy} className="ib sm" data-act="copy-a" data-i={i}
+      data-tip={copy ? 'Copy answer' : 'No answer text to copy'} aria-label="Copy answer" aria-description={copy ? undefined : 'No answer text to copy'}><Icon name="copy" /></button>
     {wiki && <button type="button" onClick={event => wiki(event.currentTarget)} className="ib sm" data-act="save-answer" data-tip="Save to wiki" aria-label="Save to wiki"><Icon name="bookmark-plus" /></button>}
   </div>
 }

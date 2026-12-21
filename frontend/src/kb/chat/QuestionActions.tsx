@@ -17,7 +17,6 @@ export interface QuestionActions {
   waitReason: string | null;
   /** Resolves null when the edited question went, else why not (the field stays open). */
   onEdit: (input: KbMessageInput) => Promise<string | null>;
-  onBranch?: () => void;
   canEdit?: boolean;
   onRetry?: () => void;
   onResend: () => void;
@@ -58,7 +57,6 @@ export function QuestionActionsRow({ text, actions, onEdit }: { text: string; ac
             if (ok) { replayCopy(); }
           });
         }} />
-      {actions.onBranch && <WaitingButton icon="branch" label="Branch from here" reason={actions.waitReason} onClick={actions.onBranch} />}
       {actions.canEdit !== false && <WaitingButton icon="pencil" label="Edit question" reason={actions.waitReason} onClick={onEdit} />}
       {actions.onRetry && <WaitingButton icon="retry" label="Retry this message" reason={actions.waitReason} onClick={actions.onRetry} />}
       <WaitingButton icon="retry" iconPlay={resendPlay} label="Resend" reason={actions.waitReason}

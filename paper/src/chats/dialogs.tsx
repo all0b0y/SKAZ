@@ -1,12 +1,17 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, Aside, Dialog, get, go, Icon, invalidate, openReader, RenameBar, report, send, toast, useData } from '../core'
-import type { KbChatExport, KbChatSearchRules, KbCitation, KbMessagePart, KbRef } from '../types'
+import type { KbChatExport, KbChatSearchRules, KbCitation, KbMessagePart, KbQuote, KbRef } from '../types'
 import { archiveConversation, chatPath, chatRequest, copy, deleteArchivedConversation, exportConversation, position } from './model'
 import type { Conversation, Entry } from './model'
 import { citationList } from './answer'
 import { studyRoute } from '../study/route'
+import { dropDraft } from '../composer/drafts'
+import { FileName } from '../composer/FileName'
+import { exportedCanvasText } from './canvas/state'
+import { CanvasSyncError, savedCanvasChanges } from './canvas/preferences'
 
 function discard(ids: Array<string>) {
+  for (const id of ids) {void dropDraft(id)?.catch(report)}
   window.dispatchEvent(new CustomEvent('paper:chats-removed', { detail: ids }))
 }
 
@@ -18,8 +23,7 @@ function deletionFailed(row: Entry, error: unknown, prefix = '') {
     // The original dialog has closed. Retry only this archived chat, never the batch.
     onClick: async () => {
       try {
-        await deleteArchivedConversation(row)
-        discard([row.id])
+        discard(await deleteArchivedConversation(row))
       } catch (error_) {
         deletionFailed(row, error_)
       } finally {invalidate('chats')}
@@ -32,8 +36,8 @@ export function ChangeDialog({ kind, rows, onClose, onRemoved }: {
 }) {
   const first = rows[0]
   const [busy, setBusy] = useState(false)
-  if (!first) {return null}
-  if (kind === 'rename') {return <RenameBar title="Chat title" value={first.title} onClose={onClose} onSave={async name => {
+  if (!first || (kind === 'rename' && first.archived)) {return null}
+  if (kind === 'rename') {return <RenameBar title="Chat title" value={first.title} maxLength={200} onClose={onClose} onSave={async name => {
     if (first.legacy) {await send('PATCH', chatPath(first.id), { title: name })}
     else {await chatRequest({ op: 'rename', chatId: first.id, title: name })}
     invalidate('chats')
@@ -42,19 +46,20 @@ export function ChangeDialog({ kind, rows, onClose, onRemoved }: {
   async function submit() {
     if (busy || !first) {return}
     const removed: Array<string> = []
+    let completed = 0
     let archived: Entry | undefined
     setBusy(true)
     try {
       for (const row of rows) {
         if (!row.archived) {await archiveConversation(row)}
         archived = row
-        await deleteArchivedConversation(row)
+        removed.push(...await deleteArchivedConversation(row))
         archived = undefined
-        removed.push(row.id)
+        completed++
       }
       onClose()
     } catch (error) {
-      const prefix = rows.length > 1 ? 'Deleted ' + removed.length + ' of ' + rows.length + ' chats. ' : ''
+      const prefix = rows.length > 1 ? 'Deleted ' + completed + ' of ' + rows.length + ' chats. ' : ''
       if (archived) {deletionFailed(archived, error, prefix)}
       else {report(prefix ? prefix + (error instanceof Error ? error.message : 'Deletion stopped.') : error)}
       if (archived || removed.length) {onClose()}
@@ -85,29 +90,55 @@ const formats = [
 export function ExportDialog({ entry, onClose }: { entry: Entry; onClose: () => void }) {
   const [format, setFormat] = useState<KbChatExport['format']>('markdown')
   const [busy, setBusy] = useState(false)
+  const [changed] = useState(() => [entry.id,...entry.chainIds ?? []].some(id =>
+    exportedCanvasText(id).length > 0 || savedCanvasChanges(id).size > 0))
+  const [includeViews, setIncludeViews] = useState(true)
+  const [warning,setWarning] = useState('')
+  const active=useRef<AbortController | null>(null)
+  useEffect(()=>()=>active.current?.abort(),[])
+  function close() {
+    active.current?.abort()
+    onClose()
+  }
   async function run(download: boolean) {
+    if (active.current) {return}
+    const task=new AbortController()
+    active.current=task
     setBusy(true)
     try {
-      const file = await exportConversation(entry, format)
+      const file = await exportConversation(entry, format, includeViews, task.signal)
+      if (task.signal.aborted) {return}
       if (download) {
         if (!api.saveTextFile) {throw new Error('Can’t save files in this window.')}
         const result = await api.saveTextFile({ suggested_name: file.file_name, text: file.content })
-        if (!result.saved) {return}
+        if (!result.saved || task.signal.aborted) {return}
         toast('Saved', 'ok')
       } else {await copy(file.content)}
-      onClose()
-    } catch (error) { report(error) } finally { setBusy(false) }
+      if (!task.signal.aborted) {onClose()}
+    } catch (error) {
+      if (task.signal.aborted) {return}
+      if (error instanceof CanvasSyncError) {setWarning(error.message)}
+      else {report(error)}
+    } finally {
+      active.current=null
+      if (!task.signal.aborted) {setBusy(false)}
+    }
   }
-  return <Dialog title="Export chat" onClose={onClose}>
+  return <Dialog title="Export chat" onClose={close}>
     <p>Citations stay linked to the sources, so the export reads on its own.</p>
     <div className="dlg-add">
       {formats.map(([value, name, note]) => <label key={value} className="dlg-add__row">
-        <input type="radio" name="fmt" checked={format === value} onChange={() => setFormat(value)} />
+        <input type="radio" name="fmt" disabled={busy} checked={format === value} onChange={() => setFormat(value)} />
         <span className="t"><b>{name}</b><small>{note}</small></span>
       </label>)}
+      {(changed || warning) && format !== 'quotes' && <label className="dlg-add__row">
+        <input type="checkbox" disabled={busy} checked={includeViews} onChange={e => setIncludeViews(e.target.checked)} />
+        <span className="t">Append current canvas views<small>The original answers stay in the transcript.</small></span>
+      </label>}
     </div>
+    {warning && includeViews && format!=='quotes' && <p role="alert">{warning}</p>}
     <div className="dialog__foot">
-      <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn ghost" onClick={close}>Cancel</button>
       <button type="button" className="btn line" disabled={busy} onClick={() => void run(false)}><Icon name="copy" />Copy</button>
       <button type="button" className="btn fill" disabled={busy} onClick={() => void run(true)}><Icon name="download" />Download</button>
     </div>
@@ -126,12 +157,24 @@ export function Overview({ conversation, onClose, loading }: {
   const { data: rules } = useData('focus:' + chat.id, () => get<KbChatSearchRules>(chatPath(chat.id) + '/search-rules'))
   const sources = citationList(chat.messages)
   const mentioned = new Map<string, KbRef>()
+  const attachments = new Set<string>()
+  const quotes = new Map<string, KbQuote>()
   const made = new Map<string, Extract<KbMessagePart, {type: 'study' | 'wiki_fix'}>>()
   for (const message of chat.messages) {
     for (const ref of message.input?.mentions ?? []) {mentioned.set(ref.type + '/' + ref.id, ref)}
+    for (const id of message.input?.attachments ?? []) {attachments.add(id)}
+    for (const quote of message.input?.quotes ?? []) {quotes.set(JSON.stringify(quote), quote)}
     for (const part of message.parts) {
       if (part.type === 'study' || part.type === 'wiki_fix') {made.set(part.id, part)}
     }
+  }
+  function showQuote(quote: KbQuote) {
+    onClose()
+    if (quote.source !== 'chat') {
+      openReader(quote.source === 'page' ? 'wiki' : 'material', quote.id, quote.block_id ?? quote.seg ?? undefined)
+    } else if (quote.message_id && (quote.id === chat.id || chat.chainIds?.includes(quote.id))) {
+      window.dispatchEvent(new CustomEvent('paper:pin-show', {detail: {messageId: quote.message_id}}))
+    } else {toast('This quoted answer is unavailable.')}
   }
   function showSource(c: KbCitation) {
     const rows = [...sources.values()].filter(source => source.available)
@@ -149,7 +192,7 @@ export function Overview({ conversation, onClose, loading }: {
     <div className="as-body">
       <h2 className="t-h3">{chat.title}</h2>
       <div className="ov-focus"><Icon name="focus" /><span><small>Focus</small><b>{rules?.label || scope}</b></span>
-        {conversation.source === 'bb' && <button type="button" className="btn line sm" onClick={() => {
+        {conversation.source === 'bb' && !conversation.archived && <button type="button" className="btn line sm" onClick={() => {
           onClose()
           requestAnimationFrame(() => window.dispatchEvent(new Event('paper:focus')))
         }}>Edit</button>}
@@ -160,6 +203,14 @@ export function Overview({ conversation, onClose, loading }: {
         disabled={!c.available} onClick={() => showSource(c)}><Icon name="file-text" />
         <span className="t">{c.material_title ?? 'Source unavailable'}</span><span className="m">{position(c)}</span></button>)}</div>
         : <p className="t-meta">Nothing cited yet.</p>}
+      {attachments.size > 0 && <><h4 className="ov-h">Attachments</h4>
+        <div className="ov-list">{[...attachments].map(id => <button type="button" className="ref" key={id}
+          onClick={() => { onClose(); openReader('material', id) }}><Icon name="file-text" />
+          <span className="t"><FileName id={id} /></span></button>)}</div></>}
+      {quotes.size > 0 && <><h4 className="ov-h">Quoted passages</h4>
+        <div className="ov-list">{[...quotes].map(([key, quote]) => <button type="button" className="ref" key={key}
+          onClick={() => showQuote(quote)}><Icon name="quote" />
+          <span className="t" title={quote.text}>{quote.text}</span></button>)}</div></>}
       <h4 className="ov-h">Linked</h4>
       {mentioned.size ? <div className="ov-list">{[...mentioned].map(([key, ref]) => <button type="button" className="ref" key={key}
         onClick={() => { onClose(); linkTo(ref) }}><Icon name={ref.type === 'chat' ? 'message-circle' : 'file-text'} />

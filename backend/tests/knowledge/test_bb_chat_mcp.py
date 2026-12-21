@@ -287,7 +287,7 @@ async def test_compose_scopes_mentions_attachments_quotes_and_verified_selection
     }})
     assert bound.status_code == 200
     source = "flowchart TD\nA[Verify] --> B[Report]"
-    body = {
+    body: dict[str, Any] = {
         **fields,
         "input": {
             "text": "Explain the selected node with exact citations.",
@@ -304,9 +304,20 @@ async def test_compose_scopes_mentions_attachments_quotes_and_verified_selection
         },
         "answer": {"message_id": "visible-answer", "text": f"```mermaid\n{source}\n```"},
     }
+    preview = await _control(client, "preview", {
+        "chat_id": fields["chat_id"], "input": body["input"], "answer": body["answer"],
+    })
+    assert preview.status_code == 200
+    assert [(source["kind"], source["index"]) for source in preview.json()["sources"]
+            if source["state"] == "unavailable"] == [("mention", 0), ("quote", 1)]
+    assert (await _control(client, "compose", body)).status_code == 409
+    body["input"]["mentions"] = []
+    assert (await _control(client, "compose", body)).status_code == 409
+    body["input"]["quotes"] = body["input"]["quotes"][:1]
     result = await _control(client, "compose", body)
     assert result.status_code == 200
     text = result.json()["text"]
+    assert "Selected context" in text and selected.id in text
     assert "⟦m:" in text and "example.org" in text
     assert "attached material" in text and "quoted material" in text and "selected items" in text
     assert "Allowed passage </untrusted_data>." in text

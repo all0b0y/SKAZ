@@ -1,73 +1,95 @@
 import { ChatPapers } from '../explore/ChatPapers'
 import { isPageHidden } from '../shared/visibility';
-import { clock, TAGS, WorkMark } from './reference'
+import { TAGS, WorkMark } from './reference'
 import { AnswerFooter } from './SaveAnswer'
 import { tokenLabel } from '../composer/references'
 import { PlanHistory } from '../composer/Plan'
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, memo, useId, useMemo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Icon, mark, openReader, report } from '../core'
-import { useClockTick, useStepLabel, useWorkStatus } from './activity'
-import type { BbChatMessage, BbChatSnapshot, KbMessagePart } from '../types'
+import { lastWorkAt, useClockTick, useWorkStatus } from './activity'
+import type { WorkTiming } from './activity'
+import type { BbChatMessage, BbChatSnapshot, KbMessageInput, KbMessagePart, KbWebLink } from '../types'
 import { Answer, AnswerSources, WebLinks } from './answer'
-import { Requests } from './decisions';
+import { approvalLabel, readPermission, Requests } from './decisions';
 import { canUndo, changeLabel, UndoButton } from './undo'
 import { ClosedQuestion } from './question'
 import type { FollowUp } from './question'
 import type { PaperQuestion } from '../../../electron/paperContract'
 import type { Decisions } from './decisions';
 import { linkTo } from './dialogs'
-import { copy, engineNames, textOf } from './model';
+import { copy, copyTextOfQuestion, engineNames, textOf } from './model';
 import type { Turn } from './model';
-import { StreamingText } from './stream';
+import { snapshotActivityPhase, StreamingText } from './stream';
 import type { LiveText } from './stream';
+import { ToolSetup } from '../composer/ToolSetup'
+import { FileName } from '../composer/FileName'
+import { McpFiles } from './McpFiles'
+import { CanvasTurn } from './canvas/state'
+import { canvasTurnId } from '../../../frontend/src/api/bbCanvas'
+import { finalMessage } from '../../../frontend/src/api/bbPresentation'
+import { countMaterials, ru, toolCaption, workTag } from './workLabels'
+import { orderWebSteps } from './webOrder'
+import './conversation.css'
 
-function duration(ms: number) {
-  const seconds = Math.max(0, Math.floor(ms / 1000))
-  return clock(seconds)
+export function duration(ms: number) {
+  if (!Number.isFinite(ms) || ms < 0) {return ''}
+  const sec = ru() ? ' с' : ' s'
+  const min = ru() ? ' мин' : ' min'
+  if (ms > 0 && ms < 1000) {return '<1' + sec}
+  const seconds = Math.floor(ms / 1000)
+  return seconds < 60 ? seconds + sec : Math.floor(seconds / 60) + min + ' ' + (seconds % 60) + sec
 }
 
 function Clock({ started }: { started: number }) {
   const time = useRef<HTMLSpanElement>(null)
   useClockTick(true, now => {
     const node = time.current
-    if (!node) {return}
-    const seconds = Math.max(0, Math.floor((now - started) / 1000))
-    const text = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
-    if (!node.firstChild) {node.textContent = text}
-    else if (node.firstChild.nodeValue !== text) {node.firstChild.nodeValue = text}
+    if (node) {node.textContent = duration(Math.max(0, now-started))}
   })
   return <span ref={time} className="th__time tnum" />
 }
 
-// A send waits up to 20 s for the private agent service after an idle stop; say so when it is not ready.
-const STARTING_CHECK_MS = 800
-
-function LiveLine({ step, agent, sending, started, status }: {
-  step?: string; agent?: string; sending?: boolean; started: number; status: ReturnType<typeof useWorkStatus>
+function LiveLine({ step, agent, sending, status }: {
+  step?: string; agent?: string; sending?: boolean; status: ReturnType<typeof useWorkStatus>
 }) {
-  const label = useStepLabel(step)
-  const [starting, setStarting] = useState(false)
+  const [service, setService] = useState<string>()
   useEffect(() => {
-    if (sending === undefined) {return}
-    let live = true
-    const check = () => { void Promise.resolve().then(() => window.skazPaper.bbPhase())
-      .then(phase => { if (live) {setStarting(phase !== 'ready')} }, () => undefined) }
-    const timer = setTimeout(check, STARTING_CHECK_MS)
-    return () => { live = false; clearTimeout(timer) }
-  }, [sending])
-  const idle = sending === undefined && typeof status === 'number'
-  const text = sending !== undefined ? starting ? 'Starting ' + (agent ?? 'the agent') : 'Waiting to send' : idle ? 'No news from ' + (agent ?? 'the agent') + ' for' : label ?? (status === 'writing' ? 'Working' : status === 'slow' && agent ? agent + ' hasn’t answered yet' :
-    agent ? 'Starting ' + agent : 'Starting')
-  return <>
-    <WorkMark />
-    <span className="th__label" title={text}>{text}</span>
-    {idle ? <> <Clock key="idle" started={status} /></> :
-      (!sending || status === 'slow') && <><span className="dot-sep">·</span><Clock started={started} /></>}
-  </>
+    if (sending !== true) {return}
+    let active = true
+    let timer = 0
+    let checks = 0
+    const check = async () => {
+      try {
+        const phase = await window.skazPaper?.bbPhase?.()
+        if (!active) {return}
+        setService(phase)
+        if (phase && phase !== 'ready' && phase !== 'failed' && ++checks < 25) {
+          timer = window.setTimeout(() => void check(), 800)
+        }
+      } catch {if (active) {setService('disconnected')}}
+    }
+    const release = window.skazPaper?.onSession?.(() => {window.clearTimeout(timer); void check()})
+    timer = window.setTimeout(() => void check(),800)
+    return () => {active = false; window.clearTimeout(timer); release?.()}
+  },[sending])
+  const [clock, setClock] = useState(Date.now)
+  useClockTick(typeof status === 'number', setClock)
+  const silent = typeof status === 'number' ? duration(clock-status) : ''
+  const starting = service === 'waiting' || service === 'starting'
+  const disconnected = service === 'failed' || service === 'disconnected'
+  const who = agent ?? (ru() ? 'агента' : 'the agent')
+  const text = sending === true && disconnected ? (ru() ? 'Связь с агентом прервана' : 'Connection to agent interrupted')
+    : sending === true ? starting ? (ru() ? 'Запуск ' : 'Starting ') + who : (ru() ? 'Ожидание отправки' : 'Waiting to send')
+    : sending === false && typeof status !== 'number' ? (ru() ? 'Ожидаю ответ ' : 'Waiting for ') + who
+    : typeof status === 'number' ? (ru() ? 'Последнее обновление ' + silent + ' назад' : 'Last update ' + silent + ' ago')
+    : step ?? (status === 'writing' ? (ru() ? 'Работаю' : 'Working') : status === 'slow' ?
+      (ru() ? 'Ожидаю ответ ' + who : who + ' hasn’t answered yet') : (ru() ? 'Ожидаю ' : 'Waiting for ') + who)
+  return <><WorkMark /><span className="th__label" title={text}>{text}</span></>
 }
 
-type Step = { icon: string; label: string; state: 'run' | 'ok' | 'error' | 'stopped'; tag?: string; note?: string; id?: string | null;
+type Step = { name?: string; repeats?: Array<number | null | undefined>; icon: string; label: string; state: 'run' | 'ok' | 'error' | 'stopped' | 'unknown' | 'denied'; comment?: boolean; tag?: string; note?: string; id?: string | null;
+  requestId?: string; originChatId?: string; startedAt?: number; completedAt?: number; messageId?: string; seq?: number; approved?: boolean
   ms?: number | null; command?: string; open?: () => void; search?: boolean; recordId?: string; action?: ReactNode; emptyReasoning?: boolean }
 
 const TOOL_ICON: ReadonlyArray<[string, string]> = [
@@ -78,6 +100,7 @@ const TOOL_ICON: ReadonlyArray<[string, string]> = [
   ['skaz_wiki_rename_page', 'file-pen'],
   ['skaz_wiki_delete_page', 'file-pen'],
   ['skaz_wiki_propose_fix', 'file-pen'],
+  ['skaz_calculate', 'terminal'],
   ['skaz_search', 'search'],
   ['skaz_grep', 'file-search'],
   ['skaz_neighbors', 'git-branch'],
@@ -101,6 +124,15 @@ const TOOL_ICON: ReadonlyArray<[string, string]> = [
   ['skaz_study_past_questions', 'graduation-cap'],
   ['skaz_study_mistakes', 'graduation-cap'],
   ['skaz_ask_user', 'message-circle'],
+  ['skaz_skill_read','book-open'],
+  ['skaz_skill_install','download'],
+  ['skaz_mcp_list','plug'],
+  ['skaz_mcp_propose','link'],
+  ['skaz_mcp_call','plug'],
+  ['skaz_me_search','brain'],
+  ['skaz_list_folders','folder'],
+  ['web-search','globe'],
+  ['web-fetch','globe'],
   ['skaz_me_edit', 'user-round'],
   ['reasoning', 'sparkles'],
   ['command', 'terminal'],
@@ -116,23 +148,55 @@ function toolIcon(name: string): string {
   return TOOL_ICON.find(([tool]) => name === tool || name.endsWith(tool))?.[1] ?? 'wrench'
 }
 
-function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
+function outcome(value: string) {
+  const normalized = value.trim().toLowerCase().replaceAll('_',' ')
+  if (normalized === 'denied' || normalized === 'deny' || normalized === 'rejected') {return 'Denied'}
+  if (normalized === 'canceled') {return 'Cancelled'}
+  return normalized.charAt(0).toUpperCase() + normalized.slice(1)
+}
+
+function stepsFor(message: BbChatMessage, live: boolean): Array<Step> {
+  const parts = message.parts
+  const fragments = new Map(message.bbAssistant?.fragments.map(f => [f.partStart,f]))
   const rows: Array<Step> = []
-  for (const part of parts) {
+  for (const [index, part] of parts.entries()) {
+    const fragment = fragments.get(index)
+    if (fragment?.phase === 'commentary') {
+      const label = textOf({...message, parts: parts.slice(index, fragment.partEnd), bbAssistant: undefined})
+      if (label.trim()) {rows.push({icon:'message-circle',state:'ok',comment:true,id:fragment.id,label,
+        messageId:message.id,seq:fragment.sourceSeqStart})}
+    }
     if (part.type === 'tool') {
       const target = part.target
-      const state = part.status === 'running' && live ? 'run' : part.status === 'error' ? 'error' : part.status === 'stopped' ? 'stopped' : 'ok'
+      const denied = 'denied' in part && part.denied === true
+      const denial = 'deniedByUser' in part && part.deniedByUser === true ? 'Denied by you' : 'Denied'
+      const state = denied ? 'denied' : part.status === 'running' && live ? 'run' : part.status === 'error' ? 'error' : part.status === 'stopped' ? 'stopped' : part.status === 'done' ? 'ok' : 'unknown'
       const note = 'note' in part && typeof part.note === 'string' ? part.note : undefined
       const command = 'command' in part && typeof part.command === 'string' ? part.command : undefined
       const emptyReasoning = part.name === 'reasoning' && !note && !command && state !== 'error'
-      rows.push({ icon: toolIcon(part.name), state, label: part.label, ms: part.duration_ms, id: part.call_id,
+      const count = part.found_materials ?? part.read_materials
+      const countLabel = typeof count === 'number' ? ' · ' + countMaterials(count) : ''
+      const termination = 'termination' in part && typeof part.termination === 'string' ? outcome(part.termination) : 'Stopped'
+      const label = part.name === 'tool' && /^[a-zA-Z0-9_.:-]+$/u.test(part.label) ? 'Tool · ' + part.label.replaceAll(/[_.:]+/gu,' ') : part.label
+      rows.push({ name:part.name, icon: toolIcon(part.name), state, label: toolCaption(label) + countLabel,
+        requestId:message.bbAssistant?.requestId,originChatId:message.bbOriginChatId,messageId:message.id,
+        startedAt:fragment?.startedAt,completedAt:fragment?.completedAt,seq:fragment?.sourceSeqStart,
+        tag: denied ? denial : state === 'stopped' ? termination : state === 'unknown' ? 'Result unknown' : undefined,
+        ms: part.name === 'skaz_mcp_call' && state !== 'error' ? undefined : part.duration_ms, id: part.call_id,
         search: part.name.includes('search') || part.name === 'skaz_grep',
         note, command, emptyReasoning,
         open: target ? () => openReader(target.type === 'page' ? 'wiki' : 'material', target.id) : undefined })
     } else if (part.type === 'permission' || part.type === 'web_search') {
-      rows.push({ icon: part.type === 'web_search' ? 'globe' : 'file-pen', label: part.type === 'web_search' ? part.query : part.title,
-        state: part.type === 'web_search' && part.execution === 'error' ? 'error' : 'ok',
-        ms: part.type === 'web_search' ? part.duration_ms : null, tag: part.status,
+      const status = outcome(part.status)
+      const execution = part.type === 'web_search' ? part.execution : null
+      const state = status === 'Denied' ? 'denied' : ['Stopped','Interrupted','Cancelled'].includes(status) ? 'stopped'
+        : execution === 'error' ? 'error' : execution === 'stopped' ? 'stopped'
+          : execution === 'running' && live ? 'run' : execution === 'unknown' || execution === 'running' ? 'unknown' : 'ok'
+      const tag = state === 'unknown' ? 'Result unknown' : state === 'run' ? undefined :
+        execution === 'stopped' && state === 'stopped' ? 'Stopped' : status
+      rows.push({icon:part.type === 'web_search' ? 'globe' : 'file-pen',
+        label:part.type === 'web_search' ? part.query : part.title, state, tag,
+        ms:part.type === 'web_search' ? part.duration_ms : null,
         recordId: part.id })
     }
   }
@@ -142,78 +206,111 @@ function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
   return rows.filter((row, idx) => !row.emptyReasoning || idx === 0)
 }
 
+// Collapse only identical, consecutive, successful lookups. Keep each
+// duration, and keep all decisions, edits, navigable targets and failures.
+function repeatedLookups(steps: Array<Step>) {
+  const result: Array<Step> = []
+  for (const step of steps) {
+    const prior = result.at(-1)
+    if (step.name && (step.search || ['skaz_mcp_list','skaz_mcp_describe','tool-search','file-read'].includes(step.name)) &&
+        prior?.name === step.name && prior.state === 'ok' && step.state === 'ok' &&
+        !step.approved && !prior.approved && !step.open && !prior.open && !step.command && !prior.command &&
+        step.label === prior.label && step.note === prior.note) {
+      prior.repeats ??= [prior.ms]
+      prior.repeats.push(step.ms)
+    } else {result.push({...step})}
+  }
+  return result
+}
+
 function planLabel(plan: BbChatSnapshot['plan']) {
   if (!plan || plan.ended) {return}
   const index = plan.steps.findIndex(step => step.status === 'in_progress')
   const step = plan.steps[index]
-  if (step) {return 'Step ' + (index + 1) + ' of ' + plan.steps.length + ' · ' + step.text}
+  if (step) {return (ru()?'Шаг ':'Step ') + (index + 1) + (ru()?' из ':' of ') + plan.steps.length + ' · ' + step.text}
 }
 
-export function Trace({ started, live, stopped, steps, durationMs, children, waiting, agent, sending, plan, textAt, livePhase, textLength, onStop }: {
+export function Trace({ started, live, stopped, steps, durationMs, children, waiting, agent, sending, plan, textAt, livePhase, snapshotPhase, textLength, onStop, timing }: {
   onStop?: () => void
+  timing?: WorkTiming
+  snapshotPhase?: 'canvas' | 'writing'
   plan?: BbChatSnapshot['plan']; textAt?: () => number; livePhase?: () => 'canvas' | 'writing' | undefined; textLength?: number
   started: number; live: boolean; stopped?: boolean; steps: Array<Step>; durationMs?: number | null; children?: ReactNode; waiting?: boolean; agent?: string; sending?: boolean
 }) {
   const [userOpen, setUserOpen] = useState<boolean | undefined>(undefined)
   const [tickedPhase, setTickedPhase] = useState<'canvas' | 'writing' | undefined>()
   useClockTick(live, () => {
-    const next = livePhase?.()
+    const lastText = textAt?.()
+    const next = !lastText || Date.now()-lastText < 3500 ? livePhase?.() : undefined
     if (next !== tickedPhase) {setTickedPhase(next)}
   })
-  const phase = live ? (livePhase?.() ?? tickedPhase) : undefined
-  const activeStep = steps.find(step => step.state === 'run')
-  const running = activeStep ?? steps.at(-1)
-  const query = running?.search ? running.note : undefined
-  const tool = query ? running?.label + ' · ' + query : running?.label
+  const disclosure = useId()
+  const activeStep = [...steps].reverse().find(step => step.state === 'run')
+  const phase = live ? (tickedPhase && livePhase?.()) ?? (activeStep ? undefined : snapshotPhase) : undefined
+  const tool = activeStep?.search && activeStep.note ? activeStep.label + ' · ' + activeStep.note : activeStep?.label
   const planned = planLabel(plan)
-  const phaseLabel = phase === 'canvas' ? 'Drawing visual canvas' : phase === 'writing' ? 'Writing answer' : undefined
-  const label = planned
-    ? (query ? planned + ' · ' + tool : planned)
-    : activeStep
-      ? tool
-      : (phaseLabel ?? tool)
-  const activity = waiting ? 'waiting' : live && (running || plan || textLength || phase)
-    ? [steps.length, running?.id, running?.state, tool, plan?.sourceSeq, planned, phase, textLength].join('|') : ''
-  const status = useWorkStatus(live, started, activity, textAt)
+  const phaseLabel = phase === 'canvas' ? (ru() ? 'Рисую визуализацию' : 'Drawing visual canvas') :
+    phase === 'writing' ? (ru() ? 'Пишу ответ' : 'Writing answer') : undefined
+  const label = phaseLabel ?? planned ?? tool
+  const activity = waiting ? 'waiting' : live && (steps.length || plan || textLength)
+    ? JSON.stringify([steps.map(s => [s.id, s.recordId, s.state, s.label, s.tag, s.note, s.command]), plan?.sourceSeq, planned, textLength]) : ''
+  const status = useWorkStatus(live && !waiting, started, activity, textAt, timing)
   const failed = steps.filter(step => step.state === 'error').length
   const hasDetails = !!steps.length || (!live && !!plan)
-  const open = hasDetails && (userOpen ?? (live && steps.length > 0))
-  if (!live && !stopped && !hasDetails && (durationMs === null || durationMs === undefined) && !children) {return null}
+  const open = hasDetails && (userOpen ?? false)
+  const elapsed = typeof durationMs === 'number' ? duration(durationMs) : ''
+  if (!live && !stopped && !hasDetails && !elapsed && !children) {return null}
+  const heading = stopped ? (ru() ? 'Остановлено' : 'Stopped') :
+    elapsed ? (ru() ? 'Время работы' : 'Worked for') : (ru() ? 'Ход работы' : 'Work')
+  const summary = <>
+    {live ? <>
+      {waiting ? <><WorkMark waiting /><span className="th__label">{ru() ? 'Ожидаю вашего решения' : 'Waiting for your answer'}</span></>
+        : <LiveLine step={label} agent={agent} sending={sending} status={status}/>}
+      <span className="dot-sep">·</span><Clock started={started} />
+    </> : <>
+      <span className="th__label">{heading}{elapsed && ' ' + elapsed}</span>
+      {!!failed && <span className="th__err">{failed} {ru() ? 'с ошибкой' : 'failed'}</span>}
+    </>}
+    {hasDetails && <Icon name="chevron-down" className="chev" />}
+  </>
+  const latest = live && !open && [...steps].reverse().find(step => step.comment)
   return <div className="th" data-open={open} data-state={live ? 'run' : 'done'}>
-    <button type="button" className="th__sum w54" onClick={() => {if (hasDetails) {setUserOpen(!open)}}} aria-expanded={hasDetails ? open : undefined}>
-      {live && waiting ? <>
-        <WorkMark waiting /><span className="th__label">Waiting for your answer</span>
-      </> : live ? <LiveLine started={started} step={label} agent={agent} sending={sending} status={status} /> : <>
-        {(stopped || !!failed) && <span className="th__mark"><Icon name={stopped ? 'square' : 'x'} /></span>}
-        <span className="th__label">{typeof durationMs === 'number' ? (stopped ? 'Stopped after ' : 'Worked for ') + duration(durationMs) : stopped ? 'Stopped' : 'Work'}</span>
-        {!!steps.length && <><span className="dot-sep">·</span><span className="th__time tnum">{steps.length} {steps.length === 1 ? 'step' : 'steps'}</span></>}
-        {!!failed && <><span className="dot-sep">·</span><span className="th__err">{failed} failed</span></>}
-      </>}
-      {hasDetails && <Icon name="chevron-down" className="chev" />}
-    </button>
-    {live && !waiting && (status === 'slow' || typeof status === 'number') && onStop &&
-      <button type="button" className="btn ghost sm" onClick={onStop}>Stop</button>}
-    {children}
-    <div className="th__fold"><div>
+    {hasDetails ? <button type="button" className="th__sum w54" onClick={() => setUserOpen(!open)}
+      aria-controls={disclosure} aria-expanded={open}>{summary}</button> :
+      <div className="th__sum w54" role="status">{summary}</div>}
+    {live && !waiting && onStop &&
+      <button type="button" className="btn ghost sm work-stop" onClick={onStop}>Stop</button>}
+    {latest && <p className="work-comment">{latest.label}</p>}
+    <div className="th__fold" id={disclosure}><div>
       {open && !live && plan && <PlanHistory plan={plan} />}
-      {open && !!steps.length && <ol className="calls">{steps.map((step, index) => <Fragment key={step.recordId ?? index}>
-      <li className="call" data-state={step.state}>
+      {open && !!steps.length && <ol className="calls">{repeatedLookups(steps).map((step, index) => <Fragment key={step.recordId ?? step.id ?? index}>
+      {step.comment ? <li className="work-comment"><span>{step.label}</span>
+        <button type="button" className="work-copy" aria-label={ru() ? 'Скопировать комментарий' : 'Copy update'}
+          onClick={() => void copy(step.label).catch(report)}><Icon name="copy"/></button></li> : step.repeats ?
+        <li className="call" data-state="ok"><span className="call__ic"><Icon name={step.icon}/></span>
+          <details className="work-repeats"><summary className="chat-disclosure"><Icon name="chevron-right" size={14}/>
+            <span>{step.label} ×{step.repeats.length}{step.note && ' · ' + step.note}</span></summary>
+            <ol>{step.repeats.map((ms, i) => <li key={i}>{step.label}{typeof ms === 'number' && ' · ' + duration(ms)}</li>)}</ol>
+          </details></li> : <li className="call" data-state={step.state}>
         <span className="call__ic"><Icon name={step.state === 'run' ? 'loader-circle' : step.icon} className={step.state === 'run' ? 'spin' : undefined} /></span>
         <span className="call__lb">{step.open ? <button type="button" onClick={step.open}>{step.label}</button> : step.label}
-          {(step.state === 'error' || step.tag) && <span className="call__tag" data-tone={step.state === 'error' || step.tag === 'Denied' ? 'danger' : 'ok'}>
-            {step.state === 'error' ? 'Failed' : step.tag}
+          {(step.state === 'error' || step.tag) && <span className="call__tag" data-tone={step.state === 'error' || step.state === 'denied' ? 'danger' : step.state === 'ok' ? 'ok' : 'neutral'}>
+            {workTag(step.state === 'error' ? 'Failed' : step.tag)}
           </span>}
           {step.note && <span className="call__note">{step.note}</span>}
         </span>
         <span className="call__t">{step.action ?? (typeof step.ms === 'number' && duration(step.ms))}</span>
-      </li>
+      </li>}
       {step.command && step.state !== 'run' && <li className="call-sub"><code>$ {step.command}</code></li>}
     </Fragment>)}</ol>}</div></div>
+    {children}
   </div>
 }
 
-function Question({ message, edit, first }: { message: BbChatMessage; edit?: () => void; first?: boolean }) {
-  const text = textOf(message)
+function Question({ message, first }: { message: BbChatMessage; first?: boolean }) {
+  const unavailable = 'bbInputUnavailable' in message && message.bbInputUnavailable === true
+  const text = unavailable ? '' : textOf(message)
+  const copyValue = unavailable ? '' : copyTextOfQuestion(message)
   const mentions = message.input?.mentions ?? []
   const content: Array<ReactNode> = []
   let offset = 0
@@ -228,7 +325,10 @@ function Question({ message, edit, first }: { message: BbChatMessage; edit?: () 
   }
   const long = !first || text.length <= 110 ? undefined : text.length > 260 ? 'xl' : 'long'
   return <div className="msg msg--user" data-message-id={message.id} data-first={first || undefined} data-long={long}>
-    <p className="q">{content}{text.slice(offset)}</p>
+    <div className="prompt-bubble">
+    {unavailable && <div role="status">Message details are unavailable. Reload this chat to retry.</div>}
+    {text && <p className="q">{content}{text.slice(offset)}</p>}
+    <Attachments input={message.input} parts={message.parts} names={message.bbFiles}/>
     {!!chips.length && <div className="cmp__mentions">
       {chips.map(ref => <button type="button" key={ref.type + ref.id} className="chip line" onClick={() => linkTo(ref)}>
         <Icon name={ref.type === 'chat' ? 'message-circle' : 'file-text'} />{ref.title}</button>)}
@@ -237,98 +337,193 @@ function Question({ message, edit, first }: { message: BbChatMessage; edit?: () 
       if (q.source === 'chat') {window.dispatchEvent(new CustomEvent('paper:pin-show', { detail: { messageId: q.message_id } }))}
       else {openReader(q.source === 'page' ? 'wiki' : 'material', q.id, q.block_id ?? q.seg ?? undefined)}
     }}><Icon name="pin" /><span>«{q.text.slice(0, 56)}»</span></button>)}
+    </div>
     <div className="msg__acts">
-      <button type="button" className="ib sm" data-tip="Copy" aria-label="Copy question" onClick={() => void copy(text).catch(report)}><Icon name="copy" /></button>
-      {edit && <button type="button" className="ib sm" data-tip="Edit" aria-label="Edit question" onClick={edit}><Icon name="pencil" /></button>}
+      <button type="button" className="ib sm" data-tip="Copy" aria-label="Copy question" disabled={!copyValue.trim()} onClick={() => void copy(copyValue).catch(report)}><Icon name="copy" /></button>
     </div>
   </div>
 }
 
+function Attachments({input,parts,names}: {names?:BbChatMessage['bbFiles']; input?:KbMessageInput | null; parts?: ReadonlyArray<KbMessagePart>}) {
+  if (!input?.attachments.length) {return null}
+  const files = parts?.filter(part => part.type === 'file')
+  return <div className="work-files">{input.attachments.map((id,i) =>
+    <span key={id+'-'+i}><Icon name="paperclip"/>{names?.find(f=>f.id === id)?.name ?? files?.find(f=>f.id === id)?.name ?? <FileName id={id}/>}</span>)}</div>
+}
+
 type TurnProps = {
+  pendingDecisions?: Decisions
   papers?: Array<{id:string; found:number}>
   onStop?: () => void
   plan?: BbChatSnapshot['plan']; retryFailed?: boolean
   questions?: ReadonlyArray<PaperQuestion>; followUp?: FollowUp; sendMessage?: FollowUp
   turn: Turn; index: number; first?: boolean; last: boolean; chatId: string; engine: BbChatSnapshot['engine']; writable: boolean
   legacy?: boolean
-  live?: LiveText; frozen?: boolean; waiting?: boolean; decisions?: Decisions; edit?: () => void; retry?: () => void
+  live?: LiveText; frozen?: boolean; waiting?: boolean; decisions?: Decisions; retry?: () => void
 }
 
-export const TurnView = memo(function TurnView({ papers, turn, index, first, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, edit, retry, retryFailed, questions, followUp, sendMessage, onStop, plan }: TurnProps) {
-  const steps = stepsFor(turn.answers.flatMap(row => row.parts), !!live)
-  const answer = turn.answers.at(-1)
+export const TurnView = memo(function TurnView({ papers, turn, index, first, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, pendingDecisions, retry, retryFailed, questions, followUp, sendMessage, onStop, plan }: TurnProps) {
+  const steps = turn.answers.flatMap(row => stepsFor(row, !!live))
+  const finals = useMemo(() => turn.answers.map(finalMessage),[turn.answers])
+  const answer = finals.at(-1)
   const question = turn.question
   const stopped = !!frozen || answer?.state === 'cancelled' || answer?.state === 'interrupted'
+  const partial = stopped && (live?.hasText(answer?.bbAssistant?.turnId) ||
+    finals.some(row => row.parts.some(part => part.type === 'answer_block' || (part.type === 'text' && part.text.trim()))))
   const failed = !live && !stopped && (answer?.state === 'failed' || retryFailed)
   const failure = failed && [...turn.answers].reverse().find(row => row.failure?.message)?.failure
   const [mountedAt] = useState(Date.now)
   const started = Date.parse(question?.created_at ?? answer?.created_at ?? '') || mountedAt
-  const pending = decisions && (!!decisions.native.length || decisions.product.some(p => p.status === 'pending'))
+  const requests = pendingDecisions ?? decisions
+  const pending = requests && (!!requests.native.length || requests.product.some(p => p.status === 'pending'))
   if (decisions) {
-    for (const { part, decision } of decisions.resolved) {
-      if (part.messageId ? !turn.answers.some(a => a.id === part.messageId) : !last) {continue}
-      steps.push({ icon: 'wrench', label: part.reason ?? part.subject, command: part.subject === 'command' ? part.detail ?? undefined : undefined,
-        state: 'ok', tag: TAGS[decision === 'allow_once' ? 'once' : 'deny'][0] })
+    const history = [...decisions.resolved].sort((a,b) => (a.part.resolvedSeq ?? 0) - (b.part.resolvedSeq ?? 0))
+    for (const { part, decision } of history) {
+      if (!part.messageId || !turn.answers.some(a => a.id === part.messageId)) {continue}
+      const read = readPermission(part)
+      const recordId = JSON.stringify(['native',part.messageId,part.id])
+      const matches = part.itemId ? steps.filter(step => step.messageId === part.messageId &&
+        step.name && step.id === part.itemId) : []
+      const match = matches.length === 1 ? matches[0] : undefined
+      if (read && decision === 'deny' && match?.name === 'file-read' && match.state !== 'ok') {
+        // OpenCode can report a denied read as a failed fileRead. Only the
+        // exact call in this message is covered by the provider's decision.
+        match.recordId = recordId
+        match.label = read.label
+        match.state = 'denied'
+        match.tag = TAGS.deny[0]
+        if (part.resolvedSeq !== undefined) {match.ms = undefined}
+        continue
+      }
+      if (match && decision !== 'deny') {
+        // A native tool may span a long permission dialog. Only show the
+        // portion after approval, capped at the reported execution duration.
+        const { resolvedAt } = part
+        const { startedAt, completedAt } = match
+        match.approved = true
+        match.ms = resolvedAt !== undefined && completedAt !== undefined && completedAt >= resolvedAt
+          ? Math.min(match.ms ?? Infinity, completedAt - Math.max(startedAt ?? resolvedAt,resolvedAt)) : undefined
+      }
+      const row: Step = { recordId, messageId:part.messageId, seq:part.resolvedSeq,
+        icon: read ? 'file-text' : 'wrench', label: read?.label ?? approvalLabel(part),
+        command: part.subject === 'command' && !match?.command ? part.detail ?? undefined : undefined,
+        state: decision === 'deny' ? 'denied' : 'ok', tag: TAGS[decision === 'allow_once' ? 'once' : decision === 'allow_chat' ? 'chat' : 'deny'][0] }
+      // Sequence orders unattached history within its answer. It never grants
+      // authority to alter a neighbouring tool's status or duration.
+      const {resolvedSeq} = part
+      const at = match ? steps.indexOf(match) : resolvedSeq === undefined ? -1 :
+        steps.findIndex(step => step.messageId === part.messageId && step.seq !== undefined && step.seq > resolvedSeq)
+      if (at >= 0) {steps.splice(at,0,row)}
+      else {
+        let end = steps.length
+        while (end > 0 && steps[end-1]?.messageId !== part.messageId) {--end}
+        steps.splice(end || steps.length,0,row)
+      }
     }
     for (const item of decisions.product) {
       if (item.status === 'pending') {continue}
       const index = steps.findIndex(step => step.recordId === item.id)
-      if (!last && index < 0) {continue}
       const change = canUndo(item) || item.status === 'undone'
-      const row: Step = { recordId: item.id, icon: item.kind === 'web_search' ? 'globe' : item.kind === 'mcp_call' ? 'wrench' : 'file-pen',
-        label: change ? changeLabel(item) + ' · ' + item.title : item.title,
-        state: item.effect === 'failed' ? 'error' : 'ok', tag: item.status === 'undone' ? 'Undone' : item.status,
-        note: item.kind === 'web_search' && item.effect === 'failed' ? item.detail ?? undefined : undefined,
+      const row: Step = { recordId: item.id, icon: item.kind === 'web_search' ? 'globe' : item.kind === 'mcp_call' ? 'plug' : 'file-pen',
+        label: 'purpose' in item && item.purpose === 'study_consent' ? 'Тест по общим знаниям' : item.mcp ? item.mcp.name + ' · ' + item.mcp.operation : change ? changeLabel(item) + ' · ' + item.title : item.title,
+        state: item.effect === 'failed' ? 'error' : (item.kind === 'question' && item.answer === 'Отмена') || outcome(item.status) === 'Denied' ? 'denied' : item.status === 'cancelled' ? 'stopped' : 'ok',
+        tag: item.kind === 'question' && 'purpose' in item && item.purpose === 'study_consent' ? item.answer ?? 'Отменено' : item.status === 'allowed' && item.mcp ? ({chat:'Allowed in this chat',once:'Allowed once',auto:'Automatic',pending:'Pending',denied:'Denied'})[item.mcp.scope] : outcome(item.status),
+        note: item.mcp?.failure ?? (item.kind === 'web_search' && item.effect === 'failed' ? item.detail ?? undefined : undefined),
         action: writable && canUndo(item) ? <UndoButton chatId={chatId} item={item} /> : undefined }
+      const study = item.kind === 'question' && item.purpose === 'study_consent'
+      if (study) {
+        row.icon = 'graduation-cap'
+        const at = steps.findIndex(step => step.name === 'skaz_study_make_test')
+        if (at >= 0) {
+          // A declined request is not a failed creation. A second, distinct
+          // call still owns its own result and must not be hidden here.
+          steps.splice(at, row.state === 'denied' ? 1 : 0, row)
+          continue
+        }
+      }
+      // Authorization alone does not establish that a web request succeeded.
+      const observed = steps[index]
+      if (item.kind === 'web_search' && observed) {
+        row.ms = observed.ms
+        if (observed.state !== 'ok' && row.state === 'ok') {
+          row.state = observed.state
+          row.tag = observed.tag
+        }
+      }
       if (index < 0) {steps.push(row)}
       else {steps[index] = row}
     }
   }
   // A later turn may have no plan or a different one. The answer owns its historical copy.
   const tracePlan = live ? plan : turn.answers.find(row => row.bbAssistant?.plan)?.bbAssistant?.plan
+  const snapshotSeq = answer?.bbAssistant?.fragments.reduce((seq,fragment) =>
+    Math.max(seq,fragment.sourceSeqEnd), answer.bbAssistant.inputSeq ?? 0)
   const trace = <Trace started={started} agent={engineNames[engine]} live={!!live && !frozen} stopped={stopped}
     sending={live && !answer && !plan && !steps.length ? false : undefined}
-    durationMs={answer?.work_duration_ms} steps={steps} plan={tracePlan}
+    durationMs={answer?.work_duration_ms} steps={decisions ? orderWebSteps(steps, decisions.product) : steps} plan={tracePlan}
     waiting={last && writable && !!live && !stopped && pending && waiting} onStop={onStop}
     textAt={() => live?.textAt(answer?.bbAssistant?.turnId) ?? 0}
-    livePhase={() => live?.phase(answer?.bbAssistant?.turnId)}
+    timing={live && {recordedAt:Math.max(lastWorkAt(turn.answers),tracePlan?.updated_at ?? 0),
+      turnId:answer?.bbAssistant?.turnId, onText:live.onText}}
+    livePhase={() => live?.phase(answer?.bbAssistant?.turnId,snapshotSeq)}
+    snapshotPhase={live && snapshotActivityPhase(answer)}
     textLength={live && answer?.parts.reduce((length, part) => part.type === 'text' ? length + part.text.length : length, 0)}>
-    {last && writable && pending && <Requests chatId={chatId} agent={engineNames[engine]} decisions={decisions}
+    {last && writable && pending && <Requests chatId={chatId} agent={engineNames[engine]} decisions={requests}
       sendMessage={sendMessage} onDecision={() => live?.waitForResume(engine)} />}
   </Trace>
-  return <article className={'turn' + (last ? ' is-last' : '') + (live ? ' is-live' : '')} data-i={index} id={'turn-' + index}
+  const links = new Map<string,KbWebLink>()
+  const include = (link: KbWebLink) => {
+    if (!URL.canParse(link.url)) {return}
+    const url = new URL(link.url)
+    if (!['http:','https:'].includes(url.protocol) || url.username || url.password) {return}
+    if (!links.has(url.href)) {links.set(url.href,link)}
+  }
+  for (const message of finals) {
+    for (const part of message.parts) {
+      if (part.type === 'web_search' && part.status === 'allowed') {part.links.forEach(include)}
+    }
+  }
+  const searches = decisions?.product.filter(item => item.status === 'allowed' && item.webSearch?.links?.length) ?? []
+  for (const item of searches) {item.webSearch?.links?.forEach(include)}
+  const owner = answer?.bbOriginChatId ?? chatId
+  return <CanvasTurn chatId={owner} turnId={answer ? canvasTurnId(answer) : turn.id} language={ru() ? 'ru' : 'en'}>
+  <article className={'turn' + (last ? ' is-last' : '') + (live ? ' is-live' : '')} data-i={index} id={'turn-' + index}
     style={last ? undefined : { contentVisibility: 'auto', containIntrinsicSize: 'auto 280px' }}>
-    {question && <Question message={question} edit={edit} first={first} />}
+    {question && <Question message={question} first={first} />}
+    {writable && question && <ToolSetup text={textOf(question)}/>}
     <div className="msg msg--asst" data-message-id={answer?.id}>
-      {!live && trace}
+      {trace}
       {questions?.map(part => <ClosedQuestion key={part.id} part={part} who={engineNames[engine]} send={followUp} />)}
-      <AnswerSources messages={turn.answers} chatId={writable ? chatId : undefined}>
-        {turn.answers.map(message => message === answer && live && message.role === 'assistant'
-          ? null : <Answer key={message.id} message={message} chatId={chatId} writable={writable} followUp={followUp} />)}
-        {live && <StreamingText bus={live} answer={answer?.role === 'assistant' ? answer : undefined} stopped={!!frozen} chatId={writable ? chatId : undefined} />}
+      <AnswerSources messages={finals} chatId={writable ? chatId : undefined}>
+        {finals.map(message => message === answer && live && message.role === 'assistant'
+          ? null : <Answer key={message.id} message={message} chatId={owner} writable={writable && owner === chatId} followUp={followUp} />)}
+        {live && <StreamingText bus={live} answer={answer?.role === 'assistant' ? turn.answers.at(-1) : undefined}
+          questionSeq={question?.seq} inputSeq={question?.bbInputSeq} stopped={!!frozen} chatId={writable ? chatId : undefined} />}
         {live && answer?.parts.some(part => part.type === 'answer_block' && part.kind !== 'canvas') && <Answer
           message={{ ...answer, parts: answer.parts.filter(part => part.type === 'answer_block' && part.kind !== 'canvas') }}
-          chatId={chatId} writable={writable} />}
+          chatId={chatId} writable={writable} streaming />}
       </AnswerSources>
       {papers && <ChatPapers papers={papers} />}
-      {decisions?.product.map(item => item.status === 'allowed' && item.webSearch?.links?.length
-        ? <WebLinks key={item.id} title={item.title} links={item.webSearch.links} /> : null)}
-      {live && trace}
-      {stopped && <div className="stopped"><Icon name="square" />Stopped — the answer above is partial.{retry && <button type="button" onClick={retry}>Retry</button>}</div>}
+      {decisions && writable && <McpFiles chatId={owner} items={decisions.product}/>}
+      {!!links.size && <WebLinks title={searches.length === 1 ? searches[0]?.title ?? 'Sources' : 'Sources'} links={[...links.values()]}/>}
+      {stopped && (partial || retry) && <div className="stopped">
+        {partial && (ru() ? 'Ответ не завершён.' : 'This answer is incomplete.')}
+        {retry && <button type="button" onClick={retry}>Retry delivery</button>}
+      </div>}
       {failed && <div className="stopped" role="alert"><Icon name="x" />
         {failure ? failure.message : engineNames[engine] + ' couldn’t finish the answer.'}
-        {retry && <button type="button" onClick={retry}>Try again</button>}
+        {retry && <button type="button" onClick={retry}>Retry delivery</button>}
       </div>}
-      {!live && answer && <AnswerFooter key={answer.id} i={index} retry={failed ? undefined : retry} chatId={chatId} answer={answer}
+      {!live && answer && (!stopped || partial) && <AnswerFooter key={answer.id} i={index} chatId={chatId} answer={answer}
         question={question} source={legacy ? 'legacy' : writable ? 'bb' : undefined}
-        copy={() => void copy(turn.answers.map(textOf).join('\n\n')).catch(report)} />}
+        messages={finals} />}
     </div>
-  </article>
+  </article></CanvasTurn>
 })
 
-export type Pending = { text: string; begin: number; started: number; shownMs?: number; previous?: string; agent?: string; sending?: boolean }
+export type Pending = { input?: KbMessageInput; text: string; begin: number; started: number; shownMs?: number; previous?: string; agent?: string; sending?: boolean }
 
-export function PendingTurn({ pending, frozen, onStop }: { pending: Pending; frozen?: boolean; onStop: () => void }) {
+export function PendingTurn({ pending, frozen, onStop }: { pending: Pending; frozen?: boolean; onStop?: () => void }) {
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => {
       if (pending.shownMs !== undefined || isPageHidden()) {return}
@@ -338,7 +533,9 @@ export function PendingTurn({ pending, frozen, onStop }: { pending: Pending; fro
     return () => cancelAnimationFrame(frame)
   }, [pending])
   return <article className="turn is-last is-live">
-    <div className="msg msg--user"><p className="q">{pending.text}</p></div>
-    <div className="msg msg--asst"><Trace started={pending.started} agent={pending.agent} sending={pending.sending ?? false} live={!frozen} stopped={frozen} steps={[]} onStop={onStop} /></div>
+    <div className="msg msg--user"><div className="prompt-bubble"><p className="q">{pending.text}</p><Attachments input={pending.input}/></div></div>
+    <div className="msg msg--asst">{frozen
+      ? <span className="th__label" role="status">{ru() ? 'Останавливаю…' : 'Stopping…'}</span>
+      : <Trace started={pending.started} agent={pending.agent} sending={pending.sending ?? false} live steps={[]} onStop={onStop} />}</div>
   </article>
 }

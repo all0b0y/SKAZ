@@ -215,7 +215,8 @@ class AnswerBlocks:
             return BlockPart(block_id, "broken", kind=canvas.KIND,
                              error=TOO_LONG if cut == "too_long" else UNFINISHED, raw=payload[:MAX_RAW_CHARS])
         try:
-            block, hidden = canvas.build(payload)
+            issues: list[str] = []
+            block, hidden = canvas.build(payload, issues)
         except BlockError as error:
             return BlockPart(block_id, "broken", kind=canvas.KIND, error=str(error)[:300],
                              raw=payload[:MAX_RAW_CHARS])
@@ -224,6 +225,7 @@ class AnswerBlocks:
             return BlockPart(block_id, "broken", kind=canvas.KIND, error=UNEXPECTED,
                              raw=payload[:MAX_RAW_CHARS])
         return BlockPart(block_id, "ready", kind=canvas.KIND, hidden=hidden,
+                         error=", ".join(issues)[:300] or None,
                          data=json.dumps(block.model_dump(mode="json", by_alias=True),
                                          ensure_ascii=False, sort_keys=True))
 

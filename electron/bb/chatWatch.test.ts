@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createBbChatWatch } from './chatWatch';
+import { bbActivity } from './activity';
+import { createBbChatWatch, createTimedAssistantText, releasingChatInput, setChatTimingSink } from './chatWatch';
 
 describe('chat invalidations', () => {
   it('coalesces SDK changes and drops events after switching libraries', async () => {
@@ -177,4 +178,72 @@ it('reopens an already-running turn from its lifecycle boundary and streams only
     await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(3));
     expect(received).toHaveBeenLastCalledWith('chat', expect.objectContaining({ items: [expect.objectContaining({ text: 'a'.repeat(99) + 'bc' })] }));
   } finally { watch.stop(); }
+});
+
+it('CH-24 resubscribes two foreground observers on session change and ignores late old-client events', async () => {
+  const observers = new Set<() => void>();
+  const old = new Map<string,(event: unknown) => void>();
+  const next = new Map<string,(event: unknown) => void>();
+  const make = (target: typeof old) => ({ libraryId: 'lib', hostId: 'host', projectId: 'proj', client: {
+    subscribe({event,threadId,callback}: {event:string;threadId?:string;callback:(e:unknown)=>void}) {
+      if (event === 'thread:changed' && threadId) { target.set(threadId,callback); }
+      return () => {};
+    },
+    threads: { get: async ({threadId}:{threadId:string}) => ({id:threadId,projectId:'proj',providerId:'codex',status:'idle'}),
+      events:{list:async()=>[],wait:async()=>null} },
+  } });
+  let session: ReturnType<typeof make> | undefined = make(old);
+  const bootstrap = { getSession: () => session, onSessionChanged: (fn: () => void) => {
+    observers.add(fn);
+    return () => observers.delete(fn);
+  } };
+  const backend = { request: vi.fn().mockImplementation(async (_method:string,path:string) => ({
+    library_id: 'lib', host_id:'host', project_id:'proj', archived_at_ms:null, provider_id:'codex',
+    thread_id:path.split('/').at(-1), chat_id:path.split('/').at(-1),
+  })) };
+  const notify = vi.fn();
+  const chats = ['a','b'].map(() => createBbChatWatch(bootstrap, backend, notify));
+  await Promise.all(chats.map((chat,i) => chat.watch(i ? 'b' : 'a')));
+  session = undefined;
+  for (const fn of observers) {fn();}
+  session = make(next);
+  for (const fn of observers) {fn();}
+  await vi.waitFor(() => expect(next.size).toBe(2));
+  notify.mockClear();
+  for (const receive of old.values()) {receive({metadata:{eventTypes:['turn/completed']}});}
+  expect(notify).not.toHaveBeenCalled();
+  for (const receive of next.values()) {receive({metadata:{eventTypes:['turn/completed']}});}
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(notify).toHaveBeenCalledWith('a', undefined, ['state']);
+  expect(notify).toHaveBeenCalledWith('b', undefined, ['state']);
+  for (const chat of chats) {chat.stop();}
+  expect(observers.size).toBe(0);
+});
+
+it('CH-38 records 7360 ms from gesture and 360 ms after release, with numeric usage only', () => {
+  vi.useFakeTimers();
+  const sink: Array<{metric:string;ms:number}> = [];
+  const usage: Array<{metric:string;count:number}> = [];
+  setChatTimingSink(batch => sink.push(...batch), batch => usage.push(...batch));
+  const client = {threads:{get: async () => ({id:'thread'})}};
+  const clock = createTimedAssistantText(client,'thread','codex');
+  try {
+    bbActivity.markResumed();
+    releasingChatInput(client,'thread',performance.now(),true,Date.now()-7000);
+    const at = Date.now()+360;
+    const base = {threadId:'thread',createdAt:at,scope:{kind:'turn',turnId:'turn'}};
+    clock.accept({...base,seq:1,type:'turn/started', data:{}});
+    clock.accept({...base,seq:2,type:'item/completed',data:{item:{id:'tool',type:'toolCall',tool:'skaz_answer_blocks',status:'completed',
+      result:{content:[{type:'text',text:'private'.repeat(100)}]}}}});
+    clock.accept({...base,seq:3,type:'thread/tokenUsage/updated',data:{tokenUsage:{last:{inputTokens:105,cachedInputTokens:75}}}});
+    clock.accept({...base,seq:4,type:'thread/contextWindowUsage/updated',data:{contextWindowUsage:{usedTokens:125,modelContextWindow:1000,estimated:false}}});
+    clock.accept({...base,seq:5,type:'item/started',data:{item:{id:'a',type:'agentMessage'}}});
+    clock.accept({...base,seq:6,type:'item/agentMessage/delta',data:{itemId:'a',delta:'private'}});
+    expect(clock.snapshot()?.actionAt).toBe(at-7360);
+    const stages = Object.fromEntries(sink.map(s => [s.metric,s.ms]));
+    expect(stages).toMatchObject({'P10.codex':360,'P38.codex':7360,'P38.codex.cold':7360});
+    expect(Object.fromEntries(usage.map(s => [s.metric,s.count]))).toMatchObject({
+      'Q02.codex.blocks':700,'Q02.codex.input':105,'Q02.codex.cached':75,'Q02.codex.left':875});
+    expect(JSON.stringify(sink)).not.toContain('private');
+  } finally {setChatTimingSink();vi.useRealTimers();}
 });

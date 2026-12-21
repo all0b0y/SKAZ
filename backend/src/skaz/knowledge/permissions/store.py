@@ -82,6 +82,16 @@ class QuestionRecord:
     answered_at: str | None
 
 
+def record_owner(connection: sqlite3.Connection, ident: str, chat_id: str, run_id: str) -> None:
+    """Keep the original dispatch even when its activation is reused."""
+    connection.execute(
+        "INSERT OR IGNORE INTO bb_record_owners "
+        "SELECT ?, chat_id, lower(read_message_id) FROM bb_chat_activations "
+        "WHERE id=? AND chat_id=? AND read_message_id IS NOT NULL",
+        (ident, run_id, chat_id),
+    )
+
+
 def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -128,6 +138,7 @@ class ControlStore:
                  int(record.auto), int(record.applied), _dump(dict(record.undo)) if record.undo else None,
                  record.created_at, record.decided_at),
             )
+            record_owner(connection, record.id, record.chat_id, record.run_id)
 
     def permission(self, permission_id: str) -> PermissionRecord | None:
         with self.db.read() as connection:
@@ -177,6 +188,26 @@ class ControlStore:
         with self.db.read() as connection:
             return [_permission(row) for row in connection.execute(query, params).fetchall()]
 
+    def mcp_granted(self, record: PermissionRecord) -> bool:
+        source, key = record.preview.get("connection_id"), record.preview.get("action_key")
+        if not source or not key:
+            return False
+        with self.db.read() as db:
+            return db.execute(
+                "SELECT 1 FROM mcp_action_grants WHERE chat_id=? AND connection_id=? AND action_key=?",
+                (record.chat_id, source, key),
+            ).fetchone() is not None
+
+    def grant_mcp(self, record: PermissionRecord) -> None:
+        with self.db.write() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO mcp_action_grants "
+                "SELECT ?,id,? FROM external_tools WHERE id=? AND active=1 AND kind='mcp' "
+                "AND COALESCE(json_extract(details, '$.revision'), '')=?",
+                (record.chat_id, record.preview["action_key"], record.preview["connection_id"],
+                 record.preview.get("revision", "")),
+            )
+
     def grant(self, chat_id: str, kind: str, now: str) -> None:
         if kind not in GRANTABLE:
             raise ValueError("Deleting always asks")
@@ -209,6 +240,7 @@ class ControlStore:
                          "recommended": option.recommended} for option in record.options]),
                  record.status, record.answer, record.created_at, record.answered_at),
             )
+            record_owner(connection, record.id, record.chat_id, record.run_id)
             return True
 
     def question(self, question_id: str) -> QuestionRecord | None:

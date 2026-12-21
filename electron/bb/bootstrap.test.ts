@@ -150,3 +150,43 @@ describe('bb lifecycle', () => {
     await bootstrap.stop();
   });
 });
+
+it('CH-27 replaces a running session on explicit restart, then idles and resumes on demand', async () => {
+  clock();
+  const { bootstrap, startRuntime, stopRuntime } = await lifecycle({ idleStopMs: 130_000 });
+  bootstrap.start();
+  await bootstrap.refresh();
+  const old = bootstrap.getSession();
+  await bootstrap.restartRuntime();
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(bootstrap.getStatus().phase).toBe('ready');
+  expect(bootstrap.getSession()).not.toBe(old);
+  expect(startRuntime).toHaveBeenCalledTimes(2);
+  expect(stopRuntime).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(bootstrap.getSession()).toBeUndefined();
+  await bootstrap.ensureStarted();
+  expect(startRuntime).toHaveBeenCalledTimes(3);
+  await bootstrap.stop();
+});
+
+it('CH-27 retries a previous launcher in shutdown and releases readiness deadlines after 15-minute idle', async () => {
+  clock();
+  const { bootstrap, startRuntime, activity } = await lifecycle({ idleStopMs: 900_000 });
+  startRuntime.mockRejectedValueOnce(new Error('A launcher is already running for the private bb profile'));
+  bootstrap.start();
+  await bootstrap.refresh();
+  expect(bootstrap.getStatus().phase).toBe('failed');
+  await vi.advanceTimersByTimeAsync(2000);
+  await bootstrap.refresh();
+  expect(bootstrap.getStatus().phase).toBe('ready');
+  expect(startRuntime).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(900_000);
+  expect(bootstrap.getSession()).toBeUndefined();
+  const ready = bootstrap.whenReady(20_000);
+  await vi.advanceTimersByTimeAsync(0);
+  expect((await ready)?.libraryId).toBe('lib');
+  expect(activity.takeResumed()).toBe(true);
+  await bootstrap.stop();
+  expect(vi.getTimerCount()).toBe(0);
+});

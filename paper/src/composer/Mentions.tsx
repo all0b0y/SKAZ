@@ -1,6 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject, ReactNode } from 'react';
 import { get, Popover, useData } from '../core'
+import { KeyHint } from './KeyHint'
 import type { Material, Page } from '../materials/catalog'
 import type { CatalogItem } from '../wiki/data'
 import type { KbMaterialSummary } from '../types'
@@ -89,14 +90,14 @@ function Preview({ item }: {item?: Item}) {
   </>
 }
 
-export function Mentions({ q, anchor, close, pick, field }: {
-  q: string, anchor: HTMLElement, close: () => void, pick: (item: Item) => void, field: HTMLTextAreaElement
+export function Mentions({ q, anchor, close, pick, field, chatId, chain }: {
+  chatId?: string, chain?:ReadonlyArray<string>, q: string, anchor: HTMLElement, close: () => void, pick: (item: Item) => void, field: HTMLTextAreaElement
 }) {
   const [scope, setScope] = useState<(typeof scopeNames)[number]>('all')
   const [query, remember] = useState(q)
   const [index, highlight] = useState(0)
   const [limit, setLimit] = useState(12)
-  const found = useSuggestions(q,limit)
+  const found = useSuggestions(q,limit,chatId,chain)
   const groups = scope === 'all' ? q
     ? scopeNames.slice(1).map(key => ({ name: scopes[key], items: found.items.filter(x => x.type === key).slice(0, 4) }))
     : [{ name: 'Recent', items: found.items.filter(x => x.type !== 'folder').slice(0,5) },
@@ -148,14 +149,15 @@ export function Mentions({ q, anchor, close, pick, field }: {
             return <button type="button" key={row.id} className="m50__o" role="option" id={'m50-o-' + i}
               data-i={i} data-id={row.id} aria-selected={i === current} onPointerMove={() => highlight(i)} onClick={() => pick(row)}>
               <span className="m50__w" data-type={row.type}>{row.word}</span><span className="t">
-                <b>{mark(row.title, q)}</b><small>{row.sub}</small></span><kbd>↵</kbd></button>
+                <b>{mark(row.title, q)}</b><small>{row.sub}</small></span><KeyHint label="Enter" decorative/></button>
           })}
         </Fragment>)}
         {!rows.length && <p className="m50__none">{found.error?.message ?? (found.loading ? 'Searching…' : !q ? 'Nothing here yet' : 'Nothing called «' + q + '». Try fewer letters, or Tab to another kind.')}</p>}
       </div>
       <aside className="m50__pv" aria-live="polite"><Preview item={rows[current]}/></aside></div>
-      <div className="m50__foot"><span><kbd>↑</kbd><kbd>↓</kbd> choose</span><span><kbd>↵</kbd> add to the message</span>
-        <span><kbd>⇥</kbd> {scopes[next(1)]}</span><span><kbd>esc</kbd></span></div>
+      <div className="m50__foot"><span><KeyHint label="Arrow up"/><KeyHint label="Arrow down"/> choose</span>
+        <span><KeyHint label="Enter"/> add to the message</span>
+        <span><kbd>Tab</kbd> {scopes[next(1)]}</span><span><kbd>esc</kbd></span></div>
     </div>
   </Popover>
 }

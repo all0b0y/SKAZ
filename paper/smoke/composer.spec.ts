@@ -37,7 +37,7 @@ test('home previews each focus, commits on click, and wraps with arrows', async 
     await expect(option).toHaveAttribute('aria-checked','true')
     await expect(field).toBeFocused()
     await expect(field).toHaveAttribute('placeholder',new RegExp(name))
-    await expect(page.locator('.hm-chips .chip')).toHaveCount(3)
+    await expect(page.locator('.hm-chips,[data-act=chip]')).toHaveCount(0)
   }
   await options.first().press('ArrowLeft')
   await expect(options.last()).toHaveAttribute('aria-checked','true')

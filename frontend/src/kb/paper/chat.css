@@ -297,8 +297,6 @@ mark.fd.cur { background: var(--kb-accent); color: var(--kb-on-accent); }
 .us__dots i.on { background: var(--kb-accent); }
 .us__sub { color: var(--kb-muted); font-size: 12.5px; line-height: 1.45; }
 .us__sub b { color: var(--kb-text); font-weight: 640; }
-.us__warn { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: var(--kb-warn-soft); color: var(--kb-warn); font-size: 12px; --is: 14px; }
-.us__warn span { flex: 1; color: var(--kb-text); }
 .us__more { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; padding: 4px 0; color: var(--kb-muted); font-size: 12px; font-weight: 600; --is: 13px; }
 .us__more:hover { color: var(--kb-text); }
 .us__more .i { transition: rotate 240ms var(--ease); }

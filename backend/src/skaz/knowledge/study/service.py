@@ -45,6 +45,7 @@ from ..store.records import PageRecord
 from ..wiki.pages_io import page_path
 from ..wiki.service import WikiService
 from .activity import CaptureStudyActivity
+from .bb_choice import confirmed
 from .checks import (
     CardIn,
     CheckedCard,
@@ -366,8 +367,16 @@ class StudyService:
         study items without negating that permission."""
         return allows_agent_knowledge(self.turn_user_request(ref))
 
-    def _agent_allowed(self, ref: RunRef, allow_agent: bool | None) -> bool:
-        return self.allows_agent_knowledge(ref) and (allow_agent is None or bool(allow_agent))
+    def _agent_allowed(self, ref: RunRef, allow_agent: bool | None, kind: BlockKind) -> bool:
+        if allow_agent is False:
+            return False
+        if kind == "test" and self.bb_requests is not None and self.bb_requests(ref) is not None:
+            # The BB path must consume a single-use approval. No text, including a short
+            # confirmation in a follow-up turn, can replace the click.
+            return False
+        return self.allows_agent_knowledge(ref) or (
+            self.bb_requests is not None and confirmed(self.kb.db, ref, kind)
+        )
 
     def make_deck(
         self,
@@ -379,7 +388,7 @@ class StudyService:
     ) -> Made:
         clean = clean_study_title(title)
         reader = self._reader()
-        permitted = self._agent_allowed(ref, allow_agent)
+        permitted = self._agent_allowed(ref, allow_agent, "deck")
         kept, dropped = check_all(cards, lambda card: check_card(reader, card, allow_agent=permitted))
         if not kept:
             raise StudyError(NOTHING_LEFT + " " + "; ".join(f"card {d.index}: {d.reason}" for d in dropped))
@@ -416,10 +425,18 @@ class StudyService:
         questions: Sequence[QuestionIn],
         *,
         allow_agent: bool | None = None,
+        bb_consent: bool = False,
     ) -> Made:
         clean = clean_study_title(title)
         reader = self._reader()
-        permitted = self._agent_allowed(ref, allow_agent)
+        if bb_consent:
+            from .bb_consent import consume
+
+            if not consume(self.kb.db, ref):
+                raise StudyError("Test not created. This approval has expired or was already used.")
+            permitted = True
+        else:
+            permitted = self._agent_allowed(ref, allow_agent, "test")
         kept, dropped = check_all(questions, lambda q: check_question(reader, q, allow_agent=permitted))
         if not kept:
             raise StudyError(

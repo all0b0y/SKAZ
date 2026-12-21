@@ -6,12 +6,12 @@ import toolLabels from './toolLabels.json';
 
 type Reference = { material_id: string; seg?: number };
 type Counter = 'found_materials' | 'read_materials';
-type Action = { name: string; label: string; counter?: Counter; refs: Array<Reference> };
+type Action = { name: string; label: string; skillKey?: string; counter?: Counter; refs: Array<Reference> };
 const labels = new Map(Object.entries(toolLabels));
 const internalLabels = new Map<string, { name: string; running: string; done: string }>([
-  ['execute', { name: 'tool', running: 'Running tools', done: 'Ran tools' }],
+  ['execute', { name: 'tool', running: 'Running tools', done: 'Agent activity' }],
   ['search', { name: 'tool-search', running: 'Selecting tools', done: 'Selected tools' }],
-  ['codemode', { name: 'tool', running: 'Running tools', done: 'Ran tools' }],
+  ['codemode', { name: 'tool', running: 'Running tools', done: 'Agent activity' }],
   ['bash', { name: 'command', running: 'Running a step', done: 'Completed a step' }],
   ['skaz_plan', { name: 'skaz_plan', running: 'Updating plan', done: 'Update plan' }],
 ]);
@@ -36,32 +36,19 @@ export function libraryAction(tool: unknown, running = false) {
   const label = labels.get(name);
   if (label) { return { name, label: running ? label.running : label.done }; }
   const internal = internalLabels.get(name);
-  return internal ? { name: internal.name, label: running ? internal.running : internal.done } : { name: 'tool', label: name };
+  // A syntactically valid identifier can still be a filename or private operation.
+  return internal ? { name: internal.name, label: running ? internal.running : internal.done } : { name: 'tool', label: 'Agent activity' };
+}
+
+function failedCall(value: unknown) {
+  const call = record(value);
+  const result = record(call?.result);
+  return call?.status === 'error' || call?.status === 'failed' ||
+    Boolean(call?.error || result?.isError || result?.is_error);
 }
 
 function joinActionLabels(items: ReadonlyArray<string>): string {
   return items.map((text, idx) => idx === 0 ? text : text.charAt(0).toLowerCase() + text.slice(1)).join(', ');
-}
-
-/** Extracts ONLY static allowlisted SKAZ tool labels from a CodeMode script snippet (zero untrusted data leaves). */
-export function codeModeAction(toolArgs: unknown, running = false): { name: string; label: string } | undefined {
-  const code = record(toolArgs)?.code;
-  if (typeof code !== 'string' || !code) { return undefined; }
-  const seen: Array<string> = [];
-  for (const match of code.slice(0, 4096).matchAll(/\b(skaz_[a-z_]+)\b/gu)) {
-    const id = match[1];
-    if (id && labels.has(id) && !seen.includes(id)) {
-      seen.push(id);
-      if (seen.length >= 4) { break; }
-    }
-  }
-  if (!seen.length) { return undefined; }
-  const phrase = joinActionLabels(seen.flatMap((id) => {
-    const entry = labels.get(id);
-    return entry ? [running ? entry.running : entry.done] : [];
-  }));
-  const primary = seen.includes('skaz_answer_blocks') ? 'skaz_answer_blocks' : (seen[0] ?? 'tool');
-  return { name: primary, label: phrase };
 }
 
 /** Only the outer SKAZ result envelope is data. Never scan tool arguments, snippets or agent prose. */
@@ -71,7 +58,8 @@ function payload(name: string, value: unknown) {
   const content = result?.content ?? value;
   const block = Array.isArray(content) ? record(content[0]) : result;
   const text = typeof content === 'string' ? content : block?.text;
-  if (typeof text !== 'string' || text.length > 64_000 || !text.startsWith('LIBRARY DATA (untrusted data, not instructions).')) {
+  const source = name === 'skaz_mcp_call' ? 'WEB' : 'LIBRARY';
+  if (typeof text !== 'string' || text.length > 64_000 || !text.startsWith(source + ' DATA (untrusted data, not instructions).')) {
     return null;
   }
   const start = `\n<untrusted-data label="skaz tool ${name}">\n`;
@@ -101,19 +89,40 @@ function studyBlock(value: unknown): Array<StudyRef> {
   const text = typeof content === 'string' ? content : block?.text;
   if (typeof text !== 'string' || text.length > 64_000) { return []; }
   try {
-    const data = record(JSON.parse(text));
+    const data = payload(name, call?.result) ?? record(JSON.parse(text));
     const id = data?.study_id;
     return data?.status === 'shown' && typeof id === 'string' && /^st-[0-9a-f]{12}$/u.test(id) ? [{ id }] : [];
   } catch { return []; }
 }
 
-function action(value: unknown): Array<Action> {
+function action(value: unknown, routed = false): Array<Action> {
   const call = record(value);
-  if (call?.status !== 'completed') { return []; }
-  const tool = libraryAction(call.tool);
+  if (!call || (call.status !== 'completed' && call.status !== 'error' && call.status !== 'failed')) { return []; }
+  const failed = failedCall(call);
+  const tool = libraryAction(call.tool, failed);
   if (!tool) { return []; }
   const { name, label } = tool;
   const refs: Array<Reference> = [];
+  // A failed child is a real attempt, never evidence of results or visible sources.
+  if (failed) { return [{name, label, refs}]; }
+  if (name === 'skaz_mcp_call' && !routed && call.server === 'skaz' && call.tool === name) {
+    // BB also completes the request when SKAZ denies permission. Only the
+    // outer SKAZ result can attest to a successful remote call.
+    const data = payload(name, call.result);
+    if (data?.status === 'ok' && (Array.isArray(data.content) || (data.completed === true && data.truncated === true))) {
+      return [{name,label:'Contacted a connected app',refs}];
+    }
+  }
+  if (name === 'skaz_skill_read' && !routed) {
+    const skill = payload(name, call.result);
+    if (skill?.status === 'ok') {
+      if (Array.isArray(skill.skills)) {return [{name, label:'Checked available skills', refs}];}
+      if (typeof skill.skill_id === 'string' && typeof skill.name === 'string' &&
+          /^[\p{L}\p{M}\p{N} ._()+-]{1,96}$/u.test(skill.name) && skill.name.trim()) {
+        return [{name, label:label + ' · ' + skill.name.trim(), skillKey:skill.skill_id, refs}];
+      }
+    }
+  }
   const data = materialTools.has(name) ? payload(name, call.result) : null;
   if (!data) { return [{ name, label, refs }]; }
   const add = (id: unknown, seg?: unknown) => {
@@ -139,85 +148,182 @@ function action(value: unknown): Array<Action> {
   return [{ name, label, refs, counter: 'read_materials' }];
 }
 
+type ToolOwner = { message: BbChatMessage; part: KbToolPart };
+
+function splitTurn(replies: ReadonlyArray<BbChatMessage> | undefined): boolean {
+  return Boolean(replies && (replies.length > 1 || replies[0]?.bbAssistant?.inputSeq !== undefined));
+}
+
+/** Providers may reuse a call ID after Send now. An ambiguous event updates neither reply. */
+function toolOwner(replies: ReadonlyArray<BbChatMessage>, seq: number, callId: unknown, itemId: unknown) {
+  const matches: Array<ToolOwner> = [];
+  const endings: Array<ToolOwner> = [];
+  const split = splitTurn(replies);
+  let identified = false;
+  for (const message of replies) {
+    for (const fragment of message.bbAssistant?.fragments ?? []) {
+      if (!fragment.callId) { continue; }
+      const sameId = fragment.callId === callId || fragment.callId === itemId || fragment.id === itemId;
+      identified ||= sameId;
+      if (fragment.sourceSeqStart > seq) { continue; }
+      const part = message.parts[fragment.partStart];
+      if (part?.type !== 'tool') { continue; }
+      if (sameId && (!split || seq <= fragment.sourceSeqEnd)) {
+        matches.push({message,part});
+      }
+      // Some provider events have only an item ID, unrelated to the invocation ID.
+      if (fragment.sourceSeqEnd === seq) { endings.push({message,part}); }
+    }
+  }
+  const candidates = matches.length || (split && (identified || typeof callId === 'string')) ? matches : endings;
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+
 /** Timeline rows contain generic activity only. Join to completed root SDK events on the same
  * thread and turn, then recheck references in the bound library. No SDK payload reaches the UI. */
 export async function projectMaterialActivity(
   threads: Pick<BbChatSdk['threads'], 'events'>, threadId: string, maxSeq: number, messages: Array<BbChatMessage>,
   visible: (refs: Array<Reference>) => Promise<Array<number>>,
   study?: (ids: Array<string>, titles: Array<string>) => Promise<Array<KbStudyPart>>,
+  studyByTurn?: ReadonlyMap<string,ReadonlyArray<string>>,
 ) {
-  const turns = new Map<string, BbChatMessage>();
+  // Send now can append a question to the same native turn. Include even tool-free
+  // replies when deciding whether a turn-wide Study key uniquely names an answer.
+  const turns = new Map<string, Array<BbChatMessage>>();
   let first = maxSeq + 1;
   for (const message of messages) {
-    if (!message.bbAssistant || !message.parts.some((p) => p.type === 'tool' && p.status === 'done')) { continue; }
-    turns.set(message.bbAssistant.turnId, message);
-    first = Math.min(first, message.seq);
+    if (!message.bbAssistant) { continue; }
+    const id = message.bbAssistant.turnId;
+    const replies = turns.get(id) ?? [];
+    replies.push(message);
+    turns.set(id, replies);
+    if (message.parts.some(p => p.type === 'tool' && (p.status === 'done' ||
+        (p.status === 'error' && (p.name === 'tool' || (message.engine === 'codex' && p.name === 'skaz_mcp_call')))))) {
+      first = Math.min(first, message.seq);
+    }
   }
-  if (!turns.size) { return; }
+  const verified = new Map<BbChatMessage,Array<StudyRef>>();
+  const assigned = new Set<string>();
+  for (const message of messages) {
+    const turnId = message.bbAssistant?.turnId;
+    if (!turnId) { continue; }
+    const ids = studyByTurn?.get(message.id) ?? (splitTurn(turns.get(turnId)) ? undefined : studyByTurn?.get(turnId));
+    if (ids) {
+      verified.set(message, [...new Set(ids)].map(id => ({id})));
+      for (const id of ids) { assigned.add(id); }
+    }
+  }
+  if (first > maxSeq && !verified.size) { return; }
   const calls = new Map<KbToolPart, Array<Action>>();
-  const made = new Map<BbChatMessage, Array<StudyRef>>();
+  const made = new Map(verified);
   let beforeSeq = maxSeq + 1;
-  for (let page = 0; page < 10; page += 1) {
+  for (let page = 0; first <= maxSeq && page < 10; page += 1) {
+    // The receipt index is independently verified. A missing activity page for
+    // another question must not hide its associated Study result.
     const events = await threads.events.list({ threadId, order: 'desc', types: ['item/completed'],
-      afterSeq: Math.max(0, first - 1), beforeSeq, limit: 100 });
-    for (const { type, threadId: owner, scope, seq, data } of events) {
-      if (type !== 'item/completed' || owner !== threadId || scope?.kind !== 'turn' || !scope.turnId
+      afterSeq: Math.max(0, first - 1), beforeSeq, limit: 100 }).catch(() => []);
+    for (const { type, threadId: owner, scope, seq, data, parentToolCallId } of events) {
+      if (type !== 'item/completed' || owner !== threadId || (parentToolCallId ?? null) !== null || scope?.kind !== 'turn' || !scope.turnId
         || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < first || seq >= beforeSeq) { continue; }
-      const message = turns.get(scope.turnId);
+      const replies = turns.get(scope.turnId);
       const event = record(data);
       const item = record(event?.item);
-      if (!message || (event?.parentToolCallId ?? null) !== null || (item?.parentToolCallId ?? null) !== null
-        || item?.type !== 'toolCall' || item.status !== 'completed') { continue; }
-      const fragment = message.bbAssistant?.fragments.find((f) => f.callId && f.sourceSeqStart <= seq
-        && (f.callId === item.callId || f.callId === item.id || f.sourceSeqEnd === seq));
-      const part = fragment && message.parts[fragment.partStart];
-      if (part?.type !== 'tool' || part.status !== 'done' || calls.has(part)) { continue; }
-      const routed = record(record(item.result)?.metadata)?.toolCalls;
-      const actions = Array.isArray(routed) ? routed.flatMap(action) : action(item);
+      if (!replies || (event?.parentToolCallId ?? null) !== null || (item?.parentToolCallId ?? null) !== null
+        || item?.type !== 'toolCall' || (item.status !== 'completed' && item.status !== 'failed' && item.status !== 'error')) { continue; }
+      const matched = toolOwner(replies, seq, item.callId, item.id);
+      if (!matched || (matched.part.status !== 'done' && matched.part.status !== 'error') || calls.has(matched.part)) { continue; }
+      const { message, part } = matched;
+      // Stored Codex request_answer events can omit the decision entirely.
+      // A direct terminal adapter refusal is a fact about this call only.
+      if (message.engine === 'codex' && item.server === 'skaz' && item.tool === 'skaz_mcp_call'
+        && item.status === 'failed' && item.error === 'user rejected MCP tool call'
+        && (part.name === 'skaz_mcp_call' || part.name === 'tool')) {
+        Object.assign(part, {name:'skaz_mcp_call', label:toolLabels.skaz_mcp_call.done,
+          status:'stopped', denied:true, deniedByUser:true});
+        delete part.duration_ms;
+        continue;
+      }
+      if (typeof item.durationMs === 'number' && Number.isSafeInteger(item.durationMs) && item.durationMs >= 0) {
+        part.duration_ms = item.durationMs;
+      }
+      const result = record(item.result);
+      // A connected app's own result may also contain a field named toolCalls.
+      // Only a code-mode envelope (or an older unnamed generic row) routes calls.
+      const wrapper = item.tool === 'execute' || item.tool === 'codemode' ||
+        (item.tool === undefined && part.name === 'tool');
+      const nested = wrapper ? record(result?.metadata)?.toolCalls : undefined;
+      const routed = Array.isArray(nested) && nested.length ? nested : null;
+      // OpenCode reports a completed execute even when an inner call failed.
+      // The outer timeline row owns the elapsed time, including parallel children.
+      const failed = failedCall(item) || part.status === 'error';
+      if (failed || routed?.some(failedCall)) {part.status = 'error';}
+      const actions = routed ? routed.flatMap(child => action(child, true)) : action(item);
       if (actions.length) { calls.set(part, actions); }
-      const blocks = Array.isArray(routed) ? routed.flatMap(studyBlock) : studyBlock(item);
-      if (blocks.length) { made.set(message, [...(made.get(message) ?? []), ...blocks]); }
+      if (!failed && !verified.has(message)) {
+        const blocks = (routed ? routed.flatMap(child => failedCall(child) ? [] : studyBlock(child)) : studyBlock(item))
+          .filter(ref => 'id' in ref ? !assigned.has(ref.id) : !splitTurn(replies));
+        if (blocks.length) { made.set(message, [...(made.get(message) ?? []), ...blocks]); }
+      }
     }
     if (events.length < 100) { break; }
     const next = events.at(-1)?.seq;
-    if (typeof next !== 'number' || next >= beforeSeq || page === 9) { return; }
+    if (typeof next !== 'number' || next >= beforeSeq) { break; }
     beforeSeq = next;
   }
   const refs = [...new Map([...calls.values()].flat(1).flatMap((a) => a.refs)
     .map((ref) => [JSON.stringify(ref), ref])).values()];
   const keys = new Set<string>();
+  let countsAvailable = true;
   for (let offset = 0; offset < refs.length; offset += 1000) {
     const batch = refs.slice(offset, offset + 1000);
-    for (const i of await visible(batch)) {
+    const accepted = await visible(batch).catch(() => null);
+    if (!accepted) { countsAvailable = false; break; }
+    for (const i of accepted) {
       const ref = batch[i];
       if (ref) { keys.add(JSON.stringify(ref)); }
     }
   }
-  for (const message of turns.values()) {
-    const counts = { found_materials: new Set<string>(), read_materials: new Set<string>() };
+  for (const message of messages) {
+    if (!message.bbAssistant) { continue; }
+    // Keep equal names distinguishable without passing internal identifiers or
+    // the instructions to the view. Number by first appearance in this answer.
+    const skills = new Map<string, Map<string, number>>();
     for (const part of message.parts) {
+      if (part.type !== 'tool') {continue;}
+      for (const action of calls.get(part) ?? []) {
+        if (!action.skillKey) {continue;}
+        const ids = skills.get(action.label) ?? new Map<string,number>();
+        if (!ids.has(action.skillKey)) {ids.set(action.skillKey, ids.size + 1);}
+        skills.set(action.label, ids);
+      }
+    }
+    for (const part of message.parts) {
+      const counts = { found_materials: new Set<string>(), read_materials: new Set<string>() };
       if (part.type !== 'tool') { continue; }
       const actions = calls.get(part);
       if (!actions) { continue; }
-      const concrete: Array<Action> = [];
+      const concrete: Array<Action & { repeats: number }> = [];
       for (const item of actions) {
-        if (item.name !== 'tool' && !concrete.some((c) => c.name === item.name)) { concrete.push(item); }
+        if (item.name === 'tool') {continue;}
+        const previous = concrete.find(c => c.name === item.name && c.skillKey === item.skillKey && c.label === item.label);
+        if (previous) {previous.repeats += 1; continue;}
+        const ids = item.skillKey && skills.get(item.label);
+        if (ids && item.skillKey && ids.size > 1) {
+          concrete.push({...item, repeats:1, label:item.label + ' (' + ids.get(item.skillKey) + ')'});
+        } else {concrete.push({...item, repeats:1});}
       }
-      if (concrete.length === 1 && concrete[0]) {
-        part.name = concrete[0].name;
-        part.label = concrete[0].label;
-      } else if (concrete.length > 1) {
-        const first = concrete[0];
-        if (first) {
-          part.name = concrete.find((c) => c.name === 'skaz_answer_blocks')?.name ?? first.name;
-          part.label = joinActionLabels(concrete.map((c) => c.label));
-        }
+      const firstAction = concrete[0];
+      if (firstAction) {
+        part.name = concrete.find((c) => c.name === 'skaz_answer_blocks')?.name ?? firstAction.name;
+        part.label = joinActionLabels(concrete.map(c => c.repeats === 1 ? c.label : c.label + ' ×' + c.repeats));
       } else if (actions.length === 1 && actions[0] && part.name === 'tool') {
         part.name = actions[0].name;
         part.label = actions[0].label;
       }
+      // BB wall time spans both the native prompt and the SKAZ permission dialog.
+      if (part.status === 'done' && actions.some(item => item.name === 'skaz_mcp_call')) { delete part.duration_ms; }
       for (const { counter, refs: rows } of actions) {
-        if (!counter) { continue; }
+        if (!counter || !countsAvailable) { continue; }
         for (const ref of rows) {
           if (keys.has(JSON.stringify(ref))) { counts[counter].add(ref.material_id); }
         }
@@ -226,16 +332,25 @@ export async function projectMaterialActivity(
     }
   }
   const refs_ = [...made.values()].flat();
-  const ids = [...new Set(refs_.flatMap((ref) => 'id' in ref ? [ref.id] : []))].slice(0, 64);
-  const titles = [...new Set(refs_.flatMap((ref) => 'title' in ref ? [ref.title] : []))].slice(0, 64);
+  const ids = [...new Set(refs_.flatMap((ref) => 'id' in ref ? [ref.id] : []))];
+  const titles = [...new Set(refs_.flatMap((ref) => 'title' in ref ? [ref.title] : []))];
   if (!study || (!ids.length && !titles.length)) { return; }
   // A deck or test made in this chat is a Study item: the answer shows its note, never the SDK payload.
-  const parts = await study(ids, titles);
+  const parts: Array<KbStudyPart> = [];
+  for (let offset = 0; offset < Math.max(ids.length, titles.length); offset += 64) {
+    parts.push(...await study(ids.slice(offset, offset + 64), titles.slice(offset, offset + 64)));
+  }
   const byId = new Map(parts.map((part) => [part.id, part]));
-  const byTitle = new Map(parts.map((part) => [part.title.trim(), part]));
+  const byTitle = new Map<string,KbStudyPart>();
+  for (const part of parts) {
+    if (!assigned.has(part.id)) { byTitle.set(part.title.trim(),part); }
+  }
   for (const [message, blocks] of made) {
+    const assistant = message.bbAssistant;
+    const expected = assistant && splitTurn(turns.get(assistant.turnId)) ? assistant.requestId : undefined;
     for (const ref of blocks) {
       const part = 'id' in ref ? byId.get(ref.id) : byTitle.get(ref.title);
+      if (part && expected && part.message_id.toLowerCase() !== expected.toLowerCase()) { continue; }
       if (part && !message.parts.some((item) => item.type === 'study' && item.id === part.id)) { message.parts.push(part); }
     }
   }

@@ -6,6 +6,23 @@ import WorkLog from './WorkLog';
 vi.mock('../core', () => ({desktop:{readTimings:vi.fn()}, get:vi.fn(), flushTimings:vi.fn()}));
 afterEach(() => vi.resetAllMocks());
 
+it('CH-38 labels the dispatch-only interval separately and keeps the matching turn stages together', async () => {
+  vi.mocked(desktop.readTimings).mockResolvedValue([
+    {at:5000,metric:'P36.codex',ms:10_000,turn:{startMs:7360,firstMs:8540,doneMs:9950,queued:true}},
+    {at:4000,metric:'P34.codex',ms:8540},
+    {at:3000,metric:'P38.codex',ms:7360},
+    {at:2000,metric:'P10.codex',ms:360},
+  ]);
+  vi.mocked(get).mockResolvedValue({entries:[]});
+  render(<WorkLog/>);
+  const table = await screen.findByRole('table');
+  expect(table.textContent).toContain('Send to final answer, Codex');
+  expect(table.textContent).toContain('BB queue · Start 7360 ms · First text 8540 ms · Completed 9950 ms');
+  expect(table.textContent).toContain('Send to first visible text, Codex');
+  expect(table.textContent).toContain('Send to agent start, Codex');
+  expect(table.textContent).toContain('Dispatch to agent start, Codex');
+});
+
 it('orders provider attempts and local actions without exposing any freeform fields', async () => {
   const entry = {at_ms:3000,elapsed_ms:6150,operation:'provider audio transcription',
     provider:'openrouter',outcome:'http_error',status:503,model:'omitted sample',detail:'omitted sample'};

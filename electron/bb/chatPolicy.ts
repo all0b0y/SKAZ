@@ -7,8 +7,9 @@ const id = (value: unknown): value is string => typeof value === 'string' && var
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 interface InputRecord {
+  startedAt?: unknown; includeHistory?: unknown; version?: unknown;
   limit?: unknown; offset?: unknown; pageId?: unknown;
-  anchorId?: unknown; anchorSeq?: unknown; as_global?: unknown; attachments?: unknown; before?: unknown;
+  segmentId?: unknown; anchorId?: unknown; anchorSeq?: unknown; as_global?: unknown; attachments?: unknown; before?: unknown;
   block_id?: unknown; chatId?: unknown; confirmed?: unknown; context?: unknown; every?: unknown; excluded?:
   unknown; finding_id?: unknown; folder_id?: unknown; format?: unknown; id?: unknown; includeArchived?:
   unknown; input?: unknown; intent?: unknown; items?: unknown; kind?: unknown; label?: unknown; length?:
@@ -44,9 +45,9 @@ function sourceKind(value: unknown): boolean {
 
 function input(value: unknown): boolean {
   return record(value) && fields(value, ['text', 'attachments', 'mentions', 'quotes', 'selection', 'text_only'])
-    && text(value.text, 100_000) && array(value.attachments, id)
+    && text(value.text, 100_000) && array(value.attachments, id, 50)
     && array(value.mentions, (mention) => record(mention) && fields(mention, ['type', 'id', 'title'])
-        && sourceKind(mention.type) && id(mention.id) && text(mention.title, 1000))
+        && sourceKind(mention.type) && id(mention.id) && text(mention.title, 1000), 50)
     && array(value.quotes, (quote) => record(quote) && fields(quote, ['source', 'id', 'text', 'block_id', 'seg', 'message_id'])
         && sourceKind(quote.source) && id(quote.id) && text(quote.text, 8000)
         && optionalId(quote.block_id) && optionalId(quote.message_id) && (absent(quote.seg) || count(quote.seg)))
@@ -89,9 +90,16 @@ function searchRules(value: unknown): boolean {
 
 export function isBbChatRequest(value: unknown): value is BbChatRequest {
   if (!record(value)) { return false; }
-  if (value.op === 'send') {
-    return fields(value, ['op', 'chatId', 'requestId', 'input', 'context', 'providerId', 'model', 'reasoning', 'scope', 'mode', 'searchRules'])
-      && (value.chatId === undefined || id(value.chatId)) && typeof value.requestId === 'string' && requestId.test(value.requestId)
+  if (value.op === 'cancelSend') {
+    return fields(value, ['op', 'requestId']) && typeof value.requestId === 'string' && requestId.test(value.requestId);
+  }
+  if (value.op === 'send' || value.op === 'previewSources') {
+    const sending = value.op === 'send';
+    return fields(value, ['op', 'chatId', 'input', 'context', 'providerId', 'model', 'reasoning', 'scope', 'mode', 'searchRules',
+      ...(sending ? ['requestId', 'startedAt'] : [])])
+      && (value.chatId === undefined || id(value.chatId))
+      && (!sending || (typeof value.requestId === 'string' && requestId.test(value.requestId)))
+      && (value.startedAt === undefined || count(value.startedAt))
       && input(value.input) && context(value.context)
       && (value.providerId === undefined || (typeof value.providerId === 'string' && supportedProviders.has(value.providerId)))
       && optionalText(value.model, 192) && optionalText(value.reasoning, 48)
@@ -108,9 +116,11 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
   if (!id(value.chatId)) { return false; }
   switch (value.op) {
     case 'snapshot': return fields(value, ['op', 'chatId', 'before']) && (value.before === undefined
-      || (record(value.before) && fields(value.before, ['anchorSeq', 'anchorId'])
+      || (record(value.before) && fields(value.before, ['anchorSeq', 'anchorId', 'segmentId']) && optionalId(value.before.segmentId)
          && count(value.before.anchorSeq) && id(value.before.anchorId)));
-    case 'queue': case 'stop': case 'archive': case 'restore': case 'markRead': case 'saveChat':
+    case 'stop': return fields(value, ['op', 'chatId', 'requestId']) && (value.requestId === undefined
+      || (typeof value.requestId === 'string' && requestId.test(value.requestId)));
+    case 'queue': case 'archive': case 'restore': case 'markRead': case 'saveChat':
       return fields(value, ['op', 'chatId']);
     case 'retry': return fields(value, ['op', 'chatId', 'messageId']) && id(value.messageId);
     case 'deleteArchived': return fields(value, ['op', 'chatId', 'confirmed']) && value.confirmed === true;
@@ -118,14 +128,19 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
       && (value.pageId === undefined || (typeof value.pageId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/u.test(value.pageId)));
     case 'export': return fields(value, ['op', 'chatId', 'format']) &&
       (value.format === 'markdown' || value.format === 'text' || value.format === 'quotes');
-    case 'configure': return fields(value, ['op', 'chatId', 'model', 'reasoning'])
+    case 'previewContinuation': return fields(value, ['op', 'chatId']);
+    case 'continueWith':
+      return fields(value, ['op', 'chatId', 'requestId', 'providerId', 'model', 'reasoning', 'version', 'includeHistory'])
+        && typeof value.requestId === 'string' && requestId.test(value.requestId)
+        && typeof value.providerId === 'string' && supportedProviders.has(value.providerId)
+        && optionalText(value.model, 192) && optionalText(value.reasoning, 48)
+        && typeof value.version === 'string' && /^[a-f0-9]{64}$/u.test(value.version) && typeof value.includeHistory === 'boolean';
+    case 'configure': return fields(value, ['op', 'chatId', 'model', 'reasoning', 'providerId'])
+      && (value.providerId === undefined || (typeof value.providerId === 'string' && supportedProviders.has(value.providerId)))
       && (value.model !== undefined || value.reasoning !== undefined)
       && optionalText(value.model, 192) && optionalText(value.reasoning, 48);
     case 'rename': return fields(value, ['op', 'chatId', 'title']) && text(value.title, 200) && value.title.trim().length > 0;
     case 'pin': return fields(value, ['op', 'chatId', 'pinned']) && typeof value.pinned === 'boolean';
-    case 'fork': return fields(value, ['op', 'chatId', 'requestId', 'messageId'])
-      && typeof value.requestId === 'string' && requestId.test(value.requestId)
-      && (value.messageId === undefined || id(value.messageId));
     case 'queueDelete': case 'queueSend': return fields(value, ['op', 'chatId', 'queuedId']) && id(value.queuedId);
     default: return false;
   }

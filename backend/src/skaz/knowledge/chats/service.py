@@ -729,13 +729,6 @@ class ChatService:
             await self._check_model(engine, model, effort)
         await disk_call(LastChoice(self.registry.settings).remember, engine, model, effort)
 
-    async def branch(self, chat_id: str, message_id: str) -> ChatView:
-        if self.state_of(chat_id) == "answering":
-            raise ChatConflict(ANSWERING, "ANSWERING")
-        branch_id = await disk_call(self.repo.branch, chat_id, message_id)
-        self._list.touch(branch_id)
-        return await self.get(branch_id)
-
     async def set_archived(self, chat_id: str, archived: bool) -> ChatView:
         if chat_id == WIKI_STUDY_CHAT_ID:
             raise NotFound("Chat not found.")

@@ -12,6 +12,8 @@ import type { Section } from './core';
 import {isElement,slot} from './shared/dom';
 import { Recorder } from './recording/Recorder';
 import { useReopen } from './shared/reopen';
+import { refreshCached } from './shared/network';
+import type { PaperChatChange } from '../../electron/paperContract';
 
 const loadChats = () => import('./chats');
 const screens = {
@@ -173,6 +175,29 @@ function App() {
   const {data:library,error,reload,loading} = useData(status.phase==='ready'?'library':null, () => get<KbLibrary>('/kb/library'));
   const ready = status.phase==='ready' && library?.state==='ready';
   const libraryId = ready ? library.library_id ?? null : null;
+  useEffect(() => {
+    if (!libraryId) {return;}
+    let catalogTimer: number | undefined;
+    const release = api.onBbChanged?.((id, _text, changes?: ReadonlyArray<PaperChatChange>) => {
+      if (!changes?.includes('background')) {return;}
+      const background = refreshCached('chats:thread:' + id, async () => {
+        const {readConversation} = await import('./chats/model');
+        const response = await readConversation(id);
+        if (response.kind === 'snapshot' && response.chat.id !== id) {throw new Error('The requested conversation could not be verified.');}
+        return response;
+      });
+      if (!background) {return;}
+      for (const kind of ['interactions','product','queue','usage']) {
+        invalidate('chats:' + kind + ':' + id, 'watch');
+      }
+      invalidate('chats:usage:' + id + ':parts', 'watch');
+      catalogTimer ??= window.setTimeout(() => {
+        catalogTimer = undefined;
+        invalidate('chats:catalog');
+      }, 16);
+    });
+    return () => {release?.(); window.clearTimeout(catalogTimer);};
+  }, [libraryId]);
   useReopen(libraryId, look.restore);
   const previousLibrary = useRef(libraryId);
   useLayoutEffect(() => {

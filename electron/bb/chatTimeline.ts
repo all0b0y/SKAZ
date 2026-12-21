@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { KbFailure } from '../../frontend/src/api/kb/types.gen';
 import { planChangeNote } from '../../frontend/src/api/bbPlan';
+import { bbAssistantMessageId as assistantMessageId } from '../../frontend/src/api/bbCanvas';
 import type { BbChatMessage } from '../../frontend/src/api/bbChat';
 import type { KbCitation, KbMessage, KbMessagePart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
-import { codeModeAction, libraryAction, normalizeSkazToolName } from './materialActivity';
+import { libraryAction, normalizeSkazToolName } from './materialActivity';
 import { record as fields, text as plainText } from './capabilityValues';
 
 export interface BbSourceRef { material_id: string; seg: number }
@@ -18,6 +19,8 @@ interface ProjectionOptions {
   threadId?: string;
   beforePartialTurnId?: string;
   turnOutcomes?: ReadonlyMap<string, KbMessage['state']>;
+  /** Only later requests accepted into the same native turn (Send now). */
+  inputBoundaries?: ReadonlyMap<string, ReadonlyArray<{accepted:number; inputSeq:number}>>;
   completedAnswerTurns?: ReadonlySet<string>;
   resolveSources: (refs: Array<BbSourceRef>) => Promise<Array<KbCitation>>;
   resolveAnswerParts?: (answers: Array<BbAnswerInput>) => Promise<ReadonlyArray<BbAnswerPresentation>>;
@@ -33,6 +36,11 @@ interface RawTimelineRow {
   initiator?: unknown;
   text?: unknown;
   createdAt?: unknown;
+  startedAt?: unknown;
+  completedAt?: unknown;
+  durationMs?: unknown;
+  phase?: unknown;
+  model?: unknown;
   sourceSeqStart?: unknown;
   sourceSeqEnd?: unknown;
   threadId?: unknown;
@@ -46,6 +54,7 @@ interface RawTimelineRow {
   queries?: unknown;
   callId?: unknown;
   status?: unknown;
+  approvalStatus?: unknown;
   turnId?: unknown;
 }
 
@@ -56,7 +65,7 @@ function record(value: unknown): value is RawTimelineRow {
 export const isReservation = (value: string) => /^\[SKAZ reserved request: [0-9a-f-]{36}\]$/iu.test(value);
 // bb also represents an old system/manager/user_message as an assistant row.
 const legacyManagerMessage = (id: string) => /:assistant:legacy:\d+$/u.test(id);
-export const assistantMessageId = (turnId: string) => `bb-turn:${turnId}`;
+export { assistantMessageId };
 const refKey = ({ material_id, seg }: BbSourceRef) => `${material_id}:seg-${seg}`;
 
 interface CitationMatch {
@@ -212,6 +221,13 @@ const labels = new Map([
   ['image-generation', 'Generated an image'], ['plan-steps', 'Updated the plan'],
 ]);
 
+const inProgress = new Map([
+  ['web-search', 'Searching the web outside SKAZ'], ['web-fetch', 'Reading a web page outside SKAZ'],
+  ['tool', 'Tool'], ['command', 'Running a command'], ['file-change', 'Changing files'],
+  ['file-read', 'Reading a file'], ['search', 'Searching'], ['delegation', 'Agent activity'],
+  ['image-generation', 'Generating an image'], ['plan-steps', 'Updating the plan'],
+]);
+
 function searchTerm(tool: string | undefined, args: unknown) {
   switch (tool) {
     case 'skaz_search':
@@ -227,22 +243,37 @@ export function isPlanCall(row: RawTimelineRow): boolean {
     && normalizeSkazToolName(row.toolName) === 'skaz_plan';
 }
 
-function work(row: RawTimelineRow, id: string): KbToolPart & { command?: string; note?: string } {
+function milliseconds(row: RawTimelineRow): number | undefined {
+  const { startedAt, completedAt, durationMs } = row;
+  const duration = durationMs ?? (typeof startedAt === 'number' && typeof completedAt === 'number'
+    ? completedAt - startedAt : undefined);
+  return typeof duration === 'number' && Number.isSafeInteger(duration) && duration >= 0 ? duration : undefined;
+}
+
+function work(row: RawTimelineRow, id: string): KbToolPart & { command?: string; note?: string; termination?: string } {
   const name = typeof row.workKind === 'string' && labels.has(row.workKind) ? row.workKind : 'bb';
-  const normalized = typeof row.toolName === 'string' ? normalizeSkazToolName(row.toolName) : '';
-  const action = name === 'tool'
-    ? ((normalized === 'execute' || normalized === 'codemode'
-      ? codeModeAction(row.toolArgs, row.status === 'running')
-      : undefined) ?? libraryAction(row.toolName, row.status === 'running'))
-    : undefined;
+  const state = typeof row.status === 'string' ? row.status.trim().toLowerCase() : '';
+  const permission = typeof row.approvalStatus === 'string' ? row.approvalStatus.trim().toLowerCase() : '';
+  const denied = ['deny','denied','rejected'].some(value => value === permission || value === state);
+  // An adapter can retain the approval flag on the terminal tool event.
+  const status = denied ? 'stopped' : state === 'completed' ? 'done' :
+    state === 'failed' || state === 'error' ? 'error' :
+    ['interrupted', 'cancelled', 'canceled', 'stopped'].includes(state) ? 'stopped' :
+    state === 'running' || state === 'pending' || permission === 'waiting_for_approval' ? 'running' : 'unknown';
+  const completed = status === 'done';
+  const action = name === 'tool' ? libraryAction(row.toolName, !completed) : undefined;
+  const duration = milliseconds(row);
   // BB provides queries separately from results and page contents.
   const note = name === 'web-search' && Array.isArray(row.queries)
     ? row.queries.slice(0, 12).map(query => plainText(query, 1024)).filter(Boolean).join(' · ')
     : searchTerm(action?.name, row.toolArgs);
-  const status = row.status === 'running' ? 'running' : (row.status === 'failed' || row.status === 'error') ? 'error'
-    : row.status === 'interrupted' ? 'stopped' : row.status === 'completed' ? 'done' : 'unknown';
-  return { type: 'tool', name: action?.name ?? name, label: action?.label ?? labels.get(name) ?? 'Agent activity',
+  return { type: 'tool', name: action?.name ?? name, label: action?.label ?? (completed ? labels : inProgress).get(name) ?? 'Agent activity',
+    ...(denied && {denied}),
+    ...(!denied && status === 'stopped' && {termination:state === 'canceled' ? 'cancelled' : state}),
     ...(note && { note }),
+    ...(duration !== undefined && { duration_ms: duration }),
+    ...(typeof row.startedAt === 'number' && Number.isSafeInteger(row.startedAt) && Math.abs(row.startedAt) <= 8.64e15
+      && { started_at: new Date(row.startedAt).toISOString() }),
     ...(name === 'command' && typeof row.command === 'string' && { command: row.command }),
     call_id: typeof row.callId === 'string' ? row.callId : id, status };
 }
@@ -292,11 +323,11 @@ function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: un
   const failure = state === 'failed' ? known ?? chatFailure([row.title, row.detail].filter(s => typeof s === 'string').join(' '),
     startup ? reason => options.warn?.(reason) : undefined) : null;
   return { id, seq: sourceSeqStart, role: messageRole, created_at: new Date(createdAt).toISOString(), engine: options.engine,
-    model: options.model, state, parts, failure, saved_page_id: null, input: messageRole === 'user' && typeof text === 'string'
+    model: typeof row.model === 'string' && row.model.length <= 256 ? row.model : null, state, parts, failure, saved_page_id: null, input: messageRole === 'user' && typeof text === 'string'
       ? { text, mentions: [], quotes: [], attachments: [] } : null };
 }
 
-interface ProjectedRow { row: RawTimelineRow; message: KbMessage }
+interface ProjectedRow { row: RawTimelineRow; message: KbMessage; inputSeq?: number }
 
 // BB emits opaque SDK row keys, including punctuation that is invalid in the
 // backend MessageId. Preserve the native key for selection, grouping and retry.
@@ -337,39 +368,53 @@ async function presentCompleted(
     byId.clear();
     characters = 0;
   };
-  for (const { row, message } of entries) {
+  for (const { row, message, inputSeq } of entries) {
     if (message.role !== 'assistant' || message.state !== 'done') { continue; }
     const part = message.parts[0];
     if (part?.type !== 'text' || !part.text.trim() || part.text.length > 200_000) { continue; }
     if (batch.length >= 64 || characters + part.text.length > 1_000_000) { await apply(); }
     const id = presentationId(message.id);
     byId.set(id, message);
-    const aliases = typeof row.turnId === 'string' ? [presentationId(assistantMessageId(row.turnId))] : undefined;
+    const aliases = typeof row.turnId === 'string' ? [presentationId(assistantMessageId(row.turnId,inputSeq))] : undefined;
     batch.push({ id, text: part.text, aliases });
     characters += part.text.length;
   }
   await apply();
 }
 
-function grouped(entries: Array<ProjectedRow>, beforePartialTurnId?: string): Array<BbChatMessage> {
+const wallTime = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 8.64e15 ? v : undefined;
+function toolWindow(row: RawTimelineRow, tool?: KbToolPart) {
+  if (row.kind !== 'work' || !tool) {return;}
+  // Provider duration can exclude minutes spent waiting for consent.
+  // Keep wall time separate, never add the duration to infer an end.
+  const startedAt = wallTime(row.startedAt) ?? wallTime(row.createdAt);
+  const completedAt = tool.status === 'running' ? undefined : wallTime(row.completedAt);
+  return {startedAt, ...(completedAt !== undefined && (startedAt === undefined || completedAt >= startedAt) && {completedAt})};
+}
+
+function grouped(entries: Array<ProjectedRow>, options: ProjectionOptions, boundaries: ReadonlySet<string>): Array<BbChatMessage> {
+  const {beforePartialTurnId, inputBoundaries} = options;
   const groups = new Map<string, BbChatMessage>();
   const callPositions = new Map<string, number>();
+  const calledAt = new Map<string, number>();
   const output: Array<BbChatMessage> = [];
-  for (const { row, message } of entries) {
+  for (const { row, message, inputSeq } of entries) {
     if (message.role !== 'assistant' || typeof row.turnId !== 'string') {
       output.push(message);
       continue;
     }
-    let group = groups.get(row.turnId);
+    const id = assistantMessageId(row.turnId,inputSeq);
+    let group = groups.get(id);
     if (!group) {
-      group = { ...message, id: assistantMessageId(row.turnId), parts: [],
-        bbAssistant: { turnId: row.turnId, fragments: [], beforePartial: beforePartialTurnId === row.turnId } };
-      groups.set(row.turnId, group);
+      group = { ...message, id, parts: [],
+        bbAssistant: { turnId: row.turnId, ...(inputSeq !== undefined && {inputSeq}), fragments: [], beforePartial: beforePartialTurnId === row.turnId } };
+      groups.set(id, group);
       output.push(group);
     }
     const tool = message.parts.length === 1 && message.parts[0]?.type === 'tool' ? message.parts[0] : undefined;
     const callId = tool?.call_id ?? undefined;
-    const key = callId ? JSON.stringify([row.turnId, callId]) : undefined;
+    const interval = toolWindow(row, tool);
+    const key = callId ? JSON.stringify([id, callId]) : undefined;
     const existing = key === undefined ? undefined : callPositions.get(key);
     const index = group.bbAssistant?.fragments;
     const sourceSeqEnd = typeof row.sourceSeqEnd === 'number' && Number.isSafeInteger(row.sourceSeqEnd)
@@ -377,6 +422,13 @@ function grouped(entries: Array<ProjectedRow>, beforePartialTurnId?: string): Ar
     const prior = existing === undefined ? undefined : index?.[existing];
     if (tool && prior) {
       if (sourceSeqEnd >= prior.sourceSeqEnd) {
+        const start = key && calledAt.get(key);
+        if (typeof start === 'number' && typeof row.createdAt === 'number' && row.createdAt >= start &&
+            tool.status !== 'running' && tool.status !== 'unknown') {
+          tool.duration_ms ??= row.createdAt - start;
+          tool.started_at ??= new Date(start).toISOString();
+          if (interval) {prior.completedAt = interval.completedAt ?? row.createdAt;}
+        }
         group.parts[prior.partStart] = tool;
         prior.sourceSeqEnd = sourceSeqEnd;
       }
@@ -384,10 +436,51 @@ function grouped(entries: Array<ProjectedRow>, beforePartialTurnId?: string): Ar
     }
     const partStart = group.parts.length;
     for (const part of message.parts) { group.parts.push(part); }
+    if (key && tool?.status === 'running' && typeof row.createdAt === 'number') {calledAt.set(key,row.createdAt);}
     if (key !== undefined && index) { callPositions.set(key, index.length); }
-    index?.push({ id: message.id, callId, sourceSeqStart: message.seq, sourceSeqEnd,
+    const phase = row.kind === 'conversation' && (row.phase === 'commentary' || row.phase === 'final' || row.phase === 'final_answer')
+      ? row.phase === 'commentary' ? 'commentary' : 'final' : undefined;
+    index?.push({ id: message.id, callId, ...interval, ...(phase && {phase}), sourceSeqStart: message.seq, sourceSeqEnd,
       partStart, partEnd: group.parts.length });
     group.saved_page_id = message.saved_page_id ?? group.saved_page_id;
+  }
+  for (const group of groups.values()) {
+    // A successful native completion belongs only to the last accepted
+    // input. Retain earlier partial text and canvases without making them
+    // savable as a finished answer. Respect an explicit provider final.
+    const meta = group.bbAssistant;
+    const latest = meta && inputBoundaries?.get(meta.turnId)?.[0];
+    const redirected = !!latest && latest.inputSeq !== meta?.inputSeq &&
+      !meta?.fragments.some(f => f.phase === 'final');
+    if (redirected) {
+      group.state = 'interrupted';
+      group.failure = null;
+    }
+    // Older providers supply no phase. A completed text separated from a later
+    // answer by a tool belongs to the work log. Never guess from wording.
+    // A partial page or a flat import without known turn boundaries cannot
+    // prove that earlier prose was only a progress message.
+    if (!group.bbAssistant || group.bbAssistant.beforePartial || !boundaries.has(group.bbAssistant.turnId)) {continue;}
+    // During a live turn an observed action already separates the previous
+    // update. Re-evaluate on completion so an answer without a final segment
+    // stays readable and copyable even after a failed call.
+    let laterAnswer = group.state === 'streaming' || redirected;
+    let crossedCall = false;
+    for (const fragment of [...(group.bbAssistant?.fragments ?? [])].reverse()) {
+      if (fragment.callId) {
+        const action = group.parts[fragment.partStart];
+        if (laterAnswer && action?.type === 'tool' && action.name !== 'reasoning') { crossedCall = true; }
+        continue;
+      }
+      if (fragment.phase === 'commentary') {continue;}
+      if (!fragment.phase && crossedCall && group.parts.slice(fragment.partStart,fragment.partEnd)
+          .every(part => part.type === 'text' && !part.text.includes('```'))) {fragment.phase = 'commentary';}
+      else {laterAnswer = true;}
+    }
+    const fragments = group.bbAssistant?.fragments ?? [];
+    if (fragments.some(f => f.phase === 'commentary')) {
+      for (const f of fragments) {if (!f.callId && !f.phase) {f.phase = 'final';}}
+    }
   }
   return output;
 }
@@ -395,13 +488,51 @@ function grouped(entries: Array<ProjectedRow>, beforePartialTurnId?: string): Ar
 export async function projectChatRows(rows: Array<unknown>, options: ProjectionOptions): Promise<Array<BbChatMessage>> {
   const outcomes = new Map(options.turnOutcomes);
   const flattenedRows = flattened(rows, 1500, outcomes, options.threadId);
+  const parents = new Map<string, RawTimelineRow>();
+  for (const row of rows) {
+    if (record(row) && row.kind === 'turn' && typeof row.turnId === 'string' &&
+      (!options.threadId || row.threadId === options.threadId)) {parents.set(row.turnId, row);}
+  }
+  const finish = (entries: Array<ProjectedRow>) => {
+    const results = grouped(entries, options, new Set([...parents.keys(), ...outcomes.keys()]));
+    const bounds = new Map<string, {start?:number; end?:number}>();
+    for (const {row, message} of entries) {
+      if (typeof row.turnId !== 'string' || typeof row.createdAt !== 'number' || row.kind !== 'conversation') {continue;}
+      const pair = bounds.get(row.turnId) ?? {};
+      if (message.role === 'user') {pair.start ??= row.createdAt;}
+      if (message.role === 'assistant' && message.state === 'done') {pair.end = row.createdAt;}
+      bounds.set(row.turnId, pair);
+    }
+    for (const result of results) {
+      const parent = result.bbAssistant && parents.get(result.bbAssistant.turnId);
+      const pair = result.bbAssistant && bounds.get(result.bbAssistant.turnId);
+      const duration = (parent && milliseconds(parent)) ?? (pair && milliseconds({startedAt:pair.start,completedAt:pair.end}));
+      if (duration !== undefined) {result.work_duration_ms = duration;}
+      if (typeof parent?.model === 'string' && parent.model.length <= 256) {result.model = parent.model;}
+    }
+    return results;
+  };
   const liveTurnId = flattenedRows.filter((row) => typeof row.turnId === 'string' && conversational(row)).at(-1)?.turnId;
   const started = options.engine === 'opencode' ? new Set<string>() : undefined;
+  const calls = new Map<string, number | undefined>();
   const entries = flattenedRows.flatMap((row) => {
     const turn = typeof row.turnId === 'string' ? row.turnId : '';
     const projected = message(row, options, liveTurnId, outcomes, started?.has(turn) ?? false);
     if (projected?.role === 'assistant' && turn) { started?.add(turn); }
-    return projected ? [{ row, message: projected }] : [];
+    if (!projected) {return [];}
+    const inputs = options.inputBoundaries?.get(turn);
+    if (!inputs || projected.role !== 'assistant') {return [{row,message:projected}];}
+    // Split only on a confirmed acceptance. A tool completing later remains
+    // attached to the input that started it, even across another acceptance.
+    let inputSeq = inputs.find(input => input.accepted <= projected.seq)?.inputSeq;
+    const tool = projected.parts[0];
+    if (tool?.type === 'tool' && tool.call_id) {
+      const key = JSON.stringify([turn,tool.call_id]);
+      if (calls.has(key)) {inputSeq = calls.get(key);}
+      if (tool.status === 'running') {calls.set(key,inputSeq);}
+      else {calls.delete(key);}
+    }
+    return [{row,message:projected,inputSeq}];
   });
   if (options.resolveAnswerParts) { await presentCompleted(entries, options.resolveAnswerParts, options.warn); }
   const messages = entries.map((entry) => entry.message);
@@ -418,12 +549,12 @@ export async function projectChatRows(rows: Array<unknown>, options: ProjectionO
       if (matches.length) {sourcesByPart.set(part, matches);}
     }
   }
-  if (unique.size === 0) { return grouped(entries, options.beforePartialTurnId); }
+  if (unique.size === 0) { return finish(entries); }
   const citations = await options.resolveSources([...unique.values()]);
   const found = new Map(citations.filter((entry) => unique.has(refKey(entry))).map((entry) => [refKey(entry), entry]));
   for (const entry of messages) {
     entry.parts = entry.parts.flatMap((part) => part.type === 'text' && sourcesByPart.has(part)
       ? inlineSources(part.text, sourcesByPart.get(part) ?? [], found) : [part]);
   }
-  return grouped(entries, options.beforePartialTurnId);
+  return finish(entries);
 }

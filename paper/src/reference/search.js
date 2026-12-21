@@ -12,7 +12,11 @@ export const template = `<div class="ps" role="dialog" aria-label="Search">
         <div class="ps-list" role="listbox" aria-label="Results"></div>
         <div class="ps-pv" aria-live="polite"></div>
       </div>
-      <div class="ps-foot"><span><kbd>↑</kbd><kbd>↓</kbd> choose</span><span><kbd>↵</kbd> open</span><span><kbd>⇥</kbd> next scope</span><span class="sp"></span><span>${ic('sparkles')}First row asks your library</span></div>
+      <div class="ps-foot">
+        <span><kbd role="img" aria-label="Arrow up">${ic('arrow-up')}</kbd><kbd role="img" aria-label="Arrow down">${ic('arrow-down')}</kbd> choose</span>
+        <span><kbd role="img" aria-label="Enter">${ic('corner-down-left')}</kbd> open</span>
+        <span><kbd>Tab</kbd> next scope</span><span class="sp"></span><span>${ic('sparkles')}First row asks your library</span>
+      </div>
     </div>`;
 const fold = (t) => String(t || '').normalize('NFKD').replaceAll(/\p{M}/gu, '').toLowerCase();
 const mark = (text, q) => {
@@ -173,7 +177,8 @@ SK.item = (id) => {
         const head = grp !== g ? `<div class="ps-sec">${esc(grp)}</div>` : '';
         g = grp;
         return `${head}<button class="ps-row${x.ask ? ' ps-row--ask' : ''}${i === hl ? ' is-hl' : ''}" role="option" aria-selected="${i === hl}" data-i="${i}" data-group="${esc(x.g)}">
-          <span class="ps-row__ic">${ic(x.icon)}</span><span class="t">${x.ask ? `Ask <b>«${esc(q)}»</b>` : mark(x.t, q)}${x.s ? `<small>${esc(x.s)}</small>` : ''}</span>${i === hl ? '<kbd>↵</kbd>' : ''}</button>`;
+          <span class="ps-row__ic">${ic(x.icon)}</span><span class="t">${x.ask ? `Ask <b>«${esc(q)}»</b>` : mark(x.t, q)}${x.s ? `<small>${esc(x.s)}</small>` : ''}</span>
+          <kbd aria-hidden="true">${ic('corner-down-left')}</kbd></button>`;
       }).join('') + (q && !loading && !hit.length ? `<div class="ps-none">Nothing in ${scope === 'all' ? 'the library' : SCOPES.find(([s]) => s === scope)[1].toLowerCase()} matches — the first row can still ask.</div>` : '');
       pv.innerHTML = preview(rows[hl], q);
       list.querySelector('.is-hl')?.scrollIntoView({ block: 'nearest' });

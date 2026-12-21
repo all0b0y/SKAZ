@@ -439,6 +439,16 @@ class SettingsStore(Protocol):
     def set(self, key: str, value: Any) -> None: ...
 
 
+def revoke_web_grants(connection: sqlite3.Connection, chat_id: str) -> bool:
+    """Revocation covers both native prompts and SKAZ approvals. Granting either is independent."""
+    native = connection.execute(
+        "DELETE FROM bb_chat_tool_grants WHERE chat_id=? AND tool_key IN ('web_search','web_read')",
+        (chat_id,),
+    )
+    product = connection.execute("DELETE FROM web_search_grants WHERE chat_id=?", (chat_id,))
+    return native.rowcount + product.rowcount > 0
+
+
 class SearchRulesStore:
     """Plain repository; callers run it off the event loop (``disk_call``)."""
 
@@ -482,16 +492,16 @@ class SearchRulesStore:
                 return replace(rules, eligible=frozenset(), folders=frozenset())
             selected = frozenset(rules.sources) if rules.sources_only else None
             eligible = selected
-            folders = None
+            folders: frozenset[str] | None = None
             if rules.mode == "wiki":
                 ids = frozenset(r[0] for r in connection.execute("SELECT id FROM pages"))
                 eligible = ids if selected is None else selected & ids
                 folders = frozenset()
             elif rules.mode == "materials" or selected:
                 pairs = connection.execute("SELECT id, folder_id FROM materials")
-                ids = {item for item, folder in pairs
-                       if selected is None or item in selected or folder in selected}
-                eligible = frozenset(ids) if rules.mode == "materials" else frozenset(ids) | selected
+                ids = frozenset(item for item, folder in pairs
+                                if selected is None or item in selected or folder in selected)
+                eligible = ids if rules.mode == "materials" or selected is None else ids | selected
                 if selected:
                     folders = frozenset(r[0] for r in connection.execute("SELECT id FROM folders")
                                         if r[0] in selected)
@@ -508,7 +518,7 @@ class SearchRulesStore:
                         "INSERT OR IGNORE INTO web_search_grants(chat_id, granted_at) VALUES (?, ?)",
                         (chat_id, utc_now()))
                 else:
-                    connection.execute("DELETE FROM web_search_grants WHERE chat_id = ?", (chat_id,))
+                    revoke_web_grants(connection, chat_id)
             rules = replace(rules, web_mode="ask" if rules.web_mode == "allow" else rules.web_mode)
             if rules.is_default:
                 connection.execute("DELETE FROM chat_search_rules WHERE chat_id = ?", (chat_id,))

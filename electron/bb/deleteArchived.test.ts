@@ -71,3 +71,22 @@ describe('permanent deletion', () => {
     expect(remove).toHaveBeenCalledTimes(1);
   });
 });
+
+it('PR-01 deletes confirmed archived segments from the latest to the original session, without touching ordinary forks', async () => {
+  const child = { ...row, chat_id: 'child', thread_id: 'second', continuation: true, parent_chat_id: row.chat_id,
+    expected_parent_scope_revision: '1', scope: { kind: 'all' } };
+  const parent = { ...row, scope_revision: '1', scope: { kind: 'all' }, continuation_leaf_id: child.chat_id,
+    continuation: false, parent_chat_id: 'normal-fork-parent' };
+  const request = vi.fn().mockImplementation((_method: string, path: string) =>
+    path.endsWith('bindings/child') ? child : path.endsWith('bindings/chat') ? parent : undefined);
+  const remove = vi.fn().mockResolvedValue(undefined);
+  const get = vi.fn().mockImplementation(({threadId}: {threadId:string}) => ({ ...native, id: threadId }));
+  const session = { projectId: 'project', libraryId: 'lib', hostId: 'host', client: { threads: { get, archive: vi.fn(), delete: remove } } };
+  const service = createBbArchivedDeletion({ getSession: () => session }, { request });
+  expect(await service.remove('chat')).toMatchObject({ kind: 'error' });
+  expect(remove).not.toHaveBeenCalled();
+  expect(await service.remove('child')).toEqual({ kind: 'done', chainIds: ['chat','child'] });
+  expect(remove).toHaveBeenNthCalledWith(1, { threadId: 'second', childThreadsConfirmed: false });
+  expect(remove).toHaveBeenNthCalledWith(2, { threadId: 'thread', childThreadsConfirmed: false });
+  expect(request).not.toHaveBeenCalledWith('GET','/kb/internal/bb/bindings/normal-fork-parent');
+});

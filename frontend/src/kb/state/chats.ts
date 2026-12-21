@@ -80,8 +80,7 @@ export interface ChatsActions extends MessageQueue {
   loadList: () => Promise<void>;
   /** Keep the list live (answering / new answer indicators). Returns stop. */
   startListPoll: () => () => void;
-  open: (id: string | null, draftGroup?: DraftGroup, beside?: string) => void;
-  branch: (chatId: string, messageId: string) => Promise<ActionResult<string>>;
+  open: (id: string | null, draftGroup?: DraftGroup) => void;
   selectTab: (chatId: string) => boolean;
   closeTab: (chatId: string) => CloseResult;
   reopenLastTab: () => string | null;
@@ -535,14 +534,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
         return { cursor: res.cursor, changed: res.chats.length > 0 };
       }, get().listCursor),
 
-      branch: (chatId, messageId) => act(async () => {
-        const copy = await client.call('POST /kb/chats/{chat_id}/messages/{message_id}/branch', {
-          path: { chat_id: chatId, message_id: messageId },
-        });
-        putChat(copy);
-        return copy.id;
-      }),
-      open: (id, draftGroup, beside) => {
+      open: (id, draftGroup) => {
         const prevId = get().currentId;
         if (prevId && prevId !== id) { beforeSwitch?.(prevId); }
         if (!id) {
@@ -550,9 +542,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
           return;
         }
         set((s) => {
-          const sourceIndex = beside ? s.openTabIds.indexOf(beside) : -1;
-          const nextOpenIds = s.openTabIds.includes(id) ? s.openTabIds : sourceIndex < 0 ? [...s.openTabIds, id]
-            : [...s.openTabIds.slice(0, sourceIndex + 1), id, ...s.openTabIds.slice(sourceIndex + 1)];
+          const nextOpenIds = s.openTabIds.includes(id) ? s.openTabIds : [...s.openTabIds, id];
           const nextHistory = s.closedTabHistory.filter((x) => x !== id);
           return {
             currentId: id,

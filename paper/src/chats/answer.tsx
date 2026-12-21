@@ -1,12 +1,17 @@
-import { createContext, Fragment, lazy, memo, Suspense, useContext, useMemo, useState } from 'react';
+import { createContext, Fragment, lazy, memo, Suspense, useContext, useMemo, useRef, useState } from 'react';
+import { useAnswerTiming } from './turnTiming'
 import type { ReactNode } from 'react';
 import { Formatted, go, Icon, invalidate, openReader, report, send } from '../core'
-import { markAt, withoutMarks } from '../shared/liveMarkdown'
+import { compactWebNotices, finalAnswerText, knowledgeLabel, markAt, unavailableWeb, withoutMarks } from '../shared/liveMarkdown'
 import type { BbChatMessage, KbAnswerBlockPart, KbCitation, KbMessagePart, KbPagePart, KbWebLink, KbWikiFixPart } from '../types'
 import { chatPath, engineNames } from './model'
 import { citationRows, citedLocations, groupCitations, locationLabel, sameLocation } from './citations'
 import type { CitationGroup } from './citations'
 import { AnswerBlock } from './blocks'
+import { RecoveredCanvas } from './canvas'
+import { splitCanvas } from './canvas/messages'
+import { CanvasMessage, useCanvasLanguage } from './canvas/state'
+import { canvasTurnId } from '../../../frontend/src/api/bbCanvas'
 import { studyRoute, studyStart } from '../study/route'
 import type { Evidence } from './blocks/types'
 import { ClosedQuestion } from './question'
@@ -38,7 +43,8 @@ export function WebLinks({ links, title }: { links: Array<KbWebLink>; title: str
 }
 
 function Own() {
-  return <span className="kb-cite is-own" title="The agent’s own knowledge, not from your library">own</span>
+  const ru = useCanvasLanguage() === 'ru'
+  return <span className="kb-cite is-own">{knowledgeLabel(ru)}</span>
 }
 
 function WikiCitation({ source }: { source: KbPagePart }) {
@@ -173,21 +179,27 @@ export function AnswerSources({ messages, chatId, children }: {
   </Citation.Provider>
 }
 
-export const Answer = memo(function Answer({ message, chatId, writable, followUp }: {
-  message: BbChatMessage; chatId: string; writable: boolean; followUp?: FollowUp
+export const Answer = memo(function Answer({ message, chatId, writable, followUp, streaming }: {
+  message: BbChatMessage; chatId: string; writable: boolean; followUp?: FollowUp; streaming?: boolean
 }) {
   const cite = useContext(Citation)
   const path = chatPath(chatId) + '/messages/' + encodeURIComponent(message.id)
+  const root = useRef<HTMLDivElement>(null)
   const parts = message.parts
   const files = parts.filter(p => p.type === 'file')
   const body: Array<ReactNode> = []
   const notes: Array<ReactNode> = []
+  let canvasIndex = 0
   // Everything the agent wrote between two blocks is one document. Citations keep their place in it.
   let text = ''
   let marks: Array<ReactNode> = []
   const put = (node: ReactNode) => { text += markAt(marks.push(node) - 1) }
   const flush = () => {
-    if (text.trim()) {body.push(<Formatted key={'t-' + body.length} text={text} marks={marks} chatId={writable ? chatId : undefined} />)}
+    if (text.trim()) {
+      const shown = compactWebNotices(text).replaceAll(unavailableWeb, () =>
+        markAt(marks.push(<span className="mut">Web source unavailable</span>) - 1))
+      body.push(<Formatted key={'t-' + body.length} text={shown} marks={marks} chatId={writable ? chatId : undefined} />)
+    }
     text = ''
     marks = []
   }
@@ -207,7 +219,12 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
       case 'text_only': // No additional reference controls.
         break
       case 'text':
-        text += withoutMarks(part.text)
+        for (const piece of splitCanvas(part.text)) {
+          if (piece.kind === 'text') {text += finalAnswerText(piece.text, () => markAt(marks.push(<Own />) - 1)); continue}
+          flush()
+          body.push(<RecoveredCanvas key={'canvas-' + index + '-' + body.length} body={piece.body} closed={piece.closed}
+            canvasIndex={canvasIndex++} chatId={writable ? chatId : undefined}/>)
+        }
         break
       case 'cite':
         if (!sameLocation(previous, part.citation)) { put(cite(part.citation)) }
@@ -226,7 +243,8 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
         break
       case 'answer_block':
         flush()
-        body.push(<AnswerBlock key={part.id} part={part} refs={evidenceFor(part, cite)} chatId={writable ? chatId : undefined} />)
+        body.push(<AnswerBlock key={part.id} part={part} refs={evidenceFor(part, cite)} chatId={writable ? chatId : undefined}
+          canvasIndex={part.kind === 'canvas' || part.block?.kind === 'canvas' ? canvasIndex++ : undefined}/>)
         break
       case 'study':
         notes.push(<div className="x-note x-study" key={index} data-kind={part.kind}><div className="x-note__l"><span className="x-note__k">Study</span>
@@ -238,7 +256,7 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
         break
       case 'wiki_fix': notes.push(<Change key={part.id} part={part} path={path} writable={writable} />); break
       case 'web_search':
-        if (part.links.length) {notes.push(<WebLinks key={part.id} links={part.links} title={'Searched the web for «' + part.query + '»'} />)}
+        // TurnView merges verified links across the message and product records.
         break
       case 'knowledge': put(<Own />); break
       case 'question':
@@ -248,11 +266,15 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
   }
   parts.forEach(render)
   flush()
-  return <>
-    {body.length > 0 && <div className="kb-md">{body}</div>}
-    {files.length > 0 && <div className="rf53s"><Suspense fallback={<div style={{ minHeight: 72 }} />}>
+  // A completed receipt can precede the first actual text in a snapshot.
+  // Start observing when the committed result has an element to measure.
+  const hasResult = body.length > 0 || files.length > 0
+  useAnswerTiming(root, writable && !streaming && hasResult ? chatId : undefined, message.bbAssistant?.turnId, message)
+  return <CanvasMessage turnId={canvasTurnId(message)}>
+    {body.length > 0 && <div ref={root} className="kb-md">{body}</div>}
+    {files.length > 0 && <div ref={body.length ? undefined : root} className="rf53s"><Suspense fallback={<div data-format-pending="" style={{ minHeight: 72 }} />}>
       {files.map(file => <ResultFile file={file} key={file.id} chatId={chatId} messageId={message.id} />)}
     </Suspense></div>}
     {notes}
-  </>
+  </CanvasMessage>
 })

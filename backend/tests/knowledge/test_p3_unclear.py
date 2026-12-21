@@ -99,8 +99,15 @@ async def test_the_agent_reads_unclear_items_in_the_chats_scope_and_cannot_chang
     await asyncio.to_thread(runtime.kb_chats.repo.update, ref.chat_id, folder_ids=(library.physics,))
     assert (await _unclear(runtime))["count"] == 2
 
-    # Read-only: the tool takes nothing to change (its only argument narrows the list to a page).
-    assert set(UnclearArgs.model_fields) == {"page_id"}
+    # Read-only: filtering and pagination must not change the marks.
+    assert set(UnclearArgs.model_fields) == {"page_id", "offset", "limit"}
+    head = await _unclear(runtime, {"limit": 1})
+    assert head["total"] == 2 and head["next_offset"] == 1 and head["has_more"]
+    tail = await _unclear(runtime, {"offset": head["next_offset"], "limit": 1})
+    assert tail["count"] == 1 and not tail["has_more"] and "next_offset" not in tail
+    assert [row["item_id"] for row in head["items"] + tail["items"]] == [first, open_q]
+    await _tool_error(runtime, "skaz_study_unclear", {"offset": -1})
+    await _tool_error(runtime, "skaz_study_unclear", {"limit": 0})
     await _tool_error(runtime, "skaz_study_unclear", {"clear": [first]})
     assert study.unclear_of([first, open_q]) == {first, open_q}
 

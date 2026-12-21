@@ -312,7 +312,7 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
     stop: (chatId) => result(() => mutate({ op: 'stop', chatId })),
     regenerate: (chatId, messageId) => result(() => mutate({ op: 'retry', chatId, messageId })),
     resume: (chatId, messageId) => result(() => mutate({ op: 'retry', chatId, messageId })),
-    edit: () => unsupported('Branch from the question to continue in a new chat.'),
+    edit: () => unsupported('Editing earlier messages is unavailable in this chat.'),
     rename: (chatId, title) => result(() => mutate({ op: 'rename', chatId, title })),
     setPinned: (chatId, pinned) => result(() => mutate({ op: 'pin', chatId, pinned })),
     setArchived: (chatId, archived) => result(async () => {

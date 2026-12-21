@@ -1,12 +1,16 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { BbChatMessage, KbCitation, KbMessagePart } from '../types'
 import Rich from '../shared/rich'
 import { Answer, AnswerSources } from './answer'
+import { CanvasTurn } from './canvas/state'
 import { Selection } from './controls'
-import { textOf } from './model'
+import { copyTextOfAnswers, textOf } from './model'
+import { beginTurnTiming } from './turnTiming'
+import { mark } from '../shared/metrics'
 
+vi.mock('../shared/metrics',()=>({mark:vi.fn(),flushTimings:vi.fn()}))
 vi.mock('../shared/markdown', async load => ({ ...await load<{prepareMarkdown: () => void}>(),
   Formatted: (props: { text: string; marks?: ReadonlyArray<ReactNode> }) => <Rich {...props} inline={false} /> }))
 vi.mock('./blocks', () => ({ AnswerBlock: () => null }))
@@ -18,6 +22,27 @@ const citation: KbCitation = { material_id: 'mat-a', seg: 3, available: true, ma
 const cite: KbMessagePart = { type: 'cite', citation }
 const text = (value: string): KbMessagePart => ({ type: 'text', text: value })
 
+it('CH-38 observes a short answer even when the completion snapshot initially has no body', () => {
+  const message: BbChatMessage = { id:'answer',role:'assistant',seq:2,engine:'codex',created_at:'',model:null,
+    state:'done',parts:[],failure:null,saved_page_id:null,input:null,bbAssistant:{turnId:'turn',requestId:'r',
+      startedAt:200,completedAt:880,fragments:[]} }
+  vi.useFakeTimers({now:900})
+  const rect=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockReturnValue(new DOMRect(10,20,100,32))
+  try {
+    beginTurnTiming('c','r',100).accept('c',true)
+    const view=render(<Answer message={message} chatId="c" writable/>)
+    act(()=>{vi.advanceTimersByTime(50)})
+    expect(mark).not.toHaveBeenCalledWith('P36.codex',expect.anything(),expect.anything())
+    view.rerender(<Answer message={{...message,parts:[text('Готово.')]}} chatId="c" writable/>)
+    act(()=>{vi.advanceTimersToNextFrame();vi.advanceTimersToNextFrame()})
+    const elapsed=Date.now()-100
+    expect(mark).toHaveBeenCalledWith('P36.codex',elapsed,{queued:true,startMs:100,firstMs:elapsed,doneMs:780})
+  } finally {
+    rect.mockRestore()
+    vi.useRealTimers()
+  }
+})
+
 function show(parts: Array<KbMessagePart>, fragments?: NonNullable<BbChatMessage['bbAssistant']>['fragments']) {
   const message: BbChatMessage = { id: 'answer', role: 'assistant', seq: 1, engine: 'codex', created_at: '2026-01-01T00:00:00.000Z', model: null,
     state: 'done', parts, failure: null, saved_page_id: null, input: null, ...(fragments && { bbAssistant: { turnId: 't', fragments } }) }
@@ -28,6 +53,67 @@ function show(parts: Array<KbMessagePart>, fragments?: NonNullable<BbChatMessage
   if (!body) {throw new Error('Expected an answer')}
   return { body, message, root: container.querySelector<HTMLDivElement>('.ch-col') }
 }
+
+it('keeps one plain notice per group of unavailable web citations in the answer and on copy', () => {
+  const native = '\uE200cite\uE202turn0search0\uE201'
+  const markers = '⟦w:wp-aaaaaaaaaaaa⟧⟦w:wp-bbbbbbbbbbbb⟧, ' + native + ' citeturn1view1'
+  const { body, message } = show([text('One ' + markers + '. Two ' + native + native + '.')])
+  const expected = 'One [Web source unavailable]. Two [Web source unavailable].'
+  expect(body.textContent).toBe('One Web source unavailable. Two Web source unavailable.')
+  expect(body.querySelector('a, button')).toBeNull()
+  expect(copyTextOfAnswers([message], 'c')).toBe(expected)
+})
+
+it.each(['done','cancelled','interrupted'] as const)('renders and copies the knowledge label after reopening a %s answer', state => {
+  const prefix = '⟦knowledge⟧План на 2 часа'
+  const raw = prefix + (state === 'done' ? '' : '\n\n```skaz-canvas\n{"updateComponents":')
+  const message: BbChatMessage = { id: 'reopen', role: 'assistant', seq: 1, engine: 'opencode', created_at: '',
+    model: null, state, parts: [text(raw)], failure: null, saved_page_id: null, input: null }
+  const view = render(<Answer message={message} chatId="reopen" writable />)
+  expect(view.container.querySelector('.kb-cite.is-own')?.textContent).toBe('General knowledge')
+  expect(view.container.textContent).toContain('План на 2 часа')
+  expect(view.container.textContent).not.toMatch(/⟦|updateComponents/u)
+  view.unmount()
+  const copy = copyTextOfAnswers([message], 'reopen')
+  expect(copy).toContain('General knowledge')
+  expect(copy).toContain('План на 2 часа')
+  expect(copy).not.toMatch(/⟦|updateComponents/u)
+})
+
+it('keeps literal knowledge markers in Markdown code while projecting raw and typed labels identically', () => {
+  const code = '\n\n`⟦knowledge⟧`\n\n```text\n⟦knowledge⟧\n```\n\n    ⟦knowledge⟧'
+  const raw = show([text('⟦knowledge⟧## Итог' + code)])
+  const typed = show([{type:'knowledge'},text('## Итог' + code)])
+  expect(raw.body.innerHTML).toBe(typed.body.innerHTML)
+  expect(raw.body.querySelector('h2')?.textContent?.trim()).toBe('Итог')
+  expect([...raw.body.querySelectorAll('code')].map(c=>c.textContent)).toEqual(Array(3).fill('⟦knowledge⟧'))
+  expect(copyTextOfAnswers([raw.message], 'c')).toBe(copyTextOfAnswers([typed.message], 'c'))
+  expect(copyTextOfAnswers([raw.message], 'c')).toContain('## Итог' + code)
+})
+
+it('localises the recovered marker and clipboard without changing the original message', () => {
+  const lang = document.documentElement.lang
+  document.documentElement.lang = 'ru'
+  try {
+    const message: BbChatMessage = { id:'ru',role:'assistant',seq:2,engine:'opencode',created_at:'',model:null,
+      state:'cancelled',parts:[text('⟦knowledge⟧План')],failure:null,saved_page_id:null,input:null }
+    const view = render(<CanvasTurn chatId="ru" turnId="t" language="ru">
+      <Answer message={message} chatId="ru" writable />
+    </CanvasTurn>)
+    expect(view.container.querySelector('.kb-cite.is-own')?.textContent).toBe('Из общих знаний')
+    expect(copyTextOfAnswers([message], 'ru')).toBe('[Из общих знаний]\n\nПлан')
+    expect(message.parts).toEqual([text('⟦knowledge⟧План')])
+  } finally {document.documentElement.lang = lang}
+})
+
+it('never shows a declaration cut short by Stop outside of code', () => {
+  const literal = 'Так выглядит `⟦know`.'
+  for (let end=1;end<'⟦knowledge⟧'.length;end++) {
+    const {body,message} = show([text(literal+' ⟦knowledge⟧'.slice(0,end+1))])
+    expect(body.textContent?.trim()).toBe('Так выглядит ⟦know.')
+    expect(copyTextOfAnswers([message],'c')).toBe(literal)
+  }
+})
 
 it('keeps one list when its items have citations', () => {
   const { body } = show([text('1. Первый факт '), cite, text('.\n2. Второй факт '), cite, text('.')])

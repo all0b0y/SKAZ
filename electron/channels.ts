@@ -5,6 +5,7 @@
 export const CHANNELS = {
   paperTimings: 'paper:timings',
   paperReadTimings: 'paper:read-timings',
+  paperDraft: 'paper:draft',
   paperCopy: 'paper:copy',
   paperSession: 'paper:session-ready',
   paperHidden: 'paper:hidden',

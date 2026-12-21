@@ -34,7 +34,7 @@ test('J7 combines /logs with local timings, newest first, without provider paylo
   await expect(table).not.toContainText('omitted sample');
 });
 
-test('J7 shows only recent, completed P08–P15 stages in Privacy', async ({page, dir}) => {
+test('J7 shows only recent, completed chat stages in Privacy', async ({page, dir}) => {
   const file = join(dir, 'performance.jsonl');
   const at = Date.now();
   const other = 'unrelated detail';
@@ -68,7 +68,7 @@ test('J7 shows only recent, completed P08–P15 stages in Privacy', async ({page
   const rows = table.getByRole('row');
   await expect(rows).toHaveCount(8);
   await expect(rows.nth(5).getByRole('cell')).toHaveText([
-    /^\d\d:\d\d:\d\d$/, 'Waiting for the agent to start, Codex', 'Finished', '1.9 s',
+    /^\d\d:\d\d:\d\d$/, 'Dispatch to agent start, Codex', 'Finished', '1.9 s',
   ]);
   await expect(rows.nth(4)).toContainText('48.2 s');
   await expect(rows.nth(1)).toContainText('OpenCode');

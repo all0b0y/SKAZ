@@ -1,13 +1,26 @@
-import { app, clipboard, ipcMain, nativeTheme, shell } from 'electron';
+import { app, clipboard, ipcMain, nativeTheme, safeStorage, shell } from 'electron';
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import { constants } from 'node:fs';
 import { appendFile, open, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { paperDrafts } from './paperDrafts';
 import { CHANNELS } from './channels';
 import { isTrustedFrame } from './ipcSender';
-import type { WorkTiming } from './paperContract';
+import type { TurnTiming, WorkTiming } from './paperContract';
 
+const counts = /^Q02\.(?:codex|hermes|opencode)\.(?:input|cached|output|window|used|estused|left|estleft|blocks)$/;
+const resumed = /^P38\.(?:codex|hermes|opencode)\.cold$/;
 const stage = /^(?:P(?:0[1-9]|[12]\d|3[0-8]|31a)|read|write|shell|ready)(?:\.(?:codex|hermes|opencode|claude))?$/;
+function turnTiming(metric: string, raw: unknown, ms: number): TurnTiming | undefined {
+  if (!metric.startsWith('P36.') || !raw || typeof raw !== 'object' || !('startMs' in raw) ||
+    !('doneMs' in raw) || !('queued' in raw)) {return;}
+  const {startMs, doneMs, queued} = raw;
+  const firstMs = 'firstMs' in raw ? raw.firstMs : undefined;
+  if (typeof queued !== 'boolean' || typeof startMs !== 'number' || !Number.isSafeInteger(startMs) || startMs < 0 ||
+      typeof doneMs !== 'number' || !Number.isSafeInteger(doneMs) || doneMs < startMs || doneMs > ms ||
+      (firstMs !== undefined && (typeof firstMs !== 'number' || !Number.isSafeInteger(firstMs) || firstMs < startMs || firstMs > ms))) {return;}
+  return {startMs, firstMs, doneMs, queued};
+}
 let writing = Promise.resolve();
 let queued = 0;
 
@@ -19,12 +32,18 @@ export function recordTimings(items: unknown, offset=0) {
   const at = Date.now();
   const events: ReadonlyArray<unknown> = items;
   for (const raw of events) {
-    if (!raw || typeof raw !== 'object' || !('metric' in raw) || !('ms' in raw) ||
-        typeof raw.metric !== 'string' || raw.metric.length>24 || !stage.test(raw.metric) ||
+    if (!raw || typeof raw !== 'object' || !('metric' in raw) || typeof raw.metric !== 'string' || raw.metric.length>24) {continue;}
+    if ('count' in raw && counts.test(raw.metric) && typeof raw.count === 'number' && Number.isSafeInteger(raw.count) &&
+        raw.count >= 0 && raw.count <= 86_400_000) {
+      lines.push(JSON.stringify({at, metric:raw.metric, count:raw.count}));
+      continue;
+    }
+    if (!('ms' in raw) || (!stage.test(raw.metric) && !resumed.test(raw.metric)) ||
         typeof raw.ms !== 'number' || !Number.isFinite(raw.ms) || raw.ms<0 || raw.ms>86_400_000) {continue;}
     const elapsed=raw.ms+((raw.metric==='shell'||raw.metric==='ready') ? offset : 0);
     if (Number.isFinite(elapsed) && elapsed>=0 && elapsed<=86_400_000) {
-      lines.push(JSON.stringify({at, metric:raw.metric, ms:Math.round(elapsed*100)/100}));
+      const turn = 'turn' in raw ? turnTiming(raw.metric, raw.turn, elapsed) : undefined;
+      lines.push(JSON.stringify({at, metric:raw.metric, ms:Math.round(elapsed*100)/100, turn}));
     }
   }
   if (!lines.length) {return;}
@@ -37,12 +56,12 @@ export function recordTimings(items: unknown, offset=0) {
   }).catch(()=>{}).finally(()=>{queued--;});
 }
 
-const workStage = /^P(?:0[89]|1[0-5])(?:\.(?:codex|hermes|opencode|claude))?$/;
+const workStage = /^P(?:0[89]|1[0-5]|3[468])(?:\.(?:codex|hermes|opencode|claude))?$/;
 const maxWorkRows = 80;
 const maxLogBytes = 64 * 1024;
 
 function workTiming(line: string): WorkTiming | undefined {
-  if (!line || line.length > 160) {return;}
+  if (!line || line.length > 200) {return;}
   let raw: unknown;
   try {raw = JSON.parse(line);} catch {return;}
   if (!raw || typeof raw !== 'object' || !('at' in raw) || !('metric' in raw) || !('ms' in raw)) {return;}
@@ -50,7 +69,8 @@ function workTiming(line: string): WorkTiming | undefined {
   if (typeof metric !== 'string' || !workStage.test(metric)
       || typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0 || at > 8_640_000_000_000_000
       || typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0 || ms > 86_400_000) {return;}
-  return {at, metric, ms};
+  const turn = 'turn' in raw ? turnTiming(metric, raw.turn, ms) : undefined;
+  return {at, metric, ms, ...(turn && {turn})};
 }
 
 // A profile may contain partial or foreign lines. Never expose raw log objects,
@@ -96,6 +116,12 @@ export function registerPaperDesktop(window:()=>BrowserWindow|null, isolated:boo
   const loaded=readFile(file,'utf8').then(value=>{onTop=value==='1';apply();},()=>{});
   const allowLogin=app.isPackaged && !isolated && (process.platform==='darwin'||process.platform==='win32');
   const login=()=>allowLogin && app.getLoginItemSettings().openAtLogin;
+  const draft = paperDrafts(app.getPath('userData'), safeStorage);
+  ipcMain.handle(CHANNELS.paperDraft, async (event, key: unknown, value: unknown) => {
+    if (!trusted(event)) {throw new Error('Invalid sender');}
+    try {return await draft(key, value);}
+    catch {throw new Error('Unable to open protected draft storage.');}
+  });
   ipcMain.handle(CHANNELS.paperCopy,async (event,text:unknown)=>{
     if (!trusted(event) || typeof text!=='string' || text.length>4_194_304) {throw new Error('Invalid copy request.');}
     await clipboard.writeText(text);

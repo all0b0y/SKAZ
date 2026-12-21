@@ -1,8 +1,32 @@
 import type { BbLiveAssistantText } from '../../frontend/src/api/bbChat';
 
-export const LIVE_TEXT_EVENTS = ['turn/started', 'turn/completed', 'item/started', 'item/agentMessage/delta', 'item/completed'];
+export const LIVE_TEXT_EVENTS = ['turn/started', 'turn/completed', 'item/started', 'item/agentMessage/delta', 'item/completed',
+  'thread/tokenUsage/updated', 'thread/contextWindowUsage/updated'];
 const MAX_ITEMS = 12;
-const MAX_ITEM_TEXT = 32_768;
+const CHUNK = 32_768;
+
+/** IPC sends unchanged prefixes only once. Each update includes every currently
+ * visible fragment so the receiver can retire fragments no longer in the turn. */
+export function createLivePackets() {
+  return (update: BbLiveAssistantText, publish: (packet: BbLiveAssistantText) => void) => {
+    const offsets = update.items.map(() => 0);
+    let again: boolean;
+    do {
+      again = false;
+      const items = update.items.map((item, index) => {
+        const offset = offsets[index] ?? 0;
+        let end = Math.min(item.text.length, offset + CHUNK);
+        if (end < item.text.length && /[\uD800-\uDBFF]/u.test(item.text.charAt(end - 1))) { end--; }
+        const position = (item.offset ?? 0) + offset;
+        const part = { ...item, text: item.text.slice(offset, end), ...(position && { offset: position }) };
+        if (end < item.text.length) { delete part.completedSeq; again = true; }
+        offsets[index] = end;
+        return part;
+      });
+      publish({ ...update, items });
+    } while (again);
+  };
+}
 
 type ItemText = BbLiveAssistantText['items'][number];
 interface EventValue {
@@ -27,6 +51,7 @@ function hasParent(value: EventValue): boolean {
 export function createLiveAssistantText(threadId: string) {
   let cursor: number | undefined;
   let turnId: string | undefined;
+  let lastTextAt: number | undefined;
   const items = new Map<string, ItemText | null>();
 
   function accept(value: unknown): boolean {
@@ -46,6 +71,7 @@ export function createLiveAssistantText(threadId: string) {
     cursor = sequence;
     if (e.type === 'turn/started') {
       turnId = scope.turnId;
+      lastTextAt = undefined;
       items.clear();
       return false;
     }
@@ -69,18 +95,35 @@ export function createLiveAssistantText(threadId: string) {
         return false;
       }
       const previous = items.get(item.id);
-      if (!previous || previous.completedSeq !== undefined) { return false; }
-      const finalText = typeof item.text === 'string' && item.text.length ? item.text : previous.text;
-      items.set(item.id, { ...previous, completedSeq: sequence, text: finalText.slice(0, MAX_ITEM_TEXT) });
+      if (previous === undefined || previous?.completedSeq !== undefined) { return false; }
+      if (!previous) {
+        items.delete(item.id);
+        if (typeof item.text !== 'string' || !item.text.trim() || typeof e.createdAt !== 'number'
+          || !Number.isFinite(e.createdAt) || e.createdAt < 0 || e.createdAt > 8.64e15) { return false; }
+        const fragmentId = `${threadId}:assistant:kind:assistant|turn:${turnId}|parent:root|item:${item.id}`;
+        items.set(item.id, { fragmentId, text: item.text, firstSeq: sequence, lastSeq: sequence, completedSeq: sequence, createdAt: e.createdAt });
+        lastTextAt = e.createdAt;
+        return true;
+      }
+      const final = { ...previous, completedSeq: sequence };
+      if (typeof item.text === 'string' && item.text.length) {
+        // A provider can correct earlier text. Its completed payload is absolute.
+        if (item.text !== previous.text && typeof e.createdAt === 'number' && Number.isFinite(e.createdAt)
+          && e.createdAt >= 0 && e.createdAt <= 8.64e15) {lastTextAt = e.createdAt;}
+        delete final.offset;
+        final.text = item.text;
+      }
+      items.set(item.id, final);
       return true;
     }
     if (e.type !== 'item/agentMessage/delta' || !identity(data.itemId) || typeof data.delta !== 'string' || !data.delta.length
       || typeof e.createdAt !== 'number' || !Number.isFinite(e.createdAt) || e.createdAt < 0 || e.createdAt > 8.64e15) { return false; }
     const previous = items.get(data.itemId);
-    if (previous === undefined || previous?.completedSeq !== undefined || (previous?.text.length ?? 0) >= MAX_ITEM_TEXT) { return false; }
+    if (previous === undefined || previous?.completedSeq !== undefined) { return false; }
     // Pinned BB text identity is the same for active newline-prefix rows and completed rows.
     const fragmentId = `${threadId}:assistant:kind:assistant|turn:${turnId}|parent:root|item:${data.itemId}`;
-    items.set(data.itemId, { fragmentId, text: ((previous?.text ?? '') + data.delta).slice(0, MAX_ITEM_TEXT),
+    lastTextAt = e.createdAt;
+    items.set(data.itemId, { fragmentId, ...(previous?.offset && { offset: previous.offset }), text: (previous?.text ?? '') + data.delta,
       firstSeq: previous?.firstSeq ?? sequence, lastSeq: sequence, createdAt: previous?.createdAt ?? e.createdAt });
     return true;
   }
@@ -88,10 +131,20 @@ export function createLiveAssistantText(threadId: string) {
   return {
     get cursor() { return cursor; },
     accept,
+    published() {
+      // This is called after all packets have been delivered to the sender.
+      // Retain short fragments for ordinary cumulative updates, only the
+      // position for long ones. Reconnect always replays an entire turn.
+      for (const [id, entry] of items) {
+        if (entry && entry.text.length >= CHUNK && entry.text.trim()) {
+          items.set(id, { ...entry, offset: (entry.offset ?? 0) + entry.text.length, text: '' });
+        }
+      }
+    },
     snapshot(): BbLiveAssistantText | undefined {
       if (!turnId) { return undefined; }
-      const visible = [...items.values()].filter((item): item is ItemText => item !== null && item.text.trim().length > 0);
-      return visible.length ? { turnId, items: visible } : undefined;
+      const visible = [...items.values()].filter((item): item is ItemText => item !== null && (!!item.offset || item.text.trim().length > 0));
+      return visible.length ? { turnId, lastTextAt, items: visible } : undefined;
     },
   };
 }

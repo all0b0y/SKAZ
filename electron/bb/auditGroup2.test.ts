@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BbChatBinding, BbChatBindings } from './chatBindings';
+import { record } from './capabilityValues';
+import type { CapabilityObject } from './capabilityValues';
 import { createLiveAssistantText } from './chatLiveText';
 import { openBbChatOutbox } from './chatOutbox';
 import { createProductBbChatService } from './chatProduct';
@@ -14,6 +16,7 @@ import { createBbChatService } from './chatService';
 import { isPlanCall } from './chatTimeline';
 import { libraryAction, normalizeSkazToolName } from './materialActivity';
 
+const unsupported = async (): Promise<never> => { throw new Error('Unexpected SDK call'); };
 const tempDirs: Array<string> = [];
 
 afterEach(() => {
@@ -28,11 +31,11 @@ describe('Group 2 BB & Electron regressions', () => {
     expect(normalizeSkazToolName('skaz_skaz_plan')).toBe('skaz_plan');
     expect(normalizeSkazToolName('mcp__editor_skaz_12ab34cd__skaz_search')).toBe('skaz_search');
     expect(libraryAction('mcp__editor_skaz_deadbeef__skaz_read_page', true)?.name).toBe('skaz_read_page');
-    expect(isPlanCall({ kind: 'work', workKind: 'tool', toolName: 'skaz_skaz_plan' } as never)).toBe(true);
-    expect(isPlanCall({ kind: 'work', workKind: 'tool', toolName: 'mcp__editor_skaz_01234567__skaz_plan' } as never)).toBe(true);
+    expect(isPlanCall({ kind: 'work', workKind: 'tool', toolName: 'skaz_skaz_plan' })).toBe(true);
+    expect(isPlanCall({ kind: 'work', workKind: 'tool', toolName: 'mcp__editor_skaz_01234567__skaz_plan' })).toBe(true);
   });
 
-  it('transitions queued outbox rows to sent via markSent and retireMissing', () => {
+  it('marks only acknowledged queued outbox rows as sent', () => {
     const dir = mkdtempSync(join(tmpdir(), 'skaz-outbox-'));
     tempDirs.push(dir);
     const outbox = openBbChatOutbox(join(dir, 'outbox.db'));
@@ -60,6 +63,7 @@ describe('Group 2 BB & Electron regressions', () => {
       expect(outbox.get('req-1')?.phase).toBe('sent');
       expect(outbox.releasedCandidates().map((row) => row.requestId)).toEqual(['req-2']);
       outbox.retireMissing?.('chat-1', new Set());
+      expect(outbox.get('req-2')?.phase).toBe('uncertain');
       expect(outbox.releasedCandidates()).toHaveLength(0);
     } finally {
       outbox.close();
@@ -130,24 +134,25 @@ describe('Group 2 BB & Electron regressions', () => {
     tempDirs.push(dir);
     const outbox = openBbChatOutbox(join(dir, 'outbox.db'));
     try {
+      const client = { threads: { update } };
       const svc = createBbChatService({
         bindings,
         outbox,
-        getSession: () => ({
+        getSession: vi.fn().mockReturnValue({
           hostId: 'host-1',
           projectId: 'proj-1',
           libraryId: 'lib-1',
           workspace: dir,
-          client: { threads: { update } } as never,
+          client,
         }),
       });
       const resAdopt = await svc.dispatch({ op: 'configure', chatId: 'chat-adopt', model: 'gpt-5', reasoning: 'high' });
       expect(resAdopt).toEqual({ kind: 'done' });
-      expect(syncChat).toHaveBeenCalledWith('chat-adopt', { configure: true, model: 'gpt-5', reasoning: 'high' });
+      expect(syncChat).toHaveBeenCalledWith('chat-adopt', { configure: true, model: 'gpt-5', effort: 'high' });
 
       await svc.dispatch({ op: 'configure', chatId: 'chat-bound', model: 'gpt-5', reasoning: 'medium' });
       await svc.dispatch({ op: 'rename', chatId: 'chat-bound', title: 'New Name' });
-      expect(syncChat).toHaveBeenCalledWith('chat-bound', { configure: true, model: 'gpt-5', reasoning: 'medium' });
+      expect(syncChat).toHaveBeenCalledWith('chat-bound', { configure: true, model: 'gpt-5', effort: 'medium', provider_id: 'codex' });
       expect(syncChat).toHaveBeenCalledWith('chat-bound', { title: 'New Name' });
     } finally {
       outbox.close();
@@ -158,7 +163,7 @@ describe('Group 2 BB & Electron regressions', () => {
     const dir = mkdtempSync(join(tmpdir(), 'skaz-prod-act-'));
     tempDirs.push(dir);
     const { BbBackendError } = await import('./backend');
-    const calls: Array<Record<string, unknown>> = [];
+    const calls: Array<CapabilityObject> = [];
     const binding: BbChatBinding = {
       chat_id: 'chat-rec',
       thread_id: 'thr-rec',
@@ -173,15 +178,22 @@ describe('Group 2 BB & Electron regressions', () => {
       library_id: 'lib-1',
     };
     const backend = {
-      request: vi.fn(async (method: string, path: string, body?: unknown) => {
+      request: vi.fn().mockImplementation(async (method: string, path: string, body?: unknown) => {
         if (method === 'GET' && path.endsWith('/bindings/chat-rec')) {
           return binding;
         }
         if (method === 'POST' && path.endsWith('/compose')) {
+          expect(record(body)?.defer_profile).toBe(true);
           return { text: '' };
         }
+        if (method === 'POST' && path.endsWith('/check-dispatch')) {
+          expect(record(body)).toMatchObject({request_id: 'req-send-1', release_profile: true});
+          expect(calls).toHaveLength(2);
+          return { text: '<reply_check>Current rules</reply_check>' };
+        }
         if (method === 'POST' && path.endsWith('/activate')) {
-          const payload = body as Record<string, unknown>;
+          const payload = record(body);
+          if (!payload) { throw new Error('Missing activation request'); }
           if (payload.dispatch_message_id === undefined) {
             calls.push(payload);
             if (calls.length === 1) {
@@ -191,7 +203,7 @@ describe('Group 2 BB & Electron regressions', () => {
           return {
             binding,
             activation_id: 'act-new',
-            port: 12345,
+            port: 12_345,
             url: 'http://127.0.0.1:12345/kb/mcp/bb/thr-rec',
             expires_at_ms: Date.now() + 60_000,
             grant: 'g'.repeat(43),
@@ -224,7 +236,6 @@ describe('Group 2 BB & Electron regressions', () => {
       archivedAt: null,
       deletedAt: null,
     };
-    const unsupported = async (): Promise<never> => { throw new Error('Unexpected SDK call'); };
     const session = {
       hostId: 'host-1',
       projectId: 'proj-1',
@@ -238,7 +249,6 @@ describe('Group 2 BB & Electron regressions', () => {
           search: async () => ({ active: { results: [] }, archived: { results: [] } }),
           defaultExecutionOptions: unsupported,
           timeline: unsupported,
-          fork: unsupported,
           stop: async () => thread,
           retry: unsupported,
           pin: unsupported,
@@ -279,12 +289,12 @@ describe('Group 2 BB & Electron regressions', () => {
       },
     };
     const bootstrap = {
-      getSession: () => session,
+      getSession: vi.fn().mockReturnValue(session),
       whenReady: async () => undefined,
     };
     const svc = createProductBbChatService({
-      bootstrap: bootstrap as never,
-      backend: backend as never,
+      bootstrap,
+      backend,
       journalPath: join(dir, 'outbox.sqlite'),
     });
     try {
@@ -296,6 +306,9 @@ describe('Group 2 BB & Electron regressions', () => {
         context: {},
       });
       expect(reply, JSON.stringify(reply)).toMatchObject({ kind: 'sent', chatId: 'chat-rec' });
+      expect(queue?.content).toContainEqual({
+        type: 'text', visibility: 'agent-only', text: '<reply_check>Current rules</reply_check>',
+      });
       expect(calls).toHaveLength(2);
       expect(calls[0]?.replace_active).toBeUndefined();
       expect(calls[1]?.replace_active).toBe(true);
@@ -323,9 +336,9 @@ describe('Group 2 BB & Electron regressions', () => {
       },
     };
     const caps = createProductBbCapabilities({
-      bootstrap: { getSession: () => session as never },
+      bootstrap: { getSession: vi.fn().mockReturnValue(session) },
       backend: {
-        request: (async (_method: string, path: string) => {
+        request: vi.fn().mockImplementation(async (_method: string, path: string) => {
           if (path.includes('/bindings/')) {
             return {
               chat_id: 'chat-1', thread_id: 'thr-1', project_id: 'proj-1', host_id: 'host-1',
@@ -344,7 +357,7 @@ describe('Group 2 BB & Electron regressions', () => {
               undoable: false,
             }],
           };
-        }) as never,
+        }),
       },
     });
     const res = await caps({ op: 'product.list', chatId: 'chat-1' });

@@ -26,8 +26,6 @@
   transition: transform 140ms var(--ease), width 140ms var(--ease); }
 [data-motion=calm] .hm-modes__ink { transition: none; }
 .hm-center .cmp { box-shadow: var(--edge-ink); }
-.hm-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-.hm-chips .chip { background: color-mix(in oklab, var(--kb-bg) 86%, transparent); }
 .hm-card { position: absolute; z-index: 8; display: flex; flex-direction: column; width: 264px; padding: 13px 15px; pointer-events: none;
   background: var(--kb-over); border-radius: calc(var(--r-pop) * var(--sqk)); corner-shape: squircle; box-shadow: var(--edge-ink); }
 .hm-card h4 { order: 1; margin: 0 0 4px; font: 660 14.5px/1.3 var(--kb-font); letter-spacing: -0.008em; }
@@ -247,13 +245,6 @@
 .msg--asst:hover .msg__row, .msg__row:focus-within, .turn.is-last .msg__row { opacity: 1; }
 .stopped { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--kb-muted); font-size: 13px; --is: 15px; }
 .stopped button { color: var(--kb-text); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-.edit { display: grid; gap: 8px; max-width: 560px; }
-.edit textarea { width: 100%; min-height: 76px; padding: 12px 14px; border: 0; outline: none; resize: vertical;
-  background: var(--kb-raise); color: var(--kb-text); border-radius: calc(12px * var(--sqk)); corner-shape: squircle; font: inherit; font-size: 15px; line-height: 1.5; }
-.edit textarea:focus { box-shadow: inset 0 0 0 1.5px var(--kb-ink); }
-.edit__foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
-.edit__foot span { margin-right: auto; color: var(--kb-muted); font-size: 12.5px; }
-
 /* queue + archived */
 .qu { width: min(var(--dock-w), 100%); background: var(--kb-over); border-radius: calc(14px * var(--sqk)); corner-shape: squircle; box-shadow: var(--edge-ink); }
 .qu__head { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 14px; font-size: 13px; font-weight: 600; }
@@ -265,10 +256,11 @@
 .qu__fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 140ms var(--ease); }
 .qu[data-open=true] .qu__fold { grid-template-rows: 1fr; }
 .qu__fold > div { overflow: hidden; }
-.qu__fold ol { list-style: none; margin: 0; padding: 0 8px 8px; display: grid; gap: 2px; max-height: 22vh; overflow-y: auto; }
+.qu__fold ol { list-style: none; margin: 0; padding: 0 8px 8px; display: grid; grid-template-columns: minmax(0, 1fr);
+  gap: 2px; max-height: 22vh; overflow-y: auto; }
 .qu__row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 9px; font-size: 13px; }
 .qu__row:hover { background: var(--kb-hover); }
-.qu__row .ix { width: 14px; color: var(--kb-muted); font-size: 11.5px; text-align: right; }
+.qu__row .ix { flex: none; min-width: 14px; color: var(--kb-muted); font-size: 11.5px; text-align: right; }
 .qu__row .tx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .arch { width: min(var(--dock-w), 100%); display: flex; align-items: center; gap: 12px; padding: 14px 18px; background: var(--kb-over);
   border-radius: calc(var(--r-card) * var(--sqk)); corner-shape: squircle; box-shadow: var(--edge-ink); --is: 18px; }
@@ -466,5 +458,5 @@ mark.fd.cur { background: var(--kb-accent); color: var(--kb-on-accent); }
 .ch-dock[data-compact=true] .cmp { width: min(var(--dock-w-compact), 100%); padding: 4px 8px 4px 12px; cursor: text; }
 .ch-dock[data-compact=true] .cmp__field { max-height: 34px; overflow: hidden; padding: 6px 4px; font-size: 14.5px; white-space: nowrap; text-overflow: ellipsis; }
 .ch-dock[data-compact=true] .cmp__bar { max-height: 0; padding-top: 0; opacity: 0; overflow: hidden; visibility: hidden; box-shadow: none; }
-.ch-dock[data-compact=true] .cmp__mentions, .ch-dock[data-compact=true] .hm-chips, .ch-dock[data-compact=true] .ch-dock__status { display: none; }
+.ch-dock[data-compact=true] .cmp__mentions, .ch-dock[data-compact=true] .ch-dock__status { display: none; }
 [data-motion=calm] .ch-dock, [data-motion=calm] .ch-dock .cmp, [data-motion=calm] .ch-dock .cmp__field, [data-motion=calm] .ch-dock .cmp__bar { transition: none; }

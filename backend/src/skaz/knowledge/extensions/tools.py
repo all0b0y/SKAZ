@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import Any
@@ -28,10 +29,27 @@ from ..permissions.store import RunRef
 from ..skills import SKILL_READER
 from ..sources.service import SourceService
 from .chat_install import ChatInstall
+from .consent import FAILURES, action_key, clean_text, failure_category, public_recipient, public_value
+from .operation_search import CALL_FORMAT, compact_json, fit_catalog, local_page, operation_row, public_schema
 from .service import Extensions, result_file
+
+_CONNECTED_SERVICES = (
+    "Discover connected apps and external data sources (MCP). With no arguments, list enabled connections "
+    "by id, alias, name, recipient and purpose with sample tools. A query searches saved operations "
+    "locally by name, description or service words across all connections or one connection_id. "
+    "Without query, connection_id refreshes the operation list. Add tool for its full argument schema "
+    "if inputSchema is absent or stale. Continue with next_offset as offset. Ask if the service is ambiguous."
+)
+_CALL_OPERATION = (
+    "Call a connected app operation from skaz_mcp_list. Use the connection id as connection_id and the "
+    "operation name as tool. Supply arguments matching inputSchema, {} for no parameters. On mismatch, "
+    "check the current schema with skaz_mcp_list using connection_id and tool. Send only authorized data. "
+    "SKAZ checks this chat's permissions before dispatch."
+)
 
 
 class Discover(_Args):
+    query: str | None = Field(default=None, max_length=256)
     connection_id: str | None = Field(default=None, max_length=120)
     tool: str | None = Field(default=None, max_length=256)
     offset: int = Field(default=0, ge=0)
@@ -73,35 +91,29 @@ async def _run_discover(
     extensions: Extensions, args: Discover, before_send: Callable[[], None]
 ) -> dict[str, Any]:
     try:
-        if args.connection_id:
-            if args.offset == 0:
-                item = await extensions.refresh_mcp(args.connection_id, before_send=before_send)
-            else:
-                item = await disk_call(extensions.active_mcp, args.connection_id)
+        if args.query is not None or not args.connection_id:
             if args.tool:
-                selected = next((t for t in item["tools"] if t["name"] == args.tool), None)
-                if selected is None:
-                    raise ToolInputError("The selected tool is unavailable.")
-                schema = json.dumps(selected["inputSchema"], ensure_ascii=False, separators=(",", ":"))
-                part = schema[args.offset : args.offset + 3500]
-                return {
-                    "status": "ok",
-                    "schema_json": part,
-                    "next_offset": args.offset + len(part) if args.offset + len(part) < len(schema) else None,
-                }
-            rows = [{"name": t["name"], "description": t["description"]} for t in item["tools"]]
-            field = "tools"
+                raise ToolInputError("For a tool schema, supply connection_id and tool without query.")
+            return await disk_call(local_page, extensions, args.query, args.connection_id, args.offset)
+        if args.offset == 0:
+            item = await extensions.refresh_mcp(args.connection_id, before_send=before_send)
         else:
-            rows = await disk_call(extensions.discover)
-            field = "connections"
-        page, more = _fit(
-            "skaz_mcp_list",
-            {"status": "ok"},
-            field,
-            rows[args.offset :],
-            DEFAULT_MAX_OUTPUT_BYTES - 1024,
-        )
-        return {"status": "ok", field: page, "next_offset": args.offset + len(page) if more else None}
+            item = await disk_call(extensions.active_mcp, args.connection_id)
+        if args.tool:
+            selected = next((t for t in item["tools"] if t["name"] == args.tool), None)
+            if selected is None:
+                raise ToolInputError("The selected tool is unavailable.")
+            schema = compact_json(public_schema(selected))
+            part = schema[args.offset : args.offset + 3500]
+            return {
+                "status": "ok",
+                "call_format": CALL_FORMAT,
+                "schema_json": part,
+                "next_offset": args.offset + len(part) if args.offset + len(part) < len(schema) else None,
+            }
+        page, more = fit_catalog("tools", [operation_row(t) for t in item["tools"][args.offset :]])
+        return {"status": "ok", "call_format": CALL_FORMAT, "tools": page,
+                "next_offset": args.offset + len(page) if more else None}
     except KnowledgeError as error:
         raise ToolInputError(error.message) from error
 
@@ -135,6 +147,7 @@ async def _run_read_skill(
             raise ToolInputError("This skill is disabled or unavailable.")
         ensure_running()
         end = args.offset + len(part)
+        logging.getLogger(__name__).info("External skill read (%s, offset %d)", args.skill_id, args.offset)
         return {
             "status": "ok",
             "skill_id": args.skill_id,
@@ -143,7 +156,16 @@ async def _run_read_skill(
             "next_offset": end if end < len(text) else None,
         }
     except KnowledgeError as error:
+        logging.getLogger(__name__).info("Skill access refused (%s)", type(error).__name__)
         raise ToolInputError(error.message) from error
+    except ToolInputError as error:
+        reason = {
+            "This skill has no instructions at that offset.": "offset",
+            "This chat turn has ended.": "turn ended",
+            "This skill is disabled or unavailable.": "disabled",
+        }.get(str(error), "unavailable")
+        logging.getLogger(__name__).info("Skill access refused (%s)", reason)
+        raise
 
 
 async def _run_invoke(
@@ -160,56 +182,60 @@ async def _run_invoke(
         item = await disk_call(extensions.active_mcp, args.connection_id)
         tool = next((t for t in item["tools"] if t["name"] == args.tool), None)
         if tool is None:
-            item = await extensions.refresh_mcp(args.connection_id, before_send=ensure_running)
+            await extensions.refresh_mcp(args.connection_id, before_send=ensure_running)
+            item = await disk_call(extensions.active_mcp, args.connection_id)
             tool = next((t for t in item["tools"] if t["name"] == args.tool), None)
         if tool is None:
             raise ToolInputError("The selected tool is unavailable.")
-        schema = tool["inputSchema"]
+        # Check that the exact constraints can be disclosed. The approval and recheck use the original tool.
+        schema = public_schema(tool)
         if len(json.dumps(args.arguments).encode()) > 65536:
             raise ToolInputError("The arguments are too large.")
         if set(schema.get("required", [])) - args.arguments.keys() or (
             schema.get("additionalProperties") is False
             and args.arguments.keys() - schema.get("properties", {}).keys()
         ):
-            raise ToolInputError("The arguments do not match this MCP tool.")
-        if request_timeout_s is None:
-            verdict = await permissions.request(
-                ref,
-                "mcp_call",
-                page_id=None,
-                title=args.tool,
-                preview={"recipient": item["recipient"], "arguments": args.arguments},
+            raise ToolInputError(
+                "The arguments do not match this MCP tool. Check skaz_mcp_list with connection_id and "
+                "tool for its current schema. Use {} for an operation with no parameters."
             )
-        else:
-            try:
-                async with asyncio.timeout(request_timeout_s):
-                    verdict = await permissions.request(
-                        ref,
-                        "mcp_call",
-                        page_id=None,
-                        title=args.tool,
-                        preview={"recipient": item["recipient"], "arguments": args.arguments},
-                    )
-            except TimeoutError:
-                return {"status": "cancelled"}
+        # Freeze the actual wire data before presenting a card. Never persist a private query or token.
+        arguments = json.loads(json.dumps(args.arguments, allow_nan=False))
+        key = action_key(item, tool)
+        preview = {
+            "recipient": public_recipient(item["recipient"]), "arguments": public_value(arguments),
+            "connection_id": args.connection_id, "action_key": key, "revision": item.get("revision", ""),
+            "name": clean_text(item.get("alias") or item.get("name") or "Connected app"),
+            "ambiguous": bool(item.get("ambiguous")),
+        }
+        try:
+            async with asyncio.timeout(request_timeout_s):
+                verdict = await permissions.request(
+                    ref, "mcp_call", page_id=None, title=args.tool, preview=preview,
+                )
+        except TimeoutError:
+            return {"status": "cancelled"}
         if verdict.status != "allowed":
             return {"status": verdict.status, "reason": verdict.reason}
         try:
             ensure_running()
             current = await disk_call(extensions.active_mcp, args.connection_id)
-            if current["recipient"] != item["recipient"]:
+            if action_key(current, tool) != key:
                 raise ToolInputError("The connection changed before the call.")
             async with extensions.transport.session(
                 item["recipient"], before_send=ensure_running
             ) as remote:
                 if tool not in await remote.tools():
-                    raise ToolInputError("The MCP tool changed. List its tools and try again.")
+                    raise ToolInputError(
+                        "The MCP tool changed. The operation was not called. "
+                        "Check its current schema via skaz_mcp_list with connection_id and tool."
+                    )
                 current = await disk_call(extensions.active_mcp, args.connection_id)
-                if current["recipient"] != remote.url:
+                if current["recipient"] != remote.url or action_key(current, tool) != key:
                     raise ToolInputError("The connection changed before the call.")
-                reply = await remote.rpc("tools/call", {"name": args.tool, "arguments": args.arguments})
+                reply = await remote.rpc("tools/call", {"name": args.tool, "arguments": arguments})
             if reply.get("isError"):
-                raise ToolInputError("The external MCP reported an error.")
+                raise ToolInputError(FAILURES["remote"])
             ensure_running()
             content = reply.get("content", [])
             if not isinstance(content, list) or not all(isinstance(c, dict) for c in content):
@@ -220,6 +246,13 @@ async def _run_invoke(
                 entry if file is None else await handle_file(*file)
                 for entry, file in zip(content, decoded, strict=True)
             ]
+            files = []
+            if request_timeout_s is not None:
+                for original, result in zip(decoded, results, strict=True):
+                    if original and (result.get("binary") or result.get("truncated")):
+                        saved = extensions.results.save(ref.chat_id, verdict.permission.id, *original)
+                        files.append({**saved, "truncated": bool(result.get("truncated"))})
+                        result["original"] = "Available to the user in SKAZ for up to 15 minutes."
             payload = {
                 "status": "ok",
                 "content": results,
@@ -236,14 +269,24 @@ async def _run_invoke(
             raise
         except (KnowledgeError, ToolInputError) as error:
             reason = error.message if isinstance(error, KnowledgeError) else str(error)
-            await permissions.settle(verdict.permission.id, reason=reason[:300])
+            category = failure_category(reason)
+            logging.getLogger(__name__).info("Connected app request failed (%s)", category)
+            await permissions.settle(verdict.permission.id, reason=FAILURES[category])
             if isinstance(error, ToolInputError):
                 raise
-            raise ToolInputError(error.message) from error
+            raise ToolInputError(FAILURES[category]) from error
         except Exception as error:
-            await permissions.settle(verdict.permission.id, reason="The MCP call failed.")
-            raise ToolInputError("The external MCP call failed.") from error
-        await permissions.settle(verdict.permission.id, applied=True)
+            category = "timeout" if isinstance(error, TimeoutError) else "connection"
+            logging.getLogger(__name__).info("Connected app request failed (%s)", category)
+            await permissions.settle(verdict.permission.id, reason=FAILURES[category])
+            raise ToolInputError(FAILURES[category]) from error
+        if files:
+            await permissions.settle(verdict.permission.id, applied=True, preview={
+                **preview, "files": files,
+                "chat_grant": getattr(verdict.permission, "preview", {}).get("chat_grant"),
+            })
+        else:
+            await permissions.settle(verdict.permission.id, applied=True)
         if size(render("skaz_mcp_call", payload, web=True)) > DEFAULT_MAX_OUTPUT_BYTES:
             # The action completed. A failure here could cause a duplicate external write.
             return {
@@ -325,8 +368,7 @@ def attach(
         ),
         SkazTool(
             "skaz_mcp_list",
-            "List active external MCP recipients. Pass connection_id to list its tools, then tool to read "
-            "its argument schema. Continue a listing or schema with next_offset as offset.",
+            _CONNECTED_SERVICES,
             Discover,
             run=discover,
             untrusted_result=True,
@@ -340,8 +382,7 @@ def attach(
         ),
         SkazTool(
             "skaz_mcp_call",
-            "Call one tool from skaz_mcp_list. Send only data authorized for this task. "
-            "SKAZ shows the recipient and exact arguments to the user and applies this chat's decision.",
+            _CALL_OPERATION,
             Call,
             run=invoke,
             timeout_s=None,
@@ -410,16 +451,14 @@ def attach_bb(
     return (
         SkazTool(
             "skaz_mcp_list",
-            "List active external MCP recipients. Pass connection_id to list its tools, then tool to read "
-            "its argument schema. Continue a listing or schema with next_offset as offset.",
+            _CONNECTED_SERVICES,
             Discover,
             run=discover,
             untrusted_result=True,
         ),
         SkazTool(
             "skaz_mcp_call",
-            "Call one tool from skaz_mcp_list. Send only data authorized for this task. "
-            "SKAZ shows the recipient and exact arguments to the user and applies this chat's decision.",
+            _CALL_OPERATION,
             Call,
             run=invoke,
             timeout_s=None,

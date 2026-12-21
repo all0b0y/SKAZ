@@ -4,14 +4,16 @@ import type { ReactNode } from 'react'
 import type { KbCanvasBlock } from '../../types'
 import Rich from '../../shared/rich'
 import { LiveCanvas, ReadyCanvas } from '.'
+import { CanvasTurn } from './state'
 import { componentsOf, readStreamingPreview, readValues, splitCanvas } from './messages'
 import { Draft } from './schema'
+import type { JsonObj } from './messages'
 import { sortRows } from './catalog'
 
 vi.mock('../../shared/markdown', async load => ({ ...await load<{ prepareMarkdown: () => void }>(),
   Formatted: (props: { text: string; marks?: ReadonlyArray<ReactNode>; inline?: boolean }) => <Rich {...props} inline={props.inline ?? false} /> }))
 
-const line = (...components: Array<Record<string, unknown>>) => JSON.stringify({ updateComponents: { components } })
+const line = (...components: Array<JsonObj>) => JSON.stringify({ updateComponents: { components } })
 const ids = (draft: Draft) => draft.tree().map(c => c.id)
 
 it('cuts canvas fences out of prose, keeps an open one to the end and holds back a label still being written', () => {
@@ -183,7 +185,7 @@ it('updates Scene shapes, Stat calc/format, Toggle visibility and formula Chart 
   expect(container.querySelector('.cv-stat strong')?.textContent).toBe('4 cm')
   expect(container.querySelectorAll('.cv-scene svg > path')).toHaveLength(1)
 
-  const rangeInput = container.querySelector('input[type="range"]') as HTMLInputElement
+  const rangeInput = within(container).getByRole('slider', {name: /Radius/u})
   await act(async () => { fireEvent.change(rangeInput, { target: { value: '5' } }) })
   expect(circle().getAttribute('r')).toBe('50')
   expect(container.querySelector('.cv-stat strong')?.textContent).toBe('10 cm')
@@ -211,7 +213,7 @@ it('preserves user slider changes while LiveCanvas streams subsequent updateComp
   )
   const { container, rerender } = render(<LiveCanvas body={dm + '\n' + l1 + '\n'} closed={false} />)
   expect(container.querySelector('.cv-stat strong')?.textContent).toBe('2x')
-  const slider = container.querySelector('input[type="range"]') as HTMLInputElement
+  const slider = within(container).getByRole('slider')
   await act(async () => { fireEvent.change(slider, { target: { value: '7' } }) })
   expect(container.querySelector('.cv-stat strong')?.textContent).toBe('7x')
 
@@ -259,7 +261,7 @@ it('repairs transposed trailing brackets on completed JSONL lines while waiting 
 })
 
 it('renders backend-serialized Scene and Chart components containing null optional fields', () => {
-  const serialized = {
+  const serialized: KbCanvasBlock = {
     kind: 'canvas',
     title: null,
     components: [
@@ -288,7 +290,7 @@ it('renders backend-serialized Scene and Chart components containing null option
         ],
       },
     ],
-  } as unknown as KbCanvasBlock
+  }
   const { container } = render(<ReadyCanvas block={serialized} />)
   expect(container.querySelectorAll('.cv-scene')).toHaveLength(1)
   expect(container.querySelectorAll('.cv-scene g > rect')).toHaveLength(1)
@@ -335,7 +337,7 @@ it('renders optional midpoint labels on Scene lines and keeps valid shapes when 
       },
       { id: 'badScene', component: 'Scene', elements: [{ shape: 'path', d: 'javascript:alert(1)' }] },
     ],
-  } as unknown as KbCanvasBlock
+  }
   const { container } = render(<ReadyCanvas block={mixed} />)
   expect(container.querySelectorAll('.cv-scene')).toHaveLength(1)
   expect(container.querySelectorAll('.cv-scene g > rect')).toHaveLength(1)
@@ -360,11 +362,11 @@ it('wraps and scales long Scene labels into multi-line tspan elements to fit nar
         ],
       },
     ],
-  } as unknown as KbCanvasBlock
+  }
   const { container } = render(<ReadyCanvas block={narrow} />)
   const spans = [...container.querySelectorAll('.cv-scene-lbl tspan')]
   expect(spans.length).toBeGreaterThanOrEqual(2)
-  const labelText = container.querySelector('.cv-scene-lbl') as SVGTextElement | null
+  const labelText = container.querySelector<SVGTextElement>('.cv-scene-lbl')
   expect(labelText?.textContent).toBe('Эмбеддинг + позиция')
   expect(Number.parseFloat(labelText?.style.fontSize || '13')).toBeLessThanOrEqual(13)
 })
@@ -395,7 +397,7 @@ it('moves control rows emitted above a Scene into a bottom .cv-deck without .cv-
       },
       { id: 'cap', component: 'Text', variant: 'caption', text: 'Toggle phases below.' },
     ],
-  } as unknown as KbCanvasBlock
+  }
   const { container } = render(<ReadyCanvas block={block} />)
   const scene = container.querySelector('.cv-scene')!
   const deck = container.querySelector('.cv-deck')!
@@ -424,7 +426,7 @@ it('anchors positive-only growth line charts at zero without negative ticks and 
         series: [{ name: 'Balance', values: [100_000, 500_000, 2_338_000] }],
       },
     ],
-  } as unknown as KbCanvasBlock
+  }
   const { container } = render(<ReadyCanvas block={block} />)
   const yTicks = [...container.querySelectorAll('.cv-ln svg > g > text')].map(el => el.textContent ?? '')
   expect(yTicks.some(t => t.startsWith('-'))).toBe(false)
@@ -450,7 +452,7 @@ it('formats raw floating-point @call calc results in Stat cleanly', () => {
         value: { '@call': 'calc', args: { expr: 'p * (1 + r)^n' } },
       },
     ],
-  } as unknown as KbCanvasBlock
+  }
   const { container } = render(<ReadyCanvas block={block} />)
   const text = container.querySelector('.cv-stat strong')?.textContent ?? ''
   expect(text).not.toContain('215892.4997')
@@ -460,7 +462,7 @@ it('formats raw floating-point @call calc results in Stat cleanly', () => {
 
 it('promotes a sole alternate root container in Draft, flips peak tooltips below, draws bar zero lines, and halos line labels', async () => {
   const draft = new Draft()
-  draft.add([
+  const source: KbCanvasBlock['components'] = [
     { id: 'root2', component: 'Column', children: ['bar', 'ln', 'sc'] },
     { id: 'bar', component: 'Chart', variant: 'bar', labels: ['A', 'B'], series: [{ name: 'Delta', values: [-20, 40] }] },
     { id: 'ln', component: 'Chart', variant: 'line', labels: ['1', '2'], series: [{ name: 'Peak', values: [100, 10] }] },
@@ -471,10 +473,10 @@ it('promotes a sole alternate root container in Draft, flips peak tooltips below
       height: 120,
       elements: [{ shape: 'line', x1: 20, y1: 60, x2: 280, y2: 60, arrow: 'end', label: 'Потеря' }],
     },
-  ])
-  const components = draft.tree()
-  expect(components[0]?.id).toBe('root')
-  const { container } = render(<ReadyCanvas block={{ kind: 'canvas', title: null, components } as unknown as KbCanvasBlock} />)
+  ]
+  draft.add(source)
+  expect(draft.tree()[0]?.id).toBe('root')
+  const { container } = render(<ReadyCanvas block={{ kind: 'canvas', title: null, components: source }} />)
   expect(container.querySelectorAll('.cv-bar-zero')).toHaveLength(2)
   expect(container.querySelector('.cv-scene-line-lbl')?.textContent).toBe('Потеря')
   const slider = screen.getByRole('slider', { name: 'Peak' })
@@ -493,7 +495,7 @@ it('moves a Card wrapping controls into the bottom .cv-deck below Scene and rend
       { id: 'tg', component: 'Toggle', label: 'Active', value: { '@path': '/on' } },
       { id: 'sc', component: 'Scene', width: 200, height: 100, elements: [{ shape: 'circle', cx: 100, cy: 50, r: 20 }] },
     ],
-  } as unknown as KbCanvasBlock
+  }
   const { container } = render(<ReadyCanvas block={block} />)
   const scene = container.querySelector('.cv-scene')!
   const deck = container.querySelector('.cv-deck')!
@@ -511,9 +513,10 @@ it('recovers valid components from a multi-component line with a mid-line brace 
   const { values } = readValues(badLine + '\n')
   const comps = componentsOf(values)
   expect(comps).toHaveLength(2)
-  expect(comps.map(c => (c as { id?: string }).id)).toEqual(['s1', 's2'])
+  expect(comps).toMatchObject([{ id: 's1' }, { id: 's2' }])
 })
 
+const wrapper = ({children}:{children:ReactNode}) => <CanvasTurn chatId="chat" turnId="slider">{children}</CanvasTurn>
 it('preserves user slider changes across the LiveCanvas to ReadyCanvas handoff', async () => {
   const dm = JSON.stringify({ updateDataModel: { path: '/', value: { k: 2 } } })
   const body = dm + '\n' + line(
@@ -521,7 +524,7 @@ it('preserves user slider changes across the LiveCanvas to ReadyCanvas handoff',
     { id: 'sl', component: 'Slider', label: 'Gain', value: { '@path': '/k' }, min: 1, max: 10, step: 1 },
     { id: 'st', component: 'Stat', value: { '@call': 'format', args: { template: '{k}x' } }, label: 'Factor' },
   ) + '\n'
-  const live = render(<LiveCanvas body={body} closed={false} />)
+  const live = render(<LiveCanvas body={body} closed={false} />, {wrapper})
   const slider = live.container.querySelector<HTMLInputElement>('input[type="range"]')
   expect(slider).not.toBeNull()
   await act(async () => {
@@ -539,13 +542,13 @@ it('preserves user slider changes across the LiveCanvas to ReadyCanvas handoff',
       { id: 'sl', component: 'Slider', label: 'Gain', value: { '@path': '/k' }, min: 1, max: 10, step: 1 },
       { id: 'st', component: 'Stat', value: { '@call': 'format', args: { template: '{k}x' } }, label: 'Factor' },
     ],
-  } as unknown as KbCanvasBlock
-  const ready = render(<ReadyCanvas block={readyBlock} />)
+  }
+  const ready = render(<ReadyCanvas block={readyBlock} />, {wrapper})
   expect(ready.container.querySelector('.cv-stat strong')?.textContent).toBe('8x')
 })
 
 it('renders clean nice-step X-axis ticks on formula line plots instead of arbitrary sample indices', () => {
-  const plotBlock = {
+  const plotBlock: KbCanvasBlock = {
     kind: 'canvas',
     title: null,
     data_model: { P: 100_000, r: 8 },
@@ -560,7 +563,7 @@ it('renders clean nice-step X-axis ticks on formula line plots instead of arbitr
         series: [{ name: 'Compound', expr: 'P * (1 + r/100)^x' }],
       },
     ],
-  } as unknown as KbCanvasBlock
+  }
   const { container } = render(<ReadyCanvas block={plotBlock} />)
   const xTickTexts = [...container.querySelectorAll('.cv-ln svg > text:not(.cv-xlbl)')].map(el => el.textContent)
   expect(xTickTexts).toEqual(['0', '5', '10', '15', '20', '25'])

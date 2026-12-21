@@ -18,6 +18,7 @@ import type {
 
 type InvokeMethods = {
   [CHANNELS.bbWarmup]: PaperDesktop['warmup'];
+  [CHANNELS.paperDraft]: PaperDesktop['draft'];
   [CHANNELS.paperCopy]: PaperDesktop['copyText'];
   [CHANNELS.paperPreferences]: PaperDesktop['preferences'];
   [CHANNELS.paperSetPreference]: PaperDesktop['setPreference'];
@@ -207,6 +208,7 @@ contextBridge.exposeInMainWorld('skaz', api);
 const paper: PaperDesktop = {
   warmup: () => invoke(CHANNELS.bbWarmup),
   bbPhase: async () => (await invoke(CHANNELS.bbStatus))?.phase ?? 'waiting',
+  draft: (key, value) => invoke(CHANNELS.paperDraft, key, value),
   copyText: text => invoke(CHANNELS.paperCopy, text),
   onHidden(change) {
     const handler = (_event: Electron.IpcRendererEvent, hidden: boolean) => change(hidden);

@@ -8,6 +8,7 @@ import type { BbChatRequest, BbChatResponse } from '../../frontend/src/api/bbCha
 import type { PaperChatListener } from '../paperContract';
 import { createBbBatchExport } from './batchExport';
 import { createBbChatWatch } from './chatWatch';
+import { createChatActivity } from './chatActivity';
 import { bbChatContent } from './content';
 import { createProductBbChatService } from './chatProduct';
 import { registerBbIpc } from './ipc';
@@ -28,8 +29,9 @@ interface FeatureOptions {
 }
 
 export function startBbFeatures({ bootstrap, backend, profileDirectory, expectedId, invalidate, consumeTarget, onAccountsChanged, warn }: FeatureOptions) {
+  const activity = createChatActivity(bootstrap, invalidate);
   const chats = createProductBbChatService({
-    bootstrap, backend, warn, journalPath: path.join(profileDirectory, 'bb-chat-outbox.sqlite'),
+    bootstrap, backend, warn, observe:activity.observe, journalPath: path.join(profileDirectory, 'bb-chat-outbox.sqlite'),
   });
   const capabilities = createProductBbCapabilities({ bootstrap, backend });
   const providers = createBbProviders({
@@ -41,16 +43,22 @@ export function startBbFeatures({ bootstrap, backend, profileDirectory, expected
   const deletion = createBbArchivedDeletion(bootstrap, backend);
   const changing = new Set<string>();
   const unbusy = [
-    bbActivity.addBusy(() => changing.size > 0 || chats.busy() || providers.busy()),
+    bbActivity.addBusy(async () => changing.size > 0 || providers.busy() || await chats.busy()
+      || changing.size > 0 || providers.busy()),
     bbActivity.addBusy(async () => {
       const session = bootstrap.getSession();
       if (!session) { return false; }
       const page = await session.client.threads.list({ projectId: session.projectId, includeHidden: true, limit: 100 });
-      return JSON.stringify(page).match(/"status":"(?:active|starting|stopping)"|"hasPendingInteraction":true/u) !== null;
+      return session !== bootstrap.getSession() ||
+        JSON.stringify(page).match(/"status":"(?:active|running|starting|stopping)"|"hasPendingInteraction":true/u) !== null;
     }),
   ];
-  const ready = () => bootstrap.whenReady(READY_BUDGET_MS);
+  const ready = async () => { await bootstrap.whenReady(READY_BUDGET_MS); };
   async function chat(request: BbChatRequest): Promise<BbChatResponse> {
+    if (request.op === 'send' && request.startedAt === undefined) { request = { ...request, startedAt: Date.now() }; }
+    // Track a cold send before waiting for BB. Stop must never queue behind startup.
+    if (request.op === 'send') {return chats.dispatch(request,ready);}
+    if (request.op === 'cancelSend') {return chats.dispatch(request);}
     await ready();
     if (request.op === 'saveAnswer' || request.op === 'saveChat' || request.op === 'export') {
       return bbChatContent(request, (snapshot) => chats.snapshotForContent(snapshot), backend, bootstrap);
@@ -91,6 +99,7 @@ export function startBbFeatures({ bootstrap, backend, profileDirectory, expected
   return {
     prepareRuntimeGrants: chats.prepareRuntimeGrants,
     async close() {
+      activity.stop();
       events.stop();
       for (const remove of unbusy) { remove(); }
       const results = await Promise.allSettled([background.stop(), providers.close()]);

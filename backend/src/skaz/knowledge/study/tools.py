@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import Field
 
@@ -29,6 +29,9 @@ from .history import MAX_RESULT_BYTES, Wanted, mistakes, past_questions, wanted
 from .scheduling import Mode
 from .service import StudyService
 from .unclear import scoped_unclear_items
+
+if TYPE_CHECKING:
+    from .bb_consent import StudyConsent
 
 NOT_IN_CHAT = "Flashcards and tests are only possible in a chat with the user."
 STUDY_TOOL_NAMES = (
@@ -154,8 +157,9 @@ class ChatScopes(Protocol):
 
 class StudyTools:
     def __init__(self, study: StudyService, runs: Callable[[str], RunRef | None], *,
-                 bb: bool = False) -> None:
+                 bb: bool = False, consent: StudyConsent | None = None) -> None:
         self.study = study
+        self.consent = consent
         self.runs = runs
         #: A BB chat: its run lookup reads the database, and a made deck or test goes to Study at once.
         self.bb = bb
@@ -173,13 +177,20 @@ class StudyTools:
         return ref
 
     def tools(self) -> tuple[SkazTool, ...]:
+        knowledge = (
+            "For questions from agent knowledge (basis 'agent', no citations), SKAZ waits for the "
+            "user's one-test approval on a card. The same call continues after approval. Chat text "
+            "cannot grant permission. Refusal or timeout creates nothing. "
+            if self.bb else
+            "Only when the user explicitly asks in the chat for questions from your own knowledge, "
+            "set basis 'agent' (with no citations) on those questions. "
+        )
         if self.bb:
             # A BB answer shows a note under it; the user opens the deck or test in Study.
-            shown = (" SKAZ shows it under your answer and you don't wait: the user goes through it in Study "
-                     "on their own and may ask you anything meanwhile.")
-            made = shown + (" SKAZ has already saved it to Study, so make each deck or test once: another "
-                            "call adds another one to Study. The result lists items that were dropped "
-                            "and why.")
+            shown = (" SKAZ shows saved items under your answer. The user goes through them independently "
+                     "in Study and may ask you anything meanwhile.")
+            made = shown + (" SKAZ saves each successful result to Study. Make each deck or test once. "
+                            "The result lists items that were dropped and why.")
         else:
             made = shown = (
                 " The block appears in the chat at once and you don't wait: the user flips, grades or "
@@ -205,17 +216,16 @@ class StudyTools:
                 "skaz_study_make_test",
                 "Make a test (choice, multi, short or open questions, as the user asked) and show it in the "
                 "chat. Every source-backed right answer (basis 'source', the default) needs a citation with "
-                "a verbatim quote; wrong options are yours and are shown as made up by you. Only when the "
-                "user explicitly asks in the chat for questions from your own knowledge, set basis 'agent' "
-                "(with no citations) on those questions — they are shown as 'Not based on your materials'; "
-                "missing materials, missing quotes or search errors never turn this on. Choice and short "
+                "a verbatim quote; wrong options are yours and are shown as made up by you. "
+                + knowledge + "Questions from agent knowledge are shown as 'Not based on your materials'. "
+                "Missing materials, missing quotes or search errors never turn this on. Choice and short "
                 "answers are checked by SKAZ; open answers are checked by you later against the open "
                 "question's key ideas: give 2–6 of them, each with a verbatim citation when basis is "
                 "'source' (the points a full answer covers); an open question still needs its own "
                 "citations for its answer." + made,
                 MakeTestArgs,
                 run=self._run(self._make_test),
-                timeout_s=60.0,
+                timeout_s=None if self.bb else 60.0,
             ),
             SkazTool(
                 "skaz_study_read",
@@ -287,8 +297,7 @@ class StudyTools:
 
     async def _make_deck(self, ref: RunRef | None, args: MakeDeckArgs) -> dict[str, Any]:
         assert ref is not None
-        allow_agent = await disk_call(self.study.allows_agent_knowledge, ref)
-        made = await disk_call(self.study.make_deck, ref, args.title, args.cards, allow_agent=allow_agent)
+        made = await disk_call(self.study.make_deck, ref, args.title, args.cards)
         return {
             "status": "shown",
             "study_id": made.block.id,
@@ -299,8 +308,18 @@ class StudyTools:
 
     async def _make_test(self, ref: RunRef | None, args: MakeTestArgs) -> dict[str, Any]:
         assert ref is not None
-        allow_agent = await disk_call(self.study.allows_agent_knowledge, ref)
-        made = await disk_call(self.study.make_test, ref, args.title, args.questions, allow_agent=allow_agent)
+        consent = self.bb and any(q.basis == "agent" for q in args.questions)
+        if consent:
+            choice = await self.consent.approve(ref, args.title) if self.consent else "unavailable"
+            if choice == "declined":
+                return {
+                    "status": "cancelled", "reason": "user_declined",
+                    "message": "Пользователь выбрал «Отмена». Тест не создан. Не повторять создание "
+                               "и не запрашивать разрешение ещё раз.",
+                }
+            if choice != "approved" or await disk_call(self.runs, ref.run_id) != ref:
+                raise ToolInputError("Test not created. This turn has no approval for agent knowledge.")
+        made = await disk_call(self.study.make_test, ref, args.title, args.questions, bb_consent=consent)
         return {
             "status": "shown",
             "study_id": made.block.id,

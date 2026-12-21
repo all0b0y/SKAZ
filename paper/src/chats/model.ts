@@ -1,19 +1,28 @@
 import { api, get, send, toast } from '../core'
+import { finalMessage } from '../../../frontend/src/api/bbPresentation'
+import { canvasTurnId } from '../../../frontend/src/api/bbCanvas'
+import { mergeBbChatMessages } from '../../../frontend/src/kb/api/bbChatClient'
+import { splitCanvas } from './canvas/messages'
+import { compactWebNotices, finalAnswerText, knowledgeLabel } from '../shared/liveMarkdown'
+import { ru } from './workLabels'
+import { canvasIdentity, exportedCanvasText, forgetCanvas, visibleCanvasText } from './canvas/state'
+import { CanvasSyncError, preferenceKey, savedCanvasChanges } from './canvas/preferences'
 import type {
-  BbChatMessage, BbChatRequest, BbChatResponse, BbChatSend, BbChatSnapshot,
+  BbChatCursor, BbChatMessage, BbChatRequest, BbChatResponse, BbChatSend, BbChatSnapshot,
   BbCapabilityRequest, KbChatExport, KbChatSummary, KbCitation, KbMessagePart,
 } from '../types'
 
 export type Snapshot = Extract<BbChatResponse, { kind: 'snapshot' }>
 export type Conversation = Omit<Snapshot, 'source'> & { source: 'archive' | 'bb' | 'adoptable' }
-export type Draft = Omit<BbChatSend, 'op' | 'requestId' | 'chatId'>
-export type Entry = KbChatSummary & { legacy?: boolean }
-export type Turn = { id: string; question?: BbChatMessage; answers: Array<BbChatMessage> }
+export type Draft = Omit<BbChatSend, 'op' | 'requestId' | 'chatId'> & { requestId?: string }
+export type Entry = KbChatSummary & { legacy?: boolean; chainIds?: Array<string> }
+export type { BbTurn as Turn } from '../../../frontend/src/api/bbTurns'
+export { asTurns, turnOrigin } from '../../../frontend/src/api/bbTurns'
 export const engineNames = { codex: 'Codex', claude_code: 'Claude Code', opencode: 'OpenCode', hermes: 'Hermes' }
 
 export const chatPath = (id: string) => '/kb/chats/' + encodeURIComponent(id)
-// Older copies carry this prefix in storage. Display them without issuing a rename.
-export const chatTitle = (title: string) => title.replace(/^(?:Branch of )+/u, '') || 'Chat'
+// Only the creator knows if a title was generated. A prefix can be literal.
+export const chatTitle = (title: string) => title || 'Chat'
 
 function displayChat(chat: BbChatSnapshot): BbChatSnapshot {
   const title = chatTitle(chat.title)
@@ -34,8 +43,12 @@ export async function capability(request: BbCapabilityRequest) {
   return reply
 }
 
-export async function readConversation(chatId: string): Promise<Conversation> {
+export async function readConversation(chatId: string): Promise<Conversation | Extract<BbChatResponse, {kind:'redirect'}>> {
   const reply = api.bbChat ? await api.bbChat({ op: 'snapshot', chatId }) : undefined
+  if (reply?.kind === 'redirect') {
+    if (!reply.chatId || reply.chatId === chatId) {throw new Error('Could not verify the continuation.')}
+    return reply
+  }
   if (reply?.kind === 'snapshot') {return { ...reply, chat: displayChat(reply.chat) }}
   if (reply?.kind === 'adoptable') {
     // An empty chat created from a recording or Explore gets a BB binding on its first send.
@@ -52,50 +65,9 @@ export async function readConversation(chatId: string): Promise<Conversation> {
   return { kind: 'snapshot', source: 'archive', chat: displayChat(chat), older: null, archived: !!chat.archived }
 }
 
-export function asTurns(messages: Array<BbChatMessage>): Array<Turn> {
-  const turns: Array<Turn> = []
-  for (const message of messages) {
-    if (message.role === 'user') {
-      turns.push({ id: message.id, question: message, answers: [] })
-    } else {
-      const current = turns.at(-1)
-      if (current) {current.answers.push(message)}
-      else {turns.push({ id: message.id, answers: [message] })}
-    }
-  }
-  return turns
-}
-
-// A BB page can start in the middle of a native turn. Reunite fragments by
-// their stable IDs so repeated cursor boundaries never duplicate the text.
-function combineAnswer(left: BbChatMessage, right: BbChatMessage): BbChatMessage {
-  const a = left.bbAssistant
-  const b = right.bbAssistant
-  if (!a || !b || a.turnId !== b.turnId) {return right}
-  const pieces = new Map<string, { meta: typeof a.fragments[number]; content: Array<KbMessagePart> }>()
-  for (const message of [left, right]) {
-    for (const meta of message.bbAssistant?.fragments ?? []) {
-      pieces.set(meta.callId ?? meta.id, { meta, content: message.parts.slice(meta.partStart, meta.partEnd) })
-    }
-  }
-  const parts: Array<KbMessagePart> = []
-  const fragments = [...pieces.values()].sort((x, y) => x.meta.sourceSeqStart - y.meta.sourceSeqStart)
-    .map(({ meta, content }) => {
-      const partStart = parts.length
-      parts.push(...content)
-      return { ...meta, partStart, partEnd: parts.length }
-    })
-  return { ...right, seq: left.seq, parts, bbAssistant: { ...b, fragments, beforePartial: a.beforePartial } }
-}
-
+// Keep fragment boundaries, Study notes and agent changes identical to export.
 export function mergePages(older: Array<BbChatMessage>, current: Array<BbChatMessage>) {
-  if (!older.length) {return current}
-  const messages = new Map(older.map(m => [m.id, m]))
-  for (const message of current) {
-    const previous = messages.get(message.id)
-    messages.set(message.id, previous ? combineAnswer(previous, message) : message)
-  }
-  return [...messages.values()]
+  return older.length ? mergeBbChatMessages(older, current) : current
 }
 
 function textOfPart(part: KbMessagePart) {
@@ -110,12 +82,54 @@ function textOfPart(part: KbMessagePart) {
   }
 }
 
-export function textOf(message: BbChatMessage) {
+export function textOf(raw: BbChatMessage) {
+  const message = finalMessage(raw)
   const starts = new Set(message.bbAssistant?.fragments.map(fragment => fragment.partStart))
   return message.input?.text ?? message.parts.reduce((text, part, index) => {
     const next = textOfPart(part)
     return next && text && starts.has(index) ? text.trimEnd() + '\n\n' + next : text + next
   }, '')
+}
+
+export function copyTextOfQuestion(message: BbChatMessage) {
+  if (message.bbInputUnavailable) {return ''}
+  const text = message.input?.text ?? message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('')
+  if (text.trim()) {return text}
+  const files = message.parts.filter(part => part.type === 'file')
+  const names = new Map([...files,...message.bbFiles ?? []].map(file => [file.id, file.name.trim()]))
+  const ids = message.input?.attachments.length ? message.input.attachments : [...names.keys()]
+  const labels = ids.map(id => names.get(id))
+  return labels.every(Boolean) ? labels.map(name => 'Attachment · ' + name).join('\n') : ''
+}
+
+const knowledgeCopy = () => '[' + knowledgeLabel(ru()) + ']\n\n'
+
+// Read the canvas again on click, since its controls can change independently
+// of the message. Never put an internal tool payload on the clipboard.
+export function copyTextOfAnswers(messages: ReadonlyArray<BbChatMessage>, chatId: string) {
+  const indexes = new Map<string, number>()
+  return messages.flatMap(raw => {
+    const message = finalMessage(raw)
+    const starts = new Set(message.bbAssistant?.fragments.map(fragment => fragment.partStart))
+    const key = JSON.stringify([message.bbOriginChatId ?? chatId,canvasTurnId(message)])
+    const canvas = (fallback: string) => {
+      const index = indexes.get(key) ?? 0
+      indexes.set(key, index + 1)
+      return visibleCanvasText(message.bbOriginChatId ?? chatId, message, index, fallback)
+    }
+    const content = message.parts.reduce((text, part, index) => {
+      let next = textOfPart(part)
+      if (part.type === 'answer_block' && (part.kind === 'canvas' || part.block?.kind === 'canvas')) {
+        next = canvas(part.markdown ?? '')
+      } else if (part.type === 'knowledge') {
+        next = knowledgeCopy()
+      } else if (part.type === 'text') {
+        next = splitCanvas(part.text).map(piece => piece.kind === 'canvas' ? canvas('[Canvas]') : finalAnswerText(piece.text,knowledgeCopy)).join('\n')
+      }
+      return text && next && starts.has(index) ? text.trimEnd() + '\n\n' + next : text + next
+    }, '').trim()
+    return content ? [compactWebNotices(content)] : []
+  }).join('\n\n')
 }
 
 export function position(c: KbCitation) {
@@ -138,32 +152,131 @@ export const day = (date: string) => {
 }
 
 export async function copy(text: string) {
+  if (!text.trim()) {throw new Error('There is nothing to copy.')}
   await window.skazPaper.copyText(text)
   toast('Copied', 'ok')
 }
 
-export async function exportConversation(entry: Entry, format: KbChatExport['format']) {
-  if (entry.legacy) {return get<KbChatExport>(chatPath(entry.id) + '/export', { format })}
-  const reply = await chatRequest({ op: 'export', chatId: entry.id, format })
-  if (reply.kind !== 'export') {throw new Error('Couldn’t export this chat.')}
-  return reply
+async function canvasHistory(entry:Entry,signal?:AbortSignal) {
+  if (entry.legacy) {
+    const chat=await get<BbChatSnapshot>(chatPath(entry.id))
+    if (chat.id!==entry.id) {throw new CanvasSyncError()}
+    return chat.messages
+  }
+  let before:BbChatCursor | undefined
+  const seen=new Set<string>()
+  const pages:Array<Array<BbChatMessage>>=[]
+  let count=0
+  do {
+    signal?.throwIfAborted()
+    const answer=await chatRequest({op:'snapshot',chatId:entry.id,before})
+    if (answer.kind!=='snapshot' || answer.chat.id!==entry.id) {throw new CanvasSyncError()}
+    pages.push(answer.chat.messages)
+    count+=answer.chat.messages.length
+    if (count>10_000 || pages.length>500) {throw new CanvasSyncError()}
+    before=answer.older ?? undefined
+    if (before) {
+      const key=JSON.stringify(before)
+      if (seen.has(key)) {throw new CanvasSyncError()}
+      seen.add(key)
+    }
+  } while (before)
+  return pages.reverse().reduce((all,page)=>mergePages(all,page),[])
+}
+
+type CanvasTurnRef = {chatId:string;turnId:string}
+type ExportedView = CanvasTurnRef & {index:number;text:string}
+
+function changesFor(ids:ReadonlySet<string>) {
+  const rows=new Map<string,string>()
+  for (const id of ids) {
+    for (const [key,value] of savedCanvasChanges(id)) {rows.set(key,value)}
+  }
+  return rows
+}
+
+export async function exportConversation(entry: Entry, format: KbChatExport['format'], includeViews = true,
+  signal?:AbortSignal): Promise<KbChatExport> {
+  // The original is authenticated by the backend. View text never crosses the save-answer boundary.
+  const views = includeViews && format !== 'quotes'
+  const ids=new Set([entry.id,...entry.chainIds ?? []])
+  const saved=views ? changesFor(ids) : new Map<string,string>()
+  let file: KbChatExport
+  let turns:Array<CanvasTurnRef> | undefined
+  if (entry.legacy) {
+    file = await get<KbChatExport>(chatPath(entry.id) + '/export', { format })
+  }
+  else {
+    const reply = await chatRequest({ op: 'export', chatId: entry.id, format })
+    if (reply.kind !== 'export') {throw new Error('Couldn’t export this chat.')}
+    file = reply
+    turns=reply.canvasTurns ?? []
+  }
+  if (!views) {return file}
+  signal?.throwIfAborted()
+  for (const {chatId} of turns ?? []) {
+    if (ids.has(chatId)) {continue}
+    ids.add(chatId)
+    for (const [key,value] of savedCanvasChanges(chatId)) {saved.set(key,value)}
+  }
+  const pending=new Map(saved)
+  const changes:Array<ExportedView>=[]
+  const turnKey=({chatId,turnId}:CanvasTurnRef)=>JSON.stringify([chatId,turnId])
+  const order=turns && new Map(turns.map((turn,i)=>[turnKey(turn),i]))
+  for (const chatId of ids) {
+    for (const row of exportedCanvasText(chatId)) {
+      const view={...row,chatId}
+      if (order && !order.has(turnKey(view))) {continue}
+      changes.push(view)
+      if (pending.size) {pending.delete(preferenceKey(chatId,canvasIdentity(view,row.index)))}
+    }
+  }
+  if (pending.size) {
+    try {
+      const history=await canvasHistory(entry,signal)
+      signal?.throwIfAborted()
+      const {restoreCanvasViews}=await import('./canvas/export')
+      signal?.throwIfAborted()
+      for (const view of restoreCanvasViews(entry.id,history,pending,turns)) {
+        if (pending.delete(preferenceKey(view.chatId,canvasIdentity(view,view.index)))) {changes.push(view)}
+      }
+    } catch {
+      signal?.throwIfAborted()
+      throw new CanvasSyncError()
+    }
+  }
+  const current=changesFor(ids)
+  if (pending.size || current.size!==saved.size || [...current].some(([key,value])=>saved.get(key)!==value)) {
+    throw new CanvasSyncError()
+  }
+  if (!changes.length) {return file}
+  if (order) {
+    changes.sort((a,b)=>(order.get(turnKey(a)) ?? 0)-(order.get(turnKey(b)) ?? 0) || a.index-b.index)
+  }
+  const heading = format === 'markdown' ? '## Current canvas views' : 'Current canvas views'
+  const content = [file.content, heading, ...changes.map(change => change.text)].join('\n\n')
+  return {...file, content}
 }
 
 export async function archiveConversation(entry: Entry, restore = false) {
   const op = restore ? 'restore' : 'archive'
   if (entry.legacy) {await send('POST', chatPath(entry.id) + '/' + op)}
-  else {await chatRequest({ op, chatId: entry.id })}
+  else {
+    const reply = await chatRequest({ op, chatId: entry.id })
+    if (reply.kind !== 'done') {throw new Error('Could not verify the archive change.')}
+  }
 }
 
 export async function deleteArchivedConversation(entry: Entry) {
+  const ids = new Set([entry.id])
   if (entry.legacy) {await send('DELETE', chatPath(entry.id))}
-  else {await chatRequest({ op: 'deleteArchived', chatId: entry.id, confirmed: true })}
-}
-
-export async function forkForEdit(chatId: string, messageId: string) {
-  const reply = await chatRequest({ op: 'fork', requestId: crypto.randomUUID(), chatId, messageId })
-  if (reply.kind !== 'forked' || !reply.chatId || reply.chatId === chatId) {throw new Error('Couldn’t verify the edited chat.')}
-  return reply.chatId
+  else {
+    const reply = await chatRequest({ op: 'deleteArchived', chatId: entry.id, confirmed: true })
+    if (reply.kind !== 'done') {throw new Error('Deletion unconfirmed.')}
+    for (const id of reply.chainIds ?? []) {ids.add(id)}
+  }
+  for (const id of ids) {forgetCanvas(id)}
+  return [...ids]
 }
 
 declare global {

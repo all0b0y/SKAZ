@@ -1,12 +1,9 @@
 import type {CSSProperties} from 'react';
 import {useLook} from './state';
 import marks from './providers.json';
+export {Icon} from './SpriteIcon';
 
 type IconProps = {name: string; className?: string; size?: number};
-export function Icon({name, className = '', size}: IconProps) {
-  return <svg className={('i ' + className).trim()} style={size ? {width:size,height:size} : undefined}
-    aria-hidden="true"><use href={'#i-' + name}/></svg>;
-}
 const providerMarks = new Map<string,string>(Object.entries(marks));
 const brandNames = new Set(Array.from(document.querySelectorAll('symbol[id^="b-"]'), node => node.id.slice(2)));
 export function Brand({name, className = ''}: IconProps) {

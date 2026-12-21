@@ -208,8 +208,8 @@ export function SelectionBar({children,count,onClose}:PropsWithChildren<{count:n
     </div>,frame) : null;
 }
 
-export function RenameBar({title,value,onSave,onClose}:{
-  title:string; value:string; onSave:(next:string)=>void|Promise<void>; onClose:()=>void;
+export function RenameBar({title,value,onSave,onClose,maxLength=255}:{
+  title:string; value:string; onSave:(next:string)=>void|Promise<void>; onClose:()=>void; maxLength?:number;
 }) {
   const [busy,setBusy]=useState(false);
   const [name,edit]=useState(value);
@@ -218,15 +218,33 @@ export function RenameBar({title,value,onSave,onClose}:{
     const previous=document.activeElement;
     field.current?.focus();
     field.current?.select();
-    return ()=>{if(canFocus(previous) && previous.isConnected){previous.focus({preventScroll:true});}};
+    return ()=>{
+      // A click in another pane already moved focus. Do not send keyboard
+      // events back to the control that originally opened this portal.
+      if(document.activeElement===document.body && canFocus(previous) && previous.isConnected){
+        previous.focus({preventScroll:true});
+      }
+    };
   },[]);
+  useEffect(()=>{
+    if(busy){return;}
+    function cancel(event:KeyboardEvent){
+      if(event.key!=='Escape'||event.isComposing||event.defaultPrevented||document.querySelector('.pop,.scrim')){return;}
+      event.preventDefault();
+      onClose();
+    }
+    document.addEventListener('keydown',cancel);
+    return ()=>document.removeEventListener('keydown',cancel);
+  },[busy,onClose]);
   return createPortal(<form className="paper-selection paper-rename" role="dialog" aria-label={title}
     onSubmit={event=>{
       event.preventDefault();
-      if(busy||!name.trim()){return;}
+      if(busy||!name.trim()||name.trim().length>maxLength){return;}
       if(name.trim()===value){onClose();return;}
       setBusy(true);
-      void Promise.resolve().then(()=>onSave(name.trim())).then(onClose,(error:unknown)=>{report(error);setBusy(false);});
+      void Promise.resolve().then(()=>onSave(name.trim())).then(()=>{
+        if(field.current?.isConnected){onClose();}
+      },(error:unknown)=>{report(error);setBusy(false);});
     }}
     onKeyDown={event=>{
       if(!busy && !event.nativeEvent.isComposing && event.key==='Escape'){
@@ -234,8 +252,10 @@ export function RenameBar({title,value,onSave,onClose}:{
       }
     }}>
     <Icon name="pencil"/>
-    <input ref={field} disabled={busy} value={name} onChange={event=>edit(event.target.value)} aria-label={title} maxLength={255}/>
+    <input ref={field} disabled={busy} value={name} onChange={event=>edit(event.target.value)} aria-label={title}
+      maxLength={maxLength} aria-invalid={name.trim().length>maxLength || undefined}/>
+    {name.trim().length>maxLength && <span role="alert">Use at most {maxLength} characters.</span>}
     <button className="btn sm" type="button" disabled={busy} onClick={onClose}>Cancel</button>
-    <button className="btn fill sm" type="submit" disabled={busy||!name.trim()}>Save</button>
+    <button className="btn fill sm" type="submit" disabled={busy||!name.trim()||name.trim().length>maxLength}>Save</button>
   </form>,slot('.kb-app'));
 }

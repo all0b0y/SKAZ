@@ -1,14 +1,16 @@
-import { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { api, Brand, go, Icon, invalidate, Popover, report, send, toast } from '../core'
 import type { BbChatSnapshot, BbProviderEngine, BbProviderModel, BbProviderStatus } from '../types'
-import { engineNames, methods, useCatalog, usePrefs, useStatuses } from '../settings/providers'
+import { engineNames, methods, statusLabel, useCatalog, usePrefs, useStatuses } from '../settings/providers'
 import { ProviderMark } from '../settings/AccountForm'
 import { agentLabels, useAccounts } from '../settings/accounts'
 import type { Account, AccountList } from '../settings/accounts'
 import { PROVIDER_LABELS } from '../settings/paperObjects'
 import { effortNames, notes } from './paper'
 import { accountProvider, engines, isEngine, modelList, modelName, routeName } from './models'
+import type { DraftStore } from './drafts'
+import { Continuation } from './Continuation'
 import './accountPicker.css'
 
 const providerNames = new Map<string,string>(PROVIDER_LABELS.map(([id,label]) => [id,label]))
@@ -20,13 +22,22 @@ const knownEffort = (level:string): level is keyof typeof effortNames => Object.
 const effortName = (s: string) => knownEffort(s) ? effortNames[s] : s.charAt(0).toUpperCase() + s.slice(1)
 const short = (s: string) => s.replace(/^GPT-/i, '').replace(/^Claude /i, '')
 const ready = (s?: BbProviderStatus) => s?.enabled && (s.health === 'ready' || s.health === 'detected')
-interface Choice { engine: BbProviderEngine, model: string | null, effort: string | null }
+export interface Choice { engine: BbProviderEngine, model: string | null, effort: string | null }
 
-export function usePicker(chat: BbChatSnapshot | undefined, open: boolean, adoptable = false) {
+const remembered = new Map<string,string>()
+function level(model:BbProviderModel, requested?:string|null) {
+  return requested && model.reasoning.includes(requested) ? requested :
+    model.defaultReasoning && model.reasoning.includes(model.defaultReasoning) ? model.defaultReasoning : model.reasoning[0] ?? null
+}
+export function usePicker(chat: BbChatSnapshot | undefined, open: boolean, adoptable = false, store?: DraftStore) {
   const prefs = usePrefs()
+  const accounts = useAccounts()
   // Re-entering Chats should not restart provider discovery for the compact label.
   const status = useStatuses(true, !open)
-  const [picked, set] = useState<Choice>()
+  const [confirmed, set] = useState<Choice | undefined>(() => !chat ? store?.read().choice : undefined)
+  const [staged,stage] = useState<Choice>()
+  const lastSaved = useRef(confirmed)
+  const picked = staged ?? confirmed
   const [saving, wait] = useState(false)
   const pending = useRef(Promise.resolve())
   const lockedEngine = !!chat && !adoptable
@@ -44,35 +55,77 @@ export function usePicker(chat: BbChatSnapshot | undefined, open: boolean, adopt
   const display = active?.displayName || (model ? modelName(engine,{id:model,displayName:model}) : engines[engine].name)
   const existing = picked ? picked.effort : chat ? chat.effort : last?.effort
   const efforts = active?.reasoning ?? []
-  const effort = active ? (existing && efforts.includes(existing) ? existing : active.defaultReasoning || efforts[0] || null) : existing || null
+  const effort = active ? level(active, existing) : null
+  const refused = !!active && accountsFor(accounts.data,engine).match(accountProvider(engine,active)) === null
+  const verified = !!(active?.active && enabled && !refused && !models.error && !models.loading)
+  const switchingAgent = !!(lockedEngine && staged && staged.engine !== chat.engine)
+  const hasDraft = !!(store?.read().current.text || store?.read().current.refs.length)
+  useEffect(() => {
+    if (hasDraft && !chat && store && verified && !staged && !store.read().choice) {store.patch({choice:{engine,model,effort}})}
+  }, [store,hasDraft,chat,verified,staged,engine,model,effort])
+  const preferredEffort = (key:BbProviderEngine, id:string) => {
+    const previous = prefs.data?.last_choices[key]
+    const value = remembered.get(key+'::'+id) ?? (previous?.model === id ? previous.effort : undefined)
+    const entry = key === engine && list.find(m => m.id === id)
+    return entry ? level(entry,value) : null
+  }
   const blocked = active?.active === false || (model && prefs.data?.providers[engine + '::' + routeName(engine, model)] === false)
-  const change = (next: Choice) => {
-    if (lockedEngine && next.engine !== chat.engine) {return toast('Start a new chat to use a different agent.')}
+  const apply = useCallback((next: Choice) => {
+    const previous = confirmed
     set(next)
     wait(true)
     const write: Promise<void> = pending.current.then(async () => {
       if (chat) {
-        const response = await api.bbChat?.({op:'configure', chatId:chat.id, model:next.model, reasoning:next.effort})
+        const response = await api.bbChat?.({op:'configure', chatId:chat.id, providerId:engines[next.engine].id, model:next.model, reasoning:next.effort})
         if (response?.kind !== 'done') {throw new Error(response?.kind === 'error' ? response.message : 'Unable to configure the chat.')}
-        if (adoptable && next.engine !== engine) {
+        lastSaved.current = next
+        invalidate('chats:thread:'+chat.id)
+        if (adoptable && next.engine !== (previous?.engine ?? chat.engine)) {
           await send('PUT', '/kb/chats/last-choice', next)
           await send('PUT', '/kb/agents/prefs/default', {engine:next.engine})
           if (pending.current === write) {invalidate('agents:prefs')}
         }
       } else {
         await send('PUT', '/kb/chats/last-choice', next)
-        if (next.engine !== engine) {await send('PUT','/kb/agents/prefs/default',{engine:next.engine})}
+        if (next.engine !== (previous?.engine ?? prefs.data?.default)) {await send('PUT','/kb/agents/prefs/default',{engine:next.engine})}
         if (pending.current === write) {invalidate('agents:prefs')}
       }
+      lastSaved.current = next
+      if (next.effort && next.model) {remembered.set(next.engine+'::'+next.model,next.effort)}
+      if (pending.current === write && !chat) {store?.patch({choice:next})}
     }).catch((error: unknown) => {
       if (pending.current === write) {
-        set(undefined)
+        set(lastSaved.current)
+        if (chat) {invalidate('chats:thread:'+chat.id)}
         if (!lockedEngine) {invalidate('agents:prefs')}
       }
       report(error)
     }).finally(() => { if (pending.current === write) {wait(false)} })
     pending.current = write
+  },[adoptable,chat,confirmed,lockedEngine,prefs.data?.default,store])
+  const change = (next:Choice) => {
+    if (lockedEngine && next.engine !== chat.engine) {stage(next);return}
+    if (next.engine !== engine && next.model) {stage(next);return}
+    stage(undefined)
+    if (next.model) {
+      const entry = list.find(row => row.id === next.model && row.active)
+      if (!entry || models.error) {toast('This model is unavailable. Refresh the list or choose another.');return}
+      apply({...next,effort:level(entry,next.effort)})
+    } else {apply(next)}
   }
+  if (switchingAgent && !open) {stage(undefined)}
+  // Resolve a favorite against its own catalog, after the agent switch.
+  // The selection may change again before the catalog request returns.
+  useEffect(() => {
+    if (!staged || switchingAgent || !verified || !active) {return}
+    let current = true
+    queueMicrotask(() => {
+      if (!current) {return}
+      stage(undefined)
+      apply({engine,model:active.id,effort:level(active,staged.effort ?? remembered.get(engine+'::'+active.id))})
+    })
+    return () => {current = false}
+  }, [staged, switchingAgent, verified, active, engine, apply])
   const setProviders = async (routes: Array<string>, value: boolean) => {
     const changes = routes.map(provider => ({kind:'provider', engine, provider, value}))
     await send('PATCH', '/kb/agents/prefs/models', {changes, catalog:{[engine]:list.map(m => m.id)}})
@@ -87,14 +140,15 @@ export function usePicker(chat: BbChatSnapshot | undefined, open: boolean, adopt
   const via = [agentLabels[engine], display, route && route !== engine && engine !== 'codex' && (providerNames.get(route) ?? route)].filter(Boolean).join(' · ')
   return { status, setProviders, setFavorite, via, prefs: prefs.data, error: prefs.error ?? status.error, enabled, none: !!status.data && !status.data.some(ready),
     models, available, engine, providerId, model, display, effort, efforts, change, list, saving, blocked,
+    preferredEffort, verified, chat, switchingAgent, staged, accounts, refused, cancel: () => stage(undefined),
     loading: prefs.loading || status.loading || models.loading,
     existing: lockedEngine, ready: !!prefs.data && !!status.data }
 }
 type PickerState = ReturnType<typeof usePicker>
 
 export function Auth({where, open}: { where:'composer'|'picker', open: () => void }) {
-  return <div className="a50-auth" data-where={where}><span><b>No agent is signed in yet</b>
-    <small>Sign in to one, and SKAZ can answer.</small></span><button type="button" className="btn fill sm" data-act="a50-open" data-id="*" onClick={open}>Sign in</button></div>
+  return <div className="a50-auth" data-where={where}><span><b>No agent is ready</b>
+    <small>Enable an agent or check its connection.</small></span><button type="button" className="btn fill sm" data-act="a50-open" data-id="*" onClick={open}>Set up</button></div>
 }
 
 export function ChoiceLabel({ picker }: {picker: PickerState}) {
@@ -118,12 +172,20 @@ function accountsFor(data: AccountList | undefined, engine: BbProviderEngine) {
   return {assigned, failed, match}
 }
 
-export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HTMLElement, close:()=>void}) {
+export function Picker({picker:p, anchor, close, busy = false, onStop}: {picker:PickerState, anchor:HTMLElement, close:()=>void, busy?:boolean, onStop?:()=>void}) {
+  const [linking,lock] = useState(false)
+  function dismiss() {if (!linking) {p.cancel();close()}}
   const [setup, show] = useState<BbProviderEngine | '*'>()
+  const selectedAgent = useRef<HTMLButtonElement>(null)
+  // The popover is portalled after the composer. Leaving focus on the
+  // trigger would put Send, behind the open picker, next in the Tab order.
+  useLayoutEffect(() => {
+    if (!setup) {selectedAgent.current?.focus({preventScroll:true})}
+  }, [setup])
   const [sources, showSources] = useState(false)
   const [switching, setSwitching] = useState(false)
   const [starring, setStarring] = useState(false)
-  const accounts = useAccounts()
+  const accounts = p.accounts
   const [limit, setLimit] = useState(50)
   const [older, showOlder] = useState(false)
   const { engine, effort, efforts, model, list, prefs } = p
@@ -154,13 +216,15 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
   }
   const agents = engineNames.filter(k => !prefs?.hidden_agents.includes(k) || k === engine)
   const start = (key: BbProviderEngine, favorite?: string) => {
-    if (p.existing && key !== engine) { toast('Start a new chat to use a different agent.', 'info'); return }
+    if (linking) {return}
     if (!p.status.data) { toast('Checking which agents are ready…', 'info'); return }
     if (!ready(p.available(key))) { show(key); return }
     if (key === engine && !favorite) {return}
     const saved = prefs?.last_choices[key]
-    p.change({engine:key,model:favorite ?? saved?.model ?? null,effort:saved?.effort ?? null})
-    if (favorite) {close()}
+    if (p.switchingAgent && p.chat?.engine === key && !favorite) {p.cancel();return}
+    const id = favorite ?? saved?.model ?? null
+    p.change({engine:key,model:id,effort:id && (p.preferredEffort(key,id) ?? (saved?.model === id ? saved.effort : null))})
+    if (favorite && (!p.existing || key === p.chat?.engine)) {close()}
     else { setLimit(50); showOlder(false) }
   }
   const on = [...providers.values()].filter(item => item.on).length
@@ -173,7 +237,7 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
     const free = list.filter(m => m.visible && !item.routes.has(m.provider) && match(accountProvider(engine,m)) !== null)
     const next = !value && current && item.routes.has(current.provider) ? free.find(m => m.isDefault) ?? free[0] : undefined
     const selectFallback = (m: typeof next) => m && p.change({engine,model:m.id,
-      effort:effort && m.reasoning.includes(effort) ? effort : m.defaultReasoning || m.reasoning[0] || null})
+      effort:p.preferredEffort(engine,m.id)})
     setSwitching(true)
     try {
       await p.setProviders(routes,value)
@@ -206,7 +270,7 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
     close()
     go('settings',{tab:'ai',account})
   }
-  return <Popover anchor={anchor} side="top" className={setup ? "pk" : "pk p54-picker"} label="Agent, model and reasoning" onClose={close}>
+  return <Popover anchor={anchor} side="top" className={setup ? "pk" : "pk p54-picker"} label="Agent, model and reasoning" onClose={dismiss}>
     {setup ? <div className="pk50-sheet">
       {setup === '*' ? <div className="a50"><button type="button" className="a50__back" data-act="a50-back" onClick={() => show(undefined)}><Icon name="arrow-left"/>Agents</button>
         <div className="a50__h"><div><b>Sign in to one agent</b><small>One is enough to start. You can add the others later in Settings.</small></div></div>
@@ -222,9 +286,9 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
         const key = f.engine
         if (!isEngine(key)) {return null}
         const title = (engine === key && list.find(m => m.id === f.model)?.displayName) || modelName(key,{id:f.model,displayName:f.model})
-        const reason = prefs?.last_choices[key]?.effort
+        const reason = p.preferredEffort(key,f.model)
         return <button type="button" className="pk-fav" key={key + f.model} data-act="pk-fav" data-i={i} aria-pressed={key === engine && f.model === model}
-          disabled={p.existing && key !== engine} data-tip={engines[key].name + ' · ' + title} onClick={() => start(key,f.model)}>
+          disabled={linking} data-tip={engines[key].name + ' · ' + title} onClick={() => start(key,f.model)}>
           <Brand name={key}/><b>{short(title)}</b>{reason && <span>{effortName(reason)}</span>}</button>
       })}</div>}
       <div className="pk-grid">
@@ -235,14 +299,16 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
             const off = p.status.data && !ready(status)
             return <div className="pk-agent" key={key} data-off={off ? update ? 'update' : 'signin' : undefined}>
               <button type="button" className="pk-row" data-act="pk-agent" data-id={key} aria-pressed={key === engine}
-                aria-disabled={(p.existing && key !== engine) || undefined} onClick={() => start(key)}>
-                <Brand name={key}/><span className="t"><b>{agentLabels[key]}</b>{update ? <small>Update available</small> : off && <small>Not signed in</small>}</span></button>
+                ref={key === engine ? selectedAgent : undefined}
+                aria-label={off ? agentLabels[key]+' '+statusLabel(status) : undefined}
+                disabled={linking} onClick={() => start(key)}>
+                <Brand name={key}/><span className="t"><b>{agentLabels[key]}</b>{off ? <small>{statusLabel(status)}</small> : update && <small>Update available</small>}</span></button>
               {update && <button type="button" className="pk-link" data-act="pk-state" data-id={key} onClick={() => show(key)}>Update</button>}
             </div>
           })}
           {p.status.error && <p className="pk-note" role="alert">Couldn’t check the agents.
             <button type="button" className="pk-more" onClick={p.status.reload}>Retry</button></p>}
-          {p.existing && <p className="pk-note">Start a new chat to use a different agent.</p>}
+
         </div>
         <div className="pk-col pk-mcol">
           {providers.size > 1 && <div className="pk-src" data-open={sources || undefined}>
@@ -272,7 +338,7 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
                   return <div className="pk-mrow" key={m.id}>
                     <button type="button" className={'mi pk-model' + (m.id === model ? ' is-hl' : '')}
                       data-act="pk-model" data-id={m.id} aria-pressed={m.id === model}
-                      onClick={() => p.change({engine,model:m.id,effort:effort && m.reasoning.includes(effort) ? effort : m.defaultReasoning || m.reasoning[0] || null})}>
+                      onClick={() => p.change({engine,model:m.id,effort:p.preferredEffort(engine,m.id)})}>
                       <span className="p54-picker__mark"><ProviderMark id={provider}/></span><span className="t">{name}</span>
                       {model === m.id && <Icon name="check" className="ck"/>}
                     </button>
@@ -282,7 +348,10 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
                   </div>
                 })}
               </div>)}
-            {!grouped.size && !failed.length && <p className="pk-note">{p.error?.message ?? p.models.error?.message ??
+            {!!p.enabled && !p.models.loading && (!p.verified || p.models.error) && <p className="pk-note" role="alert">
+              {p.models.error?.message ?? (p.refused ? 'Check this account in Settings.' : model ? 'This model is no longer available.' : 'Choose a model to send.')}
+              <button type="button" className="pk-more" onClick={p.models.reload}>Retry</button></p>}
+            {!grouped.size && !failed.length && !p.models.error && <p className="pk-note">{p.error?.message ??
               (p.models.loading || p.status.loading ? 'Loading…' : 'No models available.')}</p>}
             {total > limit && <button type="button" className="pk-more" data-act="pk-more" onClick={() => setLimit(limit+50)}>{total-limit} older</button>}
             {excluded > 0 && total <= limit && <button type="button" className="pk-more" data-act="pk-more" onClick={() => {setLimit(limit + 50);showOlder(true)}}>{excluded} older</button>}
@@ -313,9 +382,13 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
                 }}><i/></button>)}
             </div><div className="pk-eff__ends"><span>Quicker</span><span>Deeper</span></div>
             <p className="pk-eff__note">{effort && knownEffort(effort) && notes[effort]}</p></> :
+            p.loading ? <p className="pk-note" role="status">Checking reasoning options…</p> :
+            !p.verified ? <p className="pk-note">Choose an available model.</p> :
             <p className="pk-note">{agentLabels[engine]} picks its own reasoning.<small>There is nothing to tune here.</small></p>}
         </div>
       </div>
+      {p.switchingAgent && p.chat && <Continuation chat={p.chat} choice={{engine,model,effort}} verified={p.verified}
+        busy={busy} onStop={onStop} close={dismiss} lock={lock}/>}
       <div className="pk-foot"><span className="pk-sum">{[agentLabels[engine], model && p.display, effort && effortName(effort)].filter(Boolean).join(' · ')}</span>
         <span className="pk-note2">{p.existing ? 'this chat' : 'default for new chats'}</span><kbd className="pk-esc">esc</kbd></div>
     </>}

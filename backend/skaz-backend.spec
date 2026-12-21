@@ -7,6 +7,10 @@
 # Build:  backend/.venv/bin/pyinstaller --noconfirm --clean backend/skaz-backend.spec
 # Output: backend/dist/skaz-backend/
 
+import os as _os
+import sys
+import sysconfig
+from pathlib import Path
 from importlib.util import find_spec
 
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
@@ -32,7 +36,13 @@ hiddenimports = [
 # still builds a working Soniox/OpenAI-only backend: Local Whisper then reports
 # "dependency missing" instead of failing.
 datas = []
-binaries = []
+# The Monty client talks to its private numerical worker. Ship the exact
+# executable installed alongside the pinned Python client, without a PATH lookup.
+_tools = Path(sysconfig.get_path("scripts"))
+_worker = _tools / ("monty.exe" if sys.platform == "win32" else "monty")
+if not _worker.is_file() or not _os.access(_worker, _os.X_OK):
+    raise FileNotFoundError("Missing pydantic-monty-runtime in the build environment")
+binaries = [(str(_worker), "calculation")]
 for module in ("pypdfium2", "pypdfium2_raw", "pillow_heif"):
     datas += collect_data_files(module)
     binaries += collect_dynamic_libs(module)
@@ -46,7 +56,6 @@ for module in ("faster_whisper", "ctranslate2", "onnxruntime", "av", "tokenizers
 # SKAZ's own agent skills (0.3.1 H): the pinned SKILL.md/LICENSE/NOTICE files are read at runtime
 # from the package folder, so every non-code file under skills/ ships at the same package path.
 # SPECPATH (the spec's folder): the build runs from the repository root, not backend/.
-import os as _os
 
 _skills_src = _os.path.join(SPECPATH, "src")
 for _dir, _subdirs, _files in _os.walk(_os.path.join(_skills_src, "skaz", "knowledge", "skills")):

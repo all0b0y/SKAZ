@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { Icon, useLook } from '../core'
+import { isElement } from '../shared/dom'
 import type { BbChatCursor, BbChatMessage } from '../types'
 import { chatRequest, mergePages } from './model';
 import type { Conversation } from './model';
@@ -53,7 +54,8 @@ export function useHistory(conversation: Conversation, scan: boolean) {
       if (cursor && !local) {
         const reply = await chatRequest({ op: 'snapshot', chatId: chat.id, before: cursor })
         if (reply.kind !== 'snapshot' || reply.chat.id !== chat.id) {throw new Error('Can’t load older messages.')}
-        if (reply.older && cursor.anchorId === reply.older.anchorId && cursor.anchorSeq === reply.older.anchorSeq) {
+        if (reply.older && cursor.anchorId === reply.older.anchorId && cursor.anchorSeq === reply.older.anchorSeq &&
+          cursor.segmentId === reply.older.segmentId) {
           throw new Error('Couldn’t advance through chat history.')
         }
         page = { messages: reply.chat.messages, cursor: reply.older }
@@ -208,50 +210,128 @@ export function useHistory(conversation: Conversation, scan: boolean) {
 
 // Highlight ranges without replacing React-owned text nodes, which also
 // keeps selection and future incremental updates intact.
-const highlights = CSS.highlights
+const highlights = window.CSS?.highlights
 const Marker = window.Highlight
+const searchable = '.q, .msg--asst .kb-md'
+const boundary = 'p,div,li,pre,br,td,th,h1,h2,h3,h4,h5,h6,blockquote,section'
+const excluded = 'button:not(.m50-tok--sent),script,style,[hidden],[aria-hidden="true"],[role="button"],details:not([open]) > :not(summary)'
+
+// Index one rendered paragraph at a time. JS match offsets and DOM Range
+// offsets are both UTF-16, including when an inline link splits a phrase.
+export function findText(root: HTMLElement, query: string, rows?: WeakMap<Element, Array<Range>>) {
+  const matches: Array<Range> = []
+  if (!query.trim()) {return matches}
+  const pattern = new RegExp(query.trim().replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`), 'giu')
+  let text = ''
+  const chunks: Array<{node: Node; start: number}> = []
+  function flush() {
+    let cursor = 0
+    for (const match of text.matchAll(pattern)) {
+      const start = match.index
+      const end = start + match[0].length
+      while ((chunks[cursor + 1]?.start ?? Infinity) <= start) {cursor++}
+      const first = chunks[cursor]
+      while ((chunks[cursor + 1]?.start ?? Infinity) < end) {cursor++}
+      const last = chunks[cursor]
+      if (!first || !last) {continue}
+      const range = document.createRange()
+      range.setStart(first.node, start - first.start)
+      range.setEnd(last.node, end - last.start)
+      matches.push(range)
+    }
+    text = ''
+    chunks.length = 0
+  }
+  function visit(element: Element) {
+    for (const node of element.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE && node.nodeValue) {
+        chunks.push({node, start: text.length})
+        text += node.nodeValue
+      } else if (isElement(node)) {
+        if (node.matches(excluded)) {flush(); continue}
+        const block = node.matches(boundary)
+        if (block) {flush()}
+        visit(node)
+        if (block) {flush()}
+      }
+    }
+  }
+  for (const row of root.querySelectorAll(searchable)) {
+    if (row.closest(excluded) || row.parentElement?.closest(searchable)) {continue}
+    const cached = rows?.get(row)
+    if (cached) {
+      for (const range of cached) {matches.push(range)}
+      continue
+    }
+    const start = matches.length
+    visit(row)
+    flush()
+    rows?.set(row, matches.slice(start))
+  }
+  return matches
+}
+
 export function FindBar({ scroll, revision, onScan, loading, onClose }: {
   scroll: RefObject<HTMLDivElement>; revision: number; onScan: (scan: boolean) => void; loading: boolean; onClose: () => void
 }) {
   const [term, setTerm] = useState('')
   const [matches, setMatches] = useState<Array<Range>>([])
   const [index, setIndex] = useState(0)
+  // Unlike Range, these offsets survive a text-node replacement in place.
+  const active = useRef<{node:Node; offset:number}>()
+  const previous = useRef('')
   function jump(direction: number) {
     if (matches.length) {setIndex(i => (i + direction + matches.length) % matches.length)}
   }
   useEffect(() => {
-    const q = term.trim().toLocaleLowerCase()
-    const timer = window.setTimeout(() => {
+    const q = term.trim()
+    const root = scroll.current
+    const rows = new WeakMap<Element, Array<Range>>()
+    let timer: number | undefined
+    function scan() {
+      timer = undefined
       onScan(!!q)
-      const found: Array<Range> = []
-      if (q && scroll.current) {
-        for (const element of scroll.current.querySelectorAll('.q, .msg--asst > .kb-md')) {
-          const walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-          for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-            const text = node.textContent?.toLocaleLowerCase() ?? ''
-            for (let i = text.indexOf(q); i !== -1; i = text.indexOf(q, i + q.length)) {
-              if (i + q.length > (node.textContent?.length ?? 0)) {break}
-              const range = document.createRange()
-              range.setStart(node, i)
-              range.setEnd(node, i + q.length)
-              found.push(range)
-            }
+      const found = root ? findText(root, q, rows) : []
+      if (highlights && Marker && found.length) {highlights.set('chat-match', new Marker(...found.slice(0, 10_000)))}
+      else {highlights?.delete('chat-match')}
+      const old = active.current
+      const keepSelection = old && previous.current === q
+      const same = keepSelection ? found.findIndex(range =>
+        range.startContainer === old.node && range.startOffset === old.offset) : -1
+      setIndex(i => same >= 0 ? same : keepSelection ? Math.min(i, Math.max(0, found.length - 1)) : 0)
+      previous.current = q
+      setMatches(found)
+    }
+    const schedule = () => {timer ??= window.setTimeout(scan, 100)}
+    const observer = new MutationObserver(changes => {
+      for (const change of changes) {
+        const target = isElement(change.target) ? change.target : change.target.parentElement
+        const row = target?.closest(searchable)
+        if (row) {rows.delete(row); schedule()}
+        else if (change.type === 'attributes' && target?.querySelector(searchable)) {schedule()}
+        else if (change.type === 'childList') {
+          for (const node of [...change.addedNodes, ...change.removedNodes]) {
+            if (!isElement(node)) {continue}
+            if (node.matches(searchable)) {rows.delete(node); schedule()}
+            for (const element of node.querySelectorAll(searchable)) {rows.delete(element); schedule()}
           }
         }
-        if (highlights && Marker && found.length) {highlights.set('chat-match', new Marker(...found.slice(0, 10_000)))}
       }
-      setIndex(0)
-      setMatches(found)
-    }, 100)
-    return () => { clearTimeout(timer); highlights?.delete('chat-match') }
+    })
+    if (q && root) {observer.observe(root, {childList: true, subtree: true, characterData: true,
+      attributeFilter:['hidden','aria-hidden','open']})}
+    schedule()
+    return () => { observer.disconnect(); clearTimeout(timer); highlights?.delete('chat-match') }
   }, [scroll, revision, term, onScan])
   useEffect(() => {
     const found = matches[index]
+    const old = active.current
+    active.current = found && {node:found.startContainer, offset:found.startOffset}
     if (found) {
       if (highlights && Marker) {highlights.set('chat-current', new Marker(found))}
       const target = found.startContainer.parentElement
       const pane = scroll.current
-      if (target && pane) {
+      if (target && pane && (old?.node !== found.startContainer || old.offset !== found.startOffset)) {
         const bounds = pane.getBoundingClientRect()
         const position = target.getBoundingClientRect()
         pane.scrollBy({top: position.top - bounds.top - (pane.clientHeight - position.height) / 2})

@@ -1,5 +1,5 @@
-import type { BbChatProvider, BbChatScope, BbChatSend } from '../../frontend/src/api/bbChat';
-import type { KbChat, KbChatSearchRulesUpdate, KbCitation, KbDiscussFinding, KbStudyPart } from '../../frontend/src/api/kb/types.gen';
+import type { BbChatProvider, BbChatScope, BbChatSend, BbPreviewRequest, BbSourcePreview } from '../../frontend/src/api/bbChat';
+import type { KbChat, KbChatSearchRulesUpdate, KbCitation, KbDiscussFinding, KbMessageInput, KbOpenContext, KbStudyPart } from '../../frontend/src/api/kb/types.gen';
 import type { BbAnswerInput, BbAnswerPresentation, BbSourceRef } from './chatTimeline';
 
 export interface BbChatTuple {
@@ -14,22 +14,45 @@ export interface BbChatBinding extends BbChatTuple {
   scope_revision: string;
   archived_at_ms: number | null;
   title: string;
+  title_auto?: boolean;
   model: string | null;
+  effort?: string | null;
+  continuation?: boolean;
+  continuation_leaf_id?: string | null;
+  parent_chat_id?: string | null;
+  expected_parent_scope_revision?: string | null;
+  include_history?: boolean;
+  continuation_version?: string | null;
   library_id: string;
   discuss_finding?: KbDiscussFinding | null;
   recording_material_id?: string | null;
 }
 export interface BbChatBindings {
   find(chatId: string): Promise<BbChatBinding | null>;
-  adoption?(chatId: string): Promise<{ title: string; scope: BbChatScope } | null>;
+  adoption?(chatId: string): Promise<{ title: string; scope: BbChatScope; provider_id?: BbChatProvider;
+    model?: string | null; effort?: string | null } | null>;
   list(): Promise<Array<BbChatBinding>>;
-  bind(tuple: BbChatTuple & { title: string; scope: BbChatScope; model?: string; search_rules?: KbChatSearchRulesUpdate;
+  bind(tuple: BbChatTuple & { title: string; title_auto?: boolean; scope: BbChatScope; model?: string; effort?: string | null;
+    continuation?: boolean; include_history?: boolean; continuation_version?: string; search_rules?: KbChatSearchRulesUpdate;
     parent_chat_id?: string; expected_parent_scope_revision?: string; expected_library_id?: string }): Promise<BbChatBinding>;
   authorize(binding: BbChatBinding): Promise<void>;
+  hasPendingDecision?(binding: BbChatBinding): Promise<boolean>;
+  retireGrant?(binding: BbChatBinding): void;
   dispatched(binding: BbChatBinding, messageId: string): Promise<void>;
   archive(binding: BbChatBinding): Promise<void>;
   restore(binding: BbChatBinding): Promise<void>;
-  syncChat?(chatId: string, update: { title?: string; configure?: boolean; model?: string | null; reasoning?: string | null }): Promise<void>;
+  syncChat?(chatId: string, update: { title?: string; configure?: boolean; model?: string | null; effort?: string | null;
+    provider_id?: BbChatProvider }): Promise<void>;
+  preview?(request: BbPreviewRequest): Promise<BbSourcePreview>;
+  inputs?(binding: BbChatBinding, requestIds: Array<string>): Promise<{
+    inputs: Record<string, KbMessageInput>; study_ids?: Record<string, Array<string>>;
+    files?: Record<string, Array<{id: string; name: string}>>;
+  }>;
+  recompose?(binding: BbChatBinding, requestId: string): Promise<{ input: KbMessageInput; context: KbOpenContext } | null>;
+  cancelQueued?(binding: BbChatBinding, requestId: string): Promise<void>;
+  releaseProfile?(binding: BbChatBinding, requestId: string): Promise<string>;
+  checkDispatch?(binding: BbChatBinding, requestId: string, profile?: string): Promise<void>;
+  completed?(binding: BbChatBinding, requestId: string, answerId: string, text: string): Promise<void>;
   resolveAnswerParts?(binding: BbChatBinding, answers: Array<BbAnswerInput>): Promise<ReadonlyArray<BbAnswerPresentation>>;
   resolveSources(binding: BbChatBinding, refs: Array<BbSourceRef>): Promise<Array<KbCitation>>;
   visibleActivity?(binding: BbChatBinding, refs: Array<{ material_id: string; seg?: number }>): Promise<Array<number>>;

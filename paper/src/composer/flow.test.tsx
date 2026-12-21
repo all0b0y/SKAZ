@@ -1,0 +1,417 @@
+import {act, cleanup, fireEvent, render, renderHook, screen, waitFor} from '@testing-library/react'
+import type {ReactNode} from 'react'
+import {afterEach, beforeEach, expect, it, vi} from 'vitest'
+import type {Draft} from '../chats/model'
+import type {BbChatRequest, BbChatResponse, BbChatSnapshot} from '../types'
+import {send, toast} from '../core'
+import {draftStore, dropDraft} from './drafts'
+import {Mentions} from './Mentions'
+import {refItem,useSuggestions} from './references'
+import Composer from './index'
+
+const local = {mode:'library', sources:[],excluded:[],time_window:'any',sources_only:false,web_mode:'ask',web_revision:'1'}
+const route = {p:{}}
+const suggestions = {materials:[],pages:[],folders:[],chats:['other','parent','current'].map(id => ({id,title:id}))}
+const status = ['codex','acp-hermes-agent','acp-opencode'].map(id=>({id,enabled:true,health:'ready'}))
+const prefs = {default:'codex',last_choices:{},providers:{},models:{},provider_models:{},hidden_agents:[],favorites:[]}
+const model = {id:'m',displayName:'M',isDefault:true,reasoning:['low','high'],defaultReasoning:'high'}
+const reload = vi.fn()
+let missingFolder = false
+type Catalog = {data?:Array<typeof model>,error?:Error,reload:typeof reload,loading?:boolean}
+let models:Catalog
+const apiChat = vi.fn<(request:BbChatRequest)=>Promise<BbChatResponse>>()
+const accounts = {agents:{codex:[],opencode:[],hermes:[]},accounts:[],providers:[]}
+const chat: BbChatSnapshot = {
+  id:'test-flow',title:'Topic',engine:'codex',model:'m',effort:'high',state:'idle',messages:[],pinned:false,unread:false,
+  waiting_for_user:false,cursor:0,updated_at:'2026-01-01T00:00:00.000Z',created_at:'2026-01-01T00:00:00.000Z',
+  last_preview:'',recording_material_id:null,folder_ids:[],
+}
+vi.mock('../shared/state', () => ({useLook:()=>({motion:'calm'})}))
+vi.mock('../core', async () => ({
+  api:{bbChat:(r:BbChatRequest)=>apiChat(r)},go:vi.fn(),useRoute:()=>route,useLook:()=>({motion:'calm'}),Icon:(await import('../shared/icons')).Icon,Brand:()=>null,
+  Popover:({children}:{children:ReactNode})=><div>{children}</div>,
+  useData:(key:string) => {
+    if (key?.startsWith('agents:models:')) {return models}
+    if (key?.startsWith('mentions:')) {
+      return {data:suggestions}
+    }
+    if (key?.startsWith('folders:chat-group:')) {return {data:[{id:'group-a',name:'Course A'}]}}
+    if (key?.startsWith('folders:focus:')) {return {data:!missingFolder, reload}}
+    return {data:key==='agents:prefs' ? prefs : key==='agents:statuses' ? status : key==='settings:accounts' ? accounts :
+      key==='settings:search' ? {focus:local} : key==='focus:test-flow' ? {...local} : undefined, reload}
+  },
+  get:vi.fn(async () => local),report:vi.fn(),toast:vi.fn(),openReader:vi.fn(),mark:vi.fn(),invalidate:vi.fn(),publishData:vi.fn(),
+  send:vi.fn(async (_method:string,path:string,body:unknown) => path.endsWith('/search-rules') ? Object.assign(local,body) : undefined),
+}))
+vi.mock('./Usage',()=>({Usage:()=>null}))
+vi.mock('./Animals',()=>({Animals:()=>null}))
+vi.mock('./Tools',()=>({
+  Tools:({insert}:{insert:(command:string)=>void})=><button type="button" onClick={()=>insert('/test')}>Use command</button>,
+  Slash:()=> <span>Commands</span>,
+}))
+beforeEach(() => {
+  missingFolder = false
+  vi.stubGlobal('skazPaper',{warmup:async()=>undefined})
+  vi.stubGlobal('ResizeObserver',class { observe(){} disconnect(){} })
+  models = {data:[model],reload}
+  Object.assign(local,{web_mode:'ask',mode:'library',web_revision:'1'})
+  apiChat.mockResolvedValue({kind:'done'})
+})
+afterEach(() => {cleanup();void dropDraft('test-flow');void dropDraft('new');vi.unstubAllGlobals();vi.clearAllMocks()})
+const field = () => screen.getByLabelText<HTMLTextAreaElement>('Message')
+const type = (text:string) => fireEvent.change(field(),{target:{value:text,selectionStart:text.length}})
+const insertPassage = (text:string) => act(()=>{window.dispatchEvent(new CustomEvent('paper:prompt',{detail:{text}}))})
+const click = (name:string) => fireEvent.click(screen.getByRole('button',{name}))
+const submit = () => fireEvent.keyDown(field(),{key:'Enter'})
+const sender = () => vi.fn<(request:Draft)=>Promise<void>>().mockResolvedValue(undefined)
+function open(onSend = sender(),home=false) {
+  return render(<Composer home={home} busy={false} chat={home ? undefined : chat} onSend={onSend} onStop={vi.fn()}/>)
+}
+
+it('CH-17 restores a failed delivery to the originating chat after switching and reuses its request id', async () => {
+  let fail: ((error:Error)=>void) | undefined
+  const sendDraft = sender().mockImplementationOnce(()=>new Promise((_,reject)=>{fail=reject}))
+  const original=open(sendDraft)
+  type('A')
+  submit()
+  const id = sendDraft.mock.calls[0]?.[0].requestId
+  expect(id).toBeTruthy()
+  original.unmount()
+  const other = open(sender(),true)
+  type('B')
+  await act(async () => {fail?.(new Error('Lost response'))})
+  expect(field().value).toBe('B')
+  other.unmount()
+  open(sendDraft)
+  expect(field().value).toBe('A')
+  await act(async () => {submit()})
+  expect(sendDraft.mock.calls[1]?.[0].requestId).toBe(id)
+  expect(field().value).toBe('')
+})
+it('CH-18 inserts Tools at a selection boundary and allows Undo without losing a mention', () => {
+  const item = refItem('material','file','Note')
+  draftStore(chat.id).edit({text:'a @Note b',tokens:[{start:2,label:'@Note',item}],refs:[]})
+  open()
+  field().setSelectionRange(2,7)
+  click('Tools')
+  click('Use command')
+  expect(field().value).toBe('a /test @Note b')
+  expect(draftStore(chat.id).read().current.tokens[0]?.start).toBe(8)
+  expect(field().value.slice(field().selectionStart,field().selectionEnd)).toBe('@Note')
+  fireEvent.keyDown(field(),{key:'z',code:'KeyZ',metaKey:true})
+  expect(field().value).toBe('a @Note b')
+})
+it('CH-19, CH-60, CH-61 restores the same agent-only scope and keeps focus in the radio group', async () => {
+  const first = open(sender(),true)
+  expect(field().placeholder).not.toContain('/ for tools')
+  const group = screen.getByRole('radio',{name:'Library'})
+  group.focus()
+  fireEvent.keyDown(group,{key:'ArrowRight'})
+  expect(document.activeElement).toBe(screen.getByRole('radio',{name:'Materials'}))
+  fireEvent.keyDown(document.activeElement!,{key:'End'})
+  expect(document.activeElement).toBe(screen.getByRole('radio',{name:'Agent'}))
+  type('A draft')
+  first.unmount()
+  const sendDraft = sender()
+  open(sendDraft,true)
+  expect(screen.getByRole('radio',{name:'Agent'}).getAttribute('aria-checked')).toBe('true')
+  await act(async()=>{submit()})
+  expect(sendDraft.mock.calls[0]?.[0].searchRules?.mode).toBe('agent')
+})
+it.each([true, false])('CH-19 checks a restored folder before sending (missing %s)', async missing => {
+  missingFolder = missing
+  draftStore('new').patch({
+    current:{text:'From this folder',refs:[],tokens:[]},
+    focus:{mode:'materials',web_mode:'ask',time_window:'any',sources_only:true,
+      excluded:[],sources:[{id:'a',title:'Physics',kind:'folder'}]},
+  })
+  const sendDraft = sender()
+  open(sendDraft,true)
+  expect(!!screen.queryByText(/folder is unavailable/i)).toBe(missing)
+  await act(async()=>{submit()})
+  if (missing) {
+    expect(sendDraft).not.toHaveBeenCalled()
+    expect(field().value).toBe('From this folder')
+    expect(reload).toHaveBeenCalled()
+  } else {
+    expect(sendDraft.mock.calls[0]?.[0].searchRules).toMatchObject({mode:'materials',sources:['a'],sources_only:true})
+  }
+})
+
+it('keeps the home composer free of preset questions in every mode', async () => {
+  const sendDraft = sender()
+  open(sendDraft,true)
+  type('My own question')
+  for (const name of ['Agent','Materials','Wiki','Library']) {
+    await act(async()=>{fireEvent.click(screen.getByRole('radio',{name}))})
+    expect(document.querySelector('.hm-chips, .hm [data-act="chip"]')).toBeNull()
+    expect(field().value).toBe('My own question')
+  }
+  expect(sendDraft).not.toHaveBeenCalled()
+})
+
+it('CH-20 asks before replacing the draft and attachments with text from another view', async () => {
+  const sendDraft = sender()
+  open(sendDraft,true)
+  type('Draft')
+  act(()=>{window.dispatchEvent(new CustomEvent('paper:attach',{detail:{chatId:'',items:[{id:'file',title:'File'}]}}))})
+  insertPassage('Selected passage')
+  click('Cancel')
+  expect(field().value).toBe('Draft')
+  insertPassage('Selected passage')
+  click('Replace text and remove sources')
+  expect(sendDraft).not.toHaveBeenCalled()
+  await act(async()=>{submit()})
+  expect(sendDraft.mock.calls[0]?.[0].input.attachments).toEqual([])
+})
+it('CH-14 keeps the picker closed on a cold Enter and distinguishes loading from unsupported reasoning', async () => {
+  models = {loading:true,reload}
+  const sendDraft=sender()
+  const view=open(sendDraft)
+  type('Keep this')
+  submit()
+  expect(screen.getByRole('button',{name:'Agent, model and reasoning'}).getAttribute('aria-expanded')).toBe('false')
+  expect(field().value).toBe('Keep this')
+  expect(sendDraft).not.toHaveBeenCalled()
+  click('Agent, model and reasoning')
+  expect(screen.queryByText(/picks its own reasoning/)).toBeNull()
+  click('Agent, model and reasoning')
+  models = {data:[model],reload}
+  view.rerender(<Composer home={false} busy={false} chat={chat} onSend={sendDraft} onStop={vi.fn()}/>)
+  await act(async()=>{submit()})
+  expect(sendDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({model:'m',reasoning:'high'}))
+})
+it('CH-14 blocks an unknown model, offers Retry and preserves the question and focus', async () => {
+  models = {error:new Error('Catalog offline'),reload}
+  const sendDraft=sender()
+  const view=open(sendDraft)
+  type('Keep this')
+  submit()
+  click('Retry')
+  expect(reload).toHaveBeenCalledOnce()
+  expect(sendDraft).not.toHaveBeenCalled()
+  expect(field().value).toBe('Keep this')
+  models = {data:[model],reload}
+  view.rerender(<Composer home={false} busy={false} chat={chat} onSend={sendDraft} onStop={vi.fn()}/>)
+  click('Agent, model and reasoning')
+  await act(async()=>{submit()})
+  expect(sendDraft).toHaveBeenCalledOnce()
+})
+it('CH-05 re-reads the grant after a revocation before copying defaults', async () => {
+  open()
+  click('Library')
+  expect(screen.getByText(/Starts from Settings/).querySelector('use')?.getAttribute('href')).toBe('#i-chevron-right')
+  await act(async()=>{click('Allow')})
+  Object.assign(local,{web_mode:'ask',web_revision:'revoked'})
+  await act(async()=>{click('Use for new chats')})
+  expect(send).toHaveBeenLastCalledWith('PUT','/kb/settings/search',expect.objectContaining({
+    source_chat_id:chat.id,source_web_revision:'revoked',focus:expect.objectContaining({web_mode:'ask'}),
+  }))
+})
+it('CH-21 keeps a deliberate pin but never pins a Where from lookup', () => {
+  const pin = {chatId:chat.id,text:'quote',messageId:'msg',index:0}
+  const view = open()
+  act(()=>{window.dispatchEvent(new CustomEvent('paper:pin',{detail:{...pin,ask:'where' as const}}))})
+  expect(toast).toHaveBeenCalled()
+  expect(screen.queryByText('Explain more')).toBeNull()
+  act(()=>{window.dispatchEvent(new CustomEvent('paper:pin',{detail:pin}))})
+  view.unmount()
+  open()
+  expect(screen.getByText('Explain more')).toBeTruthy()
+})
+it('CH-34 previews a visual request, waits for explicit consent and sends text_only', async () => {
+  apiChat.mockResolvedValue({kind:'sources',sources:[{kind:'attachment',index:0,state:'included'}],requires_visual:true,can_text_only:true})
+  const sendDraft = sender()
+  open(sendDraft)
+  act(()=>{window.dispatchEvent(new CustomEvent('paper:attach',{detail:{chatId:chat.id,items:[{id:'file',title:'PDF'}]}}))})
+  type('Explain the chart')
+  await act(async()=>{submit()})
+  expect(sendDraft).not.toHaveBeenCalled()
+  expect(screen.queryByText(/Sources ·|Refresh sources/)).toBeNull()
+  fireEvent.click(screen.getByLabelText(/Text only/))
+  expect(sendDraft).not.toHaveBeenCalled()
+  await act(async()=>{submit()})
+  await waitFor(()=>expect(sendDraft).toHaveBeenCalledOnce())
+  expect(sendDraft.mock.calls[0]?.[0].input.text_only).toBe(true)
+})
+it('CH-60/62 cycles the focus modes and reports the effective web policy in Agent mode', async () => {
+  open()
+  click('Library')
+  await act(async () => {click('Off')})
+  const group = screen.getByRole('radio',{name:/Library/})
+  await act(async () => {fireEvent.keyDown(group,{key:'ArrowLeft'})})
+  expect(screen.getByRole('radio',{name:/Agent Web off/})).toBe(document.activeElement)
+  expect(screen.queryByText('Web only')).toBeNull()
+  await act(async () => {fireEvent.keyDown(document.activeElement!,{key:'ArrowDown'})})
+  expect(screen.getByRole('radio',{name:/Library/})).toBe(document.activeElement)
+})
+it('CH-15 labels disabled agents separately from sign-in failures', () => {
+  const disabled = status[1]!
+  disabled.enabled=false
+  try {
+    open()
+    click('Agent, model and reasoning')
+    expect(screen.getByRole('button',{name:/Hermes Off/})).toBeTruthy()
+  } finally {disabled.enabled=true}
+})
+it('L04 returns focus to Message on closing the model menu and accepts a single Enter', async () => {
+  const sendDraft = sender()
+  open(sendDraft)
+  type('Hi')
+  const picker = screen.getByRole('button',{name:'Agent, model and reasoning'})
+  picker.focus()
+  fireEvent.click(picker)
+  fireEvent.click(picker)
+  expect(document.activeElement).toBe(field())
+  await act(async()=>{submit();fireEvent.keyDown(field(),{key:'Enter',repeat:true})})
+  expect(sendDraft).toHaveBeenCalledOnce()
+})
+it('CH-29 reports each inaccessible reference and can remove only the affected one', async () => {
+  apiChat.mockResolvedValue({kind:'sources',sources:[{kind:'attachment',index:0,state:'included'},
+    {kind:'attachment',index:1,state:'unavailable',reason:'BB_ATTACHMENT_UNAVAILABLE'}],requires_visual:false,can_text_only:false})
+  const sendDraft = sender()
+  open(sendDraft)
+  act(()=>{window.dispatchEvent(new CustomEvent('paper:attach',{detail:{chatId:chat.id,items:[{id:'a',title:'One'},{id:'b',title:'Two'}]}}))})
+  await act(async()=>{submit()})
+  expect(sendDraft).not.toHaveBeenCalled()
+  expect(screen.getByRole('alert').textContent).toContain('Two')
+  expect(screen.queryByText(/BB_ATTACHMENT_UNAVAILABLE/)).toBeNull()
+  click('Remove Two')
+  apiChat.mockResolvedValue({kind:'sources',sources:[{kind:'attachment',index:0,state:'included'}],requires_visual:false,can_text_only:true})
+  await act(async()=>{submit()})
+  expect(sendDraft.mock.calls[0]?.[0].input.attachments).toEqual(['a'])
+})
+
+it('keeps an inline @mention when the same material is removed with its cross', async () => {
+  const item = refItem('material','file','Note')
+  draftStore(chat.id).edit({text:'See @Note now',tokens:[{start:4,label:'@Note',item}],refs:[item]})
+  const sendDraft = sender()
+  apiChat.mockResolvedValue({kind:'sources',sources:[{kind:'mention',index:0,state:'included'}],requires_visual:false,can_text_only:true})
+  open(sendDraft)
+  expect(document.querySelector('.cmp details')).toBeNull()
+  expect(screen.getByLabelText('Remove Note').querySelector('use')?.getAttribute('href')).toBe('#i-x')
+  click('Remove Note')
+  expect(field().value).toBe('See @Note now')
+  expect(screen.queryByLabelText('Remove Note')).toBeNull()
+  await act(async()=>{submit()})
+  expect(sendDraft.mock.calls[0]?.[0].input.mentions.map(x=>x.id)).toEqual(['file'])
+})
+
+it('shares an automatic check with Enter, never sending an edited draft or showing a duplicate list', async () => {
+  let finish!: (reply:BbChatResponse)=>void
+  apiChat.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+  const sendDraft = sender()
+  draftStore(chat.id).edit({text:'See @Note',tokens:[{start:4,label:'@Note',item:refItem('material','n','Note')}],refs:[]})
+  open(sendDraft)
+  await waitFor(()=>expect(apiChat).toHaveBeenCalledOnce())
+  submit()
+  type('See nothing')
+  await act(async()=>{finish({kind:'sources',sources:[{kind:'mention',index:0,state:'included'}],requires_visual:false,can_text_only:true})})
+  expect(apiChat).toHaveBeenCalledOnce()
+  expect(sendDraft).not.toHaveBeenCalled()
+  expect(screen.queryByText(/Sources ·|Refresh sources|Checking sources/)).toBeNull()
+  await act(async()=>{submit()})
+  expect(sendDraft.mock.calls[0]?.[0].input).toMatchObject({text:'See nothing',mentions:[]})
+})
+
+it('lets Send retry an unavailable file without a second set of controls', async () => {
+  const sendDraft = sender()
+  draftStore(chat.id).edit({text:'',tokens:[],refs:[{...refItem('material','f','Fieldwork'),attachment:true}]})
+  apiChat.mockRejectedValueOnce(new Error('Busy')).mockResolvedValueOnce({
+    kind:'sources',sources:[{kind:'attachment',index:0,state:'included'}],requires_visual:false,can_text_only:true})
+  open(sendDraft)
+  await act(async()=>{submit()})
+  expect(screen.getByRole('alert').textContent).toContain('Busy')
+  expect(sendDraft).not.toHaveBeenCalled()
+  await act(async()=>{submit()})
+  expect(sendDraft.mock.calls[0]?.[0].input.attachments).toEqual(['f'])
+})
+
+it.each([['Backspace',6],['Delete',0]] as const)('removes just the first of two identical @labels with %s', async (key,pos) => {
+  const first = refItem('material','first','Note')
+  const second = refItem('material','second','Note')
+  draftStore(chat.id).edit({text:'@Note @Note ',tokens:[{start:0,label:'@Note',item:first},{start:6,label:'@Note',item:second}],
+    refs:[{...first,attachment:true}]})
+  const sendDraft = sender()
+  apiChat.mockResolvedValue({kind:'sources',sources:[{kind:'mention',index:0,state:'included'},{kind:'attachment',index:0,state:'included'}],
+    requires_visual:false,can_text_only:true})
+  open(sendDraft)
+  field().setSelectionRange(pos,pos)
+  fireEvent.keyDown(field(),{key})
+  expect(field().value).toBe('@Note ')
+  expect(field().selectionStart).toBe(0)
+  expect(screen.getByLabelText('Remove Note')).toBeTruthy()
+  await act(async()=>{submit()})
+  expect(sendDraft.mock.calls[0]?.[0].input.mentions.map(x=>x.id)).toEqual(['second'])
+  expect(sendDraft.mock.calls[0]?.[0].input.attachments).toEqual(['first'])
+})
+it('PR-01 keeps history private on request, restores local unsent data only by choice and never transfers a request ID', async () => {
+  apiChat.mockResolvedValueOnce({kind:'continuation',version:'v9',text:'Previous questions'})
+    .mockResolvedValueOnce({kind:'forked',chatId:'followup'})
+  const sendDraft = sender()
+  open(sendDraft)
+  type('Local only')
+  click('Agent, model and reasoning')
+  await act(async()=>{click('OpenCode')})
+  const summary = screen.getByText(/Review the exact text/).closest('summary.chat-disclosure')
+  expect(summary?.querySelector('use')?.getAttribute('href')).toBe('#i-chevron-right')
+  fireEvent.click(screen.getByText(/Review the exact text/))
+  expect(summary?.closest('details')?.open).toBe(true)
+  await act(async()=>{click('Continue without history')})
+  expect(apiChat).toHaveBeenLastCalledWith(expect.objectContaining({
+    op:'continueWith',providerId:'acp-opencode',version:'v9',includeHistory:false,
+  }))
+  expect(JSON.stringify(apiChat.mock.calls)).not.toContain('Local only')
+  const store = draftStore('followup')
+  expect(store.read().current.text).toBe('')
+  expect(store.read().recovered[0]?.text).toBe('Local only')
+  expect(sendDraft).not.toHaveBeenCalled()
+  await dropDraft('followup')
+})
+
+it('CH-28 excludes this entire conversation, including earlier linked sessions, from @chat', () => {
+  const result = renderHook(() => useSuggestions('',12,'current',['parent','current']))
+  expect(result.result.current.items.map(item => item.id)).toEqual(['other'])
+})
+it('shows keyboard icons for mentions and keeps the selected option free of shortcut text', () => {
+  const input = document.createElement('textarea')
+  const pick = vi.fn()
+  render(<Mentions field={input} anchor={document.body} chatId="current" chain={['parent','current']} q="" pick={pick} close={vi.fn()}/>)
+  const option = screen.getByRole('option',{selected:true})
+  expect(option.querySelector('kbd[aria-hidden=true] use')?.getAttribute('href')).toBe('#i-corner-down-left')
+  expect(screen.getByLabelText('Arrow up').querySelector('use')?.getAttribute('href')).toBe('#i-arrow-up')
+  expect(screen.getByLabelText('Arrow down').querySelector('use')?.getAttribute('href')).toBe('#i-arrow-down')
+  expect(screen.getByLabelText('Enter').querySelector('use')?.getAttribute('href')).toBe('#i-corner-down-left')
+  expect(screen.getByText('Tab')).toBeTruthy()
+  fireEvent.keyDown(input,{key:'Enter'})
+  expect(pick).toHaveBeenCalledWith(expect.objectContaining({id:'other'}))
+})
+it('QA-03 shows the name and stable ID of the bound group', () => {
+  render(<Composer home={false} chat={{...chat,folder_ids:['group-a']}} busy={false} onSend={sender()} onStop={vi.fn()}/>)
+  click('Course A')
+  expect(screen.getByText(/Course A .*group-a/)).toBeTruthy()
+})
+it('CH-20 appends a prompt only after confirmation and shows exactly the files that will go out', async () => {
+  const sendDraft = sender()
+  apiChat.mockResolvedValue({kind:'sources',sources:[{kind:'attachment',index:0,state:'included'}],requires_visual:false,can_text_only:true})
+  open(sendDraft,true)
+  type('Draft')
+  act(()=>{window.dispatchEvent(new CustomEvent('paper:attach',{detail:{chatId:'',items:[{id:'f',title:'File'}]}}))})
+  const question = 'Selected passage'
+  insertPassage(question)
+  click('Append and keep sources')
+  expect(sendDraft).not.toHaveBeenCalled()
+  expect(field().value).toBe('Draft\n'+question)
+  await act(async()=>{submit()})
+  expect(sendDraft.mock.calls[0]?.[0].input).toMatchObject({text:'Draft\n'+question,attachments:['f']})
+})
+it('PR-01 does not start another session while an answer is still running', async () => {
+  const stop = vi.fn()
+  render(<Composer home={false} chat={{...chat,state:'answering'}} busy onSend={sender()} onStop={stop}/>)
+  click('Agent, model and reasoning')
+  await act(async()=>{click('OpenCode')})
+  expect(screen.getByRole<HTMLButtonElement>('button',{name:'Continue without history'}).disabled).toBe(true)
+  click('Stop answer')
+  expect(stop).toHaveBeenCalledOnce()
+  expect(apiChat).not.toHaveBeenCalled()
+})

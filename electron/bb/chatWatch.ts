@@ -3,18 +3,22 @@ import type { BbBackend } from './backend';
 import type { BbSession } from './bootstrap';
 import type { BbChatBinding } from './chatBindings';
 import type { PaperChatChange, PaperChatListener } from '../paperContract';
+import { recordChatUsage } from './chatUsage';
+import type { ChatUsageSink } from './chatUsage';
+import { record } from './capabilityValues';
 import { bbActivity } from './activity';
-import { createLiveAssistantText, LIVE_TEXT_EVENTS } from './chatLiveText';
+import { createLiveAssistantText, createLivePackets, LIVE_TEXT_EVENTS } from './chatLiveText';
 
 type TimingSink = (items: Array<{ metric: string; ms: number }>) => void;
 let timingSink: TimingSink | undefined;
+let usageSink: ChatUsageSink | undefined;
 /** Optional desktop sink. This module also runs in plain Node without Electron. */
-export function setChatTimingSink(sink?: TimingSink): void { timingSink = sink; }
+export function setChatTimingSink(sink?: TimingSink, usage?: ChatUsageSink): void { timingSink = sink; usageSink = usage; }
 const suffix = { codex: 'codex', 'acp-hermes-agent': 'hermes', 'acp-opencode': 'opencode' } as const;
 type Provider = keyof typeof suffix;
 
 type Stages = {
-  released?: { at: number; contextMs: number; afterIdleStop: boolean };
+  released?: { at: number; actionAt: number; contextMs: number; afterIdleStop: boolean };
   stop?: number;
 };
 // The owner is the active SDK client. Keep outstanding clocks bounded even
@@ -42,10 +46,15 @@ function timing(name: string, ms: number) {
 
 /** Measure through release of the final payload, excluding the placeholder.
  * Queued follow-ups and plan steering cannot be matched to a new turn yet. */
-export function releasingChatInput(client: ChatOwner, threadId: string, began: number, idle: boolean) {
+export function releasingChatInput(client: ChatOwner, threadId: string, began: number, idle: boolean, startedAt?: number) {
   if (!timingSink) {return;}
   const contextMs = performance.now() - began;
-  if (idle) {stages(client, threadId).released = { at: Date.now(), contextMs, afterIdleStop: bbActivity.takeResumed() };}
+  if (idle) {
+    const at = Date.now();
+    const actionAt = startedAt !== undefined && Number.isFinite(startedAt) && startedAt <= at && startedAt >= at - 86_400_000
+      ? startedAt : at - contextMs;
+    stages(client, threadId).released = { at, actionAt, contextMs, afterIdleStop: bbActivity.takeResumed() };
+  }
   timing('P09', contextMs);
 }
 
@@ -77,14 +86,19 @@ function eventClock(value: unknown, threadId: string) {
 /** Add numeric clocks after the normal BB fragment validator has accepted an event. */
 export function createTimedAssistantText(client: ChatOwner, threadId: string, providerId: Provider) {
   const text = createLiveAssistantText(threadId);
-  let measured: { turn: string; startedAt: number; contextMs: number; dispatchedAt: number } | undefined;
+  let measured: { turn: string; startedAt: number; actionAt: number; contextMs: number; dispatchedAt: number } | undefined;
   const subscribedAt = Date.now();
   let eventAt: number | undefined;
   const provider = suffix[providerId];
   const accept = (event: unknown) => {
     const cursor = text.cursor;
     const changed = text.accept(event);
-    if (!timingSink || text.cursor === cursor) {return changed;}
+    if (text.cursor === cursor) {return changed;}
+    if (usageSink && event && typeof event === 'object' && 'createdAt' in event
+      && typeof event.createdAt === 'number' && event.createdAt >= subscribedAt) {
+      try { recordChatUsage(event, provider, usageSink); } catch { /* Diagnostic failures never interrupt the stream. */ }
+    }
+    if (!timingSink) {return changed;}
     const stamp = eventClock(event, threadId);
     if (!stamp) {return changed;}
     const trace = clocks.get(client)?.get(threadId);
@@ -92,12 +106,13 @@ export function createTimedAssistantText(client: ChatOwner, threadId: string, pr
       measured = undefined;
       eventAt = undefined;
       if (trace?.released && stamp.at >= trace.released.at) {
-        const { at, contextMs, afterIdleStop } = trace.released;
+        const { at, actionAt, contextMs, afterIdleStop } = trace.released;
         trace.released = undefined;
-        measured = { turn: stamp.turn, startedAt: stamp.at, dispatchedAt: at, contextMs };
+        measured = { turn: stamp.turn, startedAt: stamp.at, dispatchedAt: at, actionAt, contextMs };
         // BB exposes a native turn start, not a process-launch timestamp.
         timing('P10.' + provider, stamp.at - at);
-        if (afterIdleStop) { timing('P38.' + provider, stamp.at - at + contextMs); }
+        timing('P38.' + provider, stamp.at - actionAt);
+        if (afterIdleStop) { timing('P38.' + provider + '.cold', stamp.at - actionAt); }
       }
     } else if (stamp.type === 'turn/completed') {
       if (trace?.stop !== undefined && stamp.at >= trace.stop) {
@@ -117,12 +132,12 @@ export function createTimedAssistantText(client: ChatOwner, threadId: string, pr
       // This is the first non-empty, top-level assistant text. Any
       // provider tools or waits before the first prose are included.
       timing('P11.' + provider, first.createdAt - measured.startedAt);
-      Object.assign(update, { dispatchedAt: measured.dispatchedAt, contextMs: measured.contextMs });
+      Object.assign(update, { actionAt: measured.actionAt, dispatchedAt: measured.dispatchedAt, contextMs: measured.contextMs });
       measured = undefined;
     }
     return update;
   }
-  return { get cursor() { return text.cursor; }, accept, snapshot };
+  return { get cursor() { return text.cursor; }, accept, snapshot, published: () => text.published() };
 }
 
 type WatchSession = Pick<BbSession, 'libraryId' | 'projectId' | 'hostId'> & {
@@ -160,6 +175,13 @@ async function watchProduct(backend: BbBackend, id: string, signal: AbortSignal,
 
 function running(status: string) { return ['starting', 'active', 'running', 'stopping'].includes(status); }
 
+function isRootTurn(value: unknown) {
+  const row = record(value);
+  if (!row) { return false; }
+  const parent = row.parentToolCallId ?? record(row.data)?.parentToolCallId;
+  return parent === undefined || parent === null;
+}
+
 function eventMetadata(value: unknown) {
   if (!value || typeof value !== 'object' || !('metadata' in value)) { return; }
   const meta = value.metadata;
@@ -174,22 +196,27 @@ function eventMetadata(value: unknown) {
 }
 
 /** One foreground native conversation. Normal updates re-read the authorized snapshot. */
-export function createBbChatWatch(bootstrap: { getSession(): WatchSession | undefined }, backend: BbBackend,
+export function createBbChatWatch(bootstrap: { getSession(): WatchSession | undefined; onSessionChanged?(listener: () => void): () => void }, backend: BbBackend,
   invalidate: PaperChatListener) {
   let revision = 0;
+  let wanted: string | null = null;
+  let reconnecting: ReturnType<typeof setTimeout> | undefined;
   let active: { id: string; session: WatchSession; unsubscribe: () => void } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  function stop() {
+  function detach() {
     revision++;
+    clearTimeout(reconnecting);
+    reconnecting = undefined;
     clearTimeout(timer);
     timer = undefined;
     active?.unsubscribe();
     active = undefined;
   }
   async function watch(id: string | null) {
+    wanted = id;
     const session = bootstrap.getSession();
     if (session && active?.session === session && active.id === id) { return; }
-    stop();
+    detach();
     if (!session || !id) { return; }
     const generation = revision;
     const row = await backend.request<BbChatBinding>('GET', '/kb/internal/bb/bindings/' + id);
@@ -234,6 +261,7 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
       else { timer ??= setTimeout(flush, delay); }
     };
     const controller = new AbortController();
+    const packets = createLivePackets();
     const text = createTimedAssistantText(session.client, threadId, row.provider_id);
     let pulling = false;
     let queued = false;
@@ -251,13 +279,6 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
             const recentTurns = await session.client.threads.events.list({ threadId, types: ['turn/started', 'turn/completed'],
               order: 'desc', limit: 10, signal: controller.signal });
             if (!current() || !array(recentTurns) || !recentTurns.length) { return; }
-            const isRootTurn = (row: unknown): boolean => {
-              if (!row || typeof row !== 'object') { return false; }
-              const data = 'data' in row ? (row as { data?: unknown }).data : undefined;
-              const parent = data && typeof data === 'object' && 'parentToolCallId' in data
-                ? (data as { parentToolCallId?: unknown }).parentToolCallId : undefined;
-              return parent === undefined || parent === null;
-            };
             const first = recentTurns.find(isRootTurn);
             if (!first) { return; }
             text.accept(first);
@@ -272,7 +293,8 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
           for (const event of rows) { changed = text.accept(event) || changed; }
           const update = text.snapshot();
           if (changed && update) {
-            invalidate(id, update);
+            packets(update, packet => invalidate(id, packet));
+            text.published();
           }
           // A completed turn is always reconciled through the normal snapshot.
           if (changed && !update) { notify(new Set(['state'])); }
@@ -322,5 +344,21 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
     watchDecisions(running(status));
     void pull();
   }
-  return { watch, stop };
+  function reconnect() {
+    detach();
+    const id = wanted;
+    if (!id || !bootstrap.getSession()) { return; }
+    const connected = watch(id);
+    const generation = revision;
+    void connected.then(() => {
+      if (revision === generation && active?.id === id) { invalidate(id); }
+    }).catch(() => {
+      if (revision === generation && bootstrap.getSession()) {
+        reconnecting = setTimeout(reconnect, 2000);
+        reconnecting.unref?.();
+      }
+    });
+  }
+  const unsubscribe = bootstrap.onSessionChanged?.(reconnect);
+  return { watch, stop() { wanted = null; unsubscribe?.(); detach(); } };
 }

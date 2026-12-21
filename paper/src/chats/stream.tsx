@@ -5,11 +5,14 @@ import type { ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { mark } from '../core'
 import { Formatted, prepareMarkdown } from '../shared/markdown'
-import { Blocks, hideTokens, LiveParagraph, markAt, markIndex, settle, wholeWords, withoutMarks } from '../shared/liveMarkdown'
+import { Blocks, hideTokens, knowledgeLabel, LiveParagraph, markAt, markIndex, settle, wholeWords, withoutMarks } from '../shared/liveMarkdown'
 import { useClockTick } from './activity'
+import { useAnswerTiming } from './turnTiming'
 import type { BbChatMessage, BbChatSnapshot, BbLiveAssistantText, KbAnswerBlockPart, KbMessagePart } from '../types'
 import { AnswerBlock } from './blocks'
 import { LiveCanvas } from './canvas'
+import { CanvasMessage, useCanvasLanguage } from './canvas/state'
+import { bbAssistantMessageId, canvasTurnId } from '../../../frontend/src/api/bbCanvas'
 import { splitCanvas } from './canvas/messages'
 import type { Piece as Written } from './canvas/messages'
 
@@ -22,12 +25,9 @@ type Shown = { started: number; shownMs?: number }
  * never from a transient delta. React owns the containing elements only.
  */
 function hasOpenCanvas(text: string): boolean {
-  const open = text.lastIndexOf('```skaz-canvas')
-  if (open < 0) {return false}
-  if (open > 0 && text[open - 1] !== '\n') {return false}
-  const afterInfo = text.indexOf('\n', open)
-  if (afterInfo < 0) {return true}
-  return !/\n[ \t]{0,3}```[ \t]*(?:\n|$)/u.test(text.slice(afterInfo))
+  if (!/skaz-canvas/iu.test(text)) {return false}
+  const last = splitCanvas(text).at(-1)
+  return last?.kind === 'canvas' && !last.closed
 }
 
 export function liveActivityPhase(update?: BbLiveAssistantText): 'canvas' | 'writing' | undefined {
@@ -37,9 +37,25 @@ export function liveActivityPhase(update?: BbLiveAssistantText): 'canvas' | 'wri
   return hasOpenCanvas(tail) ? 'canvas' : 'writing'
 }
 
+// A snapshot can carry the first words following a tool without a separate
+// delta. Earlier text cannot put a later call back into the writing phase.
+export function snapshotActivityPhase(answer?: BbChatMessage) {
+  if (!answer) {return}
+  for (let i = answer.parts.length - 1; i >= 0; --i) {
+    const part = answer.parts[i]
+    if (part?.type === 'tool' || part?.type === 'permission' || part?.type === 'web_search') {return}
+    if (part?.type === 'text' && part.text.trim()) {return hasOpenCanvas(part.text) ? 'canvas' : 'writing'}
+  }
+}
+
 export class LiveText {
   private latest?: BbLiveAssistantText
   private receivedAt = 0
+  private readonly textListeners = new Set<(turnId: string, at: number) => void>()
+  onText = (listener: (turnId: string, at: number) => void) => {
+    this.textListeners.add(listener)
+    return () => {this.textListeners.delete(listener)}
+  }
   private frame = 0
   private delay = 0
   private drawnAt = 0
@@ -58,7 +74,8 @@ export class LiveText {
   textAt(turnId?: string) {
     return !turnId || turnId === this.latest?.turnId ? this.receivedAt : 0
   }
-  phase(turnId?: string) {
+  phase(turnId?: string, afterSeq?: number) {
+    if (afterSeq !== undefined && (this.latest?.items.at(-1)?.lastSeq ?? 0) <= afterSeq) {return}
     return !turnId || turnId === this.latest?.turnId ? liveActivityPhase(this.latest) : undefined
   }
   waitForResume(engine: BbChatSnapshot['engine']) {
@@ -71,10 +88,24 @@ export class LiveText {
     if (this.paused || !first) {return}
     if (this.latest?.turnId !== update.turnId) {
       this.cancel()
+      this.receivedAt = 0
       this.first = undefined
       this.drawnAt = 0
     }
     const { eventAt, dispatchedAt, contextMs } = update
+    if (update.items.some(item => item.offset)) {
+      const previous = this.latest?.turnId === update.turnId ? this.latest.items : []
+      const items: Array<TimedText['items'][number]> = []
+      for (const item of update.items) {
+        const {offset, ...rest} = item
+        const prior = offset ? previous.find(p => p.fragmentId === item.fragmentId) : undefined
+        // Do not render the tail of a packet as complete content on a gap.
+        // Reconnection replays full fragments. Snapshots remain authoritative.
+        if (offset && (!Number.isSafeInteger(offset) || offset < 0 || !prior || prior.text.length < offset)) {return}
+        items.push({...rest, text: prior && offset ? prior.text.slice(0,offset) + item.text : item.text})
+      }
+      update = {...update,items}
+    }
     if (eventAt !== undefined) {
       // Only the latest event of a coalesced batch can be timed. An initial
       // historical replay is never used for P12 without a live release clock.
@@ -85,12 +116,19 @@ export class LiveText {
       }
     }
     if (dispatchedAt !== undefined && contextMs !== undefined && first.createdAt >= dispatchedAt) {
-      this.first = { at: first.createdAt, dispatchedAt, contextMs }
+      this.first ??= { at: first.createdAt, dispatchedAt, contextMs }
     }
-    if (this.latest?.turnId !== update.turnId || update.items.some((item, i) => item.text && item.text !== this.latest?.items[i]?.text)) {
-      this.receivedAt = Date.now()
-    }
+    const changed = update.items.some((item, i) => item.text &&
+      (this.latest?.turnId !== update.turnId || item.text !== this.latest.items[i]?.text))
     this.latest = update
+    if (changed) {
+      // A reconnect delivers the same prose to a fresh subscriber. Its
+      // original clock is separate from the live delivery timing metrics.
+      const now = Date.now()
+      const at = update.lastTextAt
+      this.receivedAt = typeof at === 'number' && at > 0 && at <= now ? at : now
+      for (const listener of this.textListeners) {listener(update.turnId,this.receivedAt)}
+    }
     this.schedule()
   }
   private cancel() {
@@ -103,7 +141,7 @@ export class LiveText {
     if (!this.draw || this.frame || this.delay || this.paused || !this.latest || isPageHidden()) {return}
     // The first fragment gets the next paint. Blink's line layout for one
     // growing paragraph costs more as it gets longer. Coalesce arrivals for
-    // longer fragments, bounded even at BB's 32,768-character limit. New fragments
+    // longer fragments, including those reassembled from multiple packets. New fragments
     // return to the short interval. No polling in the intervening frames.
     const tailText = this.latest.items.at(-1)?.text ?? ''
     const length = tailText.length
@@ -207,7 +245,7 @@ function piecesOf(row: Row): Array<Piece> {
   let text = ''
   for (const part of row.parts) {
     if (isCanvas(part)) {
-      if (text) {pieces.push({ kind: 'text', text })}
+      if (text) {pieces.push(...splitCanvas(text))}
       text = ''
       pieces.push({ kind: 'block', part })
       continue
@@ -215,24 +253,38 @@ function piecesOf(row: Row): Array<Piece> {
     text += part.type === 'text' ? part.text : part.type === 'cite' ? '⟦m:' + part.citation.material_id + ':' + part.citation.seg + '⟧'
       : part.type === 'knowledge' ? '⟦knowledge⟧' : ''
   }
-  if (text) {pieces.push({ kind: 'text', text })}
+  if (text) {pieces.push(...splitCanvas(text))}
   return pieces
+}
+function canvasRows(rows:Array<Row>) {
+  let next = 0
+  return rows.map(row => {
+    const pieces = piecesOf(row)
+    const indices = pieces.map(piece => piece.kind === 'text' ? undefined : next++)
+    return {row,pieces,indices}
+  })
 }
 const noRefs = () => null
 
 /** Fragments in their order on the screen. All but the last are finished and come with checked citations. */
-function fragmentsOf(answer: BbChatMessage | undefined, update: BbLiveAssistantText | undefined): Array<Row> {
+function fragmentsOf(answer: BbChatMessage | undefined, update: BbLiveAssistantText | undefined, questionSeq = 0): Array<Row> {
   const rows = new Map<string, Row>()
+  const comments = new Set(answer?.bbAssistant?.fragments.filter(f=>f.phase === 'commentary').map(f=>f.id))
   if (answer) {
     const known = answer.bbAssistant?.fragments ?? [{ id: '', partStart: 0, partEnd: answer.parts.length }]
     for (const { id, partStart, partEnd } of known) {
+      if (comments.has(id)) {continue}
       const parts = answer.parts.slice(partStart, partEnd)
       const text = parts.map(part => part.type === 'text' ? part.text : '').join('')
       if (text || parts.some(isCanvas)) {rows.set(id, { id, parts, text, live: false })}
     }
   }
   const last = [...rows.keys()].at(-1)
-  for (const { fragmentId, text } of update?.items ?? []) {
+  const latest = answer?.bbAssistant?.fragments.at(-1)?.sourceSeqStart
+  for (const { fragmentId, text, firstSeq, lastSeq } of update?.items ?? []) {
+    if (firstSeq < questionSeq && !rows.has(fragmentId)) {continue}
+    if (comments.has(fragmentId)) {continue}
+    if (!rows.has(fragmentId) && latest !== undefined && lastSeq < latest) {continue}
     const id = rows.has(fragmentId) || answer?.bbAssistant || !rows.has('') ? fragmentId : ''
     if (text && (!rows.has(id) || id === last)) {rows.set(id, { id, text, live: true })}
   }
@@ -294,7 +346,10 @@ function holdSelection(root: HTMLElement | null) {
 }
 
 /** The same renderer as a finished answer, word by word. Only the last block is parsed and drawn per update. */
-export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText; answer?: BbChatMessage; stopped: boolean; chatId?: string }) {
+export function StreamingText({ bus, answer, stopped, chatId, questionSeq, inputSeq }: {
+  bus: LiveText; answer?: BbChatMessage; stopped: boolean; chatId?: string; questionSeq?: number; inputSeq?: number
+}) {
+  const own = knowledgeLabel(useCanvasLanguage() === 'ru')
   const root = useRef<HTMLDivElement>(null)
   const written = useRef(0)
   const [update, show] = useState<BbLiveAssistantText>()
@@ -321,6 +376,13 @@ export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText;
 
   const current = update && (!turnId || update.turnId === turnId) ? update : undefined
   const turn = turnId ?? current?.turnId ?? answer?.id ?? ''
+  // A cumulative live update may already contain a second answer before the
+  // corresponding history row arrives. Keep that canvas away from the first.
+  const queuedSeq = inputSeq ?? (questionSeq !== undefined && current?.items.some(item => item.firstSeq < questionSeq)
+    ? questionSeq : undefined)
+  const canvas = answer?.bbAssistant ? canvasTurnId(answer)
+    : queuedSeq === undefined ? turn : bbAssistantMessageId(turn, queuedSeq)
+  useAnswerTiming(root, stopped ? undefined : chatId, turn, answer, true)
   const drawn = useMemo(() => ({ turn, rows: new Map<string, Drawn>() }), [turn])
   const numbers = new Map<string, number>()
   const marks: Array<ReactNode> = []
@@ -332,20 +394,20 @@ export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText;
   }
   // Numbers follow the order of the sources, as in the finished answer. The place and the link come with the check.
   const token = (value: string) => {
-    if (value === 'knowledge') {return put(<span className="kb-cite is-own">own</span>, 'own')}
+    if (value === 'knowledge') {return put(<span className="kb-cite is-own">{own}</span>, own)}
     const id = /^(?:m:)?(mat-[\w-]{1,96}):/u.exec(value)?.[1]
     if (!id) {return ''}
     const number = numbers.get(id) ?? numbers.size + 1
     numbers.set(id, number)
     return put(<span className="kb-cite" aria-hidden="true">{number}</span>, String(number))
   }
-  const rows = fragmentsOf(answer, current)
-  const body = rows.map((row, index) => {
-    const pieces = piecesOf(row)
+  const rows = fragmentsOf(answer, current, questionSeq ?? answer?.bbAssistant?.inputSeq ?? inputSeq)
+  const body = canvasRows(rows).map(({row,pieces,indices}, index) => {
     return <Fragment key={row.id}>{pieces.map((piece, k) => {
       const key = row.id + '#' + k
-      if (piece.kind === 'canvas') {return <LiveCanvas key={key} body={piece.body} closed={piece.closed} />}
-      if (piece.kind === 'block') {return <AnswerBlock key={key} part={piece.part} refs={noRefs} chatId={chatId} />}
+      if (piece.kind === 'canvas') {return <LiveCanvas key={key} body={piece.body} closed={piece.closed}
+        recovered={stopped} canvasIndex={indices[k]} chatId={chatId}/>}
+      if (piece.kind === 'block') {return <AnswerBlock key={key} part={piece.part} refs={noRefs} chatId={chatId} canvasIndex={indices[k]}/>}
       const last = index === rows.length - 1 && k === pieces.length - 1
       const growing = last && !stopped
       let state = drawn.rows.get(key)
@@ -379,5 +441,7 @@ export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText;
     const caret = root.current?.querySelector<HTMLElement>('.tx-caret')
     if (caret && !caret.hidden && now - written.current >= 1000) {caret.hidden = true}
   })
-  return <div ref={root} className={'kb-md' + (stopped ? '' : ' is-streaming tx-live')}>{body}</div>
+  return <CanvasMessage turnId={canvas}>
+    <div ref={root} className={'kb-md' + (stopped ? '' : ' is-streaming tx-live')}>{body}</div>
+  </CanvasMessage>
 }

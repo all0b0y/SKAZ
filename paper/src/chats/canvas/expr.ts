@@ -17,8 +17,12 @@ const CONSTANTS = {
 } satisfies { [key: string]: number | boolean }
 
 type ExprScalar = number | boolean | string
-type ExprVal = ExprScalar | null | undefined
-type ExprRecord = { [key: string]: unknown }
+export type ExprVal = ExprScalar | null | undefined
+type ExprRecord = { [name: string]: ExprVal | ExprRecord }
+export function scalar(value: unknown): ExprVal {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value === null) {return value}
+  return undefined
+}
 type ParsedExpr = { ast: Node; vars: Set<string> }
 
 function isExprRecord(v: unknown): v is ExprRecord {
@@ -45,7 +49,8 @@ const roundFn = (x: number, digits = 0): number => {
   return d ? Math.round(x * f) / f : Math.round(x)
 }
 
-const FUNCTIONS: Record<string, { fn: (...args: Array<number>) => number; min: number; max: number | null }> = {
+type Operation = { fn: (...args: Array<number>) => number; min: number; max: number | null }
+const operations = {
   abs: { fn: Math.abs, min: 1, max: 1 },
   sqrt: { fn: Math.sqrt, min: 1, max: 1 },
   cbrt: { fn: Math.cbrt, min: 1, max: 1 },
@@ -75,7 +80,9 @@ const FUNCTIONS: Record<string, { fn: (...args: Array<number>) => number; min: n
   clamp: { fn: clamp, min: 3, max: 3 },
   lerp: { fn: (a, b, t) => a + (b - a) * t, min: 3, max: 3 },
   mod: { fn: (a, b) => { if (b === 0) {throw new Error('mod by zero')} return a % b }, min: 2, max: 2 },
-}
+} satisfies Record<string, Operation>
+const FUNCTIONS = new Map<string, Operation>(Object.entries(operations))
+const constants = new Map<string, number | boolean>(Object.entries(CONSTANTS))
 
 type Tok =
   | { kind: 'num'; val: number }
@@ -247,7 +254,7 @@ function parse(expr: string): ParsedExpr {
       pos++
       const name = tok.val
       if (cur().kind === 'lpar') {
-        const spec = !name.includes('.') ? FUNCTIONS[name] : undefined
+        const spec = !name.includes('.') ? FUNCTIONS.get(name) : undefined
         if (!spec) {throw new Error(`Disallowed function '${name}'`)}
         pos++
         const args: Array<Node> = []
@@ -261,9 +268,7 @@ function parse(expr: string): ParsedExpr {
         }
         return { t: 'call', name, args }
       }
-      const constant = Object.hasOwn(CONSTANTS, name)
-        ? (CONSTANTS as { [key: string]: number | boolean })[name]
-        : undefined
+      const constant = constants.get(name)
       if (constant !== undefined) {return { t: 'lit', v: constant }}
       vars.add(name)
       return { t: 'var', name }
@@ -346,7 +351,7 @@ function evalNode(node: Node, env: ExprRecord, steps: { count: number }): ExprVa
     case 'cond':
       return evalNode(truthy(evalNode(node.c, env, steps)) ? node.y : node.n, env, steps)
     case 'call': {
-      const spec = FUNCTIONS[node.name]
+      const spec = FUNCTIONS.get(node.name)
       if (!spec) {throw new Error('unknown fn')}
       const fargs = node.args.map(a => num(evalNode(a, env, steps)))
       const res = spec.fn(...fargs)
@@ -404,19 +409,19 @@ export function evaluateExpr(expr: string, env: ExprRecord): ExprScalar | undefi
 /** Read ``vars`` reactively from ``DataContext`` (explicit args win over DataModel signals). */
 function readEnv(
   vars: ReadonlyArray<string>,
-  args: ExprRecord,
+  args: unknown,
   context: DataContext,
   reserved: ReadonlySet<string>,
-): ExprRecord {
-  const env: ExprRecord = {}
+) {
+  const env: Record<string, ExprVal> = {}
   for (const name of vars) {
-    if (!reserved.has(name) && Object.hasOwn(args, name)) {
-      env[name] = args[name]
+    if (!reserved.has(name) && isExprRecord(args) && Object.hasOwn(args, name)) {
+      env[name] = scalar(args[name])
       continue
     }
     const pointer = '/' + name.split('.').join('/')
     try {
-      env[name] = getValue(context.dataModel.getSignal(pointer))
+      env[name] = scalar(getValue(context.dataModel.getSignal(pointer)))
     } catch {
       env[name] = undefined
     }

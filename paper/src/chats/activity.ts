@@ -1,5 +1,7 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { isPageHidden } from '../shared/visibility'
+import type { BbChatMessage } from '../types'
+import type { LiveText } from './stream'
 
 type Tick = (now: number) => void
 const listeners = new Set<Tick>()
@@ -42,18 +44,57 @@ export function useClockTick(active: boolean, update?: Tick) {
   }, [active])
 }
 
+// Opening a tab isn't activity. Native tool fragments have wall times, while
+// older snapshots can record the same interval as a start plus duration.
+export function lastWorkAt(answers: ReadonlyArray<BbChatMessage>) {
+  let last = 0
+  for (const answer of answers) {
+    const native = answer.bbAssistant
+    last = Math.max(last, Date.parse(answer.created_at) || 0, native?.startedAt ?? 0)
+    for (const fragment of native?.fragments ?? []) {
+      last = Math.max(last, fragment.startedAt ?? 0, fragment.completedAt ?? 0)
+    }
+    for (const part of answer.parts) {
+      if ((part.type !== 'tool' && part.type !== 'web_search') || !part.started_at) {continue}
+      const begin = Date.parse(part.started_at)
+      const running = part.type === 'tool' ? part.status === 'running' : part.execution === 'running'
+      if (Number.isFinite(begin)) {last = Math.max(last, begin, begin + (running ? 0 : part.duration_ms ?? 0))}
+    }
+  }
+  return last
+}
+
+export type WorkTiming = { recordedAt: number; turnId?: string; onText?: LiveText['onText'] }
+
 // Snapshots may be replayed with fresh object identities. Only advance the
 // quiet clock for a changed tool/plan or a text arrival, never for a poll.
-export function useWorkStatus(active: boolean, started: number, step: string, textAt?: () => number) {
+export function useWorkStatus(active: boolean, started: number, step: string, textAt?: () => number, timing?: WorkTiming) {
   const [status, setStatus] = useState<'starting' | 'slow' | 'writing' | number>('starting')
   const changed = useRef(started)
-  const previous = useRef('')
+  const previous = useRef<string>()
+  const {recordedAt = 0, turnId, onText} = timing ?? {}
   useLayoutEffect(() => {
-    if (!active || previous.current === step) {return}
+    previous.current = undefined
+    changed.current = started
+  }, [started, active, turnId])
+  useLayoutEffect(() => {
+    if (!active) {return}
+    const now = Date.now()
+    const updated = previous.current !== undefined && previous.current !== step
+    changed.current = updated ? now : Math.max(changed.current, Math.min(now, recordedAt))
     previous.current = step
-    changed.current = Date.now()
-    setStatus('writing')
-  }, [active, step])
+    if (updated) {setStatus('writing')}
+  }, [active, step, started, recordedAt, turnId])
+  // Wake a quiet label on the first real delta. While writing, no subscription
+  // is needed and further packets only reach the existing prose renderer.
+  const waitForText = active && status !== 'writing'
+  useLayoutEffect(() => {
+    if (waitForText) {return onText?.((id,at) => {
+      if (turnId && id !== turnId) {return}
+      const latest = Math.max(changed.current,at)
+      setStatus(Date.now() - latest >= 30_000 ? latest : 'writing')
+    })}
+  }, [waitForText, onText, turnId])
   useClockTick(active, now => {
     const written = textAt?.() ?? 0
     const latest = Math.max(changed.current, written)
@@ -66,27 +107,6 @@ export function useWorkStatus(active: boolean, started: number, step: string, te
 
 // Do not queue every short step. When the current label has been legible
 // for long enough, show the latest available one, even if it already ended.
-export function useStepLabel(step?: string) {
-  const [label, setLabel] = useState<string>()
-  const shownAt = useRef(0)
-  const next = useRef(step)
-  const show = useCallback(() => {
-    const now = performance.now()
-    if (!next.current || next.current === label || (label && now - shownAt.current < 1200)) {return}
-    shownAt.current = now
-    setLabel(next.current)
-  }, [label])
-  useLayoutEffect(() => {
-    if (step) {next.current = step}
-    show()
-  }, [step, show])
-  useClockTick(true, show)
-  return label
-}
-
-// A timeline row can arrive before its matching thread status. Allow one
-// watch cycle to reconcile them. In case of a lost event, read once more
-// and let the server's idle state win instead of trapping the user in Stop.
 export function useTurnHandoff(messageId: string | undefined, reload: () => void) {
   const [expired, setExpired] = useState<string>()
   const since = useRef(0)

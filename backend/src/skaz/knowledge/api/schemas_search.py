@@ -50,6 +50,9 @@ class KbFocus(BaseModel):
 class KbSearchSettings(KbWebRules):
     """Global web rules and the feature flag for Only/Prefer (off by default)."""
 
+    source_chat_id: _Id | None = Field(default=None, exclude_if=lambda value: value is None)
+    source_web_revision: str | None = Field(default=None, max_length=64,
+                                            exclude_if=lambda value: value is None)
     beta: bool = False
     focus: KbFocus | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -61,6 +64,7 @@ def web_rules(body: KbWebRules) -> WebRules:
 
 
 class KbChatSearchRules(KbFocus):
+    web_revision: str | None = None
     settings: KbSearchSettings
     web: KbWebRules | None
     active: KbRulesInForce
@@ -71,6 +75,7 @@ class KbChatSearchRules(KbFocus):
 
 
 class KbChatSearchRulesUpdate(BaseModel):
+    web_revision: str | None = Field(default=None, max_length=64)
     model_config = ConfigDict(extra="forbid")
     web: KbWebRules | None = None
     sources_only: bool = False

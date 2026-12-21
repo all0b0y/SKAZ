@@ -499,11 +499,15 @@ def test_scene_line_supports_label_and_build_keeps_valid_scene_elements() -> Non
                 {"shape": "line", "x1": 100, "y1": 60, "x2": 240, "y2": 60, "arrow": "end", "label": "Flow"},
                 {"shape": "path", "d": "javascript:alert(1)"},
             ]},
-            {"id": "unsafe", "component": "Scene", "elements": [{"shape": "path", "d": "javascript:alert(1)"}]},
+            {"id": "unsafe", "component": "Scene",
+             "elements": [{"shape": "path", "d": "javascript:alert(1)"}]},
         ]}}),
     ])
-    block, hidden = canvas.build(payload)
-    assert hidden == 1
+    issues: list[str] = []
+    block, hidden = canvas.build(payload, issues)
+    # The missing scene and the omitted path in the surviving scene are separate losses.
+    assert hidden == 2
+    assert issues == ["sc.elements[2]", "unsafe.elements[0]"]
     assert [c.id for c in block.components] == ["root", "sc"]
     scene = block.components[1]
     assert len(scene.elements) == 2

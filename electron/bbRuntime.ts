@@ -1,3 +1,4 @@
+import { signalLauncher } from './bb/developmentQuit';
 import { invalidateSkazMcpGrants } from './bb/grants';
 import { codexHostHome, prepareAccountTools, stopOpenCodeService } from './bbAccountEnv';
 import { prepareSharedAgents } from './bbSharedLogins';
@@ -48,6 +49,7 @@ interface BbRuntimeOptions {
   dataDir: string;
   executable: string;
   runtimeRoot: string;
+  developmentRoot?: string;
   env?: NodeJS.ProcessEnv;
   /** The user's home folder: use the sign-ins of their own Hermes and OpenCode. Unset in test profiles. */
   shareLoginsOf?: string;
@@ -56,6 +58,17 @@ interface BbRuntimeOptions {
 
 export function bbProviderToolsPath(profileDir: string): string {
   return path.join(profileDir, 'bb-provider-tools', 'bin');
+}
+
+/** The launcher truncates its JSON file before filling it. Aborting a live
+ * writer in that gap leaves the whole profile unable to pass the next startup.
+ * Only the bounded post-spawn poll may wait for an unfinished write. */
+export function launchingBbMarker(dataDir: string) {
+  try { return bbRuntimeMarker(dataDir); }
+  catch (error) {
+    if (error instanceof SyntaxError) { return undefined; }
+    throw error;
+  }
 }
 
 interface Attempt {
@@ -320,6 +333,8 @@ export class BbRuntime {
     return true;
   }
 
+  onDevelopmentExit(): void { signalLauncher(this.attempt?.child); }
+
   stop(): Promise<void> {
     return this.attempt ? this.stopAttempt(this.attempt) : Promise.resolve();
   }
@@ -381,10 +396,13 @@ export class BbRuntime {
     // A private install can finish after startup. Only its account wrapper may expose it.
     const searchPath = [wrappers, userPath].join(path.delimiter);
     if (win32) { delete env.Path; }
-    const child = spawn(executable, [launcher, '--data-dir', dataDir,
+    const guard = !win32 && this.options.developmentRoot
+      ? path.join(this.options.developmentRoot, 'electron', 'bb', 'developmentParent.cjs') : undefined;
+    const child = spawn(executable, [...(guard ? ['--require', guard] : []), launcher, '--data-dir', dataDir,
       '--server-bind-host', LOOPBACK, '--server-port', String(server), '--host-daemon-port', String(daemon),
       '--no-in-app-updates', '--bundled'], {
-      detached: !win32, ...(win32 && { windowsHide: true }), cwd: dataDir, stdio: 'ignore',
+      detached: !win32, ...(win32 && { windowsHide: true }), cwd: dataDir,
+      stdio: guard ? ['ignore', 'ignore', 'ignore', 'pipe'] : 'ignore',
       env: { ...env, PATH: searchPath, CODEX_HOME: codexHome,
         ELECTRON_RUN_AS_NODE: '1', BB_DATA_DIR: dataDir, BB_TELEMETRY: 'false' },
     });
@@ -399,7 +417,7 @@ export class BbRuntime {
     const expires = performance.now() + STARTUP_MS;
     while (performance.now() < expires) {
       signal.throwIfAborted();
-      const marker = bbRuntimeMarker(dataDir);
+      const marker = launchingBbMarker(dataDir);
       if (marker && marker.pid === child.pid) {
         if (marker.serverUrl !== baseUrl || marker.entryPath !== launcher || marker.version !== BB_VERSION) {
           throw new Error('The private bb launcher did not claim the expected address');

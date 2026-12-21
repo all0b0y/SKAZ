@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import Annotated, ParamSpec, TypeVar, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 
 from ..api.deps import kb_call
 from ..api.schemas import KbCitation
@@ -18,25 +19,32 @@ from .bb_bindings import BbBindingConflict
 from .bb_capabilities import router as capabilities_router
 from .bb_chat_actions import BbChatExport, BbExportTranscript, export, save
 from .bb_citations import resolve_citations, visible_activity
-from .bb_compose import compose
+from .bb_compose import Preview, compose, preview
 from .bb_deletions import deletion_action, pending_deletions
 from .bb_models import (
     BbActivate,
     BbBind,
     BbBinding,
+    BbCheckDispatch,
     BbCitations,
+    BbComplete,
     BbCompose,
     BbMaterialActivity,
+    BbPreview,
+    BbRelease,
     BbRevoke,
     BbSaveAnswer,
     BbSetScope,
     BbSyncChat,
     BbThread,
     BbTranscript,
+    BbTurnInputs,
     Identifier,
 )
 from .bb_plan import PLANNERS
 from .bb_runtime import BbChatMcp, _wall_time_ms
+from .bb_tool_grants import ToolAction, tool_grants
+from .bb_turns import TurnInputs, check_dispatch, complete_turn, remember_input, turn_inputs
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -57,6 +65,13 @@ async def _control(function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) 
         return await kb_call(function, *args, **kwargs)
     except BbBindingConflict as error:
         raise HTTPException(status_code=409, detail=error.code) from error
+
+
+@router.post("/tool-grants/{chat_id}")
+async def manage_tool_grants(
+    chat_id: Identifier, request: ToolAction, runtime: BbRuntime,
+) -> dict[str, object]:
+    return await _control(tool_grants, runtime.bindings, chat_id, request)
 
 
 @router.get("/bindings")
@@ -94,8 +109,6 @@ def _clear_chat_refs(app_request: Request, chat_id: str, *, keep_request_id: str
     app = app_request.app.state.runtime
     if getattr(app, "kb_bb_wiki_fixes", None) is not None:
         app.kb_bb_wiki_fixes.clear_chat(chat_id, keep_request_id=keep_request_id)
-    if getattr(app, "kb_bb_me", None) is not None:
-        app.kb_bb_me.clear_chat(chat_id)
 
 
 @router.post("/scope")
@@ -144,6 +157,7 @@ async def finish_delete(request: BbThread, runtime: BbRuntime, app_request: Requ
     runtime.forget_chat(request.chat_id)
     _clear_chat_refs(app_request, request.chat_id)
     await app_request.app.state.runtime.kb_chats.delete(request.chat_id, keep_experience=True)
+    app_request.app.state.runtime.kb_extensions.results.forget(request.chat_id)
     return Response(status_code=204)
 
 
@@ -157,6 +171,13 @@ async def material_activity(request: BbMaterialActivity, runtime: BbRuntime) -> 
     return await _control(visible_activity, runtime.bindings, request)
 
 
+@router.post("/preview", response_model_exclude_none=True)
+async def preview_turn(request: BbPreview, runtime: BbRuntime, app_request: Request) -> Preview:
+    app = app_request.app.state.runtime
+    return await _control(preview, runtime.bindings, app.kb_study, app.kb_ingest.text_layer,
+                          request, app.kb_sources)
+
+
 @router.post("/compose")
 async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Request) -> dict[str, str]:
     app = app_request.app.state.runtime
@@ -165,21 +186,46 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
         review=app.kb_bb_wiki_fixes.existing_note if request.plan_change else app.kb_bb_wiki_fixes.note,
         sources=app.kb_sources,
     )
+    deferred = request.defer_profile and bool(request.request_id) and not request.plan_change
+    me, epoch = (await _control(app.kb_bb_me.profile, request.chat_id, request.input)
+                 if app.kb_bb_me is not None and not request.plan_change and not deferred else (None, None))
+    await _control(remember_input, runtime.bindings, request, me, epoch)
     # An edit steers the same request. Keep the selected wiki sources and the user's own words.
     if not request.plan_change:
         _clear_chat_refs(app_request, request.chat_id, keep_request_id=request.request_id)
-        if app.kb_bb_me is not None:
-            await _control(app.kb_bb_me.register, request)
-        if request.request_id:
-            # Only the user's own words: they may allow study items from the agent's knowledge.
-            runtime.remember_request(request.chat_id, request.request_id, request.input.text)
-    me = await _control(app.kb_bb_me.profile, request.chat_id) if app.kb_bb_me is not None else None
     # The delivery check stays the last thing the agent reads, after every per-turn note.
-    text = "\n\n".join(part for part in (notes, me, BB_REPLY_CHECK) if part)
+    text = notes if deferred else "\n\n".join(part for part in (notes, me, BB_REPLY_CHECK) if part)
     if request.request_id:
         counts["skills"] += len(text) - len(notes)
         await _control(runtime.prepare_context, request.chat_id, request.request_id, counts)
     return {"text": text}
+
+
+@router.post("/turn-inputs")
+async def read_turn_inputs(request: BbTurnInputs, runtime: BbRuntime) -> TurnInputs:
+    return await _control(turn_inputs, runtime.bindings, request)
+
+
+@router.post("/cancel-turn", status_code=204)
+async def cancel_queued(request: BbCheckDispatch, runtime: BbRuntime) -> Response:
+    await _control(runtime.cancel_queued, request)
+    return Response(status_code=204)
+
+
+@router.post("/check-dispatch")
+async def verify_dispatch(request: BbRelease, runtime: BbRuntime, app_request: Request) -> Response:
+    if request.release_profile:
+        text = await _control(runtime.release_profile, request, request.request_id,
+                              app_request.app.state.runtime.kb_bb_me)
+        return JSONResponse({"text": text}, headers={"Cache-Control": "no-store"})
+    await _control(check_dispatch, runtime.bindings, request, request.profile_hash)
+    return Response(status_code=204)
+
+
+@router.post("/complete-turn", status_code=204)
+async def finish_turn(request: BbComplete, runtime: BbRuntime) -> Response:
+    await _control(complete_turn, runtime.bindings, request)
+    return Response(status_code=204)
 
 
 @router.post("/save-answer")
@@ -245,6 +291,7 @@ async def sync_chat(request: BbSyncChat, runtime: BbRuntime) -> Response:
         runtime.bindings.sync_chat,
         request.chat_id,
         title=request.title,
+        provider_id=request.provider_id,
         configure=request.configure,
         model=request.model,
         effort=request.effort,

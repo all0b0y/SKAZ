@@ -8,12 +8,16 @@ import Catalog from './catalog'
 import { chatPath, chatRequest, engineNames, readConversation } from './model';
 import type { Conversation, Draft, Entry } from './model';
 import { LiveText } from './stream'
+import { beginTurnTiming } from './turnTiming'
 import Thread from './thread'
 import { PendingTurn } from './turn';
 import type { Pending } from './turn';
 import './style.css'
 
-let handoff: { id: string; pending: Pending } | undefined
+type Sending = Pending & { requestId: string; input: Draft['input'] }
+let handoff: { id: string; pending: Sending } | undefined
+
+const cancelledSend = () => Object.assign(new Error('Send cancelled.'), {retain:false, cancelled:true})
 
 // Yield until the optimistic message gets a paint. Hidden windows can
 // suspend animation frames, so delivery never depends on a visible tab.
@@ -34,7 +38,7 @@ function useUpdates(id: string | undefined, live: LiveText) {
     let disposed = false
     let liveTurn: string | undefined
     const release = api.onBbChanged?.((changed, update, changes?: ReadonlyArray<PaperChatChange>) => {
-      if (disposed || changed !== id) {return}
+      if (disposed || changed !== id || changes?.includes('background')) {return}
       if (update) {
         live.push(update)
         // The watch can be installed after the first turn/started event.
@@ -70,17 +74,21 @@ function Session({ id, conversation, entry, error, reload }: {
   id?: string; conversation?: Conversation; entry?: Entry; error: Error | null; reload: () => void
 }) {
   const [live] = useState(() => new LiveText())
-  const [pending, setPending] = useState<Pending | undefined>(() => id && handoff?.id === id ? handoff.pending : undefined)
+  const [pending, setPending] = useState<Sending | undefined>(() => id && handoff?.id === id ? handoff.pending : undefined)
   const [frozen, setFrozen] = useState(false)
   const mounted = useRef(true)
   const retained = useRef<{ fingerprint: string; requestId: string }>()
   const inflight = useRef(false)
+  const sendingRequest = useRef<string>()
   const stopAfterSend = useRef(false)
+  const stopping = useRef(false)
   const chat = conversation?.chat
   const writable = !!id && conversation?.source === 'bb' && !conversation.archived
   const tail = chat?.messages.at(-1)
   const last = tail?.id
-  const acknowledged = pending && pending.previous !== last && tail?.role === 'user' && tail.state === 'done'
+  const tailRequest = tail?.bbRequestId ?? tail?.bbAssistant?.requestId
+  const received = pending && (tailRequest ? tailRequest === pending.requestId : !!last && pending.previous !== last)
+  const acknowledged = received && tail?.role === 'user' && tail.state === 'done'
   const intermediate = writable && !frozen && !error && !conversation.retryMessageId &&
     chat?.state === 'idle' && !chat.waiting_for_user && (tail?.state === 'streaming' || acknowledged)
   const handoffActive = useTurnHandoff(intermediate ? last : undefined, reload)
@@ -103,7 +111,7 @@ function Session({ id, conversation, entry, error, reload }: {
   }, [id])
   // During the gap before the native user message arrives, keep the
   // optimistic row and leave the previous answer intact.
-  if (conversation && pending && !handoffActive && (last !== pending.previous || chat?.waiting_for_user || error)) {
+  if (conversation && pending && !handoffActive && (received || chat?.waiting_for_user || error || conversation.retryMessageId)) {
     setPending(undefined)
   }
   if (frozen && !busy && !pending) { setFrozen(false) }
@@ -129,47 +137,78 @@ function Session({ id, conversation, entry, error, reload }: {
     void update.then(() => invalidate('chats:catalog')).catch(report)
   }, [id, chat?.unread, writable, conversation?.archived])
   const stop = useCallback(async () => {
-    if ((!id && !inflight.current) || frozen) {return}
+    if ((!id && !inflight.current) || frozen || stopping.current || stopAfterSend.current) {return}
     const start = performance.now()
     live.freeze()
     setFrozen(true)
     requestAnimationFrame(() => { if (!isPageHidden()) {mark('P14', performance.now() - start)} })
     if (!id || (inflight.current && !busy)) {
       stopAfterSend.current = true
+      // This message can still be waiting for BB to start. Do not wait for
+      // delivery before telling main to release the matching reservation.
+      const requestId = sendingRequest.current
+      if (requestId) {
+        // The send response decides whether the draft was delivered. If the
+        // cancellation lost the race, submit() also stops that exact receipt.
+        void chatRequest({op:'cancelSend', requestId}).catch(report)
+      }
       return
     }
+    stopping.current = true
     try {
-      await chatRequest({ op: 'stop', chatId: id })
+      const stopped = await chatRequest({ op: 'stop', chatId: id, ...(pending && {requestId:pending.requestId}) })
+      if (stopped.kind === 'sendCancelled') {
+        live.reset()
+        setFrozen(false)
+        toast(document.documentElement.lang.startsWith('ru') ? 'Отправка отменена' : 'Send cancelled')
+      } else if (stopped.kind !== 'done') {throw new Error('The agent did not confirm the stop.')}
       setPending(undefined)
       if (!busy) { live.reset(); setFrozen(false) }
       invalidate('chats')
     } catch (error_) { live.reset(); setFrozen(false); report(error_) }
-  }, [id, frozen, busy, live])
+    finally {stopping.current = false}
+  }, [id, frozen, busy, live, pending])
   const handleStop = useCallback(() => { void stop() }, [stop])
   const submit = useCallback(async (draft: Draft) => {
     if (inflight.current) {throw new Error('Already sending a message.')}
     if (readOnly) {throw new Error('This chat is read-only.')}
     const agent = draft.providerId === 'acp-hermes-agent' ? engineNames.hermes :
-      draft.providerId === 'acp-opencode' ? engineNames.opencode : engineNames.codex
-    const progress: Pending = { text: draft.input.text, begin: performance.now(), started: Date.now(),
+      draft.providerId === 'acp-opencode' ? engineNames.opencode : engineNames[draft.providerId ?? chat?.engine ?? 'codex']
+    const { requestId: retryId, startedAt = Date.now(), ...payload } = draft
+    const fingerprint = JSON.stringify(payload)
+    const requestId = retryId ?? (retained.current?.fingerprint === fingerprint ? retained.current.requestId : crypto.randomUUID())
+    const timing = beginTurnTiming(id, requestId, startedAt)
+    const progress: Sending = { text: draft.input.text, input: draft.input, requestId, begin: performance.now(), started: startedAt,
       previous: currentLast.current, agent, sending: true }
-    const fingerprint = JSON.stringify(draft)
-    const requestId = retained.current?.fingerprint === fingerprint ? retained.current.requestId : crypto.randomUUID()
     retained.current = { fingerprint, requestId }
     inflight.current = true
     stopAfterSend.current = false
     if (!busy) { setPending(progress); live.reset() }
     try {
       if (!busy) {await showSending()}
-      const result = await chatRequest({ ...draft, op: 'send', chatId: id, requestId })
-      if (result.kind !== 'sent') {throw new Error('The chat service did not accept the message.')}
-      if (result.delivery === 'uncertain') {
+      if (stopAfterSend.current) {throw cancelledSend()}
+      sendingRequest.current = requestId
+      const result = await chatRequest({ ...payload, op: 'send', chatId: id, requestId, startedAt })
+      sendingRequest.current = undefined
+      if (result.kind === 'sendCancelled') {throw cancelledSend()}
+      if (result.kind !== 'sent' || result.requestId !== requestId || !result.chatId || (id && id !== result.chatId) ||
+        (result.delivery !== 'sent' && result.delivery !== 'queued')) {
         invalidate('chats')
         throw Object.assign(new Error('Delivery is unconfirmed. Retry the same draft to check its status.'), { retain: true })
       }
       retained.current = undefined
+      if (stopAfterSend.current) {timing.cancel()}
+      else {timing.accept(result.chatId, result.delivery === 'queued')}
       if (stopAfterSend.current) {
-        await chatRequest({ op: 'stop', chatId: result.chatId }).catch(report)
+        // Only a confirmed withdrawal from the queue can restore the draft.
+        // A failed stop must never duplicate a message already delivered.
+        let withdrawn = false
+        try {
+          const stopped = await chatRequest({ op: 'stop', chatId: result.chatId, requestId })
+          withdrawn = stopped.kind === 'sendCancelled'
+          if (!withdrawn && stopped.kind !== 'done') {throw new Error('The agent did not confirm the stop.')}
+        } catch (error_) {live.reset(); setFrozen(false); report(error_)}
+        if (withdrawn) {throw cancelledSend()}
       }
       // An idle send is also queued while BB drains the prepared input.
       // Keep the work line until the official snapshot confirms a turn.
@@ -184,19 +223,21 @@ function Session({ id, conversation, entry, error, reload }: {
       }
       invalidate('chats')
     } catch (error_) {
+      timing.cancel()
+      if (stopAfterSend.current) {live.reset()}
       if (error_ && typeof error_ === 'object' && 'retain' in error_ && !error_.retain) {retained.current = undefined}
       setPending(undefined)
       setFrozen(false)
       throw error_
-    } finally { inflight.current = false }
-  }, [id, busy, readOnly, live])
+    } finally { sendingRequest.current = undefined; inflight.current = false; stopAfterSend.current = false }
+  }, [id, busy, readOnly, live, chat?.engine])
 
   if (id && error && !conversation) {return <div className="ch-col"><p role="alert">{error.message}</p>
     <button type="button" className="btn line" onClick={reload}>Retry</button></div>}
   if (conversation && entry && (conversation.archived || conversation.source === 'archive' || chat?.messages.length || busy || (pending && writable))) {
     const visible = handoffActive ? { ...conversation, chat: { ...conversation.chat, state: 'answering' as const } } : conversation
     return <Thread conversation={visible} entry={entry} onSend={submit} onStop={handleStop} frozen={frozen}
-      live={live} pending={pending && pending.previous === last && !chat?.waiting_for_user ? pending : undefined} />
+      live={live} pending={pending && !received && !chat?.waiting_for_user ? pending : undefined} />
   }
   if (id && !conversation && !pending) {return <div className="ch-col" role="status">Loading chat…</div>}
   return <>
@@ -204,7 +245,7 @@ function Session({ id, conversation, entry, error, reload }: {
       <Composer home chat={chat} adoptable={conversation?.source === 'adoptable'} busy={false} onSend={submit} onStop={handleStop} />
     </div>
     {pending && <div className="ch" data-head="shown">
-      <div className="ch-scroll"><div className="ch-col"><PendingTurn pending={pending} frozen={frozen} onStop={handleStop} /></div></div>
+      <div className="ch-scroll"><div className="ch-col"><PendingTurn pending={pending} frozen={frozen} /></div></div>
       <div className="ch-dock">
         <button type="button" className="btn line sm" disabled={frozen} onClick={handleStop}><Icon name="square" />{frozen ? 'Stopping…' : 'Stop'}</button>
       </div>
@@ -217,30 +258,38 @@ function unchanged(previous: Conversation, next: Conversation) {
   const b = next.chat
   // Server metadata and state can change independently of the timeline.
   return previous.source === next.source && previous.archived === next.archived && previous.retryMessageId === next.retryMessageId &&
-    a.cursor === b.cursor && a.state === b.state && a.waiting_for_user === b.waiting_for_user &&
+    a.cursor === b.cursor && a.state === b.state && a.waiting_for_user === b.waiting_for_user && a.engine === b.engine &&
     a.plan?.sourceSeq === b.plan?.sourceSeq && a.plan?.updated_at === b.plan?.updated_at &&
     a.plan?.turnId === b.plan?.turnId && a.plan?.ended === b.plan?.ended &&
-    a.title === b.title && a.pinned === b.pinned && a.unread === b.unread && a.model === b.model && a.effort === b.effort
+    a.title === b.title && a.pinned === b.pinned && a.unread === b.unread && a.model === b.model && a.effort === b.effort &&
+    a.messages.length === b.messages.length && JSON.stringify(a.messages.at(-1)) === JSON.stringify(b.messages.at(-1))
 }
 
 export default function Chats() {
   const { p } = useRoute()
   const id = p.c
-  const { data, error, reload } = useIncrementalData<Conversation>(id ? 'chats:thread:' + id : null, async (previous, source) => {
+  const { data: response, error, reload } = useIncrementalData<Awaited<ReturnType<typeof readConversation>>>(id ? 'chats:thread:' + id : null, async (previous, source) => {
     const start = performance.now()
     if (!id) { throw new Error('Missing chat.') }
     const result = await readConversation(id)
+    if (result.kind === 'redirect') {return result}
     if (result.chat.id !== id) {throw new Error('The requested conversation could not be verified.')}
-    if (source === 'watch' && previous && unchanged(previous, result)) {return previous}
+    if (source === 'watch' && previous?.kind === 'snapshot' && unchanged(previous, result)) {return previous}
     if (result.chat.messages.length >= 300) {mark('P05', performance.now() - start)}
     return result
   })
+  const data = response?.kind === 'snapshot' ? response : undefined
+  useEffect(() => {
+    if (!id || response?.kind !== 'redirect') {return}
+    go('chats', { c: response.chatId })
+    window.dispatchEvent(new CustomEvent('paper:continuation', {detail: {chatId: id, nextChatId: response.chatId}}))
+  }, [id, response])
   const current = useMemo<Entry | undefined>(() => data && {
     ...data.chat, archived: data.archived, legacy: data.source === 'archive',
   }, [data])
   useEffect(() => { if (data && error) {toast(error.message, 'error')} }, [data, error])
   return <>
-    <Catalog current={current} />
+    <Catalog current={current} routeId={id ?? ''} />
     <Session key={id ?? 'home'} id={id} conversation={data} entry={current} error={error} reload={reload} />
   </>
 }

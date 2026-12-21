@@ -14,7 +14,7 @@ from ..errors import KnowledgeError, LibraryUnavailable, NotFound
 from ..ids import new_id, utc_now
 from ..permissions.search_rules import ChatRules
 from ..service import KnowledgeService
-from .bb_models import FindingSources, SessionSources
+from .bb_models import FindingSources, ProviderId, SessionSources
 
 AdoptionScope = SessionSources | FindingSources
 _SCOPE = TypeAdapter(AdoptionScope)
@@ -24,6 +24,9 @@ _SCOPE = TypeAdapter(AdoptionScope)
 class BbAdoption:
     title: str
     scope: AdoptionScope
+    provider_id: ProviderId
+    model: str | None
+    effort: str | None
 
 
 def active_library_id(kb: KnowledgeService) -> str:
@@ -35,7 +38,8 @@ def active_library_id(kb: KnowledgeService) -> str:
 
 def pending_adoption(connection: sqlite3.Connection, chat_id: str, library_id: str) -> BbAdoption | None:
     row = cast(sqlite3.Row | None, connection.execute(
-        "SELECT c.title, c.recording_material_id, a.scope FROM bb_chat_adoptions a "
+        "SELECT c.title, c.recording_material_id, c.engine, c.model, c.effort, a.scope "
+        "FROM bb_chat_adoptions a "
         "JOIN chat_threads c ON c.id = a.chat_id "
         "WHERE a.chat_id = ? AND a.library_id = ? "
         "AND NOT EXISTS (SELECT 1 FROM chat_messages m WHERE m.chat_id = c.id) "
@@ -53,7 +57,13 @@ def pending_adoption(connection: sqlite3.Connection, chat_id: str, library_id: s
         (scope.finding_id, chat_id),
     ).fetchone() is None:
         return None
-    return BbAdoption(title=row["title"], scope=scope)
+    providers: dict[str, ProviderId] = {
+        "codex": "codex", "hermes": "acp-hermes-agent", "opencode": "acp-opencode",
+    }
+    if row["engine"] not in providers:
+        return None
+    return BbAdoption(title=row["title"], scope=scope, provider_id=providers[row["engine"]],
+                      model=row["model"], effort=row["effort"])
 
 
 def insert_shell(connection: sqlite3.Connection, library_id: str, scope: AdoptionScope, *,

@@ -1,0 +1,165 @@
+import {act, fireEvent, render, screen} from '@testing-library/react'
+import type {ReactNode} from 'react'
+import {afterEach, beforeEach, expect, it, vi} from 'vitest'
+import Catalog, {loadPage} from './catalog'
+import type {Entry} from './model'
+
+const api = vi.hoisted(() => ({
+  bbList: vi.fn(), get: vi.fn(), go: vi.fn(), useData: vi.fn(), reload: vi.fn(),
+  api:{bbChat:vi.fn()}, invalidate:vi.fn(),
+  Panel: ({children}:{children:ReactNode}) => children,
+}))
+vi.mock('../core', async () => {
+  const {useFinder, RenameBar} = await import('../shared/finder')
+  return {...api, useFinder, RenameBar, Icon:() => null, Popover:api.Panel, Side:api.Panel, Titlebar:api.Panel,
+    SelectionBar:() => null, useLook:() => ({restore:true})}
+})
+vi.mock('./answer', () => ({}))
+vi.mock('../shared/state', () => ({report:vi.fn()}))
+vi.mock('../shared/icons', () => ({Icon:() => null}))
+
+const chat: Entry = {
+  id:'original', title:'QA', engine:'codex', model:null, effort:null, created_at:'', updated_at:'2026-12-20',
+  state:'idle', pinned:false, unread:false, recording_material_id:null, folder_ids:[], last_preview:'',
+}
+const archive = {...chat,id:'archive',archived:true,title:'Old answers'}
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.stubGlobal('ResizeObserver',class {observe() {} disconnect() {}})
+  api.useData.mockReturnValue({data:{rows:[chat,archive],next:null,bound:new Set()},reload:api.reload})
+  document.body.classList.add('kb-app')
+})
+afterEach(() => {
+  document.body.classList.remove('kb-app')
+  localStorage.removeItem('paper.openChatIds')
+  vi.unstubAllGlobals()
+})
+
+it('retains both local and title matches on incomplete text search and offers retry', async () => {
+  api.bbList.mockResolvedValueOnce({chats:[chat],boundChatIds:[chat.id],incompleteSearch:true,total:1})
+  api.get.mockResolvedValueOnce([archive])
+  const page = await loadPage('QA')
+  expect(page.rows.map(row => row.id)).toEqual(['archive','original'])
+  expect(page.warning?.message).toMatch(/incomplete/)
+  api.useData.mockReturnValue({data:page,reload:api.reload})
+  render(<Catalog />)
+  expect(screen.getByRole('alert').textContent).toMatch(/incomplete/)
+  expect(screen.queryByText('No chats match.')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'Retry'}))
+  expect(api.reload).toHaveBeenCalledTimes(1)
+})
+
+it('retains hits available from either search provider', async () => {
+  api.bbList.mockResolvedValueOnce({chats:[chat],boundChatIds:[chat.id],total:1})
+  api.get.mockRejectedValueOnce(new Error('Archive unavailable'))
+  const bb = await loadPage('QA')
+  expect(bb.rows).toEqual([chat])
+  expect(bb.warning?.message).toMatch(/Archive unavailable/)
+  api.bbList.mockRejectedValueOnce(new Error('Search unavailable'))
+  api.get.mockResolvedValueOnce([archive])
+  const local = await loadPage('QA')
+  expect(local.rows[0]?.id).toBe('archive')
+  expect(local.warning?.message).toMatch(/Search unavailable/)
+})
+
+it('keeps archive read-only across F2, Enter, double click and context menu', () => {
+  render(<Catalog/>)
+  const row = screen.getByText('Old answers').closest('button')!
+  fireEvent.keyDown(row,{key:'F2'})
+  fireEvent.keyDown(row,{key:'Enter'})
+  expect(api.go).toHaveBeenCalledWith('chats',{c:'archive'})
+  fireEvent.doubleClick(row)
+  fireEvent.contextMenu(row)
+  expect(screen.queryByText('Rename')).toBeNull()
+  expect(screen.queryByLabelText('Chat title')).toBeNull()
+})
+
+it('opens a chat on Enter, leaves F2 for rename, and ignores composing keystrokes', () => {
+  render(<Catalog current={chat}/>)
+  const row = screen.getByRole('button',{name:chat.title})
+  fireEvent.keyDown(row,{key:'Enter',isComposing:true})
+  fireEvent.keyDown(row,{key:'F2',isComposing:true})
+  expect(api.go).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.keyDown(row,{key:'Enter'})
+  expect(api.go).toHaveBeenCalledWith('chats',{c:chat.id})
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.keyDown(row,{key:'F2'})
+  const input = screen.getByRole('textbox',{name:'Chat title'})
+  expect(document.activeElement).toBe(input)
+  fireEvent.keyDown(input,{key:'Escape'})
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('closes a rename on navigation before the next snapshot and never restores focus to the old row', () => {
+  const next = {...chat,id:'second',title:'Another QA'}
+  api.useData.mockReturnValue({data:{rows:[chat,next],next:null,bound:new Set()},reload:api.reload})
+  const view = render(<Catalog current={chat} routeId={chat.id}/>)
+  const first = screen.getByRole('button',{name:chat.title})
+  const second = screen.getByRole('button',{name:next.title})
+  first.focus()
+  fireEvent.keyDown(first,{key:'F2'})
+  fireEvent.change(screen.getByRole('textbox',{name:'Chat title'}),{target:{value:'Unsaved rename'}})
+  second.focus()
+  fireEvent.click(second)
+  view.rerender(<Catalog current={chat} routeId={next.id}/>)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(second)
+  view.rerender(<Catalog current={next} routeId={next.id}/>)
+  fireEvent.keyDown(second,{key:'F2'})
+  expect(screen.getByRole<HTMLInputElement>('textbox',{name:'Chat title'}).value).toBe(next.title)
+  view.rerender(<Catalog/>)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  act(() => {window.dispatchEvent(new CustomEvent('paper:chats-removed',{detail:[next.id]}))})
+})
+
+it('keeps a later rename open when a save to the previous route finishes', async () => {
+  let finish!:()=>void
+  api.api.bbChat.mockImplementationOnce(() => new Promise(resolve => {finish=()=>resolve({kind:'done'})}))
+  const next = {...chat,id:'second',title:'Another QA'}
+  api.useData.mockReturnValue({data:{rows:[chat,next],next:null,bound:new Set()},reload:api.reload})
+  const view = render(<Catalog routeId={chat.id}/>)
+  fireEvent.keyDown(screen.getByRole('button',{name:chat.title}),{key:'F2'})
+  fireEvent.change(screen.getByRole('textbox',{name:'Chat title'}),{target:{value:'A different title'}})
+  await act(async () => {fireEvent.click(screen.getByRole('button',{name:'Save'}))})
+  expect(api.api.bbChat).toHaveBeenCalledWith({op:'rename',chatId:chat.id,title:'A different title'})
+  view.rerender(<Catalog routeId={next.id}/>)
+  fireEvent.keyDown(screen.getByRole('button',{name:next.title}),{key:'F2'})
+  await act(async () => {finish()})
+  expect(screen.getByRole<HTMLInputElement>('textbox',{name:'Chat title'}).value).toBe(next.title)
+})
+
+it('allows Escape to cancel a rename when focus has moved outside its portal', () => {
+  render(<Catalog/>)
+  const row = screen.getByRole('button',{name:chat.title})
+  row.focus()
+  fireEvent.keyDown(row,{key:'F2'})
+  const search = screen.getByRole('searchbox')
+  search.focus()
+  fireEvent.keyDown(search,{key:'Escape',isComposing:true})
+  expect(screen.getByRole('dialog')).toBeTruthy()
+  fireEvent.keyDown(search,{key:'Escape'})
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(search)
+  fireEvent.keyDown(row,{key:'F2'})
+  row.focus()
+  fireEvent.keyDown(row,{key:'Escape'})
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it.each([199,200,201,255])('matches the IPC name limit for %i characters', length => {
+  render(<Catalog/>)
+  fireEvent.keyDown(screen.getByRole('button',{name:chat.title}), {key:'F2'})
+  const input = screen.getByRole('textbox',{name:'Chat title'})
+  expect(input.getAttribute('maxlength')).toBe('200')
+  fireEvent.change(input, {target:{value:'a'.repeat(length)}})
+  expect(screen.getByRole('button',{name:'Save'}).hasAttribute('disabled')).toBe(length>200)
+})
+
+it('does not reopen the old tab during a continuation while the router still holds its previous snapshot', () => {
+  const next = {...chat,id:'next',title:'Current'}
+  const view = render(<Catalog current={chat}/>)
+  act(() => {window.dispatchEvent(new CustomEvent('paper:continuation',{detail:{chatId:chat.id,nextChatId:next.id}}))})
+  view.rerender(<Catalog current={next}/>)
+  expect(JSON.parse(localStorage.getItem('paper.openChatIds') ?? '[]')).toEqual(['next'])
+})

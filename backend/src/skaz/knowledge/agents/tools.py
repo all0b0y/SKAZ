@@ -49,7 +49,7 @@ from .context_parts import ContextKind, tool_kind
 from .engine import EngineId, ToolSpec
 from .freshness import source_metadata
 from .library_reads import LIBRARY_READS, MAX_LIBRARY_READS, READ_LIMIT_NOTE, LibraryReads
-from .prompting import untrusted_block
+from .prompting import connected_app_block, untrusted_block
 from .research import EXTERNAL_SEARCHES, STATUS, TRACKED, Notebook, ResearchInputError, ResearchMemory
 
 log = logging.getLogger(__name__)
@@ -386,6 +386,8 @@ def _clean(node: Any) -> Any:
 
 def render(tool: str, payload: Mapping[str, Any], *, web: bool = False) -> str:
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if tool in {"skaz_mcp_list", "skaz_mcp_call"}:
+        return connected_app_block(f"skaz tool {tool}", body)
     return untrusted_block(f"skaz tool {tool}", body, web=web)
 
 

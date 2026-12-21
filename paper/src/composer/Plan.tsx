@@ -3,6 +3,7 @@ import type { DragEvent } from 'react';
 import { Icon, toast } from '../core'
 import type { AgentPlan, PlanStep } from '../types'
 import { isDone, nowStep, plural, summary as planSummary } from './reference.js'
+import type { DraftStore } from './drafts'
 import { engines, isEngine } from './models'
 
 interface Row extends PlanStep {
@@ -13,7 +14,7 @@ interface Row extends PlanStep {
   moved?: boolean
   sent?: boolean
 }
-interface Edits { turnId?: string, ended: boolean, seq: number, rows: Array<Row> }
+export interface Edits { turnId?: string, ended: boolean, seq: number, rows: Array<Row> }
 const changed = (r: Row) => r.removed || !r.step || r.moved || r.text !== r.original
 
 function initial(plan: AgentPlan, ended: boolean): Array<Row> {
@@ -87,12 +88,13 @@ function rebase(edits: Edits, plan: AgentPlan) {
     notice:skipped ? 'A step has already started. Its edits were skipped.' : undefined}
 }
 
-export function usePlan(plan: AgentPlan | undefined, busy: boolean) {
-  const [edits, set] = useState<Edits>()
+export function usePlan(plan: AgentPlan | undefined, busy: boolean, store?: DraftStore) {
+  const [edits, set] = useState<Edits|undefined>(() => store?.read().plan)
   const [notice, notify] = useState<{text:string}>()
   // Never send a queued edit against another turn, even when its steps and sequence are identical.
   if (edits && (!plan || edits.turnId !== plan.turnId || edits.ended !== (!busy || !!plan.ended))) {
     set(undefined)
+    if (edits.rows.some(changed)) {notify({text:'The active plan changed. Your earlier edits cannot be applied to this turn.'})}
   } else if (edits && plan && edits.seq !== plan.sourceSeq) {
     const update = rebase(edits,plan)
     set(update.next)
@@ -101,7 +103,11 @@ export function usePlan(plan: AgentPlan | undefined, busy: boolean) {
   useEffect(() => {if (notice) {toast(notice.text)}},[notice])
   const rows = edits?.seq === plan?.sourceSeq ? edits?.rows : undefined
   const message = rows ? envelope(rows) : ''
+  useLayoutEffect(() => {
+    if (store) {store.patch({plan:message ? edits : undefined})}
+  }, [store,edits,message])
   function accepted() {
+    if (store && store.read().plan === edits) {store.patch({plan:undefined})}
     if (rows && plan && edits) {set(old => old !== edits ? old : { ...edits, rows: rows.filter(r => !r.removed)
       .map((r, i) => ({ status: r.status, text: r.text, id: r.id, original: r.text, step: i + 1, sent: !!changed(r) })) })}
   }
@@ -146,7 +152,7 @@ export const Plan = memo(function Plan({ plan, rows: draft, set, busy, waiting, 
   const pinned = useRef(false)
   const host = useRef<HTMLDivElement>(null)
   const timer = useRef<number>(0)
-  const seq = useRef(0)
+  const seq = useRef(Math.max(0,...rows.map(row => /^n\d+$/u.test(row.id) ? Number(row.id.slice(1)) : 0)))
   const visible = rows.filter(r => !r.removed)
   const n = rows.filter(changed).length
   const mark = (r: Row) => stepMark(r, waiting)
@@ -256,7 +262,7 @@ export const Plan = memo(function Plan({ plan, rows: draft, set, busy, waiting, 
               : <span className="pl53-a">
                 <button type="button" className="ib xs" data-act="pl53-edit" data-id={row.id} aria-label={'Reword step ' + (i + 1)} data-tip="Reword" onClick={start}><Icon name="pencil"/></button>
                 <button type="button" className="ib xs" data-act="pl53-rm" data-id={row.id} aria-label={'Remove step ' + (i + 1)} data-tip="Remove" onClick={() => remove(row, true)}><Icon name="x"/></button>
-                <span className="pl53-grip" aria-hidden="true" title="Drag to reorder · Alt+↑↓"/>
+                <span className="pl53-grip" aria-hidden="true" title="Drag to reorder · Alt + Up or Alt + Down"/>
               </span>)}
           </li>
         })}

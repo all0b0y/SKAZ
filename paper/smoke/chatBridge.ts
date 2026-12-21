@@ -11,9 +11,6 @@ type ProbeTiming = { metric: string; ms: number }
 type ChatHarness = {
   paperBB: Array<ProbeRequest>
   addEditQuestion?: (input: KbMessageInput) => void
-  editFailure?: 'unconfirmed' | 'archive'
-  holdEdit?: boolean
-  releaseEdit?(): void
   paperChatMetrics: Array<ProbeTiming>
   paperStream: { manual: boolean; sentAt?: number }
   growAnswer(length: number, chunks: number): void
@@ -192,6 +189,7 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
       append(source, 'assistant', 'First version of the answer.')
     }
     let skillEnabled = true
+    const productGrants = new Set<string>()
     ipcMain.handle(channels.bbStatus, () => ({ phase: 'ready' }))
     ipcMain.handle(channels.bbProvider, (_event, input: BbProviderRequest): BbProviderResult => {
       paperBB.push(input)
@@ -206,6 +204,12 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
     })
     ipcMain.handle(channels.bbCapability, (event, input: BbCapabilityRequest): BbCapabilityResponse => {
       paperBB.push(input)
+      if (input.op === 'toolGrants.list') {return {kind:'toolGrants',nativeCount:0,
+        productCount:input.chatId === permissions.id ? productGrants.size : 0}}
+      if (input.op === 'toolGrants.clear') {
+        if (input.chatId === permissions.id) {productGrants.clear()}
+        return {kind:'ok'}
+      }
       if (input.op === 'interactions.list') {return { kind: 'interactions', interactions: input.chatId === 'decision' ? requests : [],
         ...(input.chatId === 'new-question' && {throughSeq: 42}) }}
       if (input.op === 'interactions.resolve' || input.op === 'interactions.answer') {
@@ -225,6 +229,7 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
       if (input.op === 'product.decide') {
         const item = product.find(p => p.id === input.interactionId && input.chatId === permissions.id)
         if (!item) {throw new Error('Missing permission')}
+        if (input.decision === 'allow_chat') {productGrants.add(item.id)}
         item.status = input.decision === 'deny' ? 'denied' : 'allowed'
         if (product.every(p => p.status !== 'pending')) {
           permissions.waiting_for_user = false
@@ -342,15 +347,19 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
         })
         return { kind: 'list', chats, total: rows.length, boundChatIds: [...data.keys(), 'notes', 'new-question', 'decision', 'plan', 'long'] }
       }
+      if (request.op === 'previewSources') {
+        const {mentions,attachments,quotes} = request.input
+        return {kind:'sources',requires_visual:false,can_text_only:attachments.length>0,sources:[
+          ...mentions.map((_,index) => ({kind:'mention' as const,index,state:'included' as const})),
+          ...attachments.map((_,index) => ({kind:'attachment' as const,index,state:'included' as const})),
+          ...quotes.map((_,index) => ({kind:'quote' as const,index,state:'included' as const})),
+        ]}
+      }
       if (request.op === 'send') {
         probe.paperStream.sentAt = Date.now()
         const began = performance.now()
         const text = request.input.text
         const chat = request.chatId ? requireChat(request.chatId) : add(text === 'New question' ? 'new-question' : globalThis.crypto.randomUUID(), text)
-        if (chat.branch_of && probe.holdEdit) {await new Promise<void>(resolve => { probe.releaseEdit = resolve })}
-        if (chat.branch_of && probe.editFailure === 'unconfirmed') {
-          return { kind: 'sent', chatId: chat.id, requestId: request.requestId, delivery: 'uncertain' }
-        }
         const queued = chat.state === 'answering' && request.mode !== 'steer'
         if (queued) {
           const items = queues.get(chat.id) ?? []
@@ -373,6 +382,9 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
         return { kind: 'sent', chatId: chat.id, requestId: request.requestId, delivery: queued ? 'queued' : 'sent' }
       }
       if (request.op === 'snapshot' && request.chatId === 'legacy') {return { kind: 'legacy', chatId: 'legacy' }}
+      // This fixture has no cancellable preparation. The send receipt still
+      // determines whether the renderer needs to stop an already delivered turn.
+      if (request.op === 'cancelSend') {return { kind: 'done' }}
       const chat = requireChat(request.chatId)
       if (request.op === 'snapshot') {
         const end = request.before?.anchorSeq ?? chat.messages.length
@@ -395,18 +407,7 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
           title: request.pageId ? 'Агентные системы' : 'Compare these',
           warning: request.pageId ? 'Two sentences without a source were left out.' : null } }
       }
-      if (request.op === 'fork') {
-        const forked = add(globalThis.crypto.randomUUID(), chat.title)
-        const index = request.messageId ? chat.messages.findIndex(m => m.id === request.messageId) : -1
-        forked.messages = structuredClone(chat.messages.slice(0, index < 0 ? undefined : index + 1))
-        forked.cursor = forked.messages.length
-        forked.branch_of = { id: chat.id, title: chat.title, seq: forked.cursor }
-        return { kind: 'forked', chatId: forked.id }
-      }
       if (request.op === 'export') {return { kind: 'export', file_name: 'notes.md', content: chat.title + ' · ' + request.format, format: request.format }}
-      if (request.op === 'archive' && probe.editFailure === 'archive') {
-        return { kind: 'error', code: 'BB_CHAT_BUSY', message: 'The original chat is busy.' }
-      }
       if (request.op === 'archive' || request.op === 'restore') {chat.archived = request.op === 'archive'}
       if (request.op === 'rename') {chat.title = request.title}
       if (request.op === 'markRead') {chat.unread = false}
@@ -469,6 +470,8 @@ export async function installDecisionCards(app: ElectronApplication, mode: 'ques
     ipcMain.handle(channel, (_, input: BbCapabilityRequest): BbCapabilityResponse => {
       probe.paperBB.push(input)
       if (input.chatId !== 'decision') {throw new Error('Unexpected chat for decision cards')}
+      if (input.op === 'toolGrants.list') {return {kind:'toolGrants',nativeCount:0,productCount:0}}
+      if (input.op === 'toolGrants.clear') {return {kind:'ok'}}
       if (input.op === 'interactions.list') {return { kind: 'interactions', interactions: cards, resolved }}
       if (input.op === 'product.list') {return { kind: 'product', interactions: [] }}
       if (input.op === 'usage.get') {return { kind: 'usage', usage: { total: null, last: null, context: null } }}
@@ -562,7 +565,7 @@ export async function installStudyAnswer(app: ElectronApplication, page: Page) {
     ipcMain.handle(channel, (_, request: BbChatRequest): BbChatResponse => {
       probe.paperBB.push(request)
       if (request.op === 'list') {return { kind: 'list', chats: [owner], boundChatIds: [owner.id] }}
-      if (request.chatId !== owner.id) {throw new Error('Unexpected study chat')}
+      if (request.op === 'cancelSend' || request.chatId !== owner.id) {throw new Error('Unexpected study chat')}
       if (request.op === 'snapshot') {return { kind: 'snapshot', source: 'bb', chat, older: null, archived: false }}
       if (request.op === 'queue') {return { kind: 'queue', items: [] }}
       if (request.op === 'markRead') {return { kind: 'done' }}

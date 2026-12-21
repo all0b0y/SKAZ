@@ -10,13 +10,12 @@ from typing import Any, cast
 
 from ..agents.engine import EngineId
 from ..errors import NotFound
-from ..ids import new_id, utc_now_ms
+from ..ids import utc_now_ms
 from ..index.search import fts_query
 from ..logsafe import error_note
 from ..permissions.search_rules import ChatRules
 from ..store.database import KnowledgeDatabase
 from ..store.schema.chats import WIKI_STUDY_CHAT_ID as WIKI_STUDY_CHAT_ID
-from .branch import copy_messages
 from .model import (
     Chat,
     Failure,
@@ -28,7 +27,7 @@ from .model import (
     part_to_json,
     parts_from_json,
 )
-from .text import plain_text, preview, utc_now
+from .text import plain_text
 
 log = logging.getLogger(__name__)
 
@@ -192,46 +191,6 @@ class ChatRepository:
                 "JOIN chat_threads t ON t.id = b.source_id WHERE b.chat_id = ?", (chat_id,),
             ).fetchone()
         return (row[0], row[1], row[2]) if row else None
-
-    def branch(self, chat_id: str, message_id: str) -> str:
-        """Write the prefix, independent IDs, title index, search scope and parent link atomically."""
-        with self.db.write() as connection:
-            row = connection.execute(
-                f"SELECT {_CHAT_SELECT} FROM chat_threads WHERE id = ? AND id != ? AND {_LEGACY_CHAT}",
-                (chat_id, WIKI_STUDY_CHAT_ID),
-            ).fetchone()
-            if row is None:
-                raise NotFound("Chat not found.")
-            source = _chat(row)
-            rows = connection.execute(
-                "SELECT * FROM chat_messages WHERE chat_id = ? AND seq <= "
-                "(SELECT seq FROM chat_messages WHERE chat_id = ? AND id = ?) ORDER BY seq",
-                (chat_id, chat_id, message_id),
-            )
-            prefix = [message for message in map(_message, rows) if not is_effort_note(message)]
-            if not prefix or prefix[-1].id != message_id:
-                raise NotFound("Message not found.")
-            branch_id = new_id("chat")
-            copies = copy_messages(connection, branch_id, prefix)
-            now = utc_now()
-            branch = replace(
-                source, id=branch_id, title=f"Branch of {source.title}"[:200], title_auto=False,
-                unread=False, pinned=False, archived=False, research_task_id=None,
-                created_at=now, updated_at=now, last_preview=preview(copies[-1].parts),
-            )
-            self.insert(connection, branch)
-            for message in copies:
-                self._insert(connection, message)
-            connection.execute(
-                "INSERT INTO chat_search_rules(chat_id, rules, updated_at) "
-                "SELECT ?, json_set(rules, '$.everywhere_once', json('false')), ? "
-                "FROM chat_search_rules WHERE chat_id = ?", (branch_id, now, chat_id),
-            )
-            connection.execute(
-                "INSERT INTO chat_branches(chat_id, source_id, source_seq) VALUES (?, ?, ?)",
-                (branch_id, chat_id, prefix[-1].seq),
-            )
-            return branch_id
 
     def set_archived(self, chat_id: str, archived: bool) -> None:
         with self.db.write() as connection:

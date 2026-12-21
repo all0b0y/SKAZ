@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
-export type ChatSendPhase = 'reserve' | 'reserving' | 'reserved' | 'sending' | 'sent' | 'queued';
+export type ChatSendPhase = 'reserve' | 'reserving' | 'reserved' | 'sending' | 'sent' | 'queued' | 'uncertain' | 'cancelled';
 export interface ChatSendRecord {
   requestId: string;
   chatId: string;
@@ -14,9 +14,16 @@ export interface ChatSendRecord {
 export interface ChatSendStore {
   get(requestId: string): ChatSendRecord | null;
   save(entry: ChatSendRecord): void;
+  releasedCandidates?(): Array<ReleasedChatSend>;
   markSent?(chatId: string, requestId: string): void;
+  syncPending?(libraryId: string, threadId: string): Array<'rename' | 'configure'>;
+  syncFlag?(libraryId: string, threadId: string, op: 'rename' | 'configure', pending: boolean): void;
   hasPending?(chatId: string): boolean;
-  retireMissing?(chatId: string, activeQueueIds: ReadonlySet<string>): void;
+  retireMissing?(chatId: string, activeQueueIds: ReadonlySet<string>, confirmed?: ReadonlySet<string>): void;
+  cancelQueued?(chatId: string, queuedId: string, requestId?: string): void;
+  cancelledRequests?(libraryId: string, threadId: string, chatId: string, queuedId?: string):
+    Array<{requestId: string; pending: boolean}>;
+  acknowledgeCancellation?(chatId: string, requestId: string): void;
 }
 export interface ReleasedChatSend {
   requestId: string;
@@ -31,7 +38,7 @@ export interface ChatActivationStore {
   rotateActivationRequest(chatId: string, oldRequest: string): string;
 }
 
-const PHASES: ReadonlySet<unknown> = new Set(['reserve', 'reserving', 'reserved', 'sending', 'sent', 'queued']);
+const PHASES: ReadonlySet<unknown> = new Set(['reserve', 'reserving', 'reserved', 'sending', 'sent', 'queued', 'uncertain', 'cancelled']);
 const isPhase = (value: unknown): value is ChatSendPhase => PHASES.has(value);
 const nullableString = (value: unknown): value is string | null => typeof value === 'string' || value === null;
 
@@ -43,12 +50,20 @@ export function openBbChatOutbox(path: string): ChatSendStore & ChatActivationSt
       request_id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
       phase TEXT NOT NULL, thread_id TEXT, queued_id TEXT, library_id TEXT
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS pending_sync (
+      library_id TEXT NOT NULL, thread_id TEXT NOT NULL, op TEXT NOT NULL, PRIMARY KEY(library_id, thread_id, op)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS activation_requests (
       chat_id TEXT PRIMARY KEY, request_id TEXT NOT NULL
     ) STRICT;`);
     const columns = db.prepare('PRAGMA table_info(pending_sends)').all();
     if (!columns.some((column) => column.name === 'library_id')) {
       db.exec('ALTER TABLE pending_sends ADD COLUMN library_id TEXT;');
+    }
+    if (!columns.some((column) => column.name === 'cancel_pending')) {
+      db.exec('ALTER TABLE pending_sends ADD COLUMN cancel_pending INTEGER NOT NULL DEFAULT 0;');
+      // Earlier builds confirmed removal in BB, leaving a prepared input in the local library.
+      db.exec("UPDATE pending_sends SET cancel_pending = 1 WHERE phase = 'cancelled'");
     }
     db.exec('COMMIT;');
   } catch (error) {
@@ -68,10 +83,23 @@ export function openBbChatOutbox(path: string): ChatSendStore & ChatActivationSt
     queued_id AS queuedId, library_id AS libraryId FROM pending_sends
     WHERE phase IN ('sending', 'queued') AND thread_id IS NOT NULL AND queued_id IS NOT NULL`);
   const markSentStmt = db.prepare(`UPDATE pending_sends SET phase = 'sent'
-    WHERE chat_id = ? AND request_id = ? AND phase IN ('sending', 'queued')`);
+    WHERE chat_id = ? AND request_id = ? AND phase IN ('sending', 'queued', 'uncertain')`);
   const hasPendingStmt = db.prepare(`SELECT 1 FROM pending_sends WHERE chat_id = ? AND phase IN ('sending', 'queued') LIMIT 1`);
+  const unknown = db.prepare(`UPDATE pending_sends SET phase = 'uncertain'
+    WHERE chat_id = ? AND request_id = ? AND phase IN ('sending', 'queued')`);
+  const cancel = db.prepare(`UPDATE pending_sends SET phase = 'cancelled', cancel_pending = ?
+    WHERE chat_id = ? AND queued_id = ? AND phase IN ('reserved', 'sending', 'queued', 'uncertain')
+    AND (? IS NULL OR request_id = ?)`);
+  const cancelled = db.prepare(`SELECT request_id AS requestId, cancel_pending AS pending FROM pending_sends
+    WHERE library_id = ? AND thread_id = ? AND chat_id = ? AND phase = 'cancelled'
+    AND ((? IS NULL AND cancel_pending = 1) OR queued_id = ?)`);
+  const acknowledge = db.prepare(`UPDATE pending_sends SET cancel_pending = 0
+    WHERE chat_id = ? AND request_id = ? AND phase = 'cancelled'`);
   const pendingForChatStmt = db.prepare(`SELECT request_id AS requestId, queued_id AS queuedId
     FROM pending_sends WHERE chat_id = ? AND phase IN ('sending', 'queued')`);
+  const pendingSync = db.prepare('SELECT op FROM pending_sync WHERE library_id = ? AND thread_id = ?');
+  const beginSync = db.prepare('INSERT OR IGNORE INTO pending_sync VALUES (?, ?, ?)');
+  const endSync = db.prepare('DELETE FROM pending_sync WHERE library_id = ? AND thread_id = ? AND op = ?');
   const saveActivation = db.prepare('INSERT OR IGNORE INTO activation_requests VALUES (?, ?)');
   const selectActivation = db.prepare('SELECT request_id FROM activation_requests WHERE chat_id = ?');
   const rotate = db.prepare('UPDATE activation_requests SET request_id = ? WHERE chat_id = ? AND request_id = ?');
@@ -106,12 +134,26 @@ export function openBbChatOutbox(path: string): ChatSendStore & ChatActivationSt
     hasPending(chatId) {
       return Boolean(hasPendingStmt.get(chatId));
     },
-    retireMissing(chatId, activeQueueIds) {
+    cancelQueued(chatId, queuedId, requestId) {
+      cancel.run(requestId ? 1 : 0, chatId, queuedId, requestId ?? null, requestId ?? null);
+    },
+    cancelledRequests(libraryId, threadId, chatId, queuedId) {
+      return cancelled.all(libraryId, threadId, chatId, queuedId ?? null, queuedId ?? null)
+        .flatMap(({requestId,pending}) => typeof requestId === 'string' ? [{requestId,pending:pending === 1}] : []);
+    },
+    acknowledgeCancellation(chatId, requestId) { acknowledge.run(chatId, requestId); },
+    retireMissing(chatId, activeQueueIds, confirmed) {
       for (const { requestId, queuedId } of pendingForChatStmt.all(chatId)) {
         if (typeof requestId === 'string' && (typeof queuedId !== 'string' || !activeQueueIds.has(queuedId))) {
-          markSentStmt.run(chatId, requestId);
+          (confirmed?.has(requestId) ? markSentStmt : unknown).run(chatId, requestId);
         }
       }
+    },
+    syncPending(libraryId, threadId) {
+      return pendingSync.all(libraryId, threadId).flatMap(({ op }) => op === 'configure' || op === 'rename' ? [op] : []);
+    },
+    syncFlag(libraryId, threadId, op, pending) {
+      (pending ? beginSync : endSync).run(libraryId, threadId, op);
     },
     activationRequest(chatId) {
       saveActivation.run(chatId, randomUUID());

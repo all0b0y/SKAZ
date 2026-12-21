@@ -11,7 +11,8 @@ test('time the first authorized top-level assistant fragment once [perf:P09] [pe
   const client = { threads: { get: async () => ({ id: threadId }) } }
   setChatTimingSink(batch => sink.push(...batch))
   try {
-    releasingChatInput(client, threadId, performance.now(), true)
+    const actionAt = Date.now() - 7000
+    releasingChatInput(client, threadId, performance.now(), true, actionAt)
     const feed = createTimedAssistantText(client, threadId, providerId)
     const createdAt = Date.now()
     const rows = [
@@ -23,15 +24,15 @@ test('time the first authorized top-level assistant fragment once [perf:P09] [pe
     ]
     for (const event of rows) { feed.accept(event) }
     expect(feed.snapshot()).toMatchObject({
-      items: [{ text: 'Visible answer' }], dispatchedAt: expect.any(Number), contextMs: sink[0]?.ms, eventAt: expect.any(Number),
+      items: [{ text: 'Visible answer' }], actionAt, dispatchedAt: expect.any(Number), contextMs: sink[0]?.ms, eventAt: expect.any(Number),
     })
     expect(feed.snapshot()).not.toHaveProperty('contextMs')
     const finish = stoppingChat(client, threadId, providerId)
     finish?.('stopping')
-    expect(sink).toHaveLength(3)
+    expect(sink).toHaveLength(4)
     finish?.('idle')
     finish?.('idle')
-    expect(sink.map(row => row.metric)).toEqual(['P09', 'P10.opencode', 'P11.opencode', 'P14.opencode'])
+    expect(sink.map(row => row.metric)).toEqual(['P09', 'P10.opencode', 'P38.opencode', 'P11.opencode', 'P14.opencode'])
     for (const row of sink) {
       expect(Object.keys(row).sort()).toEqual(['metric', 'ms'])
       expect(Number.isFinite(row.ms)).toBe(true)

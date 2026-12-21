@@ -75,7 +75,7 @@ export const Markdown = memo(function Markdown({text,className='',chatId}:{text:
 /** One document with citations and other nodes in it, see liveMarkdown.ts. `text` decides when to draw again. */
 export const Formatted = memo(function Formatted({text,marks,chatId,inline=false}:{text:string;marks?:ReadonlyArray<ReactNode>;chatId?:string;inline?:boolean}) {
   const plain = withoutMarks(text);
-  return <Suspense fallback={inline ? plain : <p>{plain}</p>}><Rich text={text} inline={inline} marks={marks} chatId={chatId}/></Suspense>;
+  return <Suspense fallback={inline ? plain : <p data-format-pending="">{plain}</p>}><Rich text={text} inline={inline} marks={marks} chatId={chatId}/></Suspense>;
 });
 /** The chat loads the renderer when it opens, so the first word of an answer is already formatted. */
 export const prepareMarkdown = () => void import('./rich');

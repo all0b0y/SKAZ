@@ -14,7 +14,7 @@ from skaz.knowledge.agents.acp_client import AcpConnection
 from skaz.knowledge.api.schemas_chats import KbSend
 from skaz.knowledge.chats.blocks import ChatWebResults
 from skaz.knowledge.markdown.source import FragmentInput
-from skaz.knowledge.mcp.bb_compose import _checked_input
+from skaz.knowledge.mcp.bb_compose import _checked_input, _Report
 from skaz.knowledge.mcp.bb_models import BbCompose
 from skaz.knowledge.mcp.tokens import McpRunScope, McpTokens
 from skaz.knowledge.permissions.store import RunRef
@@ -313,6 +313,8 @@ async def test_study_tools_pagination_byte_cap_and_bb_scoped_study_block(
         "bb-study-chat",
         compose,
         (),
+        lookup=lambda _chat_id: None,
+        report=_Report(),
     )
     assert checked.context.study_id == "blk-bb-1"
 

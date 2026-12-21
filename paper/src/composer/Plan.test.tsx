@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import type { AgentPlan } from '../types'
 import { Plan, usePlan } from './Plan'
+import { draftStore } from './drafts'
 
 vi.mock('../core', () => ({ Icon: () => null, toast: vi.fn() }))
 
@@ -14,8 +15,8 @@ const plan: AgentPlan = {
   ],
 }
 
-function Editor({ value, busy = true, stopped = false }: { value?: AgentPlan; busy?: boolean; stopped?: boolean }) {
-  const edits = usePlan(value, busy)
+function Editor({ value, busy = true, stopped = false, chatId }: { value?: AgentPlan; busy?: boolean; stopped?: boolean; chatId?:string }) {
+  const edits = usePlan(value, busy,chatId ? draftStore(chatId) : undefined)
   return <>
     {value && <Plan plan={value} rows={edits.rows} set={edits.set} busy={busy} waiting={false} stopped={stopped} />}
     <output>{edits.message}</output>
@@ -89,4 +90,14 @@ it.each(['new turn', 'no plan', 'ended'] as const)('does not carry unsent change
   expect(container.querySelector('output')?.textContent).toBe('')
   rerender(<Editor value={plan} />)
   expect(container.querySelector('output')?.textContent).toBe('')
+})
+
+it('CH-22 restores the same plan version across chat switches, never submitting changes against another turn', () => {
+  const first = render(<Editor value={plan} chatId="plan-chat"/>)
+  editLast()
+  first.unmount()
+  const back = render(<Editor value={{...plan,sourceSeq:8}} chatId="plan-chat"/>)
+  expect(back.container.querySelector('output')?.textContent).toContain('Write an abstract')
+  back.rerender(<Editor value={{...plan,turnId:'different'}} chatId="plan-chat"/>)
+  expect(back.container.querySelector('output')?.textContent).toBe('')
 })

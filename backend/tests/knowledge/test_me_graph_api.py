@@ -351,3 +351,36 @@ async def test_edit_receipt_remains_valid_after_answer_replacement(graph_env: En
     graph.vault.key_path.write_bytes(key)
     reopened = MeGraphStore(graph.directory, source_committed=repo.source_change_committed)
     assert not reopened.open().entries
+
+
+async def test_chat_entry_revision_survives_graph_toggles_but_not_concurrent_edit(graph_env: Env) -> None:
+    client = graph_env.client
+
+    async def revision() -> int:
+        return int((await client.get("/kb/me")).json()["revision"])
+
+    entry = (await client.post("/kb/me/entries", json={
+        "text": "КЕДР-504", "area": "chat", "expected_revision": await revision(),
+    })).json()
+    path = "/kb/me/entries/" + entry["id"]
+    for enabled in (False, True):
+        assert (await client.put("/kb/me", json={
+            "enabled": enabled, "expected_revision": await revision(),
+        })).is_success
+    assert entry["revision"] != await revision()
+    changed = (await client.patch(path, json={
+        "text": "ЯСЕНЬ-281", "expected_revision": entry["revision"],
+    })).json()
+    stale = {"expected_revision": entry["revision"]}
+    assert (await client.patch(path, json={**stale, "text": "Stale draft"})).status_code == 409
+    assert (await client.delete(path, params=stale)).status_code == 409
+    assert (await client.get(path)).json()["text"] == "ЯСЕНЬ-281"
+    assert {v["text"] for v in (await client.get(path + "/history")).json()["versions"]} == {
+        "КЕДР-504", "ЯСЕНЬ-281",
+    }
+    await graph_env.answered((await graph_env.chat())["id"], "First question.")
+    held = "".join(msg.content for msg in answers(graph_env)[-1].messages)
+    assert "ЯСЕНЬ-281" in held and "КЕДР-504" not in held
+    assert (await client.delete(path, params={"expected_revision": changed["revision"]})).is_success
+    await graph_env.answered((await graph_env.chat())["id"], "Second question.")
+    assert all("ЯСЕНЬ-281" not in msg.content for msg in answers(graph_env)[-1].messages)

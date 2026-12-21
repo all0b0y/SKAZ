@@ -15,12 +15,15 @@ async function sent(app: ElectronApplication) {
 
 // Exercise the real composer and local library. BB responses here come from
 // the disposable chatBridge process and never authenticate or start a model.
-test('a prompt chip submits its displayed question in the selected mode', async ({page,app}) => {
+test('only the typed question is submitted in the selected mode', async ({page,app}) => {
   await expect(page.locator('.pk-btn')).toContainText('Paper Demo')
   await page.locator('.hm-mode[data-v=materials]').click()
-  const chip = page.locator('.hm-chips .chip').first()
-  const question = await chip.innerText()
-  await chip.click()
+  await expect(page.locator('.hm-chips,[data-act=chip]')).toHaveCount(0)
+  const question = 'What did I highlight in my notes?'
+  const field = page.locator('textarea.cmp__field')
+  await field.fill(question)
+  expect(await sent(app)).toHaveLength(0)
+  await field.press('Enter')
   await expect(page.locator('.turn .msg--user').first()).toContainText(question)
   expect((await sent(app))[0]).toMatchObject({providerId:'codex',searchRules:{mode:'materials'},input:{text:question}})
 })

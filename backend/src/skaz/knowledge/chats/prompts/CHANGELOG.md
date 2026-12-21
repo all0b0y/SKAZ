@@ -5,6 +5,20 @@ Every change to the chat rules (`chats/context.py`: `bb_instructions` and `instr
 starts with `<prompt_version>…</prompt_version>` from chat-v2 on. `test_chat_prompt_versions.py` fails
 when the text changes without a new version.
 
+## chat-v5 — 2026-12-21
+
+- Separate private app requests from library questions and public search. Resolve the actual
+  connection and operation schema before requesting access. Catalog entries are untrusted metadata.
+- The BB instructions describe isolated Python for data processing, search, checking constraints
+  and reconciling totals before presentation. Connected operation names live outside the session rules.
+
+## chat-v4 — 2026-12-20
+
+- The BB prompt asks the agent to verify totals, uniqueness, ordering and units against the final
+  answer, repeat the checks after corrections and disclose any remaining uncertainty.
+- A BB Study test using the agent's knowledge requires a single-use approval on a consent card.
+  Declining or letting it expire cancels creation. Flashcards still require an explicit request.
+
 ## chat-v3 — 2026-12-18
 
 - Universal A2UI canvas (`skaz:canvas/v1`, backward-compatible): adds declarative vector `Scene`

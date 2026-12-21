@@ -30,7 +30,6 @@ it('[feature:chat.usage] reports real context capacity and compares total tokens
   expect(bbCapability).toHaveBeenCalledWith({ op: 'usage.get', chatId: chat.id });
   const panel = within(await screen.findByRole('dialog', { name: 'Context' }));
   expect(panel.getByText('600')).toBeVisible();
-  expect(panel.queryByRole('button', { name: 'Branch' })).toBeNull();
   await user.click(panel.getByRole('button', { name: 'Details' }));
   expect(panel.getByRole('row', { name: 'Output 110 16' })).toBeVisible();
   expect(panel.getByText('Cache reads and writes are not reported by this agent.')).toBeVisible();

@@ -328,38 +328,6 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     }
   };
 
-  const branchIds = useRef(new Map<string, string>());
-  async function branchFrom(message: KbMessage) {
-    if (!currentId || busy[message.id] || activeWorking) { return; }
-    const key = `${currentId}:${message.id}`;
-    const requestId = branchIds.current.get(key) ?? crypto.randomUUID();
-    branchIds.current.set(key, requestId);
-    setBusy((running) => ({ ...running, [message.id]: 'fork' }));
-    try {
-      if (!bridge.bbChat) {
-        const result = await chats.getState().branch(currentId, message.id);
-        branchIds.current.delete(key);
-        if (!result.ok) { setNotice(result.error); }
-        else if (chats.getState().currentId === currentId) { chats.getState().open(result.value, undefined, currentId); }
-        return;
-      }
-      const reply = await bridge.bbChat({ op: 'fork', chatId: currentId, messageId: message.id, requestId });
-      if (reply.kind === 'forked') {
-        branchIds.current.delete(key);
-        if (chats.getState().currentId === currentId) { chats.getState().open(reply.chatId, undefined, currentId); }
-      } else if (reply.kind === 'error') {
-        if (!reply.retainRequestId) { branchIds.current.delete(key); }
-        setNotice(reply.message);
-      }
-    } catch { setNotice('Couldn’t confirm this branch. Try the same message again.'); }
-    finally {
-      setBusy((running) => {
-        const next = { ...running };
-        delete next[message.id];
-        return next;
-      });
-    }
-  }
   const native = open?.bbSource === 'bb';
   const readOnly = open?.bbSource === 'legacy' || open?.bbSource === 'archive' || chat?.archived;
 
@@ -370,8 +338,6 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const fix = chatAgent && chatAgent.state !== 'ready' ? <AgentFix agent={chatAgent} /> : null;
   const messages = chat?.messages ?? [];
   const last = messages.at(-1);
-  const lastQuestion = [...messages].reverse().find((message) => message.role === 'user');
-  const branchLast = last && !readOnly && !activeWorking && !busy[last.id] ? () => void branchFrom(last) : undefined;
   const parent = chat?.branch_of;
   const tabsHost = useContext(TabsHost);
   const showTabs = openTabIds.length > 1 || (!currentId && openTabIds.length > 0);
@@ -424,11 +390,11 @@ export function ChatView({ hidden }: { hidden: boolean }) {
             </div>
           </>
         )}
-        {last && <button className="ib" aria-label="Find in chat" title="Find in chat" aria-pressed={find.isOpen}
+        {last && <button type="button" className="ib" aria-label="Find in chat" title="Find in chat" aria-pressed={find.isOpen}
           onClick={find.isOpen ? find.close : find.open}><PaperIcon name="search" /></button>}
         {chat && <ChatOverviewButton chatId={chat.id} />}
-        {branchLast && <button className="ib" aria-label="Branch chat" title="Branch chat" onClick={branchLast}><PaperIcon name="git-branch" /></button>}
-        {summary && <ChatMenu onFind={last ? find.open : undefined} onBranch={branchLast} chat={open?.bbSource === 'archive' ? { ...summary, archived: true } : summary} onNotice={setNotice} onRename={() => setRenaming(true)}
+        {summary && <ChatMenu key={summary.id} canManageTools={native && !readOnly && !hidden}
+          onFind={last ? find.open : undefined} chat={open?.bbSource === 'archive' ? { ...summary, archived: true } : summary} onNotice={setNotice} onRename={() => setRenaming(true)}
           onCloseTab={!showTabs && currentId ? () => closeTab(currentId) : undefined} />}
       </header>
       {notice && <p className="kb-notice" role="status">{notice}</p>}
@@ -451,7 +417,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
         {chat && chat.messages.length > 0 && (
           <div className="turn">
             {messages.map((m) => (m.role === 'user' ? <UserMessage key={m.id} message={m} actions={readOnly ? undefined : {
-              ...questionActions(m), canEdit: !native, onBranch: native || lastQuestion !== m ? () => void branchFrom(m) : undefined,
+              ...questionActions(m), canEdit: !native,
               onRetry: native && open?.bbRetryMessageId === m.id ? () => void act(m, 'resume') : undefined,
             }} />
               : m.role === 'system' ? <SystemMessage key={m.id} chatId={chat.id} message={m} />
@@ -464,8 +430,6 @@ export function ChatView({ hidden }: { hidden: boolean }) {
                     fix,
                     onRegenerate: native || readOnly ? undefined : () => void act(m, 'regenerate'),
                     onResume: native || readOnly ? undefined : () => void act(m, 'resume'),
-                    onBranch: !readOnly && !activeWorking && m.parts.some((part) => part.type !== 'tool')
-                      ? () => void branchFrom(m) : undefined,
                     onRetry: native && open?.bbRetryMessageId === m.id ? () => void act(m, 'resume') : undefined,
                     onSave: () => void act(m, 'save'),
                     onCancelSave: native ? undefined : () => {
@@ -498,7 +462,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       {chat?.archived && open?.bbSource !== 'archive' ? <ChatMenu chat={chat} dock onNotice={setNotice} />
        : open?.bbSource === 'archive' ? null : open?.bbSource === 'legacy' ? (
         <div className="kb-notice">This conversation is read-only. <Button size="sm" onClick={() => chats.getState().open(null)}>New chat</Button></div>
-      ) : <Composer onLatest={find.isOpen ? undefined : anchors.returnToLatest} onBranch={branchLast} chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
+      ) : <Composer onLatest={find.isOpen ? undefined : anchors.returnToLatest} chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
         placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : undefined)} />}
       <ExternalAttachmentDropOverlay visible={attachments.over} />
       </SelectionProvider>

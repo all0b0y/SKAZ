@@ -2,16 +2,26 @@ import type { AgentPlan } from './bbPlan';
 import type { KbChat, KbChatExport, KbChatSummary, KbChatSearchRulesUpdate, KbMessage, KbMessageInput, KbOpenContext, KbSavedAnalysis } from './kb/types.gen';
 
 export type BbChatProvider = 'codex' | 'acp-hermes-agent' | 'acp-opencode';
+/** A separate sequence range for each older provider segment. */
+export const BB_HISTORY_RANGE = 2 ** 36;
+/** Generate a one-line title for a new conversation. */
+export function bbQuestionTitle(text: string): string {
+  return text.replaceAll(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() || 'Chat';
+}
 export type BbChatScope = { kind: 'all' }
   | { kind: 'session'; material_id: string }
   | { kind: 'material'; material_id: string }
   | { kind: 'group'; folder_id: string }
   | { kind: 'finding'; finding_id: string };
-export interface BbChatCursor { anchorSeq: number; anchorId: string }
+export interface BbChatCursor { anchorSeq: number; anchorId: string; segmentId?: string }
 
 export interface BbChatMessageFragment {
   id: string;
   callId?: string;
+  /** Wall-clock bounds of the invocation, including a possible approval wait. */
+  startedAt?: number;
+  completedAt?: number;
+  phase?: 'commentary' | 'final';
   sourceSeqStart: number;
   sourceSeqEnd: number;
   partStart: number;
@@ -21,8 +31,13 @@ export interface BbChatMessageFragment {
 /** Cumulative, top-level prose observed for one foreground native turn. */
 export interface BbLiveAssistantText {
   turnId: string;
+  actionAt?: number;
+  /** Wall time of the last accepted prose change. Preserved on replay. */
+  lastTextAt?: number;
   items: ReadonlyArray<{
     fragmentId: string;
+    /** Preserve this many UTF-16 units from the previous fragment before appending text. */
+    offset?: number;
     text: string;
     firstSeq: number;
     lastSeq: number;
@@ -32,18 +47,35 @@ export interface BbLiveAssistantText {
 }
 
 export interface BbChatAssistant {
+  requestId?: string;
   turnId: string;
+  /** A later user request accepted into an already running native turn. */
+  inputSeq?: number;
+  /** Native turn events in epoch milliseconds. A failed or stopped turn has no completion stamp. */
+  startedAt?: number;
+  completedAt?: number;
   plan?: AgentPlan;
   fragments: Array<BbChatMessageFragment>;
   beforePartial?: boolean;
 }
 
-export type BbChatMessage = KbMessage & { bbAssistant?: BbChatAssistant };
-export type BbChatSnapshot = { plan?: AgentPlan } & Omit<KbChat, 'messages'> & { messages: Array<BbChatMessage> };
+export type BbChatMessage = KbMessage & {
+  bbRequestId?: string;
+  /** Original request sequence for a queued question accepted into an existing native turn. */
+  bbInputSeq?: number;
+  bbOriginChatId?: string;
+  bbNativeId?: string;
+  bbReplyTo?: string;
+  bbFiles?: Array<{id: string; name: string}>;
+  bbInputUnavailable?: boolean;
+  bbAssistant?: BbChatAssistant;
+};
+export type BbChatSnapshot = { plan?: AgentPlan; chainIds?: Array<string> } & Omit<KbChat, 'messages'> & { messages: Array<BbChatMessage> };
 
 export interface BbChatSend {
   op: 'send';
   requestId: string;
+  startedAt?: number;
   chatId?: string;
   input: KbMessageInput;
   context: KbOpenContext;
@@ -55,15 +87,23 @@ export interface BbChatSend {
   searchRules?: KbChatSearchRulesUpdate;
 }
 
-export type BbChatRequest = BbChatSend
-  | { op: 'list'; search?: string; includeArchived?: boolean }
+export type BbSourcePreview = { kind: 'sources'; sources: Array<{ kind: 'mention' | 'attachment' | 'quote'; index: number;
+  state: 'included' | 'partial' | 'unavailable' | 'omitted'; reason?: string }>; requires_visual: boolean; can_text_only: boolean };
+export type BbPreviewRequest = Omit<BbChatSend, 'op' | 'requestId' | 'startedAt'> & { op: 'previewSources' };
+
+export type BbChatRequest = BbChatSend | BbPreviewRequest
+  | { op: 'cancelSend'; requestId: string }
+  | { op: 'list'; search?: string; includeArchived?: boolean; limit?: number; offset?: number }
+  | { op: 'previewContinuation'; chatId: string }
+  | { op: 'continueWith'; chatId: string; requestId: string; providerId: BbChatProvider; model?: string | null;
+      reasoning?: string | null; version: string; includeHistory: boolean }
   | { op: 'snapshot'; chatId: string; before?: BbChatCursor }
-  | { op: 'queue' | 'stop' | 'archive' | 'restore' | 'markRead'; chatId: string }
+  | { op: 'queue' | 'archive' | 'restore' | 'markRead'; chatId: string }
+  | { op: 'stop'; chatId: string; requestId?: string }
   | { op: 'retry'; chatId: string; messageId: string }
-  | { op: 'configure'; chatId: string; model?: string | null; reasoning?: string | null }
+  | { op: 'configure'; chatId: string; providerId?: BbChatProvider; model?: string | null; reasoning?: string | null }
   | { op: 'rename'; chatId: string; title: string }
   | { op: 'pin'; chatId: string; pinned: boolean }
-  | { op: 'fork'; chatId: string; requestId: string; messageId?: string }
   | { op: 'queueDelete' | 'queueSend'; chatId: string; queuedId: string }
   | { op: 'saveAnswer'; chatId: string; messageId: string; pageId?: string }
   | { op: 'saveChat'; chatId: string }
@@ -72,15 +112,19 @@ export type BbChatRequest = BbChatSend
 
 export interface BbChatQueueItem { id: string; text: string; createdAt: number }
 export type BbChatResponse =
+  | { kind: 'sendCancelled' }
   | { kind: 'snapshot'; source: 'bb' | 'archive'; chat: BbChatSnapshot; older: BbChatCursor | null; archived: boolean;
     retryMessageId?: string }
-  | { kind: 'list'; chats: Array<KbChatSummary>; boundChatIds: Array<string> }
+  | { kind: 'list'; chats: Array<KbChatSummary>; boundChatIds: Array<string>; total?: number; incompleteSearch?: boolean }
+  | { kind: 'continuation'; version: string; text: string }
+  | BbSourcePreview
   | { kind: 'sent'; chatId: string; requestId: string; delivery: 'sent' | 'queued' | 'uncertain' }
   | { kind: 'queue'; items: Array<BbChatQueueItem> }
-  | { kind: 'done'; delivery?: 'sent' | 'queued' }
+  | { kind: 'redirect'; chatId: string }
+  | { kind: 'done'; chainIds?: Array<string>; delivery?: 'sent' | 'queued' }
   | { kind: 'saved'; page: KbSavedAnalysis }
-  | ({ kind: 'export' } & KbChatExport)
+  | ({ kind: 'export'; canvasTurns?: Array<{chatId: string; turnId: string}> } & KbChatExport)
   | { kind: 'forked'; chatId: string }
-  | { kind: 'adoptable'; chatId: string; title: string; scope: BbChatScope }
+  | { kind: 'adoptable'; chatId: string; title: string; scope: BbChatScope; provider_id?: BbChatProvider; model?: string | null; effort?: string | null }
   | { kind: 'legacy'; chatId: string }
   | { kind: 'error'; code: string; message: string; retainRequestId?: true };

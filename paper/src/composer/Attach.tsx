@@ -16,7 +16,7 @@ function hover(e: MouseEvent<HTMLElement>) {
 
 export function Attach({ anchor, close, refs, choose }: Props) {
   const [tab, select] = useState<'lib' | 'new'>('lib')
-  const [picked, set] = useState(refs)
+  const [picked, set] = useState<Array<Item>>([])
   const [query, search] = useState('')
   const [count, limit] = useState(10)
   const { items, loading, error } = useSuggestions(tab === 'lib' ? query : null, count)
@@ -32,7 +32,12 @@ export function Attach({ anchor, close, refs, choose }: Props) {
     mounted.current = true
     if (tab === 'lib') {input.current?.focus({preventScroll:true})}
   }, [tab])
-  const pick = (item: Item) => set(rows => rows.some(r => r.id === item.id) ? rows.filter(r => r.id !== item.id) : [...rows,item])
+  const attached = (item: Item) => refs.some(r => r.type === item.type && r.id === item.id)
+  const pick = (item: Item) => {
+    if (attached(item)) {return}
+    set(rows => rows.some(r => r.type === item.type && r.id === item.id)
+      ? rows.filter(r => r.type !== item.type || r.id !== item.id) : [...rows,item])
+  }
   const take = async (rows: Array<File>) => {
     if (!rows.length) {return}
     setWorking(true)
@@ -66,7 +71,8 @@ export function Attach({ anchor, close, refs, choose }: Props) {
             const node=e.currentTarget
             if (node.scrollTop+node.clientHeight >= node.scrollHeight - 60 && count < 50 && list.length >= count) {limit(count + 10)}
           }}>
-          {list.map(item => <li className="a9__it" role="option" key={item.id} aria-selected={picked.some(x => x.id === item.id)}
+          {list.map(item => <li className="a9__it" role="option" key={item.type+':'+item.id} aria-disabled={attached(item)}
+            aria-selected={attached(item) || picked.some(x => x.type === item.type && x.id === item.id)}
             data-act="a9-pick" data-id={item.id} onClick={() => pick(item)} tabIndex={0} onKeyDown={e => {
               if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(item) }
               if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -83,10 +89,10 @@ export function Attach({ anchor, close, refs, choose }: Props) {
           {!list.length && <li className="a9__none">{error?.message ?? (loading ? 'Searching…' : 'Nothing matches «' + query + '»')}</li>}
         </ul>
         <div className="a9__foot"><span data-role="a9-n">{picked.length ? picked.length + ' selected' : 'Choose one or several'}</span>
-          <button type="button" className="btn fill sm" data-act="a9-ref" disabled={!picked.length && !refs.length}
+          <button type="button" className="btn fill sm" data-act="a9-ref" disabled={!picked.length}
             onClick={() => {
               const selected = pop.current ? captureRows(pop.current) : []
-              choose(picked,selected.filter(row => !refs.some(r => r.id === row.id)))
+              choose(picked.filter(item => !attached(item)),selected.filter(row => !refs.some(r => r.id === row.id)))
             }}>Reference{picked.length > 1 ? ' ' + picked.length : ''}</button></div>
       </section>
       <section className="a9__pane" data-pane="new" hidden={tab !== 'new'}>

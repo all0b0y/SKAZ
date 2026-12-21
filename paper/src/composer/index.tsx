@@ -2,7 +2,7 @@ import { isPageHidden } from '../shared/visibility';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject, TextareaHTMLAttributes } from 'react';
 import { get, go, Icon, mark, openReader, report, toast, useData, useLook, useRoute } from '../core'
-import type { BbChatSend, BbChatSnapshot, KbFolder, KbMessageInput, KbPageRef, KbQuote, KbStudyPart, KbTextSelection } from '../types'
+import type { BbChatSnapshot, KbFolder, KbMessageInput, KbPageRef, KbStudyPart, KbTextSelection } from '../types'
 import type { Material, Page } from '../materials/catalog'
 import { Animals } from './Animals'
 import './composer.css'
@@ -14,17 +14,19 @@ import { Auth, ChoiceLabel, Picker, usePicker } from './Picker'
 import { Plan, usePlan } from './Plan'
 import { selectionPrompt } from './selection'
 import { Slash, Tools } from './Tools'
+import { ToolSetup } from './ToolSetup'
 import { Usage } from './Usage'
 import { scramble, stopScramble, flyTitle, flyInto } from './reference.js';
 import type { Flight } from './reference.js';
-import { keepDraft, keptDraft } from './drafts'
-import { GO, modes, modeOrder } from './paper'
-import { asMention, findMention, reconcile, refItem, tokenLabel } from './references';
-import type { Item, Token } from './references';
+import { blank, insertCommand, populated, useDraft } from './drafts'
+import type { Content, DraftStore, Marked } from './drafts'
+import type { Draft } from '../chats/model'
+import { buildInput, fieldRef, previewProblem, sourceWarning, unique, useSourcePreview } from './Sources'
+import { GO, modes, modeOrder, moveMode } from './paper'
+import { findMention, reconcile, refItem } from './references';
+import type { Item } from './references';
 
-type Draft = Omit<BbChatSend,'op'|'requestId'|'chatId'>
 interface Props { home: boolean, chat?: BbChatSnapshot, adoptable?: boolean, busy: boolean, onSend: (draft: Draft) => Promise<void>, onStop: () => void, queue?: ReactNode }
-interface Marked { text: string, messageId: string, chatId: string, index: number, ask?: 'explain' | 'where' | 'wrong', cite?: { kind:'material'|'wiki', id:string, seg?:string } }
 declare global {
   interface WindowEventMap {
     'paper:prompt': CustomEvent<{text:string}>
@@ -32,25 +34,9 @@ declare global {
     'paper:attach': CustomEvent<{chatId:string,items:Array<{id:string,title:string}>,quote?:string}>
   }
 }
-interface Content { text:string, tokens:Array<Token>, refs:Array<Item>, pin?:Marked }
 type Panel = 'focus' | 'picker' | 'tools' | 'attach'
-const blank: Content = { text:'', tokens:[], refs:[] }
 const emptyInput = (text: string): KbMessageInput => ({ text, mentions:[], quotes:[], attachments:[] })
 const clipped = (text:string, max:number) => text.length > max ? text.slice(0,max-1).trimEnd() + '…' : text
-const fieldRef = (item: Item) => tokenLabel(item.short ?? item.title, item.type === 'chat' ? 26 : 28)
-
-function unique(rows: Array<Item>) {
-  return Array.from(new Map(rows.map(row => [row.type + ':' + row.id, row])).values())
-}
-// The next draft can be typed before BB acknowledges an existing chat send.
-// A failed send restores the original content without throwing that new text away.
-function restore(sent:Content, fresh:Content): Content {
-  if (fresh === blank) {return sent}
-  const prefix = sent.text + (sent.text && fresh.text ? '\n' : '')
-  return {text:prefix + fresh.text,
-    tokens:[...sent.tokens,...fresh.tokens.map(t => ({...t,start:t.start+prefix.length}))],
-    refs:unique([...sent.refs,...fresh.refs]), pin:fresh.pin ?? sent.pin}
-}
 function place(old: Content, item: Item, at: number, end: number) {
   const label = fieldRef(item)
   const text = old.text.slice(0,at) + label + ' ' + old.text.slice(end)
@@ -96,8 +82,8 @@ function latest(where:'bar'|'pill') {
 }
 
 let introduced = false
-function Home({ mode, pick, ask, chat, auth, children }: {
-  mode: Mode, pick:(mode: Mode)=>void, ask:(question:string)=>void, chat?: BbChatSnapshot, auth:ReactNode, children:ReactNode
+function Home({ mode, pick, chat, auth, children }: {
+  mode: Mode, pick:(mode: Mode, pointer?: boolean)=>void, chat?: BbChatSnapshot, auth:ReactNode, children:ReactNode
 }) {
   const [preview, hover] = useState<Mode>()
   // Provider discovery can finish mid-preview. Keep the controls under the
@@ -150,17 +136,13 @@ function Home({ mode, pick, ask, chat, auth, children }: {
         onPointerEnter={() => deferAuth(!auth)}
         onPointerLeave={() => {hover(undefined); deferAuth(false)}}>
         <span className="hm-modes__ink" aria-hidden="true"/>
-        {modeOrder.map((v,i) => <button type="button" key={v} className="hm-mode" role="radio" data-act="hm-mode" data-v={v}
-          aria-checked={v === mode} onPointerEnter={() => hover(v)} onClick={() => {hover(undefined);pick(v)}}
-          onKeyDown={e => {
-            const next = modeOrder[(i+(e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0)+modeOrder.length)%modeOrder.length]
-            if (next && next !== v) { e.preventDefault(); hover(undefined); pick(next) }
-          }}>{modes[v].label}</button>)}
+        {modeOrder.map(v => <button type="button" key={v} className="hm-mode" role="radio" data-act="hm-mode" data-v={v}
+          aria-checked={v === mode} tabIndex={v === mode ? 0 : -1}
+          onPointerEnter={() => hover(v)} onClick={e => {hover(undefined);pick(v, e.detail > 0)}}
+          onKeyDown={e => moveMode(e,v,next => {hover(undefined);pick(next)})}>{modes[v].label}</button>)}
       </div>
       {!holdAuth && auth}
       {children}
-      <div className="hm-chips">{modes[mode].chips.map(question =>
-        <button type="button" className="chip line" data-act="chip" key={question} onClick={() => ask(question)}><Icon name="sparkle"/>{question}</button>)}</div>
     </div>
   </div>
 }
@@ -201,7 +183,7 @@ const MessageField = memo(function MessageField({field,text,className,expanded,p
     onKeyDown={events.onKeyDown} onSelect={events.onSelect} onChange={events.onChange}/>
 })
 
-function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
+function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, warning }: Props & {store:DraftStore,warning:string}) {
   const {p} = useRoute()
   const field = useRef<HTMLTextAreaElement>(null)
   const cmp = useRef<HTMLDivElement>(null)
@@ -211,16 +193,17 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
   const [mention, point] = useState<{at:number,q:string,input:HTMLTextAreaElement} | null>(null)
   const [slash, setSlash] = useState<{q:string,anchor:HTMLElement,input:HTMLTextAreaElement}>()
   const [folder, nameFolder] = useState(p.title)
-  const draftKey = chat?.id ?? 'new'
-  const [draft, setDraft] = useState<Content>(() => p.prompt ? {...blank,text:p.prompt} : keptDraft<Content>(draftKey) ?? blank)
-  const latestDraft = useRef(draft)
-  useEffect(() => {
-    latestDraft.current = draft
-    const kept = {...draft,pin:undefined}
-    keepDraft(draftKey,kept,!draft.text.trim() && !draft.refs.length && !draft.tokens.length)
-  }, [draftKey,draft])
-  // A first message moves to its new chat and unmounts this editor before its state can clear.
-  const forgetSent = (value: Content) => { if (latestDraft.current === value) {keepDraft(draftKey,undefined,true)} }
+  const {current:draft,pending,recovered} = store.read()
+  const setDraft = store.edit
+  const [example,suggest] = useState(() => !chat && p.prompt && populated(draft) &&
+    (draft.text !== p.prompt || draft.tokens.length || draft.refs.length || draft.pin) ? p.prompt : undefined)
+  const undoInsert = useRef<{before:Content,after:Content}>()
+  const [prompt] = useState(p.prompt)
+  useLayoutEffect(() => {
+    if (!prompt || chat) {return}
+    const old = store.read().current
+    if (!populated(old)) {setDraft({...blank,text:prompt})}
+  },[prompt,chat,store,setDraft])
   const [sending, wait] = useState(false)
   const inflight = useRef(false)
   const palette = useRef<string>()
@@ -228,10 +211,12 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
     if (!home || chat || p.c || p.ask !== '1' || !p.prompt) {return}
     // Consume this explicit first-row action immediately. Remounting the
     // screen only restores a draft, even if the request has not resolved.
-    palette.current = p.prompt
+    const current = store.read().current
+    if (current.text === p.prompt && !current.refs.length && !current.tokens.length && !current.pin) {palette.current = p.prompt}
     go('chats', {prompt:p.prompt})
-  }, [p, home, chat])
+  }, [p, home, chat,store])
   const caret = useRef<number | null>(null)
+  const rangeEnd = useRef<number>()
   const flight = useRef<{from?:DOMRect, title:string, at:number}>()
   const attachFlights = useRef<Array<Flight>>([])
   useLayoutEffect(() => {
@@ -242,29 +227,63 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
   const keyTime = useRef(0)
   const language = useData(chat ? 'settings:answers' : null,
     async () => (await get<{output_language:string}>('/kb/paper/language')).output_language, true)
-  const picker = usePicker(chat, open?.name === 'picker', adoptable)
-  const focus = useFocus(chat?.id,p.f ? {id:p.f,kind:'folder',title:folder || 'Folder'} : undefined)
+  const picker = usePicker(chat, open?.name === 'picker', adoptable, store)
+  const focus = useFocus(chat?.id,p.f ? {id:p.f,kind:'folder',title:folder || 'Folder'} : undefined, store, open?.name === 'focus',chat?.folder_ids)
   const currentPlan = busy && chat?.plan?.ended ? undefined : chat?.plan
-  const plan = usePlan(currentPlan, busy)
+  const plan = usePlan(currentPlan, busy, store)
   // The text field is editable before the provider, catalog and search scope
   // have resolved. Keep that separate from having a usable sending context.
   const contextReady = Boolean(focus.ready && !focus.loading && !focus.error && !focus.saving &&
     picker.ready && !picker.loading && !picker.error && !picker.saving && picker.enabled && !picker.blocked &&
-    picker.models.data && !picker.models.error)
+    picker.models.data && !picker.models.error && picker.verified !== false && !picker.staged)
+  const parts = buildInput(draft)
+  const hasSources = !!(parts.files.length || parts.references.length || parts.input.quotes.length)
+  const preview = useSourcePreview(hasSources && !parts.limit && contextReady ? {
+    op:'previewSources',chatId:chat?.id,input:parts.input,context:parts.study ? {open_study_id:parts.study.id} : {},
+    providerId:picker.providerId,model:picker.model,reasoning:picker.effort,
+    ...(!chat && {scope:{kind:'all'},searchRules:focus.rules}),
+  } : undefined, hasSources && chat ? JSON.stringify(focus.rules) : '')
+  const openPanel = (name:'focus'|'picker') => {
+    const el = cmp.current?.querySelector<HTMLButtonElement>('[data-act='+name+']')
+    if (el) {panel({name,anchor:el})}
+  }
+  const sourceIssue = sourceWarning(parts,preview)
+  function removeAttachment(index:number) {
+    setDraft(old => {
+      const refs = old.refs.filter((_,i) => i !== index)
+      return {...old,refs,textOnly:false}
+    })
+    field.current?.focus()
+  }
   const hasText = !!draft.text.trim() || !!draft.refs.length
   const sendable = hasText || (!!plan.message && !sending)
   const state = busy ? sendable ? 'queue' : 'running' : sendable ? 'draft' : 'idle'
-  function close() {panel(undefined);point(null);setSlash(undefined)}
+  function close() {
+    if (open?.name === 'picker') {
+      field.current?.focus({preventScroll:true})
+    }
+    panel(undefined);point(null);setSlash(undefined)
+  }
   const toggle = (name:Panel, el:HTMLElement) => {
     palette.current = undefined
     point(null)
     setSlash(undefined)
-    panel(open?.name === name ? undefined : { name, anchor:el })
+    if (open?.name === name) {close();return}
+    panel({name, anchor:el})
   }
   const insert = (cmd:string) => {
+    const start = field.current?.selectionStart ?? draft.text.length
+    const end = field.current?.selectionEnd ?? start
+    const next = insertCommand(draft,cmd,start,!!slash)
+    if (next.value.text.length > 100_000) {return toast('Use up to 100,000 characters in one message.')}
     close()
-    caret.current = cmd.length+1
-    setDraft(old => ({...old,text:cmd+' ',tokens:[]}))
+    if (!slash && end > start) {
+      const shift = next.value.text.length-draft.text.length
+      caret.current = start+shift
+      rangeEnd.current = end+shift
+    } else {caret.current = next.pos}
+    undoInsert.current = {before:draft,after:next.value}
+    setDraft(next.value)
   }
   const choose = (item:Item) => {
     if (!mention) {return}
@@ -302,75 +321,79 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
     }).catch(report)}
     if (p.prompt || p.f) {field.current?.focus()}
     return () => { active = false }
-  }, [chat?.id,p])
+  }, [chat?.id,p,setDraft])
   const send = async (value: Content = draft, quick = false, selection?: KbTextSelection) => {
     palette.current = undefined
-    if (inflight.current) {return}
+    const startedAt = Date.now()
+    if (inflight.current || store.read().pending || example) {return}
     const includePlan = !quick && !!plan.message
-    const items = unique([...value.refs,...value.tokens.map(t => t.item)])
-    const text = value.text.trim() || value.refs.filter(x => !x.attachment).map(fieldRef).join(' ')
-    const message = !!text || items.some(x => x.attachment)
+    const prepared = value === draft ? parts : buildInput(value,selection)
+    const {input,items,limit,study} = prepared
+    const message = !!input.text || !!input.attachments.length
     if (!message && !includePlan) {field.current?.focus();return}
     if (picker.saving || focus.saving) {return toast('Saving your choices. Please try again in a moment.')}
     if (!focus.ready) {focus.reload();return toast(focus.error?.message ?? 'Loading this chat’s focus…')}
-    if (!picker.ready || !picker.enabled || picker.blocked) {
+    if (focus.error || focus.loading) {focus.reload();return toast('Check your focus before sending.')}
+    if (picker.loading && !picker.error && !picker.models.error) {
+      return toast('Checking the model. Your message is still here. Try again once it’s ready.', 'info')
+    }
+    if (!contextReady) {
       const button = cmp.current?.querySelector<HTMLButtonElement>('.pk-btn')
       if (button) {panel({name:'picker',anchor:button})}
       if (picker.blocked) {toast('This provider is off. Choose another model or turn it on here.')}
+      else if (picker.verified === false && picker.enabled) {toast('Choose an available model before sending.')}
       else if (picker.error) {report(picker.error)}
       return
     }
     if (items.length && focus.focus.mode === 'agent') {return toast('Remove the references or choose a library focus.')}
-    const mentions = items.filter(x => x.type !== 'folder' && !x.attachment && !x.block).map(asMention)
-    const attachments = items.filter(x => x.attachment).map(x => x.id)
-    if (mentions.length > 50 || attachments.length > 50) {return toast('Choose up to 50 references and 50 files per message.')}
-    if (text.length > 100_000) {return toast('Use up to 100,000 characters in one message.')}
-    const quotes: Array<KbQuote> = value.pin && !selection ? [{source:'chat',id:value.pin.chatId,message_id:value.pin.messageId,text:value.pin.text.slice(0,8000)}] : []
-    const selected = items.find(x => x.block)
+    if (limit) {return toast(limit)}
     const request: Draft = {
-      providerId:picker.providerId, model:picker.model, reasoning:picker.effort,
-      input:{text, mentions, attachments, quotes, ...(selection && {selection})}, context:selected ? {open_study_id:selected.id} : {},
+      providerId:picker.providerId, model:picker.model, reasoning:picker.effort, input,
+      context:study ? {open_study_id:study.id} : {},
+      ...(!chat && {scope:{kind:'all'},searchRules:focus.rules}),
     }
-    if (!chat) {
-      request.scope = {kind:'all'}
-      request.searchRules = focus.rules
-    }
-    const advance = !!chat && !quick && message
-    if (advance) {setDraft(blank)}
+    const combined = includePlan && message && !busy
+    if (combined) {request.input = {...input,text:plan.message+'\n\n'+input.text}}
+    if (request.input.text.length > 100_000) {return toast('Use up to 100,000 characters including plan changes.')}
+    const id = value.retry && JSON.stringify(value.retry.payload) === JSON.stringify(request) ? value.retry.id : crypto.randomUUID()
+    const sent = {...value,retry:{id,payload:request}}
+    const advance = !quick && message
     inflight.current = true
     wait(true)
     close()
     try {
-      if (includePlan && message && !busy) {
-        await onSend({
-          ...request,
-          input: { ...request.input, text: plan.message + '\n\n' + request.input.text },
-        })
+      if (advance && hasSources && (!preview.data || preview.problem)) {
+        const data = await preview.check()
+        if (!data || store.read().current !== value || !field.current?.isConnected) {return}
+        if (previewProblem(input,data) || data.sources.some(row => row.state === 'partial')) {return}
+      }
+      if (advance) {
+        const recording = store.start(sent)
+        if (recording) {await recording}
+        if (store.read().pending !== sent) {return}
+      }
+      if (includePlan && !combined) {
+        await onSend({...request,input:emptyInput(plan.message),context:{},mode:busy ? 'steer' : 'auto',startedAt})
         plan.accepted()
-        if (!quick) {forgetSent(value)}
-        if (!advance) {setDraft(old => {
-          if (quick) {return old.pin === value.pin ? {...old,pin:undefined} : old}
-          return old === value ? blank : old
-        })}
-      } else {
-        if (includePlan) {
-          await onSend({...request,input:emptyInput(plan.message),context:{},mode:busy ? 'steer' : 'auto'})
-          plan.accepted()
-        }
-        if (message) {
-          await onSend(request)
-          if (!quick) {forgetSent(value)}
-          if (!advance) {setDraft(old => {
-            if (quick) {return old.pin === value.pin ? {...old,pin:undefined} : old}
-            return old === value ? blank : old
-          })}
-        }
+      }
+      if (message) {
+        await onSend({...request,requestId:id,startedAt})
+        if (combined) {plan.accepted()}
+        if (advance) {store.finish(sent,true)}
+        else if (quick) {setDraft(old => old.pin === value.pin ? {...old,pin:undefined} : old)}
       }
     } catch (error) {
-      if (advance) {setDraft(fresh => restore(value,fresh))}
+      if (advance) {
+        const rejected = error && typeof error === 'object' && 'retain' in error && !error.retain
+        store.finish(sent,false,!rejected)
+      }
+      if (hasSources) {void preview.check()}
+      if (error instanceof Error && 'cancelled' in error && error.cancelled === true) {
+        toast(document.documentElement.lang.startsWith('ru') ? 'Отправка отменена' : 'Send cancelled')
+        return
+      }
       report(error)
-    }
-    finally {inflight.current=false;wait(false)}
+    } finally {inflight.current=false;wait(false)}
   }
   const paletteSend = useRef(send)
   useLayoutEffect(() => {paletteSend.current = send})
@@ -399,17 +422,19 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
     void send({...blank,pin,text},true,selection)
   }
   const quickAsk = useRef(ask)
-  useLayoutEffect(() => {quickAsk.current = ask})
+  const closePopup = useRef(close)
+  useLayoutEffect(() => {quickAsk.current = ask;closePopup.current = close})
   useEffect(() => {
     const signal = new AbortController()
     const opts = {signal:signal.signal}
     window.addEventListener('paper:prompt',event => {
       const text = event.detail?.text
       if (typeof text !== 'string') {return}
+      if (populated(store.read().current)) {suggest(text);return}
       caret.current = text.length
-      setDraft(old => ({...old,text,tokens:[]}))
+      setDraft({...blank,text})
       field.current?.focus()
-      close()
+      closePopup.current()
     },opts)
     window.addEventListener('paper:focus',() => {
       if (focusButton.current) {panel({name:'focus',anchor:focusButton.current})}
@@ -417,6 +442,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
     window.addEventListener('paper:pin',event => {
       const pin = event.detail
       if (!pin?.text || !chat?.id || pin.chatId !== chat.id) {return}
+      if (pin.ask === 'where') {quickAsk.current(pin,'where');return}
       setDraft(old => ({...old,pin}))
       field.current?.focus()
       if (pin.ask) {quickAsk.current(pin,pin.ask)}
@@ -432,34 +458,47 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
         palette.current = undefined
         const before = field.current.value
         caret.current = before.length + quote.length + (before && !before.endsWith('\n') ? 1 : 0)
-        close()
+        closePopup.current()
       }
-      setDraft(old => ({...old,refs:unique([...old.refs,...refs]),
+      setDraft(old => ({...old,refs:unique([...old.refs,...refs]),textOnly:refs.length ? false : old.textOnly,
         text:quote ? old.text + (old.text && !old.text.endsWith('\n') ? '\n' : '') + quote : old.text}))
       field.current?.focus()
     },opts)
     return () => signal.abort()
-  }, [chat?.id])
+  }, [chat?.id,setDraft,store])
   const changed = (text:string, pos:number) => {
     palette.current = undefined
-    const tokens = reconcile(draft.text,text,draft.tokens)
-    const next = text.startsWith('/') && /^\/[\w.:-]*$/.test(text) ? text.slice(1) : undefined
+    const tokens = reconcile(draft.text,text,draft.tokens,pos)
+    const next = chat?.id && text.startsWith('/') && /^\/[\w.:-]*$/.test(text) ? text.slice(1) : undefined
     const input = field.current
     const candidate = next === undefined && text.slice(Math.max(0,pos-35),pos).includes('@') ? findMention(text,pos,tokens) : null
     setSlash(input && cmp.current && next !== undefined ? {q:next,input,anchor:cmp.current} : undefined)
     point(input && candidate ? {...candidate,input} : null)
-    setDraft({...draft,text,tokens})
+    setDraft({...draft,text,tokens,textOnly:tokens.length === draft.tokens.length && draft.textOnly})
   }
   const key = (e:KeyboardEvent<HTMLTextAreaElement>) => {
     keyTime.current = e.nativeEvent.timeStamp
     if (e.nativeEvent.isComposing || e.defaultPrevented) {return}
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.code === 'KeyZ' && undoInsert.current?.after === draft) {
+      e.preventDefault()
+      setDraft(undoInsert.current.before)
+      undoInsert.current = undefined
+      return
+    }
     const pos = e.currentTarget.selectionStart
     if ((e.key === 'Backspace' || e.key === 'Delete') && pos === e.currentTarget.selectionEnd) {
-      const tok = draft.tokens.find(t => e.key === 'Backspace' ? t.start < pos && t.start+t.label.length >= pos : t.start === pos)
+      const tok = draft.tokens.find(t => {
+        const end = t.start + t.label.length
+        return e.key === 'Backspace' ? t.start < pos && (pos <= end || (pos === end + 1 && draft.text[end] === ' ')) :
+          t.start <= pos && pos < end
+      })
       if (tok) {
         e.preventDefault()
         caret.current = tok.start
-        changed(draft.text.slice(0,tok.start) + draft.text.slice(tok.start+tok.label.length).replace(/^ /,''),tok.start)
+        const end = tok.start + tok.label.length
+        const after = draft.text[end] === ' ' ? end + 1 : end
+        const text = draft.text.slice(0,tok.start) + draft.text.slice(after)
+        changed(text,tok.start)
         return
       }
     }
@@ -493,7 +532,8 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
     }
     if (caret.current !== null) {
       input.focus({preventScroll:true})
-      input.setSelectionRange(caret.current,caret.current)
+      input.setSelectionRange(caret.current,rangeEnd.current ?? caret.current)
+      rangeEnd.current = undefined
       caret.current = null
     }
     if (flight.current) {
@@ -503,7 +543,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
     }
   }, [draft.text,draft.tokens])
   const clear = () => {setDraft({...draft,pin:undefined});field.current?.focus()}
-  const barred = sending && state !== 'running'
+  const barred = (sending || !!pending || !!example) && state !== 'running'
   const mirrored = !!draft.tokens.length || !!mention
   const auth = picker.none && <Auth where="composer" open={() => go('settings',{tab:'ai'})}/>
   const content = <>
@@ -515,18 +555,56 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
       {draft.pin && <Pinbar pin={draft.pin} clear={clear} ask={ask}/>}
     </>}
     {!home && auth}
+    {warning && <p role="alert" className="cmp-alert">{warning}</p>}
+    {sourceIssue && <p role="alert" className="cmp-alert">{sourceIssue}</p>}
+    {hasSources && ((preview.data?.requires_visual && preview.data.can_text_only) || draft.textOnly) &&
+      <label className="cmp-alert"><input type="checkbox" checked={!!draft.textOnly}
+        onChange={e => setDraft({...draft,textOnly:e.currentTarget.checked})}/> Text only · no images or frames</label>}
+    {focus.folderWarning && <p role="alert" className="cmp-alert">{focus.folderWarning}</p>}
+    {open?.name !== 'picker' && hasText && picker.loading && <div className="cmp-alert" role="status">Checking the model…</div>}
+    {open?.name !== 'picker' && picker.enabled && !picker.loading && !picker.saving && picker.verified === false &&
+      <div className="cmp-alert" role="status">{picker.models.error?.message ?? (picker.refused ?
+        'Check the selected account.' : 'Choose a model before sending.')}
+        <button type="button" className="btn ghost sm" onClick={() => openPanel('picker')}>Choose model</button>
+        {picker.models.error && <button type="button" className="btn ghost sm" onClick={picker.models.reload}>Retry</button>}
+      </div>}
+    {recovered.map((previous,i) => <div role="status" key={i} className="cmp-recover">
+      <span>Unsent · {clipped(previous.text || previous.refs[0]?.title || 'Attachment',80)}</span>
+      <button type="button" className="btn line sm" onClick={() => store.recover(i)}>Restore draft</button>
+      <button type="button" className="btn ghost sm" onClick={() => {
+        store.patch({recovered:recovered.filter((_,n) => n !== i)})
+        toast('Draft discarded','info',{label:'Undo',onClick:() => store.patch({recovered:[previous,...store.read().recovered]})})
+      }}>Discard</button>
+    </div>)}
+    {draft.retry && <p role="status" className="cmp-alert">Delivery was not confirmed. Review this draft before retrying.</p>}
+    {example && <div className="cmp-example" role="group" aria-label="Use suggested question">
+      <p>{example}</p>
+      <button type="button" className="btn line sm" onClick={() => {
+        setDraft({...blank,text:example});suggest(undefined);field.current?.focus()
+        const replacement = store.read().current
+        toast('Draft replaced','info',{label:'Undo',onClick:() => {
+          const current = store.read()
+          if (current.current === replacement) {store.edit(draft)}
+          else {store.patch({recovered:[draft,...current.recovered]})}
+        }})
+      }}>Replace text and remove sources</button>
+      <button type="button" className="btn line sm" disabled={draft.text.length+example.length+1>100_000} onClick={() => {setDraft({...draft,text:[draft.text,example].filter(Boolean).join('\n')});suggest(undefined);field.current?.focus()}}>Append and keep sources</button>
+      <button type="button" className="btn ghost sm" onClick={() => suggest(undefined)}>Cancel</button>
+    </div>}
     <div ref={cmp} className={home ? 'cmp cmp--home' : 'cmp'} data-state={state} data-context-ready={contextReady}>
       {!home && chat && currentPlan && <Plan key={(currentPlan.turnId ?? '') + (busy ? ':live' : ':ended')}
         plan={currentPlan} rows={plan.rows} set={plan.set} busy={busy} waiting={!!chat.waiting_for_user}
-        stopped={!busy && chat.messages.at(-1)?.state === 'cancelled'}/>}
+        stopped={!busy && ['cancelled','interrupted'].includes(chat.messages.at(-1)?.state ?? '')}/>}
       {!home && chat && <Usage chatId={chat.id}/>}
       {!!draft.refs.length && <div className="cmp__mentions">{draft.refs.map((item,i) =>
-        <span className="cmp-mention" key={item.id}><Icon name={item.icon}/>{item.title}
-          <button type="button" data-act="mention-del" data-i={i} aria-label="Remove" onClick={() => setDraft({...draft,refs:draft.refs.filter(x => x !== item)})}><Icon name="x"/></button></span>)}</div>}
+        <span className="cmp-mention" key={item.type+':'+item.id+':'+!!item.attachment}><Icon name={item.icon}/>{item.title}
+          <button type="button" data-act="mention-del" data-i={i} aria-label={'Remove '+item.title}
+            onClick={() => removeAttachment(i)}><Icon name="x"/></button></span>)}</div>}
+      <ToolSetup text={draft.text}/>
       {mirrored && <Mirror tokens={draft.tokens} text={draft.text} field={field} at={mention?.at} setAnchor={setAnchor}/>}
       <MessageField field={field} text={draft.text} expanded={!!mention} events={events}
         className={'cmp__field' + (mirrored ? ' m50-field' : '') + (draft.tokens.length ? ' m50-has' : '')}
-        placeholder={draft.pin ? 'Ask about the selection…' : modes[focus.focus.mode].ph}/>
+        placeholder={draft.pin ? 'Ask about the selection…' : chat?.id ? modes[focus.focus.mode].ph : modes[focus.focus.mode].ph.replace(' · / for tools','')}/>
       <div className="cmp__bar">
         <button type="button" className="ib sm" data-act="attach" aria-expanded={open?.name === 'attach'} data-tip="Reference a material" aria-label="Reference a material" onClick={e => toggle('attach',e.currentTarget)}><Icon name="plus"/></button>
         <button type="button" ref={focusButton} className="cmp-focus" data-act="focus" aria-expanded={open?.name === 'focus'} data-narrowed={focus.focus.mode !== 'library' || !!focus.sources.length}
@@ -537,27 +615,31 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue }: Props) {
         {!home && latest('bar')}
         <button type="button" className="pk-btn" data-act="picker" aria-expanded={open?.name === 'picker'} aria-haspopup="dialog" aria-label="Agent, model and reasoning" data-tip={picker.via} onClick={e => toggle('picker',e.currentTarget)}>
           <ChoiceLabel picker={picker}/></button>
-        <button type="button" className="cmp-go" data-act="send" aria-label={GO[state][1]} aria-disabled={state === 'idle' || barred || undefined}
+        <button type="button" className="cmp-go" data-act="send" aria-label={GO[state][1]} aria-disabled={state === 'idle' || barred || (state !== 'running' && !contextReady) || undefined}
           onClick={() => { if (state === 'running') {onStop();} else if (!barred) {void send()} }}><Icon name={GO[state][0]}/></button>
       </div>
       {!home && latest('pill')}
-      {open?.name === 'picker' && <Picker picker={picker} anchor={open.anchor} close={close}/>}
+      {open?.name === 'picker' && <Picker picker={picker} anchor={open.anchor} close={close} busy={busy} onStop={onStop}/>}
       {open?.name === 'focus' && <FocusPanel anchor={open.anchor} state={focus} close={close}/>}
       {open?.name === 'attach' && <Attach anchor={open.anchor} refs={draft.refs} close={close} choose={(refs,sources) => {
         attachFlights.current = sources
-        setDraft(old => ({...old,refs}));close();field.current?.focus()
+        setDraft(old => ({...old,refs:unique([...old.refs,...refs]),textOnly:false}));close();field.current?.focus()
       }}/>}
       {open?.name === 'tools' && <Tools anchor={open.anchor} chatId={chat?.id} close={close} insert={insert}/>}
-      {mention && anchor && <Mentions q={mention.q} anchor={anchor} field={mention.input} close={close} pick={choose}/>}
+      {mention && anchor && <Mentions chatId={chat?.id} chain={chat?.chainIds} q={mention.q} anchor={anchor} field={mention.input} close={close} pick={choose}/>}
       {slash && <Slash query={slash.q} anchor={slash.anchor} chatId={chat?.id} close={close} insert={insert} field={slash.input}/>}
     </div>
   </>
   if (!home) {return content}
-  return <Home mode={focus.focus.mode} chat={chat} auth={auth} pick={value => {focus.mode(value,true); field.current?.focus()}}
-    ask={text => void send({...draft,text,tokens:[]},true)}>{content}</Home>
+  return <Home mode={focus.focus.mode} chat={chat} auth={auth} pick={(value, pointer) => {
+    focus.mode(value,true)
+    if (pointer) {field.current?.focus({preventScroll:true})}
+  }}>{content}</Home>
 }
 
 export default memo(function Composer(props: Props) {
   const { p } = useRoute()
-  return <Editor key={props.chat?.id ?? JSON.stringify([p.m,p.f,p.p,p.d,p.prompt])} {...props}/>
+  const {store,ready,warning} = useDraft(props.chat?.id ?? 'new')
+  if (!ready) {return <div className="cmp" role="status">Opening draft…</div>}
+  return <Editor store={store} warning={warning} key={props.chat?.id ?? JSON.stringify([p.m,p.f,p.p,p.d,p.prompt])} {...props}/>
 })

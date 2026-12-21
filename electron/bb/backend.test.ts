@@ -34,6 +34,70 @@ describe('the private BB backend channel', () => {
     expect(getHandle).toHaveBeenCalledOnce();
   });
 
+  it('only admits tool grants by POST for exactly one chat ID', async () => {
+    const getHandle = vi.fn();
+    const client = createBbBackend({getHandle});
+    const route = '/kb/internal/bb/tool-grants/';
+    await expect(client.request('GET', route+'chat-id')).rejects.toThrow('Invalid SKAZ internal request');
+    for (const suffix of ['', 'chat/clear', 'chat?key=calculate', 'other#chat', 'a%2Fb',
+      '../other', 'chat\r\n', 'a'.repeat(129)]) {
+      await expect(client.request('POST', route+suffix, {})).rejects.toThrow('Invalid SKAZ internal request');
+    }
+    expect(getHandle).not.toHaveBeenCalled();
+    for (const id of ['x','chat-ABC_12','a'.repeat(128)]) {
+      await expect(client.request('POST', route+id, {})).rejects.toThrow('SKAZ backend is unavailable');
+    }
+    expect(getHandle).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the tool grant key in the private POST body and preserves the chat binding', async () => {
+    const route = '/kb/internal/bb/tool-grants/chat-id';
+    const owner = {thread_id:'thread',project_id:'project',host_id:'host',provider_id:'codex'};
+    const key = 'mcp:ext-012345678abc:orders';
+    const received: Array<unknown> = [];
+    const server = createServer((req,res) => {
+      let payload = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk:string) => {payload += chunk;});
+      req.on('end', () => {
+        received.push([req.method, req.url, req.headers.authorization, payload]);
+        res.end(JSON.stringify({keys:[key],productCount:1}));
+      });
+    });
+    servers.push(server);
+    await new Promise<void>(resolve => {server.listen(0,'127.0.0.1',resolve);});
+    const address = server.address();
+    if (!address || typeof address === 'string') {throw new Error('Missing test TCP address.');}
+    const client = createBbBackend({getHandle:()=>({port:address.port,token:'test-only'})});
+    const body = {action:'grant',...owner,key};
+    await expect(client.request('POST',route,body)).resolves.toEqual({keys:[key],productCount:1});
+    expect(received).toEqual([['POST',route,'Bearer test-only',JSON.stringify(body)]]);
+  });
+
+  it('CH-06 delivers the cancelled receipt through the private HTTP client and accepts an empty 204', async () => {
+    const path = '/kb/internal/bb/cancel-turn';
+    const receipt = {chat_id:'chat',thread_id:'thread',host_id:'host',project_id:'project',
+      provider_id:'codex',request_id:'cancelled-receipt'};
+    const received: Array<unknown> = [];
+    const server = createServer((req, res) => {
+      let payload = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk: string) => { payload += chunk; });
+      req.on('end', () => {
+        received.push([req.method, req.url, req.headers.authorization, payload]);
+        res.writeHead(204).end();
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    const address = server.address();
+    if (!address || typeof address === 'string') { throw new Error('Missing test TCP address.'); }
+    const client = createBbBackend({getHandle: () => ({port:address.port, token:'test-only'})});
+    await expect(client.request('POST', path, receipt)).resolves.toBeUndefined();
+    await expect(client.request('POST', path + '?request_id=other', receipt)).rejects.toThrow('Invalid SKAZ internal request');
+    expect(received).toEqual([['POST', path, 'Bearer test-only', JSON.stringify(receipt)]]);
+  });
+
   it('leaves all four request slots available while waiting for SKAZ approvals', async () => {
     let start!: () => void;
     let finish!: () => void;
@@ -121,4 +185,14 @@ describe('the private BB backend channel', () => {
     await client.request('GET', '/kb/library');
     expect(opened).toHaveBeenCalledTimes(2);
   });
+});
+
+it('CH-11 admits only the expected POST routes for chat synchronization, projection and delivery checks', async () => {
+  const client = createBbBackend({ getHandle: () => null });
+  for (const op of ['sync-chat','turn-inputs','preview','check-dispatch','cancel-turn','complete-turn']) {
+    const path = '/kb/internal/bb/' + op;
+    await expect(client.request('POST', path, {})).rejects.toThrow('SKAZ backend is unavailable');
+    await expect(client.request('GET', path)).rejects.toThrow('Invalid SKAZ internal request');
+    await expect(client.request('POST', path + '/other', {})).rejects.toThrow('Invalid SKAZ internal request');
+  }
 });

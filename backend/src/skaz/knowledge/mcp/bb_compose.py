@@ -3,17 +3,20 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 
 from ...visual_transport041.runtime import derive_visual_intent
 from ..agents.context_parts import ContextKind
+from ..agents.prompting import untrusted_block
 from ..api.chats import to_input
 from ..chats.answer_language import answer_language_note
-from ..chats.context import ContextBuilder
-from ..chats.model import Message, MessageInput, Quote, Selection
+from ..chats.context import ChatLookup, ContextBuilder
+from ..chats.model import Chat, Message, MessageInput, Quote, Ref, Selection, TextPart
 from ..chats.resolve import MaterialReader
 from ..chats.selection import check_selection
 from ..chats.store import ChatRepository
+from ..errors import NotFound
+from ..extensions.capabilities import connected_operations
 from ..ids import utc_now
 from ..ingest.protocols import TextLayer
 from ..markdown.text import quote_in_fragment
@@ -22,7 +25,7 @@ from ..permissions.source_scope import SourceScope, sources_note
 from ..sources.service import SourceService
 from ..study.service import StudyService
 from .bb_bindings import BbBindingConflict, BbChatBindings
-from .bb_models import BbCompose
+from .bb_models import BbCompose, BbPreview, BindingScope
 from .bb_projection import project_answer
 
 
@@ -53,9 +56,52 @@ def _checked_quote(reader: MaterialReader, scope: SourceScope | None, quote: Quo
     )
 
 
+@dataclass
+class SourceStatus:
+    kind: str
+    index: int
+    state: str
+    reason: str | None = None
+
+
+@dataclass
+class Preview:
+    sources: list[SourceStatus] = field(default_factory=list)
+    requires_visual: bool = False
+    can_text_only: bool = False
+
+
+class _Report:
+    """Translate the verified subset's indices back to the original composer order."""
+
+    def __init__(self) -> None:
+        self.result = Preview()
+        self.valid: dict[str, list[SourceStatus]] = {}
+        self.truncated: set[int] = set()
+
+    def check(self, kind: str, index: int, allowed: bool) -> bool:
+        item = SourceStatus(kind, index, "included" if allowed else "unavailable")
+        self.result.sources.append(item)
+        if allowed:
+            self.valid.setdefault(kind, []).append(item)
+        else:
+            item.reason = f"BB_{kind.upper()}_UNAVAILABLE"
+        return allowed
+
+    def sent(self, kind: str, index: int, state: str) -> None:
+        item = self.valid[kind][index]
+        if state == "included" and kind == "mention" and item.index in self.truncated:
+            state = "partial"
+        item.state = state
+        if state == "unavailable":
+            item.reason = f"BB_{kind.upper()}_UNAVAILABLE"
+        elif state != "included":
+            item.reason = "BB_CONTEXT_LIMIT"
+
+
 def _checked_input(given: MessageInput, reader: MaterialReader, scope: SourceScope | None,
-                   study: StudyService, chat_id: str, request: BbCompose,
-                   own: tuple[Message, ...]) -> MessageInput:
+                   study: StudyService, chat_id: str, request: BbCompose | BbPreview,
+                   own: tuple[Message, ...], lookup: ChatLookup, report: _Report) -> MessageInput:
     def usable_study(block_id: str) -> bool:
         block = study.store.block(block_id)
         return (
@@ -67,16 +113,28 @@ def _checked_input(given: MessageInput, reader: MaterialReader, scope: SourceSco
             )
         )
 
-    mentions = tuple(ref for ref in given.mentions if
-                     (scope is None if ref.type == "chat" else _allowed(scope, ref.id)))
-    attachments = tuple(
-        item for item in given.attachments if _allowed(scope, item) and reader.source(item) is not None
-    )
-    if len(attachments) != len(given.attachments):
-        raise BbBindingConflict("BB_ATTACHMENT_UNAVAILABLE")
+    truncated = {chat.chat_id for chat in request.chat_context if chat.truncated}
+
+    def usable(ref: Ref, index: int) -> bool:
+        if ref.type == "chat":
+            if ref.id in truncated:
+                report.truncated.add(index)
+            return scope is None and ref.id != chat_id and lookup(ref.id) is not None
+        if not _allowed(scope, ref.id):
+            return False
+        if ref.type == "material":
+            return reader.source(ref.id) is not None
+        return reader.kb.page_repo.get(ref.id) is not None
+
+    mentions = tuple(ref for i, ref in enumerate(given.mentions)
+                     if report.check("mention", i, usable(ref, i)))
+    attachments = tuple(item for i, item in enumerate(given.attachments) if report.check(
+        "attachment", i, _allowed(scope, item) and reader.source(item) is not None,
+    ))
     answer = request.answer
-    quotes = tuple(quote for quote in given.quotes if _checked_quote(
-        reader, scope, quote, chat_id, answer.message_id if answer else None, answer.text if answer else "",
+    quotes = tuple(quote for i, quote in enumerate(given.quotes) if report.check(
+        "quote", i, _checked_quote(reader, scope, quote, chat_id, answer.message_id if answer else None,
+                                    answer.text if answer else ""),
     ))
     context = given.context
     if context.study_id and not usable_study(context.study_id):
@@ -95,33 +153,87 @@ def _checked_input(given: MessageInput, reader: MaterialReader, scope: SourceSco
                    context=context, selection=selection)
 
 
-def compose(
-    bindings: BbChatBindings, study: StudyService, text_layer: TextLayer, request: BbCompose,
-    review: Callable[[BbCompose, tuple[Message, ...], Selection], str | None] | None = None,
-    *,
-    sources: SourceService | None = None,
-) -> tuple[str, Counter[ContextKind]]:
-    """Build the authorized turn and measure the context SKAZ adds to it."""
-    kb = bindings.kb
-    chats = ChatRepository(kb.db)
-    with kb.db.read() as connection:
-        resolved = bindings.resolve(connection, request)
-    chat = chats.get(request.chat_id)
+def _target(bindings: BbChatBindings, request: BbCompose | BbPreview, chats: ChatRepository,
+            ) -> tuple[Chat, SourceScope | None, BindingScope, str | None, str | None, str | None]:
+    if isinstance(request, BbPreview) and not request.chat_id:
+        rules = (request.search_rules.initial(bindings.rules.global_rules()) if request.search_rules
+                 else bindings.rules.defaults())
+        scope = request.scope
+        active = bindings.sources(scope, "", rules)
+        recording_id = scope.material_id if scope.kind == "session" else None
+        if scope.kind == "material":
+            source = bindings.kb.material_repo.get(scope.material_id)
+            if source and source.kind == "recording":
+                recording_id = source.id
+        empty = Chat("", "", False, False, "codex", None, None, recording_id, (), False, "", "", "")
+        return empty, active, scope, request.project_id, request.host_id, None
+    if isinstance(request, BbPreview):
+        assert request.chat_id is not None
+        try:
+            resolved = bindings.resolve_chat(request.chat_id)
+        except NotFound:
+            pending = bindings.adoption(request.chat_id)
+            chat = chats.get(request.chat_id)
+            if not chat or pending.scope != request.scope:
+                raise BbBindingConflict("BB_BINDING_MISMATCH") from None
+            active = bindings.sources(pending.scope, request.chat_id, bindings.rules.chat(request.chat_id))
+            return chat, active, pending.scope, request.project_id, request.host_id, None
+    else:
+        with bindings.kb.db.read() as connection:
+            resolved = bindings.resolve(connection, request)
+    bound = resolved.binding
+    chat = chats.get(bound.chat_id)
     if chat is None:
         raise BbBindingConflict("BB_BINDING_MISMATCH")
-    scope = resolved.sources
+    return chat, resolved.sources, bound.scope, bound.project_id, bound.host_id, resolved.grant_revision
+
+
+def _assemble(
+    bindings: BbChatBindings, study: StudyService, text_layer: TextLayer, request: BbCompose | BbPreview,
+    review: Callable[[BbCompose, tuple[Message, ...], Selection], str | None] | None = None,
+    *, sources: SourceService | None = None,
+) -> tuple[str, Counter[ContextKind], Preview]:
+    kb = bindings.kb
+    chats = ChatRepository(kb.db)
+    chat, scope, target, project, host, revision = _target(bindings, request, chats)
     reader = MaterialReader(kb, text_layer)
     answer = request.answer
     own = () if answer is None else (Message(
         answer.message_id, chat.id, 0, "assistant", "done", utc_now(),
         project_answer(reader, scope, chat.id, answer.text),
     ),)
+    supplied = {item.chat_id: item for item in request.chat_context}
+    histories: dict[str, tuple[str, Sequence[Message]]] = {}
 
     def lookup(chat_id: str) -> tuple[str, Sequence[Message]] | None:
         if chat_id == chat.id:
             return chat.title, own
+        if scope is not None:
+            return None
+        if chat_id in histories:
+            return histories[chat_id]
         other = chats.get(chat_id)
-        return (other.title, chats.messages(chat_id)[-8:]) if other is not None and scope is None else None
+        if other is None or other.archived:
+            return None
+        try:
+            foreign = bindings.resolve_chat(chat_id).binding
+        except NotFound:
+            past = chats.messages(chat_id)[-8:]
+            return (other.title, past) if past else None
+        except BbBindingConflict:
+            return None
+        context = supplied.get(chat_id)
+        if (foreign.project_id != project or foreign.host_id != host
+                or context is None or not context.messages):
+            return None
+        messages = [
+            Message(item.message_id, chat_id, i, item.role, "done", utc_now(),
+                    (TextPart(item.text),) if item.role == "assistant" else (),
+                    input=MessageInput(item.text) if item.role == "user" else None)
+            for i, item in enumerate(context.messages)
+        ]
+        histories[chat_id] = other.title, messages
+        return histories[chat_id]
 
     def title(item_id: str) -> str | None:
         if not _allowed(scope, item_id):
@@ -129,34 +241,64 @@ def compose(
         record = kb.material_repo.get(item_id) or kb.page_repo.get(item_id)
         return record.title if record else None
 
-    given = _checked_input(to_input(request.input), reader, scope, study, chat.id, request, own)
+    report = _Report()
+    given = _checked_input(to_input(request.input), reader, scope, study, chat.id, request,
+                           own, lookup, report)
+    visual = derive_visual_intent(kb, sources or SourceService(kb), given, scope)
+    report.result.requires_visual = visual.requires_visual
+    report.result.can_text_only = visual.has_text_for_all_sources
+    counts: Counter[ContextKind] = Counter()
+    text = ContextBuilder(kb, reader, study).request(
+        chat, given, lookup, scope, include_user_text=False, counts=counts, report=report.sent,
+        finding_owner=bindings.finding_owner(chat.id) if target.kind == "finding" else None,
+    )
+    if isinstance(request, BbPreview):
+        return "", counts, report.result
+    for source in report.result.sources:
+        if source.state == "unavailable":
+            raise BbBindingConflict(source.reason or "BB_SOURCE_UNAVAILABLE")
     if not given.text.strip() and not given.attachments:
         raise BbBindingConflict("BB_EMPTY_MESSAGE")
-    visual = derive_visual_intent(kb, sources or SourceService(kb), given, scope)
     if given.text_only and not visual.has_text_for_all_sources:
         raise BbBindingConflict("BB_VISUAL_TEXT_UNAVAILABLE")
     if visual.requires_visual and not given.text_only:
         code = "BB_VISUAL_UNAVAILABLE" if visual.has_text_for_all_sources else "BB_VISUAL_TEXT_UNAVAILABLE"
         raise BbBindingConflict(code)
     rules = bindings.rules
-    # Static session instructions live in bb.agents.configure(). Keep per-turn payloads
-    # limited to dynamic rules and scoped context (without repeating the visible user
-    # message already sent by Electron). The route appends the brief delivery check last.
-    counts: Counter[ContextKind] = Counter()
-    text = ContextBuilder(kb, reader, study).request(
-        chat, given, lookup, scope, include_user_text=False, counts=counts,
-    )
+    group = ""
+    if target.kind == "group":
+        folder = kb.folder_repo.get(target.folder_id)
+        if not folder:
+            raise BbBindingConflict("BB_SCOPE_REFERENCE_MISSING")
+        group = ("The active source group is " + untrusted_block(
+            "group name and identifier", f"{folder.name} (id {folder.id})",
+        ) + ". Access is limited to the permitted items in this group.")
     notes = (
         answer_language_note(kb),
         "The user chose text-only. No images were supplied." if given.text_only else "",
         rules_instructions(rules.active(chat.id)),
         sources_note(rules.chat(chat.id), title),
-        text,
+        connected_operations(kb) if not request.plan_change else "",
+        group, text,
     )
     with kb.db.read() as connection:
-        if bindings.resolve(connection, request).grant_revision != resolved.grant_revision:
+        if bindings.resolve(connection, request).grant_revision != revision:
             raise BbBindingConflict("BB_SCOPE_CHANGED")
     verified_review = review(request, own, given.selection) if review and given.selection else None
     prepared = "\n\n".join(note for note in (*notes, verified_review) if note)
     counts["skills"] += len(prepared) - len(text)
-    return prepared, counts
+    return prepared, counts, report.result
+
+
+def preview(bindings: BbChatBindings, study: StudyService, text_layer: TextLayer,
+            request: BbPreview, sources: SourceService) -> Preview:
+    return _assemble(bindings, study, text_layer, request, sources=sources)[2]
+
+
+def compose(
+    bindings: BbChatBindings, study: StudyService, text_layer: TextLayer, request: BbCompose,
+    review: Callable[[BbCompose, tuple[Message, ...], Selection], str | None] | None = None,
+    *, sources: SourceService | None = None,
+) -> tuple[str, Counter[ContextKind]]:
+    text, counts, _ = _assemble(bindings, study, text_layer, request, review, sources=sources)
+    return text, counts

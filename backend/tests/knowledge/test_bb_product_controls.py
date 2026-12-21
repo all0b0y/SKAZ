@@ -5,6 +5,7 @@ import asyncio
 import json
 import re
 from base64 import b64decode
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,14 +26,19 @@ def test_bb_web_note_projects_only_the_recorded_links_and_grant() -> None:
         id="web", chat_id="chat", message_id="message", run_id="run", engine="codex",
         query="FSRS", allowed_domains=(), blocked_domains=(), status="allowed", auto=True, reason=None,
         links=(WebLink("Guide", "https://example.org/guide"),),
-        created_at="2026-12-14", decided_at="2026-12-14", execution="done",
+        created_at="2026-12-14T12:30:01Z", decided_at="2026-12-14T12:30:02Z", execution="done",
+        call_id="web-call-1",
     )
     row = _web(record, live=False)
     assert row["auto"] is True and row["effect"] == "applied"
     assert row["webSearch"] == {
         "query": "FSRS", "engine": "codex", "searcher": None, "science": False, "browser": False,
         "links": [{"title": "Guide", "url": "https://example.org/guide"}],
+        "requestedAt": record.created_at, "decidedAt": record.decided_at, "callId": "web-call-1",
     }
+    for value in ("skaz:science:web", "skaz:browser:web", "not an identifier"):
+        projected = _web(replace(record, call_id=value), live=False)["webSearch"]
+        assert isinstance(projected, dict) and "callId" not in projected
 
 
 async def _pending(http: httpx.AsyncClient, product: str, kind: str) -> dict[str, Any]:
@@ -125,6 +131,10 @@ async def test_bb_me_confirmed_text_and_undo(client: httpx.AsyncClient, kb_app: 
         body = {**fields, "request_id": request_id, "input": {"text": text}}
         prepared = await _control(client, "compose", body)
         assert prepared.status_code == 200, prepared.text
+        activation = await _control(client, "activate", {
+            **fields, "request_id": "request-me", "dispatch_message_id": request_id,
+        })
+        assert activation.status_code == 200
         return str(prepared.json()["text"])
 
     def stored() -> bool:
@@ -155,7 +165,7 @@ async def test_bb_me_confirmed_text_and_undo(client: httpx.AsyncClient, kb_app: 
             "decision": "allow_chat",
         })).status_code == 409
         assert (await client.post(f"{product}/{record_id}/decide", headers=MAIN, json={
-            "decision": "allow",
+            "decision": "allow", "memoryScope": "all_chats",
         })).status_code == 204
         response = await asyncio.wait_for(task, 4)
     finally:

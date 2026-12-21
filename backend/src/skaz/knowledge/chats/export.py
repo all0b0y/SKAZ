@@ -97,6 +97,13 @@ class _Labels:
     def cite(self, material_id: str, seg: int) -> str:
         record = self.kb.material_repo.get(material_id)
         if record is None:
+            from ..api.citation_details import Details, citation_details
+
+            with self.kb.db.read() as connection:
+                meta = citation_details(connection, self.kb.view().library_id or "", {material_id})
+            removed = meta.get(material_id, Details()).get("deleted_at")
+            if removed:
+                return f"[source removed on {removed[:10]}]"
             return "[source no longer in the library]"
         found = self.kb.material_repo.fragment_map({(material_id, seg)}).get((material_id, seg))
         where = ""
@@ -226,6 +233,10 @@ def export_chat(kb: KnowledgeService, chat: Chat, messages: Sequence[Message],
             lines += [f"*{sources.render(_render_parts(message.parts, labels))}*", ""]
             continue
         when = message.created_at[:16].replace("T", " ")
+        # Older local entries have no offset. Only label the zone recorded by the sender.
+        zone = re.search(r"(?:Z|[+-]\d{2}:\d{2})$", message.created_at)
+        if zone:
+            when += " UTC" if zone[0] in ("Z", "+00:00") else f" {zone[0]}"
         stamp = f" · {when}" if when else ""
         if message.role == "user":
             lines += [f"## You{stamp}", ""]

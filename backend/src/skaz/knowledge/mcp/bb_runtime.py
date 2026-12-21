@@ -15,6 +15,7 @@ from ...native_io import disk_call
 from ..agents.context_parts import ContextKind, add_characters, record_context
 from ..agents.library_reads import MAX_LIBRARY_READS
 from ..agents.tools import TOOL_NAMES, ResultNarrowing, SkazTool, ToolContext, ToolRegistry
+from ..api.schemas_chats import KbMessageInput
 from ..chats.wiki_fix import FIX_TOOL
 from ..errors import LibraryUnavailable, NotFound
 from ..me.prompt import EDIT_TOOL
@@ -28,14 +29,15 @@ from ..service import KnowledgeService
 from ..skills import SKILL_READER
 from ..study.tools import STUDY_TOOL_NAMES
 from .bb_bindings import _ENGINES, BbBindingConflict, BbChatBindings, ResolvedBinding
-from .bb_models import BbActivate, BbBinding, BbRevoke, BbThread
+from .bb_calculation import CALCULATE, calculation_tool
+from .bb_me import BbMeEdits
+from .bb_models import BbActivate, BbBinding, BbCheckDispatch, BbRevoke, BbThread
 from .bb_plan import PLAN, PLANNERS
+from .bb_turns import cancel_input, guard_dispatch, materialize_profile
 from .server import McpServer, _bearer
 from .tokens import McpRunScope, McpTokens
 
 GRANT_TTL_S = 20 * 60
-#: The user's words of recently composed messages (consent for study items from the agent's knowledge).
-MAX_REQUESTS = 512
 log = logging.getLogger(__name__)
 
 
@@ -77,6 +79,7 @@ class BbChatMcp:
         # Compose precedes queuing. Count only receipts that actually dispatch. No message bodies
         # or instructions are retained, and abandoned queues cannot grow this cache indefinitely.
         self._turn_sizes: OrderedDict[tuple[str, str], Counter[ContextKind] | None] = OrderedDict()
+        self._profile_sizes: dict[tuple[str, str], int] = {}
         self._tokens = McpTokens(ttl_s=ttl_s, prefix="")
         self._wiki_tools: frozenset[str] = frozenset()
         self._wiki_fix_tools: frozenset[str] = frozenset()
@@ -86,10 +89,8 @@ class BbChatMcp:
         self._study_tools: frozenset[str] = frozenset()
         self._external_tools: frozenset[str] = frozenset()
         self._on_forget: list[Callable[[str], None]] = []
-        #: (chat, request id) → the user's own words of that message, kept from compose to dispatch.
-        self._requests: OrderedDict[tuple[str, str], str] = OrderedDict()
         registry = ToolRegistry(kb)
-        registry.add((PLAN,))
+        registry.add((PLAN, calculation_tool(self.turn_ref)))
         registry.scope = self._tool_scope
         registry.count_context = self._count_tool_context
         registry.library_reads.persistent = self._reserve_read
@@ -141,31 +142,33 @@ class BbChatMcp:
         """The sources a BB chat's tools may use (``None``: the whole library); a plain read."""
         return self.bindings.resolve_chat(chat_id).sources
 
-    def remember_request(self, chat_id: str, request_id: str, text: str) -> None:
-        """Keep the user's words of a composed message until its run asks (``turn_request``)."""
-        with self._lock:
-            key = chat_id, request_id.lower()
-            self._requests[key] = text
-            self._requests.move_to_end(key)
-            while len(self._requests) > MAX_REQUESTS:
-                self._requests.popitem(last=False)
+    def turn_ref(self, activation_id: str) -> RunRef | None:
+        """Identify one immutable receipt even when the activation serves many turns."""
+        ref = self.product_ref(activation_id)
+        if ref is None:
+            return None
+        with self.bindings.kb.db.read() as connection:
+            row = connection.execute(
+                "SELECT COALESCE(t.request_id, a.read_message_id, a.id) AS request_id "
+                "FROM bb_chat_activations a LEFT JOIN bb_chat_turn_inputs t "
+                "ON t.chat_id = a.chat_id AND t.request_id = a.read_message_id "
+                "WHERE a.id = ? AND a.revoked = 0", (activation_id,),
+            ).fetchone()
+        return replace(ref, message_id=row["request_id"]) if row else None
 
     def turn_request(self, ref: RunRef) -> str | None:
-        """The user's words of the message the BB run ``ref`` answers now: the one BB dispatched to it.
-        ``None`` for any other run, or before a dispatch (a client without receipts)."""
         resolved = self._active(ref.run_id)
         if resolved is None or resolved.binding.chat_id != ref.chat_id:
             return None
         with self.bindings.kb.db.read() as connection:
             row = connection.execute(
-                "SELECT read_message_id FROM bb_chat_activations "
-                "WHERE id = ? AND chat_id = ? AND revoked = 0",
-                (ref.run_id, ref.chat_id),
+                "SELECT t.user_input FROM bb_chat_activations a JOIN bb_chat_turn_inputs t "
+                "ON t.chat_id = a.chat_id AND t.request_id = a.read_message_id "
+                "WHERE a.id = ? AND a.chat_id = ? AND t.request_id = ? "
+                "AND a.revoked = 0 AND t.answer_id IS NULL",
+                (ref.run_id, ref.chat_id, ref.message_id),
             ).fetchone()
-        if row is None or row["read_message_id"] is None:
-            return None
-        with self._lock:
-            return self._requests.get((ref.chat_id, str(row["read_message_id"]).lower()))
+        return KbMessageInput.model_validate_json(row["user_input"]).text if row else None
 
     def register_me_tool(self, tool: SkazTool) -> None:
         if tool.name not in (EDIT_TOOL, "skaz_me_search"):
@@ -248,10 +251,16 @@ class BbChatMcp:
         with self._lock:
             with self.bindings.kb.db.write() as connection:
                 bound = self.bindings.resolve(connection, request)
+                if bound.binding.continuation_leaf_id:
+                    raise BbBindingConflict("BB_ACTIVATION_STALE")
                 activation_id, expires = self._obtain_activation(connection, request, bound, now)
                 prompt = instructions(bound.sources is None) if instructions else ""
                 if request.dispatch_message_id is not None:
                     self._dispatch(connection, activation_id, request.dispatch_message_id, now, len(prompt))
+                    # An actual Send now renews the grant. A retry keeps the stored deadline.
+                    expires = int(connection.execute(
+                        "SELECT expires_at_ms FROM bb_chat_activations WHERE id = ?", (activation_id,),
+                    ).fetchone()[0])
             for session in tuple(self._sessions.values()):
                 replaced = (session.thread.chat_id == request.chat_id
                             and session.activation_id != activation_id)
@@ -260,7 +269,7 @@ class BbChatMcp:
             live = self._sessions.get(activation_id)
             if live is None or self._tokens.resolve(live.grant) is None:
                 self.server.revoke_run(activation_id)
-                tool_names = (frozenset(TOOL_NAMES) | self._web_tools | self._me_tools
+                tool_names = (frozenset(TOOL_NAMES) | {CALCULATE} | self._web_tools | self._me_tools
                               | self._wiki_fix_tools | self._question_tools | self._study_tools
                               | self._external_tools)
                 if PLANNERS[bound.binding.provider_id] == PLAN.name:
@@ -296,9 +305,7 @@ class BbChatMcp:
             for key in tuple(self._turn_sizes):
                 if key[0] == chat_id:
                     del self._turn_sizes[key]
-            for key in tuple(self._requests):
-                if key[0] == chat_id:
-                    del self._requests[key]
+                    self._profile_sizes.pop(key, None)
             for session in tuple(self._sessions.values()):
                 if session.thread.chat_id == chat_id:
                     self._forget(session.activation_id)
@@ -352,37 +359,70 @@ class BbChatMcp:
             key = chat_id, message_id.lower()
             if key not in self._turn_sizes or self._turn_sizes[key] is not None:
                 self._turn_sizes[key] = counts
+                self._profile_sizes.pop(key, None)
                 self._turn_sizes.move_to_end(key)
             if len(self._turn_sizes) > 512:
-                self._turn_sizes.popitem(last=False)
+                oldest, _ = self._turn_sizes.popitem(last=False)
+                self._profile_sizes.pop(oldest, None)
 
-    def dispatch_message(self, thread_id: str, headers: Mapping[str, str], message_id: str) -> bool:
+    def cancel_queued(self, request: BbCheckDispatch) -> None:
+        with self._lock:
+            if cancel_input(self.bindings, request):
+                key = request.chat_id, request.request_id.lower()
+                self._turn_sizes.pop(key, None)
+                self._profile_sizes.pop(key, None)
+
+    def _dispatch_session(self, thread_id: str, headers: Mapping[str, str]) -> _Session | None:
         """Only the BB dispatch hook gets this second credential. MCP clients cannot select a budget."""
         token = _bearer(headers.get("authorization"))
         proof = headers.get("x-skaz-dispatch-key", "")
         if not token or len(token) != 43 or len(proof) != 43 or not proof.isascii():
-            return False
+            return None
         scope = self._tokens.resolve(token)
         with self._lock:
             session = self._sessions.get(scope.run_id) if scope else None
             if session is None or not secrets.compare_digest(session.dispatch_key, proof):
-                return False
+                return None
             if self._active(session.activation_id, thread_id=thread_id) is None:
+                return None
+            return session
+
+    def release_profile(self, thread: BbThread, message_id: str, me: BbMeEdits | None) -> str:
+        with self._lock:
+            text = materialize_profile(self.bindings, thread, message_id, me)
+            key = thread.chat_id, message_id.lower()
+            if self._turn_sizes.get(key) is not None:
+                self._profile_sizes[key] = len(text)
+            return text
+
+    def queued_profile(self, thread_id: str, headers: Mapping[str, str], message_id: str,
+                       me: BbMeEdits | None) -> str | None:
+        with self._lock:
+            active = self._dispatch_session(thread_id, headers)
+            return self.release_profile(active.thread, message_id, me) if active else None
+
+    def dispatch_message(self, thread_id: str, headers: Mapping[str, str], message_id: str) -> bool:
+        with self._lock:
+            session = self._dispatch_session(thread_id, headers)
+            if session is None:
                 return False
             with self.bindings.kb.db.write() as connection:
                 return self._dispatch(connection, session.activation_id, message_id, self._clock_ms(),
-                                      session.instruction_characters)
+                                      session.instruction_characters,
+                                      payload_hash=headers.get("x-skaz-profile-hash"))
 
     def _dispatch(self, connection: sqlite3.Connection, activation_id: str, message_id: str,
-                  now: int, instruction_characters: int) -> bool:
+                  now: int, instruction_characters: int, *, payload_hash: str | None = None) -> bool:
         # Reusing a grant for a new message invalidates the old tools' in-flight research leases.
         # A retry for the same receipt keeps both the notes and its durable library budget.
         row = connection.execute(
-            "SELECT chat_id, read_message_id FROM bb_chat_activations "
+            "SELECT chat_id, read_message_id, scope_revision FROM bb_chat_activations "
             "WHERE id = ? AND revoked = 0 AND expires_at_ms > ?", (activation_id, now),
         ).fetchone()
         if row is None:
             return False
+        guard_dispatch(connection, self.bindings, row["chat_id"], message_id,
+                       row["scope_revision"], start=True, payload_hash=payload_hash)
         if row["read_message_id"] != message_id:
             chat_id = row["chat_id"]
             # A timed-out question stays actionable until a new message actually dispatches.
@@ -394,6 +434,8 @@ class BbChatMcp:
             )
             key = chat_id, message_id.lower()
             counts = self._turn_sizes.get(key) or Counter()
+            if size := self._profile_sizes.pop(key, 0):
+                counts["skills"] += size
             if counts:
                 self._turn_sizes[key] = None  # previously dispatched, including after a repeated compose
             try:
@@ -418,6 +460,7 @@ class BbChatMcp:
                 self._sessions[activation_id] = replace(session, expires_at_ms=expires)
             self._tokens.extend_run(activation_id)
             self._tokens.reset_run_calls(activation_id)
+            self.server.calculations.end_turn(activation_id)
             self.server.registry.research.forget(activation_id)
         return True
 

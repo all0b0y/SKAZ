@@ -1,0 +1,156 @@
+import {act, render, waitFor} from '@testing-library/react'
+import {afterEach, beforeEach, expect, it, vi} from 'vitest'
+import type {BbChatRequest, BbChatResponse} from '../types'
+import type {Conversation, Draft} from './model'
+import type {Pending} from './turn'
+import Chats from './index'
+
+type Session = {pending?:Pending; frozen:boolean; onStop:()=>void; onSend:(draft:Draft)=>Promise<void>}
+const mock = vi.hoisted(() => ({
+  go:vi.fn(), invalidate:vi.fn(), report:vi.fn(), reload:vi.fn(), route:'chat',
+  send:vi.fn<(op:BbChatRequest) => Promise<BbChatResponse>>(),
+  last:undefined as Session | undefined,
+  response:undefined as Conversation | Extract<BbChatResponse,{kind:'redirect'}> | undefined,
+}))
+vi.mock('../core', () => ({
+  api:{bbChat:mock.send}, go:mock.go, invalidate:mock.invalidate, report:mock.report,
+  useRoute:()=>({p:{c:mock.route}}), useIncrementalData:()=>({data:mock.response,error:null,reload:mock.reload}),
+  Icon:()=>null, notifyResult:vi.fn(), mark:vi.fn(),
+}))
+vi.mock('../shared/visibility', () => ({isPageHidden:()=>true}))
+vi.mock('./activity', () => ({useTurnHandoff:()=>false}))
+vi.mock('./stream', () => ({LiveText:class {begin(){} freeze(){} reset(){}}}))
+vi.mock('./catalog', () => ({default:()=>null}))
+vi.mock('./turn', () => ({PendingTurn:()=>null}))
+vi.mock('../composer', () => ({default:(props:Session)=>{mock.last=props; return null}}))
+vi.mock('./thread', () => ({default:(props:Session)=>{mock.last=props; return null}}))
+
+const draft: Draft = {input:{text:'',mentions:[],attachments:['file'],quotes:[]},context:{},startedAt:22}
+function chat():Conversation {
+  return {source:'bb',kind:'snapshot',older:null,archived:false,chat:{
+    id:'chat', title:'Topic', engine:'hermes', model:null, effort:null, created_at:'', updated_at:'',
+    state:'idle', pinned:false, unread:false, recording_material_id:null, folder_ids:[], last_preview:'',
+    cursor:1,messages:[{id:'a1',role:'assistant',created_at:'',engine:'hermes',model:null,seq:2,state:'done',
+      failure:null,parts:[],input:null,saved_page_id:null,bbAssistant:{turnId:'t1',fragments:[],requestId:'old'}}],
+  }}
+}
+beforeEach(() => {
+  vi.clearAllMocks()
+  mock.send.mockReset()
+  mock.response = chat()
+  mock.route = 'chat'
+})
+afterEach(() => {mock.last = undefined})
+
+it('stops once after a verified early delivery, while retaining the file and current agent in the optimistic row', async () => {
+  let accept!: (reply:BbChatResponse)=>void
+  mock.send.mockImplementationOnce(() => new Promise(resolve => {accept=resolve})).mockResolvedValueOnce({kind:'done'})
+  render(<Chats/>)
+  let delivery!:Promise<void>
+  await act(async () => {delivery=mock.last!.onSend({...draft,requestId:'active'})})
+  expect(mock.last?.pending).toMatchObject({agent:'Hermes',input:draft.input,started:22})
+  act(() => mock.last!.onStop())
+  expect(mock.last?.frozen).toBe(true)
+  expect(mock.send).toHaveBeenCalledWith({op:'cancelSend',requestId:'active'})
+  await act(async () => {
+    accept({kind:'sent',delivery:'sent',chatId:'chat',requestId:'active'})
+    await delivery
+  })
+  expect(mock.send.mock.calls.map(([r])=>r.op)).toEqual(['send','cancelSend','stop'])
+  expect(mock.send).toHaveBeenLastCalledWith({op:'stop',chatId:'chat',requestId:'active'})
+  expect(mock.last?.pending).toBeUndefined()
+})
+
+it('cancels a new send before BB starts without switching conversations or losing the draft', async () => {
+  mock.route = ''
+  mock.response = undefined
+  let finish!: (reply:BbChatResponse)=>void
+  mock.send.mockImplementationOnce(() => new Promise(resolve => {finish=resolve})).mockResolvedValueOnce({kind:'done'})
+  const view = render(<Chats/>)
+  let delivery!:Promise<void>
+  await act(async () => {delivery=mock.last!.onSend({...draft,requestId:'starting'})})
+  const button = view.getByRole('button',{name:'Stop'})
+  act(() => {button.click();button.click()})
+  expect(mock.send.mock.calls.map(([r])=>r.op)).toEqual(['send','cancelSend'])
+  expect(mock.send).toHaveBeenLastCalledWith({op:'cancelSend',requestId:'starting'})
+  await act(async () => {
+    finish({kind:'sendCancelled'})
+    await expect(delivery).rejects.toMatchObject({retain:false, cancelled:true})
+  })
+  expect(mock.go).not.toHaveBeenCalled()
+  expect(view.queryByRole('button',{name:/Stop/})).toBeNull()
+  expect(mock.send).toHaveBeenCalledTimes(2)
+})
+
+it('preserves the original draft when Stop withdraws the queued send before delivery', async () => {
+  let finish!: (reply:BbChatResponse)=>void
+  mock.send.mockImplementationOnce(() => new Promise(resolve => {finish=resolve}))
+    .mockResolvedValueOnce({kind:'done'}).mockResolvedValueOnce({kind:'sendCancelled'})
+  render(<Chats/>)
+  let delivery!:Promise<void>
+  await act(async () => {delivery=mock.last!.onSend({...draft,requestId:'held'})})
+  act(() => {mock.last!.onStop()})
+  await act(async () => {
+    finish({kind:'sent',delivery:'queued',requestId:'held',chatId:'chat'})
+    await expect(delivery).rejects.toMatchObject({retain:false, cancelled:true})
+  })
+  expect(mock.send).toHaveBeenLastCalledWith({op:'stop',chatId:'chat',requestId:'held'})
+  expect(mock.report).not.toHaveBeenCalled()
+})
+
+it('retains request identity after uncertain delivery, excluding timestamps from draft comparison', async () => {
+  mock.send.mockImplementation(async op => {
+    if (op.op !== 'send') {throw new Error('unexpected operation')}
+    return {kind:'sent',chatId:'chat',requestId:op.requestId,delivery:mock.send.mock.calls.length === 1 ? 'uncertain' : 'sent'}
+  })
+  render(<Chats/>)
+  await act(async () => {await expect(mock.last!.onSend(draft)).rejects.toMatchObject({retain:true})})
+  await act(async () => {await mock.last!.onSend({...draft,startedAt:99})})
+  const requests = mock.send.mock.calls.map(([op]) => op.op === 'send' ? op.requestId : undefined)
+  expect(requests[0]).toBeTruthy()
+  expect(requests[0]).toBe(requests[1])
+})
+
+it('coalesces simultaneous stop actions while the native stop is awaiting confirmation', async () => {
+  let finish!: (reply:BbChatResponse)=>void
+  mock.send.mockImplementation(() => new Promise(resolve => {finish=resolve}))
+  const active = chat()
+  active.chat.state = 'answering'
+  mock.response = active
+  render(<Chats/>)
+  act(() => { mock.last!.onStop(); mock.last!.onStop() })
+  expect(mock.send.mock.calls).toEqual([[{op:'stop',chatId:'chat'}]])
+  await act(async () => {finish({kind:'done'})})
+})
+
+it('does not let an unrelated late snapshot claim a new pending question', async () => {
+  mock.send.mockResolvedValueOnce({kind:'sent',chatId:'chat',requestId:'new',delivery:'sent'})
+  const view = render(<Chats/>)
+  await act(async () => {await mock.last!.onSend({...draft,requestId:'new'})})
+  const late = chat()
+  const old = late.chat.messages[0]!
+  late.chat.messages = [{...old,id:'late-part'}]
+  mock.response = late
+  view.rerender(<Chats/>)
+  expect(mock.last?.pending?.input).toEqual(draft.input)
+  mock.response = {...late,chat:{...late.chat,messages:[old,{...old,id:'q2',role:'user',input:draft.input,bbRequestId:'new'}]}}
+  view.rerender(<Chats/>)
+  expect(mock.last?.pending).toBeUndefined()
+})
+
+it('rejects wrong-chat receipts without navigating or stopping an unrelated session', async () => {
+  mock.send.mockResolvedValueOnce({kind:'sent',delivery:'sent',requestId:'wanted',chatId:'other'})
+  render(<Chats/>)
+  await act(async () => {await expect(mock.last!.onSend({...draft,requestId:'wanted'})).rejects.toMatchObject({retain:true})})
+  expect(mock.go).not.toHaveBeenCalled()
+  expect(mock.send).toHaveBeenCalledTimes(1)
+})
+
+it('redirects an earlier continuation segment to its active leaf and updates the tab', async () => {
+  const tab = vi.fn()
+  window.addEventListener('paper:continuation',tab,{once:true})
+  mock.response = {kind:'redirect',chatId:'leaf'}
+  render(<Chats/>)
+  await waitFor(() => expect(mock.go).toHaveBeenCalledWith('chats',{c:'leaf'}))
+  expect(tab).toHaveBeenCalledWith(expect.objectContaining({detail:{chatId:'chat',nextChatId:'leaf'}}))
+})

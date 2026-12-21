@@ -66,7 +66,6 @@ export interface BbChatSdk {
     defaultExecutionOptions(input: ByThread): Promise<{ model: string; reasoningLevel: string } | null>;
     update(input: ByThread & { title?: string; visibility?: 'visible'; model?: string | null; reasoningLevel?: string | null }): Promise<ChatSdkThread>;
     timeline(input: ByThread & { beforeAnchorSeq?: number; beforeAnchorId?: string; includeNestedRows: boolean; segmentLimit: number }): Promise<ChatSdkTimeline>;
-    fork(input: { sourceThreadId: string; sourceSeqEnd?: number; title: string; permissionMode: 'accept-edits'; visibility: 'hidden' }): Promise<ChatSdkThread>;
     stop(input: ByThread): Promise<{ ok: true; status: string }>;
     retry(input: ByThread & { turnRequestId: string }): Promise<{ ok: true; delivery: 'sent' | 'queued'; turnRequestId: string; attempt: number }>;
     pin(input: ByThread): Promise<ChatSdkThread>;
@@ -86,7 +85,7 @@ export interface BbChatSdk {
 
 interface RawChatThreads {
   spawn?: unknown; send?: unknown; list?: unknown; search?: unknown; get?: unknown;
-  defaultExecutionOptions?: unknown; update?: unknown; timeline?: unknown; fork?: unknown;
+  defaultExecutionOptions?: unknown; update?: unknown; timeline?: unknown;
   stop?: unknown; retry?: unknown; pin?: unknown; unpin?: unknown; markRead?: unknown;
   events?: unknown; interactions?: unknown; queuedMessages?: unknown;
 }
@@ -104,7 +103,7 @@ export function hasBbChatSdk(sdk: unknown): sdk is BbChatSdk {
   const area = sdk.threads;
   const queue = area.queuedMessages;
   return [area.spawn, area.send, area.list, area.search, area.get, area.defaultExecutionOptions, area.update, area.timeline,
-    area.fork, area.stop, area.retry, area.pin, area.unpin, area.markRead].every((method) => typeof method === 'function')
+    area.stop, area.retry, area.pin, area.unpin, area.markRead].every((method) => typeof method === 'function')
     && listing(area.events) && listing(area.interactions) && listing(queue)
     && 'update' in queue && typeof queue.update === 'function'
     && 'send' in queue && typeof queue.send === 'function'

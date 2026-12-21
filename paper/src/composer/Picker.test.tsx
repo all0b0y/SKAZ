@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import type { BbProviderModel, BbProviderEngine } from '../types';
 import type { Account, AccountList } from '../settings/accounts';
-import { go, send, toast } from '../core';
+import { api, go, send, toast } from '../core';
 import { Picker, usePicker } from './Picker';
 import { accountProvider, modelName } from './models';
 
@@ -37,7 +37,7 @@ vi.mock('../core', () => ({
   Brand: () => null, Icon: () => null,
   Popover: ({children}: {children:ReactNode}) => <div>{children}</div>,
   go:vi.fn(), send:vi.fn(), report:vi.fn(), invalidate:vi.fn(), toast:vi.fn(),
-  useData:(key:string) => ({data: key === 'agents:prefs' ? prefs : key === 'settings:accounts' ? accounts :
+  useData:(key:string) => ({data: key === 'agents:prefs' ? prefs : key === 'settings:accounts' ? accounts : key === 'agents:models:acp-opencode' ? [model('opencode/free')] :
     key === 'agents:statuses' ? ['acp-hermes-agent','acp-opencode','codex'].map(id => ({id, enabled:true, health:'ready'})) : catalog}),
 }));
 const close = vi.fn();
@@ -46,6 +46,13 @@ function Open() {
   return <Picker picker={picker} anchor={document.body} close={close}/>;
 }
 afterEach(() => vi.clearAllMocks());
+
+it('moves keyboard focus into the picker without writing the selection', () => {
+  render(<Open/>);
+  const agent = within(screen.getByRole('group',{name:'Agent'})).getByRole('button',{pressed:true});
+  expect(document.activeElement).toBe(agent);
+  expect(send).not.toHaveBeenCalled();
+});
 
 it.each<[BbProviderEngine,string,string | null,string]>([
   ['codex','gpt',null,'openai'],
@@ -152,7 +159,6 @@ it('keeps the last provider on and hides the models and the failures of the othe
 });
 
 it('allows switching agent and model on an adoptable empty chat', async () => {
-  const { api } = await import('../core');
   const adoptableChat = {
     id: 'chat-empty', title: 'Empty', engine: 'hermes' as const, model: 'openrouter:kimi',
     effort: null, state: 'idle' as const, messages: [], pinned: false, unread: false,
@@ -167,7 +173,7 @@ it('allows switching agent and model on an adoptable empty chat', async () => {
   const opencodeBtn = screen.getByRole('button', { name: 'OpenCode' });
   expect(opencodeBtn.getAttribute('aria-disabled')).toBeNull();
   await act(async () => { fireEvent.click(opencodeBtn); });
-  expect(api.bbChat).toHaveBeenCalledWith({ op: 'configure', chatId: 'chat-empty', model: null, reasoning: null });
+  expect(api.bbChat).toHaveBeenCalledWith({ op: 'configure', providerId:'acp-opencode', chatId: 'chat-empty', model: null, reasoning: null });
   expect(send).toHaveBeenCalledWith('PUT', '/kb/agents/prefs/default', { engine: 'opencode' });
 });
 
@@ -202,16 +208,64 @@ it('lists favorites in one row that switches the agent and model', async () => {
   } finally {prefs.favorites.length = 0;}
 });
 
-it('explains why another agent cannot be chosen in an existing chat instead of ignoring the click', async () => {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the picker reads only these fields of the chat
-  const chat = {id:'chat',engine:'opencode',model:null,effort:null} as Parameters<typeof usePicker>[0];
-  function InChat() {
-    return <Picker picker={usePicker(chat,true)} anchor={document.body} close={close}/>;
-  }
-  render(<InChat/>);
-  const other = screen.getByRole('button',{name:'Hermes'});
-  expect(other.getAttribute('aria-disabled')).toBe('true');
-  await act(async () => {fireEvent.click(other);});
-  expect(toast).toHaveBeenCalledWith('Start a new chat to use a different agent.','info');
-  expect(send).not.toHaveBeenCalled();
-});
+it('PR-01 previews a different recipient and never reconfigures the original thread on cancel', async () => {
+  const chat = {id:'chat',engine:'opencode' as const,model:'opencode/free',effort:null,title:'Test',pinned:false,unread:false,
+    created_at:'',updated_at:'',last_preview:'',state:'idle' as const,cursor:0,recording_material_id:null,folder_ids:[],messages:[]}
+  vi.mocked(api.bbChat!).mockResolvedValueOnce({kind:'continuation',version:'v1',text:'Allowed turns'})
+  function InChat() {return <Picker picker={usePicker(chat,true)} anchor={document.body} close={close}/>}
+  render(<InChat/>)
+  await act(async () => {fireEvent.click(screen.getByRole('button',{name:'Hermes'}))})
+  expect(screen.getByText('Allowed turns')).toBeTruthy()
+  expect(api.bbChat).toHaveBeenCalledWith({op:'previewContinuation',chatId:'chat'})
+  fireEvent.click(screen.getByText('Cancel'))
+  expect(api.bbChat).toHaveBeenCalledTimes(1)
+  expect(send).not.toHaveBeenCalled()
+  expect(screen.getByRole('button',{name:'OpenCode'}).getAttribute('aria-pressed')).toBe('true')
+})
+
+it('CH-13 uses the favorite model reasoning, never the previous model’s unsupported level', async () => {
+  const target = {...model('ollama:second','Second'),reasoning:['low','medium'],defaultReasoning:'low'}
+  catalog.push(target)
+  const previous = prefs.last_choices.hermes!
+  Object.assign(previous,{effort:'high'})
+  prefs.favorites.push({engine:'hermes',model:target.id})
+  try {
+    render(<Open/>)
+    const favorite = within(screen.getByRole('group',{name:'Favorites'})).getByRole('button')
+    expect(favorite.textContent).toContain('Low')
+    await act(async () => {fireEvent.click(favorite)})
+    expect(send).toHaveBeenCalledWith('PUT','/kb/chats/last-choice',{engine:'hermes',model:target.id,effort:'low'})
+    expect(screen.getByRole('radio',{name:'Low'}).getAttribute('aria-checked')).toBe('true')
+  } finally {prefs.favorites.length=0;catalog.pop();prefs.last_choices.hermes={model:previous.model}}
+})
+
+it.each([
+  ['codex','hermes'],['codex','opencode'],['hermes','codex'],
+  ['hermes','opencode'],['opencode','codex'],['opencode','hermes'],
+] as const)('PR-01 confirms the recipient and exact preview for %s to %s', async (from,to) => {
+  const names = {codex:'Codex',hermes:'Hermes',opencode:'OpenCode'}
+  const ids = {codex:'codex',hermes:'acp-hermes-agent',opencode:'acp-opencode'}
+  const choices = {codex:'openrouter:kimi',hermes:'openrouter:kimi',opencode:'opencode/free'}
+  const chat = {id:'owner',engine:from,model:choices[from],effort:null,title:'Test',pinned:false,unread:false,
+    created_at:'',updated_at:'',last_preview:'',state:'idle' as const,cursor:0,recording_material_id:null,folder_ids:[],messages:[]}
+  vi.mocked(api.bbChat!).mockResolvedValueOnce({kind:'continuation',version:'v4',text:'Allowed text'})
+    .mockResolvedValueOnce({kind:'forked',chatId:'next'})
+  const listener = vi.fn()
+  window.addEventListener('paper:continuation',listener)
+  try {
+    function InChat() {return <Picker picker={usePicker(chat,true)} anchor={document.body} close={close}/>}
+    render(<InChat/>)
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:names[to]}))})
+    const row = document.querySelector<HTMLButtonElement>('[data-act="pk-model"][data-id="'+choices[to]+'"]')
+    expect(row).toBeTruthy()
+    fireEvent.click(row!)
+    expect(api.bbChat).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Allowed text')).toBeTruthy()
+    await act(async()=>{fireEvent.click(screen.getByText('Continue with history'))})
+    expect(api.bbChat).toHaveBeenCalledWith(expect.objectContaining({
+      op:'continueWith',chatId:'owner',providerId:ids[to],model:choices[to],reasoning:null,version:'v4',includeHistory:true,
+    }))
+    expect(listener).toHaveBeenCalledOnce()
+    expect(go).toHaveBeenCalledWith('chats',{c:'next'})
+  } finally {window.removeEventListener('paper:continuation',listener)}
+})

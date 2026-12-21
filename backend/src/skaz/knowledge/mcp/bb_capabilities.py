@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from base64 import b64encode
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -14,7 +15,8 @@ from ..api.deps import kb_call
 from ..api.schemas_chats import KbMessagePart, KbQuestionAnswer
 from ..chats.model import StudyPart
 from ..chats.resolve import MaterialReader
-from ..permissions.questions import LATE
+from ..extensions.consent import FAILURES, clean_text, failure_category, public_recipient, public_value
+from ..permissions.questions import LATE, STUDY_CONSENT
 from ..permissions.store import GRANTABLE, PermissionRecord, QuestionRecord
 from ..permissions.web_search import WebSearchRecord
 from ..skills.settings import is_enabled, set_enabled
@@ -24,6 +26,7 @@ from .bb_chat_actions import saved_answer_page
 from .bb_me import PREVIEW_KIND, BbMeEdits
 from .bb_models import BbThread, Identifier, MessageId, MessageText
 from .bb_projection import project_answer
+from .bb_study_access import visible_block
 from .bb_wiki_fix import FIX_PREVIEW_KIND
 
 if TYPE_CHECKING:
@@ -43,6 +46,7 @@ class HumanizerSetting(BaseModel):
 class ProductDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Decision
+    memoryScope: Literal["this_chat", "all_chats"] | None = None
 
 
 def _runtime(request: Request) -> Runtime:
@@ -61,13 +65,14 @@ async def set_humanizer(body: HumanizerSetting, request: Request) -> HumanizerSe
     return body
 
 
-async def _bound(runtime: Runtime, chat_id: str) -> None:
+async def _bound(runtime: Runtime, chat_id: str, *, history: bool = False) -> bool:
     binding = await kb_call(runtime.kb_bb_mcp.bindings.read, chat_id)
     library = await disk_call(runtime.kb.view)
     if library.state != "ready" or library.indexing or library.library_id != binding.library_id:
         raise HTTPException(status_code=409, detail="The library has changed.")
-    if binding.archived_at_ms is not None:
+    if binding.archived_at_ms is not None and not history:
         raise HTTPException(status_code=409, detail="This chat is archived.")
+    return binding.archived_at_ms is not None
 
 
 def _wiki_detail(record: PermissionRecord) -> str | None:
@@ -153,12 +158,18 @@ def _web(record: WebSearchRecord, live: bool) -> dict[str, object]:
     detail = f"Send directly to the index {record.query}" if record.science else record.query
     if record.browser and record.execution == "error" and record.execution_error:
         detail = record.execution_error
+    # The browser and science transports put an internal marker in call_id.
+    # It must never look like the ID of an invocation in the provider timeline.
+    call = record.call_id if not record.browser and not record.science else None
+    native_id = call if call and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", call) else None
     return {
         "id": record.id, "kind": "web_search",
         "title": "Search a research index" if record.science else "Search the web",
         "detail": detail,
         "webSearch": {"query": record.query, "engine": record.engine, "searcher": record.searcher,
                       "science": record.science, "browser": record.browser,
+                      "requestedAt": record.created_at, "decidedAt": record.decided_at,
+                      **({"callId": native_id} if native_id else {}),
                       "links": [{"title": link.title, "url": link.url} for link in record.links]},
         "auto": record.auto,
         "status": "cancelled" if not live and record.status == "pending" else record.status,
@@ -180,7 +191,7 @@ def _me(me: BbMeEdits, record: PermissionRecord, live: bool) -> dict[str, object
         effect = "failed" if record.reason else "pending" if live else None
     return {
         "id": record.id, "kind": "me_edit", "title": record.title,
-        "detail": proposal, "status": status, "effect": effect,
+        "detail": proposal, "status": status, "effect": effect, "memory": me.consent(record),
         "decisions": ["allow", "deny"] if proposal is not None else [],
         "undoable": applied is not None and not applied[1].undone,
     }
@@ -195,46 +206,68 @@ def _is_mcp_call(record: PermissionRecord) -> bool:
 
 
 def _mcp_call(record: PermissionRecord, live: bool) -> dict[str, object]:
-    recipient = str(record.preview.get("recipient") or "")
-    arguments = record.preview.get("arguments")
-    parts = [recipient] if recipient else []
-    if arguments is not None:
-        parts.append(json.dumps(arguments, ensure_ascii=False, indent=2)[:8000])
+    pending = live and record.status == "pending"
+    preview = record.preview
+    status = "cancelled" if not live and record.status == "pending" else record.status
+    scope = ("pending" if pending else "denied" if status in ("cancelled", "denied")
+             else "auto" if record.auto else "chat" if preview.get("chat_grant") else "once")
+    mcp: dict[str, object] = {
+        "connectionId": preview.get("connection_id", ""), "operation": record.title,
+        "name": preview.get("name", "Connected app"), "scope": scope,
+        "recipient": public_recipient(str(preview.get("recipient", ""))) if pending else "",
+        "files": preview.get("files", []), "ambiguous": bool(preview.get("ambiguous")),
+    }
+    detail = None
+    if pending:
+        safe = public_value(preview.get("arguments", {}))
+        detail = json.dumps(safe, ensure_ascii=False, indent=2)
+        if len(detail) > 256_000:
+            detail = json.dumps(safe, ensure_ascii=False, separators=(",", ":"))
     effect: Effect = None
     if record.status == "allowed":
         if record.applied:
             effect = "applied"
         elif record.reason:
             effect = "failed"
+            category = failure_category(record.reason)
+            mcp["failure"] = category
+            detail = FAILURES[category]
         elif live:
             effect = "pending"
+    decisions = ["allow", "deny"] if mcp["ambiguous"] else ["allow", "allow_chat", "deny"]
     return {
-        "id": record.id, "kind": "mcp_call", "title": record.title,
-        "detail": "\n".join(parts)[:16_384] or None,
-        "status": "cancelled" if not live and record.status == "pending" else record.status,
-        "effect": effect,
-        "decisions": ["allow", "allow_chat", "deny"] if live and record.status == "pending" else [],
+        "id": record.id, "kind": "mcp_call", "title": record.title, "mcp": mcp,
+        "detail": detail, "auto": record.auto, "status": status, "effect": effect,
+        "decisions": decisions if pending else [],
         "undoable": False,
     }
 
 
 def _question(runtime: Runtime, record: QuestionRecord) -> dict[str, object]:
-    late = record.status == "superseded"
+    consent = record.id.startswith(STUDY_CONSENT)
+    late = record.status == "superseded" and not consent
     status = "pending" if late else record.status
+    if consent and status in ("pending", "superseded"):
+        active = runtime.kb_bb_mcp.turn_ref(record.run_id)
+        if status == "superseded" or active is None or active.message_id != record.message_id:
+            status = "cancelled"
     if status == "pending" and not late and runtime.kb_bb_mcp.product_ref(record.run_id) is None:
         status = "cancelled"
     options = [{"value": str(i), "label": option.label, "description": option.description}
                for i, option in enumerate(record.options)]
     return {
         "id": record.id, "kind": "question", "title": record.question, "detail": None,
+        **({"purpose": "study_consent"} if consent else {}),
         "status": status, "effect": None, "decisions": [], "undoable": False,
         "late": late, "answer": record.answer,
         "questions": [{"id": record.id, "prompt": record.question, "options": options,
-                       "multiSelect": False, "allowFreeText": True, "required": True}],
+                       "multiSelect": False, "allowFreeText": not consent, "required": True}],
     }
 
 
-def _product_records(runtime: Runtime, chat_id: str) -> list[dict[str, object]]:
+def _product_records(
+    runtime: Runtime, chat_id: str, offset: int,
+) -> tuple[list[dict[str, object]], bool]:
     with runtime.kb.db.read() as connection:
         rows = connection.execute(
             """
@@ -255,11 +288,15 @@ def _product_records(runtime: Runtime, chat_id: str) -> list[dict[str, object]]:
             JOIN bb_chat_activations a ON a.id = q.run_id AND a.chat_id = q.chat_id
             WHERE q.chat_id = ?
             )
-            SELECT entry_id, source FROM chat_records
-            ORDER BY (status IN ('pending', 'superseded')) DESC, created_at DESC, entry_id DESC LIMIT 100
+            SELECT entry_id, source, owner.request_id FROM chat_records
+            LEFT JOIN bb_record_owners owner ON owner.id=entry_id
+            ORDER BY (status IN ('pending', 'superseded')) DESC, created_at DESC, entry_id DESC
+            LIMIT 101 OFFSET ?
             """,
-            (chat_id, chat_id, chat_id),
+            (chat_id, chat_id, chat_id, offset),
         ).fetchall()
+    more = len(rows) > 100
+    rows = rows[:100]
     result = []
     for row in rows:
         if row["source"] == "question":
@@ -288,14 +325,49 @@ def _product_records(runtime: Runtime, chat_id: str) -> list[dict[str, object]]:
             search = runtime.kb_web.store.get(row["entry_id"])
             if search is not None and search.chat_id == chat_id:
                 result.append(_web(search, runtime.kb_bb_mcp.product_ref(search.run_id) is not None))
-    return result
+    owners = {row["entry_id"]: row["request_id"] for row in rows if row["request_id"]}
+    for item in result:
+        if item["id"] in owners:
+            item["requestId"] = owners[item["id"]]
+        mcp = item.get("mcp")
+        if isinstance(mcp, dict):
+            for file in mcp.get("files", []):
+                if not runtime.kb_extensions.results.available(chat_id, str(item["id"]), file["id"]):
+                    file["unavailable"] = True
+    return result, more
+
+
+@router.get("/connections/{connection_id}")
+async def connection_name(connection_id: Identifier, request: Request) -> dict[str, str]:
+    item = await kb_call(_runtime(request).kb_extensions.active_mcp, connection_id)
+    return {"name": clean_text(item.get("alias") or item["name"])}
+
+
+@router.get("/product/{chat_id}/{record_id}/files/{file_id}")
+async def connected_file(chat_id: Identifier, record_id: Identifier, file_id: Identifier,
+                         request: Request, response: Response, metadata: bool = False) -> dict[str, object]:
+    runtime = _runtime(request)
+    await _bound(runtime, chat_id)
+    record = await disk_call(runtime.kb_permissions.store.permission, record_id)
+    if not record or record.chat_id != chat_id or not record.applied or not _is_mcp_call(record):
+        raise HTTPException(status_code=404, detail="The original file is unavailable.")
+    response.headers["Cache-Control"] = "no-store"
+    return await disk_call(runtime.kb_extensions.results.read, chat_id, record_id, file_id, metadata=metadata)
 
 
 @router.get("/product/{chat_id}")
-async def list_product(chat_id: Identifier, request: Request) -> dict[str, list[dict[str, object]]]:
+async def list_product(chat_id: Identifier, request: Request, offset: After = 0) -> dict[str, object]:
     runtime = _runtime(request)
-    await _bound(runtime, chat_id)
-    return {"interactions": await disk_call(_product_records, runtime, chat_id)}
+    archived = await _bound(runtime, chat_id, history=True)
+    rows, more = await disk_call(_product_records, runtime, chat_id, offset)
+    if archived:
+        rows = [{**row, "decisions": [], "undoable": False} for row in rows if row["status"] != "pending"]
+        for row in rows:
+            mcp = row.get("mcp")
+            if isinstance(mcp, dict):
+                for file in mcp.get("files", []):
+                    file["unavailable"] = True
+    return {"interactions": rows, **({"nextOffset": offset + 100} if more else {})}
 
 
 @router.get("/product/{chat_id}/changes")
@@ -315,6 +387,11 @@ async def answer_product(chat_id: Identifier, record_id: Identifier, body: KbQue
     question = await kb_call(runtime.kb_questions.get, record_id)
     if question.chat_id != chat_id or not await disk_call(mcp.owns_activation, question.run_id, chat_id):
         raise HTTPException(status_code=404, detail="This question is unavailable.")
+    if question.id.startswith(STUDY_CONSENT):
+        current = await disk_call(mcp.turn_ref, question.run_id)
+        if (question.status != "pending" or current is None or current.message_id != question.message_id
+                or body.text is not None or body.option_index not in (0, 1)):
+            raise HTTPException(status_code=409, detail="Choose an option on the active test consent card.")
     if question.status == "superseded":
         # The MCP call has finished. Never send via the legacy chat service or revive that grant.
         # Return the validated answer to the desktop to send through normal BB dispatch.
@@ -340,8 +417,8 @@ async def decide_product(chat_id: Identifier, record_id: Identifier, body: Produ
     await _bound(runtime, chat_id)
     permission = await disk_call(runtime.kb_permissions.store.permission, record_id)
     if permission is not None and permission.chat_id == chat_id:
+        me = runtime.kb_bb_me if _is_me(permission) else None
         if _is_me(permission):
-            me = runtime.kb_bb_me
             if me is None or me.preview(permission) is None or body.decision == "allow_chat":
                 raise HTTPException(status_code=409, detail="This Me decision is unavailable.")
             ref = await disk_call(runtime.kb_bb_mcp.product_ref, permission.run_id)
@@ -358,6 +435,8 @@ async def decide_product(chat_id: Identifier, record_id: Identifier, body: Produ
             raise HTTPException(status_code=404, detail="This decision is unavailable.")
         if ref is None or ref.chat_id != chat_id:
             raise HTTPException(status_code=409, detail="This request has expired.")
+        if me is not None and body.decision == "allow" and not me.choose(permission, body.memoryScope):
+            raise HTTPException(status_code=409, detail="Choose where to save this memory.")
         await runtime.kb_permissions.decide(record_id, body.decision)
         return Response(status_code=204)
     search = await disk_call(runtime.kb_web.store.get, record_id)
@@ -464,18 +543,26 @@ def _study_parts(runtime: Runtime, request: StudyPartsRequest) -> list[KbMessage
     """The decks and tests this chat's agent made or showed, as the answer's Study notes. A block of
     another chat is left out: an id comes from a tool result in BB's timeline, never trusted alone."""
     with runtime.kb.db.read() as connection:
-        runtime.kb_bb_mcp.bindings.resolve(connection, request, allow_archived=True)
+        resolved = runtime.kb_bb_mcp.bindings.resolve(connection, request, allow_archived=True)
     presenter = Presenter(runtime.kb, runtime.kb_study)
     store = runtime.kb_study.store
     blocks = [store.block(study_id) for study_id in dict.fromkeys(request.study_ids)]
     if request.study_titles:
-        made = [block for block in store.blocks_of_chat(request.chat_id) if block.origin != "show"]
+        # Title recovery is only safe for unique legacy objects without a dispatch receipt.
+        with runtime.kb.db.read() as connection:
+            receipts = {row[0] for row in connection.execute(
+                "SELECT request_id FROM bb_chat_turn_inputs WHERE chat_id = ?", (request.chat_id,),
+            )}
+        made = [block for block in store.blocks_of_chat(request.chat_id)
+                if block.origin != "show" and block.message_id not in receipts]
         for title in dict.fromkeys(title.strip() for title in request.study_titles):
-            blocks.append(next((block for block in reversed(made) if block.title.strip() == title), None))
+            matches = [block for block in made if block.title.strip() == title]
+            if len(matches) == 1:
+                blocks.append(matches[0])
     parts: list[KbMessagePart] = []
     seen: set[str] = set()
     for block in blocks:
-        if block is not None and block.chat_id == request.chat_id and block.id not in seen:
+        if block is not None and visible_block(runtime.kb, resolved, block) and block.id not in seen:
             seen.add(block.id)
             parts.append(presenter.part(StudyPart(block.id, block.kind, block.title)))
     return parts

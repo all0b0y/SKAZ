@@ -64,7 +64,7 @@ export function ClosedQuestion({ part, who, send }: {
         void pick(text.trim())
       }}><Icon name="pencil" />
         <input type="text" placeholder="Other answer…" aria-label="Other answer" maxLength={2000}
-          disabled={sending || !send} value={text} onChange={e => setText(e.target.value)} /><kbd>↵</kbd>
+          disabled={sending || !send} value={text} onChange={e => setText(e.target.value)} /><kbd aria-label="Enter"><Icon name="corner-down-left" size={12}/></kbd>
       </form>}
       <p className="q53__hint">{rows.length > 1 && '1–' + Math.min(4, rows.length) + ' to pick · '}your next message also answers it</p>
     </section>

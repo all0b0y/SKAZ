@@ -174,3 +174,23 @@ def test_observation_revision_reuses_declared_index(monkeypatch: pytest.MonkeyPa
     assert len(calls) == normal
     store.forget(item.id, item.revision)
     assert not reader.read(store.open(), ctx, frozenset()).block
+
+
+def test_bb_imported_procedure_is_applied_only_when_named_and_enabled(tmp_path: Path) -> None:
+    from skaz.knowledge.chats.model import MessageInput
+    from skaz.knowledge.mcp.bb_me import turn_profile
+
+    legacy = MeStore(MeVault(tmp_path))
+    legacy.create("Work routine", "After a review", "One synthetic step\nThen verify")
+    legacy.update("profile", text="Synthetic private fact.")
+    graph = MeGraphStore(tmp_path)
+    state = graph.open()
+    asked = MessageInput("Use my work routine.")
+    assert "Then verify" in turn_profile(state, "first", asked)
+    assert "Then verify" not in turn_profile(state, "first", MessageInput("What is a queue?"))
+    assert "Then verify" not in turn_profile(state, "first", MessageInput(asked.text, attachments=("mat-x",)))
+    assert "Synthetic private fact." in turn_profile(state, "second", asked)
+    graph.set_controls(state.revision, personal=False)
+    assert "Synthetic private fact." not in turn_profile(graph.open(), "second", asked)
+    graph.set_controls(graph.open().revision, enabled=False)
+    assert not turn_profile(MeGraphStore(tmp_path).open(), "first", asked)

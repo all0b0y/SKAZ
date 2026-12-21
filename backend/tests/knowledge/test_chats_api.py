@@ -224,7 +224,9 @@ async def test_every_engine_gets_a_concrete_block_choice_guide_and_valid_example
     rules = env.agents.engines[engine].turns[-1].instructions
     from skaz.knowledge.answer_blocks import canvas
 
-    assert "Spatial relationships" in rules and "Comparisons across shared criteria" in rules and "Quantitative relationships" in rules
+    assert "Spatial relationships" in rules
+    assert "Comparisons across shared criteria" in rules
+    assert "Quantitative relationships" in rules
     assert "⟦knowledge⟧" in rules
     assert "skaz_web_read" in rules
     assert "Ask for permission to use general knowledge" not in rules
@@ -952,6 +954,7 @@ async def test_export_markdown(env: Env) -> None:
     assert "#%5Eseg-2>" in markdown
     assert markdown.startswith("# Энтропия: конспект/вопросы\n")
     assert "## You · " in markdown and "## Codex · " in markdown and "Что растёт?" in markdown
+    assert re.findall(r"^## (You|Codex) · \d{4}-\d\d-\d\d \d\d:\d\d UTC$", markdown, re.M) == ["You", "Codex"]
     assert "> *Quoted (AI answer):* старый ответ ИИ" in markdown
     assert "Энтропия растёт [Лекция 8 · 01:00], см. [Энтропия]." in markdown
     assert lib.lecture not in markdown and "⟦" not in markdown

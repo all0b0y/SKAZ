@@ -5,12 +5,15 @@ import './workLog.css';
 const stages = new Map([
   ['P08', 'Sending'],
   ['P09', 'Preparing context'],
-  ['P10', 'Waiting for the agent to start'],
+  ['P10', 'Dispatch to agent start'],
   ['P11', 'Waiting for the first word'],
   ['P12', 'Showing the first word'],
   ['P13', 'SKAZ time to first word'],
   ['P14', 'Stopping the answer'],
   ['P15', 'Resuming after a decision'],
+  ['P34', 'Send to first visible text'],
+  ['P36', 'Send to final answer'],
+  ['P38', 'Send to agent start'],
 ]);
 const agents = new Map([
   ['codex', 'Codex'], ['hermes', 'Hermes'], ['opencode', 'OpenCode'], ['claude', 'Claude Code'],
@@ -25,7 +28,7 @@ function label(metric: string) {
   return agent ? stage + ', ' + agent : stage;
 }
 
-type Row = {at:number; ms:number; name:string; outcome:string; metric?:string};
+type Row = {at:number; ms:number; name:string; outcome:string; metric?:string; detail?:string};
 type Attempt = {at_ms:number; elapsed_ms:number; operation:string; provider:string; outcome:string; status?:number; retrying?:boolean};
 const providers = new Map([['openrouter','OpenRouter'],['openai','OpenAI'],['groq','Groq'],['deepgram','Deepgram']]);
 
@@ -49,9 +52,12 @@ export default function WorkLog() {
   useEffect(() => {
     let active = true;
     flushTimings();
-    const timings = desktop.readTimings().then(items => items?.flatMap(({at,metric,ms}) => {
+    const timings = desktop.readTimings().then(items => items?.flatMap(({at,metric,ms,turn}) => {
       const name = label(metric);
-      return name ? [{at,metric,ms,name,outcome:'Finished'}] : [];
+      const detail = turn && [turn.queued && 'BB queue', 'Start ' + turn.startMs + ' ms',
+        turn.firstMs !== undefined && 'First text ' + turn.firstMs + ' ms', 'Completed ' + turn.doneMs + ' ms']
+        .filter(Boolean).join(' · ');
+      return name ? [{at,metric,ms,name,detail,outcome:'Finished'}] : [];
     }));
     const backend = get<{entries:Array<Attempt>}>('/logs',{limit:80}).then(attempts);
     void Promise.allSettled([timings,backend]).then(([local,remote]) => {
@@ -66,9 +72,9 @@ export default function WorkLog() {
   return <>
   {failed && <p role="alert" className="s51-sub">Unable to read the full activity log.</p>}
   {!!rows.length && <table className="m54-log" aria-label="Activity log"><tbody>
-    {rows.map(({at, metric, ms, name, outcome}, i) => <tr key={at + name + i}>
+    {rows.map(({at, metric, ms, name, outcome, detail}, i) => <tr key={at + name + i}>
       <td title={new Date(at).toLocaleString()}>{clock.format(at)}</td>
-      <td title={metric}>{name}</td>
+      <td title={metric}>{name}{detail && <div className="s51-sub">{detail}</div>}</td>
       <td>{outcome}</td>
       <td title={ms + ' ms'}>{ms < 100 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s'}</td>
     </tr>)}

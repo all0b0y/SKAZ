@@ -109,7 +109,7 @@ class QuestionIn(_Args):
     basis: StudyBasis = Field(
         default="source",
         description="'source' (default): from the user's materials, with verbatim citations; 'agent': from "
-        "your own knowledge, only when the user explicitly asked for it in the chat (shown as "
+        "your own knowledge with user approval under the test tool's consent rules (shown as "
         "'Not based on your materials').",
     )
     citations: list[CitationIn] = Field(

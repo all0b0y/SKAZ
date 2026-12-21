@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createBbCapabilities } from './interactions';
-import type { BbCapabilitySdk } from './interactions';
+import type { BbCapabilitiesDependencies, BbCapabilitySdk } from './interactions';
 import type { CapabilityValue } from './capabilityValues';
 
 const chatId = 'chat-review';
@@ -13,7 +13,7 @@ const humanizer = {
   scope: 'plugin', pluginId: 'skaz', providers: [], filePath: '/approved/humanizer/SKILL.md',
 };
 
-function setup(payload: CapabilityValue, owner = providerId) {
+function setup(payload: CapabilityValue, owner = providerId, archived = false, toolGrants?: BbCapabilitiesDependencies['toolGrants']) {
   const interactions = {
     list: vi.fn(async () => [payload]),
     get: vi.fn(async () => payload),
@@ -39,13 +39,87 @@ function setup(payload: CapabilityValue, owner = providerId) {
   };
   const setHumanizerEnabled = vi.fn(async () => {});
   const call = createBbCapabilities({
+    toolGrants,
+    assertSession: vi.fn(),
     getClient: () => sdk,
-    async resolveBinding() { return { threadId, projectId: 'project', providerId: owner, environmentId: null }; },
+    async resolveBinding() { return { threadId, projectId: 'project', providerId: owner, environmentId: null, archived }; },
     product: { async list() { return []; }, async decide() {}, async undo() {}, async answer() { return { kind: 'ok' }; } },
     skills: { async isHumanizerEnabled() { return false; }, setHumanizerEnabled },
   });
   return { sdk, interactions, call, setHumanizerEnabled };
 }
+
+const pending = (id: string, method = 'orders', extra: Array<{name: string; value: string}> = []) =>
+    ({ ...nativeFields, id, providerId: 'codex', payload: {
+      kind: 'provider-codex/mcp-elicitation', data: { kind: 'tool_approval', serverName: 'skaz',
+        toolName: 'skaz_mcp_call', params: [{ name: 'connection_id', value: 'ext-0123456789ab' },
+          { name: 'tool', value: JSON.stringify(method) }, ...extra] } } });
+describe('Chat tool grants', () => {
+  const key = 'mcp:ext-0123456789ab:orders';
+  const list = { op: 'interactions.list', chatId };
+  const allow = { op: 'interactions.resolve', chatId, interactionId, decision: 'allow_chat' };
+  const fixture = (initial: Array<string> = []) => {
+    const keys = new Set(initial);
+    const store = vi.fn<NonNullable<BbCapabilitiesDependencies['toolGrants']>>(async (id, _binding, action, value) => {
+      if (action === 'grant' && value) { keys.add(value); }
+      if (action === 'clear') { keys.clear(); }
+      return { keys: id === chatId ? [...keys] : [], productCount: 0 };
+    });
+    return { ...setup(pending(interactionId), 'codex', false, store), store, keys };
+  };
+  it('remembers only the verified operation, resolving once per subsequent request even during concurrent polls', async () => {
+    const { call, interactions, keys } = fixture();
+    expect(await call(list)).toMatchObject({interactions: [{decisions:['allow_once','allow_chat','deny']}]});
+    await call(allow);
+    expect([...keys]).toEqual([key]);
+    interactions.list.mockResolvedValue([pending('next')]);
+    interactions.get.mockResolvedValue(pending('next'));
+    expect(await call({...list, chatId: 'other'})).toMatchObject({interactions: [{id:'next'}]});
+    const polls = await Promise.all([call(list), call(list)]);
+    for (const poll of polls) { expect(poll).toMatchObject({interactions: []}); }
+    expect(interactions.resolve).toHaveBeenCalledTimes(2);
+    expect(interactions.resolve).toHaveBeenLastCalledWith({threadId, interactionId:'next',
+      resolution: {kind:'request_answer', value:{action:'accept'}}});
+    interactions.list.mockResolvedValue([pending('different', 'cancel')]);
+    expect(await call(list)).toMatchObject({interactions:[{id:'different'}]});
+    await call({op:'toolGrants.clear',chatId});
+    interactions.list.mockResolvedValue([pending('new')]);
+    expect(await call(list)).toMatchObject({interactions:[{id:'new'}]});
+    expect(interactions.resolve).toHaveBeenCalledTimes(2);
+  });
+  it('does not trust changed operations, ambiguous params, stale status or the renderer', async () => {
+    const { call, interactions, keys } = fixture();
+    await expect(call(allow)).rejects.toThrow();
+    await call(list);
+    interactions.get.mockResolvedValue(pending(interactionId, 'cancel'));
+    await expect(call(allow)).rejects.toThrow();
+    keys.add(key);
+    expect(await call(list)).toMatchObject({interactions:[{decisions:['allow_once','deny']}]});
+    interactions.list.mockResolvedValue([pending('bad', 'orders', [{name:'tool',value:'orders'}])]);
+    expect(await call(list)).toMatchObject({interactions:[{decisions:['allow_once','deny']}]});
+    interactions.list.mockResolvedValue([pending('expired')]);
+    interactions.get.mockResolvedValue({...pending('expired'), status:'resolved'});
+    await call(list);
+    expect(interactions.resolve).not.toHaveBeenCalled();
+  });
+  it('falls back to manual approval on storage failure and never saves a failed decision', async () => {
+    const { call, interactions, store, keys } = fixture();
+    store.mockRejectedValueOnce(new Error('unavailable'));
+    expect(await call(list)).toMatchObject({interactions:[{decisions:['allow_once','deny']}]});
+    await call(list);
+    interactions.resolve.mockRejectedValueOnce(new Error('expired'));
+    await expect(call(allow)).rejects.toThrow();
+    expect(keys.size).toBe(0);
+  });
+  it('reports partial failure when main accepted the request but could not persist the grant', async () => {
+    const { call, interactions, store } = fixture();
+    await call(list);
+    store.mockRejectedValueOnce(new Error('offline'));
+    await expect(call(allow)).resolves.toEqual({kind:'toolGrantFailed'});
+    await expect(call(allow)).rejects.toThrow();
+    expect(interactions.resolve).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('Codex MCP tool requests', () => {
   const request = { ...nativeFields, providerId: 'codex', payload: {
@@ -64,6 +138,42 @@ describe('Codex MCP tool requests', () => {
     expect(interactions.resolve).toHaveBeenCalledExactlyOnceWith({threadId, interactionId,
       resolution:{kind:'request_answer',value:{action:decision === 'deny' ? 'decline' : 'accept'}}});
   });
+  it('does not fabricate a decision from a persisted Codex request_answer with no action', async () => {
+    const { sdk, interactions, call } = setup(request, 'codex', true);
+    sdk.threads.events.list = async () => [{
+      type:'system/interaction/lifecycle', seq:42, threadId, scope:{kind:'turn',turnId:'turn-exact'},
+      data:{interaction:{...request,status:'resolved',origin:{kind:'provider',providerId:'codex'},
+        resolution:{kind:'request_answer'}}},
+    }];
+    expect(await call({op:'interactions.list',chatId})).toMatchObject({interactions:[],resolved:[]});
+    expect(interactions.resolve).not.toHaveBeenCalled();
+  });
+  it('projects an external tool by connection and operation, without leaking arguments', async () => {
+    const item = { ...request, payload: { ...request.payload, data: {
+      ...request.payload.data, toolName: 'skaz_mcp_call', params: [
+        { name: 'connection_id', value: '"ext-000000000001"' }, { name: 'tool', value: 'list_notes' },
+        { name: 'arguments', value: 'secret' },
+      ],
+    } } };
+    const { call } = setup(item, 'codex');
+    const pending = await call({ op:'interactions.list', chatId });
+    expect(pending).toMatchObject({ interactions:[{ detail:'ext-000000000001 · list_notes' }] });
+    expect(JSON.stringify(pending)).not.toContain('secret');
+    const { sdk, interactions, call: history } = setup(item, 'codex', true);
+    sdk.threads.events.list = async () => [{
+      type: 'system/interaction/lifecycle', seq: 4, threadId,
+      scope: { kind: 'turn', turnId: 'turn-exact' },
+      data: { interaction: { ...item, status: 'resolved', origin: { kind: 'provider', providerId: 'codex' },
+        resolution: { kind: 'request_answer', value: { action: 'decline' } } } },
+    }];
+    const resolved = await history({ op:'interactions.list', chatId });
+    expect(interactions.list).not.toHaveBeenCalled();
+    expect(resolved).toMatchObject({ interactions: [], resolved: [{ decision: 'deny', part: {
+      detail: 'list_notes', decisions: [], messageId: 'bb-turn:turn-exact',
+    } }] });
+    expect(JSON.stringify(resolved)).not.toContain('secret');
+  });
+
   it('never treats a title or an unrelated server as an SKAZ tool grant', async () => {
     const { call } = setup({...request, payload:{...request.payload,
       data:{...request.payload.data, serverName:'not-skaz'}}}, 'codex');
@@ -156,6 +266,33 @@ describe('BB interaction history', () => {
     } },
   };
 
+  it.each(['SKILL.md', '/private/secret/SKILL.md', 'secret.txt', 'SKILL.md?token=secret'])(
+    'for a native read, forwards only the known skill filename from %s', async title => {
+      const provider = 'acp-opencode';
+      const read = {
+        kind: 'approval', availableDecisions: ['allow_once', 'deny'], reason: 'secret reason',
+        subject: { kind: 'tool_use', itemId: 'item-2', tool: 'read', args: { path: '/secret' },
+          presentation: { title, detail: 'secret detail', icon: { glyph: 'FileText' } } },
+      };
+      const { call, sdk, interactions } = setup({ ...nativeFields, providerId: provider, payload: read }, provider);
+      const display = { subject: 'tool_use', messageId: 'bb-turn:turn-exact', itemId: 'item-2', detail: 'read',
+        ...(title === 'SKILL.md' && { note: 'SKILL.md' }), reason: null };
+      const pending = await call({ op: 'interactions.list', chatId });
+      expect(pending).toMatchObject({ interactions: [{ ...display, decisions: ['allow_once', 'deny'] }] });
+      expect(interactions.resolve).not.toHaveBeenCalled();
+      interactions.list.mockResolvedValue([]);
+      sdk.threads.events.list = async () => [{ ...lifecycle, data: { interaction: {
+        ...lifecycle.data.interaction, origin: { kind: 'provider', providerId: provider }, payload: read,
+      } } }];
+      const history = await call({ op: 'interactions.list', chatId });
+      expect(history).toMatchObject({ resolved: [{ decision: 'deny', part: {
+        ...display, decisions: [], resolvedAt: lifecycle.createdAt, resolvedSeq: lifecycle.seq,
+      } }] });
+      const combined = JSON.stringify([pending, history]);
+      expect(combined).not.toMatch(/secret|private|FileText/);
+      expect(combined.includes('SKILL.md')).toBe(title === 'SKILL.md');
+    });
+
   it('shows confirmed question history only for its turn, without replaying a resolution or revealing typed text', async () => {
     const { sdk, call, interactions } = setup(null);
     const prompt = { id: 'topic', prompt: 'Topic?', multiSelect: false, required: true, allowFreeText: true,
@@ -201,7 +338,8 @@ describe('BB interaction history', () => {
     expect(await after.call({ op: 'interactions.list', chatId })).toMatchObject({
       kind: 'interactions', interactions: [], throughSeq: 42,
       resolved: [{ decision, part: { kind: 'approval', subject: 'command', detail: subject.command,
-        messageId: 'bb-turn:turn-exact', itemId: 'item-cmd', decisions: [], id: interactionId } }],
+        messageId: 'bb-turn:turn-exact', itemId: 'item-cmd', decisions: [], id: interactionId,
+        resolvedAt: 1000, resolvedSeq: 42 } }],
     });
     await expect(after.call({ op: 'interactions.resolve', chatId, interactionId, decision })).rejects.toThrow('no longer available');
     expect(after.interactions.resolve).not.toHaveBeenCalled();

@@ -6,6 +6,7 @@ import { Popover } from '../ui/Popover';
 import { useServices, useUi } from '../state/context';
 import { useOpenDocument } from '../state/document';
 import { ExportChat } from './ExportChat';
+import { ToolGrants, toolPermissionsTitle } from './ToolGrants';
 import { savedText } from './saved';
 
 export const DELETE_CHAT_NOTICE = 'The chat and its answers will be removed. Materials, wiki pages and decks created from it stay in your library.';
@@ -14,15 +15,15 @@ export const DELETE_CHAT_NOTICE = 'The chat and its answers will be removed. Mat
  * Chat ⋯ menu (v3): pin, rename, export, save to wiki as an analysis, delete. Every action
  * reports its real outcome through `onNotice` (a status line), never silently.
  */
-export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFind, dock = false, size = 'md' }: {
+export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onFind, canManageTools, dock = false, size = 'md' }: {
   chat: KbChatSummary;
   onNotice: (text: string, ms?: number) => void;
   /** Inline rename (chat header); without it a small rename field opens here. */
   onRename?: () => void;
   onCloseTab?: () => void;
   dock?: boolean;
-  onBranch?: () => void;
   onFind?: () => void;
+  canManageTools?: boolean;
   size?: 'sm' | 'md';
 }) {
   const { chats, bridge, ui } = useServices();
@@ -33,6 +34,8 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFin
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [permissionsFor, setPermissionsFor] = useState<string | null>(null);
+  const tools = canManageTools && !chat.archived && bridge.bbCapability;
   const [confirm, setConfirm] = useState(false);
   const [keepExperience, setKeepExperience] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -58,7 +61,7 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFin
         {!native && <Button size="sm" onClick={() => { setKeepExperience(true); setConfirm(true); }}>Delete</Button>}
         <Button size="sm" variant="fill" busy={busy} onClick={() => void toggleArchive()}>Restore</Button>
       </div></div> : <>
-      {onRename && size === 'md' && <button className="ib" title="Export" aria-label="Export" onClick={() => setExporting(true)}><PaperIcon name="share" /></button>}
+      {onRename && size === 'md' && <button type="button" className="ib" title="Export" aria-label="Export" onClick={() => setExporting(true)}><PaperIcon name="share" /></button>}
       <IconButton ref={anchor} icon="more" label={`More for “${chat.title}”`} size={size} aria-haspopup="menu" aria-expanded={menu}
         onClick={() => setMenu((v) => !v)} />
       <Menu open={menu} onClose={() => setMenu(false)} anchorRef={anchor} label="Chat actions" items={[
@@ -71,8 +74,9 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFin
         ...(onRename ? [{ id: 'overview', label: overview ? 'Close the chat overview' : 'Chat overview', icon: 'panelRight' as const,
           onSelect: () => overview ? ui.getState().closeDoc() : ui.getState().openOverview(chat.id) }] : []),
         { id: 'rename', label: 'Rename', icon: 'pencil', onSelect: () => (onRename ? onRename() : setRenaming(true)) },
-        ...(onBranch ? [{ id: 'branch', label: 'Branch chat', icon: 'branch' as const, onSelect: onBranch }] : []),
         ...(onFind ? [{ id: 'find', label: 'Find in chat', icon: 'search' as const, onSelect: onFind }] : []),
+        ...(tools ? [{ id: 'tool-grants', label: toolPermissionsTitle(), icon: 'permission' as const,
+          onSelect: () => setPermissionsFor(chat.id) }] : []),
         { id: 'export', label: 'Export', icon: 'export', onSelect: () => setExporting(true) },
         { id: 'save', label: 'Save to wiki as analysis', icon: 'saveWiki', onSelect: () => void saveToWiki() },
         ...(onCloseTab ? [{ id: 'close-tab', label: 'Close tab', icon: 'close' as const, onSelect: onCloseTab }] : []),
@@ -93,6 +97,8 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFin
         </Popover>
       )}
       {exporting && <ExportChat chatId={chat.id} onClose={() => setExporting(false)} onNotice={onNotice} />}
+      {tools && permissionsFor === chat.id &&
+        <ToolGrants key={chat.id} chatId={chat.id} call={tools} onClose={() => setPermissionsFor(null)} />}
       <Modal open={confirm} onClose={() => { if (!busy) { setConfirm(false); } }}
         title={'Delete «' + chat.title + '» permanently?'} className="kb-confirm" testId="confirm-delete-chat">
         <div className="kb-confirm__body">

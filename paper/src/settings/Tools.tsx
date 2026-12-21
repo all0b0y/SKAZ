@@ -10,18 +10,24 @@ function Add({ kind, close }: {kind: 'mcp'|'skill'; close: () => void}) {
   const [source, setSource] = useState('');
   const [name, setName] = useState('');
   const mcp = kind === 'mcp';
-  function submit() {
+  function submit(choose = false) {
     run(async () => {
       if (!api.checkToolSource || !api.connectToolSource) {throw new Error('The system source picker is unavailable.');}
-      // A file path typed in the renderer is not approval to read it. Electron owns the chooser.
       const candidate = source.trim();
-      const checked = await api.checkToolSource(kind, !mcp && !/^https:\/\//i.test(candidate) ? null : candidate);
+      const checked = await api.checkToolSource(kind, choose ? null : candidate);
       if (!checked.ok) { if (checked.status !== 499) {throw new Error(checked.detail);} return; }
       const result = await api.connectToolSource(checked.data.check_id);
       if (!result.ok) { if (result.status !== 499) {throw new Error(result.detail);} return; }
-      if (name.trim()) {localStorage.setItem('paper.toolName.' + result.data.id, name.trim());}
+      if (mcp && name.trim()) {
+        try {await send('PATCH',base + '/' + encodeURIComponent(result.data.id), {alias:name.trim()});}
+        catch {
+          invalidate('settings:skills');
+          close();
+          throw new Error('Connection added. Save its name in connection details.');
+        }
+      }
       invalidate('settings:skills');
-      toast(result.data.name + ' added', 'ok');
+      toast((name.trim() || result.data.name) + ' added', 'ok');
       close();
     });
   }
@@ -29,25 +35,30 @@ function Add({ kind, close }: {kind: 'mcp'|'skill'; close: () => void}) {
     <form onSubmit={e => { e.preventDefault(); submit(); }}>
       <div className="s51-form">
         {mcp && <label><span>Name</span><input placeholder="Zotero" autoFocus maxLength={100} value={name} onChange={e => setName(e.target.value)}/></label>}
-        <label><span>{mcp ? 'Command or URL' : 'Skill folder or SKILL.md'}</span>
-          <input autoFocus={!mcp} value={source} autoComplete="off" spellCheck={false} required={mcp}
+        <label><span>{mcp ? 'Command or URL' : 'Skill folder, SKILL.md or HTTPS URL'}</span>
+          <input autoFocus={!mcp} value={source} autoComplete="off" spellCheck={false} required
             placeholder={mcp ? 'npx zotero-mcp  ·  https://mcp.example.com/sse' : '~/skills/exam-planner'}
             onChange={e => setSource(e.target.value)}/></label>
       </div>
       <p className="t-meta">{mcp ? 'SKAZ asks the server for its tools. Each chat still asks before a tool acts.' :
-        'Choose SKILL.md in the next window, or enter an HTTPS URL. Skills do not grant permissions or run bundled scripts.'}</p>
+        'Enter a path or URL, or choose a local file. Skills do not grant permissions or run bundled scripts.'}</p>
       <div className="dialog__foot"><button type="button" className="btn ghost" onClick={close} disabled={busy}>Cancel</button>
-        <button type="submit" className="btn fill" disabled={busy}>Add</button></div>
+        {!mcp && <button type="button" className="btn line" disabled={busy} onClick={() => submit(true)}>Choose SKILL.md…</button>}
+        <button type="submit" className="btn fill" disabled={busy || !source.trim()}>Add</button></div>
     </form>
   </Dialog>;
 }
 
 function Tool({ item }: {item: KbExternalItem}) {
-  const [expanded, setExpanded] = useState(false);
+  const {p} = useRoute();
+  const row = item.id === 'humanizer' ? item.id : 'tool-' + item.id;
+  const [expanded, setExpanded] = useState(p.row === row);
   const { busy, run } = useJob();
   const mcp = item.kind === 'mcp';
   const key = 'paper.toolName.' + item.id;
-  const alias = localStorage.getItem(key);
+  const legacy = localStorage.getItem(key);
+  const alias = item.alias || legacy;
+  const [draft, setDraft] = useState(alias ?? '');
   const name = alias || item.name;
   const count = item.tools?.length ?? 0;
   const path = base + '/' + encodeURIComponent(item.id);
@@ -58,14 +69,14 @@ function Tool({ item }: {item: KbExternalItem}) {
     toast('«' + name + '» removed', 'info', {label:'Undo', onClick:async () => {
       await send('POST', target + '/undo', {undo_id});
       invalidate('settings:skills');
-      if (alias) {localStorage.setItem(key, alias);}
+      if (legacy) {localStorage.setItem(key, legacy);}
     }});
     if (alias) {localStorage.removeItem(key);}
   }
   const meta = item.built_in ? 'Built in · Ordinary chat replies' :
-    [item.publisher, item.version].filter(Boolean).join(' · ') || item.recipient || item.name;
+    [mcp && alias ? item.name : item.description, item.publisher, item.version].filter(Boolean).join(' · ') || item.recipient || item.name;
   return <>
-    <div className="set-row s51-tool" data-row={item.id === 'humanizer' ? item.id : 'tool-' + item.id}>
+    <div className="set-row s51-tool" data-row={row}>
       <div className="set-row__l"><b>{name}</b><small>{meta}</small></div>
       <div className="set-row__c"><button type="button" className="btn ghost sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {mcp ? count + (count === 1 ? ' tool' : ' tools') : 'Details'}</button>
@@ -77,11 +88,30 @@ function Tool({ item }: {item: KbExternalItem}) {
       </div>
     </div>
     {expanded && <div className="s51-tool__d">
-      <p>{item.built_in ? 'Writes like a person. Used only in ordinary chat replies. Quotes from sources are never changed.' : item.warning || item.name}</p>
+      <p>{item.built_in ? 'Writes like a person. Used only in ordinary chat replies. Quotes from sources are never changed.' : item.description || item.name}</p>
+      {item.warning && <p>{item.warning}</p>}
+      {mcp && <>
+        <p className="t-meta">Server <bdi>{item.name}</bdi> · <code>{item.id}</code></p>
+        <div className="s51-form"><label>Name in SKAZ<input maxLength={100} value={draft} onChange={event => setDraft(event.target.value)}/></label></div>
+        <button type="button" className="btn ghost sm" disabled={busy || draft.trim() === (item.alias ?? '') && !legacy} onClick={() => run(async () => {
+          await send('PATCH',path,{alias:draft.trim()});
+          localStorage.removeItem(key);
+          invalidate('settings:skills');
+          toast('Name updated', 'ok');
+        })}>Save name</button>
+        {legacy && !item.alias && <p className="t-meta">Save this local name to make it available in chats.</p>}
+        {draft.trim() !== (item.alias ?? '') && <p className="t-meta">Saving a new name resets chat permissions.</p>}
+      </>}
       {mcp && <><p className="s51-tool__ts">{item.tools?.map(t => <code key={t.name} title={t.description}>{t.name}</code>)}</p>
-        <p className="t-meta">Runs <code>{item.recipient}</code></p></>}
+        <p className="t-meta">Runs <code>{item.recipient}</code></p>
+        {!item.active && <p className="t-meta">Activate this connection to refresh its tools.</p>}</>}
       <div className="s51-tool__a">
         {mcp && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(async () => {
+          await send('PATCH',path,{revoke:true});
+          invalidate('settings:skills');
+          toast('Chat permissions revoked', 'ok');
+        })}>Revoke permissions in all chats</button>}
+        {mcp && <button type="button" className="btn ghost sm" disabled={busy || !item.active} onClick={() => run(async () => {
           await send('POST',path + '/refresh'); invalidate('settings:skills'); toast('Tools refreshed','ok');
         })}><Icon name="refresh-cw"/>Refresh tools</button>}
         {!item.built_in && <button type="button" className="btn ghost sm s51-danger" disabled={busy} onClick={() => run(remove)}>
@@ -94,7 +124,7 @@ function Tool({ item }: {item: KbExternalItem}) {
 export default function Tools() {
   const {p} = useRoute();
   const tools = useData('settings:skills', () => get<KbToolsSettings>(base));
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(p.setup === (p.tt === 'skills' ? 'skill' : 'mcp'));
   const mcp = p.tt !== 'skills';
   const items = mcp ? tools.data?.mcp : tools.data?.skills;
   return <>
@@ -109,8 +139,8 @@ export default function Tools() {
         <p className="s51-sub">{mcp ? 'Apps your agent can work with.' : 'Instructions your agent can use for a task.'}</p></div>
         <button type="button" className="btn line sm" onClick={() => setAdding(true)}><Icon name="plus"/>{mcp ? 'Add MCP':'Add skill'}</button>
       </div>
-      <div className="set-list s51-tools">{items?.map(item => <Tool key={item.id} item={item}/>)}</div>
-      <p className="s51-sub s51-foot">{mcp ? 'Active connections still follow each chat’s permissions.' : 'Skills do not grant permissions or run bundled scripts.'}</p>
+      <div className="set-list s51-tools">{items?.map(item => <Tool key={item.id + ':' + (p.row ?? '')} item={item}/>)}</div>
+      <p className="s51-sub s51-foot">{mcp ? 'Chat permissions apply to one connection and one action. Deactivating a connection revokes them.' : 'Skills do not grant permissions or run bundled scripts.'}</p>
     </section>
     {adding && <Add kind={mcp ? 'mcp' : 'skill'} close={() => setAdding(false)}/>}
   </>;
