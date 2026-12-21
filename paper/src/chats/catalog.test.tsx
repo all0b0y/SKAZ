@@ -35,6 +35,43 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('distinguishes a cold list, background work and a chat waiting for the user', () => {
+  api.useData.mockReturnValue({loading:true,reload:api.reload})
+  const view = render(<Catalog/>)
+  expect(view.container.querySelector('.sd-list .animal-loader[data-size="panel"]')).toBeTruthy()
+  const working = {...chat, state:'answering' as const}
+  const waiting = {...working,id:'waiting',waiting_for_user:true}
+  api.useData.mockReturnValue({data:{rows:[working,waiting],next:null,bound:new Set()},reload:api.reload})
+  view.rerender(<Catalog/>)
+  expect(view.container.querySelectorAll('.animal-loader')).toHaveLength(1)
+  expect(view.container.querySelector('[data-chat-id="original"] .animal-loader[data-size="icon"]')).toBeTruthy()
+  expect(view.container.querySelector('[data-chat-id="waiting"] .w54-wait')).toBeTruthy()
+  view.rerender(<Catalog current={working}/>)
+  expect(view.container.querySelector('.animal-loader')).toBeNull()
+})
+
+it('only shows the pagination indicator while the next list page is actually fetching', async () => {
+  let request!: () => void
+  let finish!: () => void
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback:(entries:Array<{isIntersecting:boolean}>) => void) {
+      request = () => callback([{isIntersecting:true}])
+    }
+    observe() {}
+    disconnect() {}
+  })
+  const next = {offset:null,legacy:null,archive:36}
+  api.useData.mockReturnValue({data:{rows:[chat],next,bound:new Set()},reload:api.reload})
+  api.get.mockReturnValueOnce(new Promise(resolve => {finish=()=>resolve({chats:[archive]})}))
+  const view = render(<Catalog/>)
+  expect(view.container.querySelector('.animal-loader')).toBeNull()
+  act(() => request())
+  expect(view.container.querySelector('.sd-list .animal-loader')).toBeTruthy()
+  await act(async () => { finish() })
+  expect(view.container.querySelector('.animal-loader')).toBeNull()
+  expect(screen.getByText(archive.title)).toBeTruthy()
+})
+
 it('retains both local and title matches on incomplete text search and offers retry', async () => {
   api.bbList.mockResolvedValueOnce({chats:[chat],boundChatIds:[chat.id],incompleteSearch:true,total:1})
   api.get.mockResolvedValueOnce([archive])

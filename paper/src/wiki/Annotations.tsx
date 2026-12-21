@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { COLORS, selectionButtons, textInside } from './r053.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
@@ -109,7 +110,7 @@ export function useAnnotations(m: KbMaterial, showPanel: () => void, sheets: Arr
   }, [sheets]);
   const path = materialPath(m.id) + '/annotations';
   const cacheKey = 'materials:annotations:' + m.id;
-  const { data, error, reload } = useData(cacheKey, () => get<KbAnnotations>(path));
+  const { data, error, loading, reload } = useData(cacheKey, () => get<KbAnnotations>(path));
   const [tool, setTool] = useState<Tool>('hl');
   const [color, setColor] = useState<Color>('blue');
   const [palette, setPalette] = useState<HTMLElement>();
@@ -264,7 +265,7 @@ export function useAnnotations(m: KbMaterial, showPanel: () => void, sheets: Arr
         }} />
     </PointMenu>}
   </>;
-  return { all, passages, byFragment, tool, setTool, color, palette, setPalette, overlays, selection, click, mutate, saveArea, editing, setEditing, error };
+  return { all, passages, byFragment, tool, setTool, color, palette, setPalette, overlays, selection, click, mutate, saveArea, editing, setEditing, error, loading };
 }
 
 export function AnnotationList({ marks, jump, filter, setFilter }: {
@@ -289,7 +290,7 @@ export function AnnotationList({ marks, jump, filter, setFilter }: {
         <button type="button" className="btn ghost sm" onClick={() => marks.setEditing(undefined)}>Cancel</button><button type="submit" className="btn fill sm">Save</button>
       </form> : <p className={a.comment ? '' : 'r50-add'}><button type="button" onClick={() => marks.setEditing(a.id)}>{a.comment || 'Add a comment…'}</button></p>}
     </article>)}
-      {!shown.length && <p className="r50-none">{marks.error?.message ?? 'Select text with the highlighter to add the first one.'}</p>}
+      {marks.loading ? <AnimalLoader size="panel" label="Loading highlights…"/> : !shown.length && <p className="r50-none">{marks.error?.message ?? 'Select text with the highlighter to add the first one.'}</p>}
     </div>
   </>;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Popover, get, invalidate, send, useRoute } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbEndpoints, KbPublicationDate } from '../types';
 import { publicationDay, publicationEvidence, publicationLabel, publicationPath, publicationYear } from './publicationDate';
 import './publication.css';
@@ -83,7 +84,7 @@ function Editor({publication,materialId,findingId,path,createdAt,onClose}: Optio
   }
 
   if (!value) {return error ? <p role="alert">{error} <button type="button" className="btn sm"
-    onClick={()=>{fail('');retry(n=>n+1);}}>Retry</button></p> : <p role="status">Loading…</p>;}
+    onClick={()=>{fail('');retry(n=>n+1);}}>Retry</button></p> : <AnimalLoader size="panel" label="Loading publication date…"/>;}
   const {published,from} = publicationLabel(value);
   const evidence = publicationEvidence(value,!!materialId);
   return <>

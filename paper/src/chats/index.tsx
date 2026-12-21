@@ -1,4 +1,5 @@
 import { isPageHidden } from '../shared/visibility';
+import { AnimalLoader } from '../shared/AnimalLoader'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Composer from '../composer'
 import { api, go, Icon, invalidate, mark, notifyResult, report, send, toast, useIncrementalData, useRoute } from '../core'
@@ -239,7 +240,7 @@ function Session({ id, conversation, entry, error, reload }: {
     return <Thread conversation={visible} entry={entry} onSend={submit} onStop={handleStop} frozen={frozen}
       live={live} pending={pending && !received && !chat?.waiting_for_user ? pending : undefined} />
   }
-  if (id && !conversation && !pending) {return <div className="ch-col" role="status">Loading chat…</div>}
+  if (id && !conversation && !pending) {return <AnimalLoader size="page" label="Loading chat…"/>}
   return <>
     <div style={{ display: pending ? 'none' : 'contents' }}>
       <Composer home chat={chat} adoptable={conversation?.source === 'adoptable'} busy={false} onSend={submit} onStop={handleStop} />

@@ -1,17 +1,22 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Dialog, get, go, mark, report, toast } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbStudyOverview } from '../types';
 import { open, template } from '../reference/search';
 
 function Results({onClose}:{onClose:()=>void}) {
   const box=useRef<HTMLDivElement>(null);
+  const [indicator,showIndicator]=useState<Element|null>(null);
   useLayoutEffect(()=>{
     const node=box.current;
     if(!node){return;}
     // Fixed template from search.js. It escapes every dynamic title and preview.
     node.innerHTML=template;
+    const top=node.querySelector('.ps-top');
     return open(node,{
       go, close:onClose,
+      pending:visible=>showIndicator(visible?top:null),
       measure:ms=>mark('P31',ms),
       record:()=>window.dispatchEvent(new Event('paper:record')),
       error:report,
@@ -23,7 +28,10 @@ function Results({onClose}:{onClose:()=>void}) {
       },
     });
   },[onClose]);
-  return <div ref={box} style={{display:'contents'}}/>;
+  return <>
+    <div ref={box} style={{display:'contents'}}/>
+    {indicator && createPortal(<span role="status" aria-label="Searching the library"><AnimalLoader size="inline"/></span>,indicator)}
+  </>;
 }
 
 export default function Palette({onClose}:{onClose:()=>void}) {

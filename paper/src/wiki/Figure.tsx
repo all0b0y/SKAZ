@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { wireWipe } from './r053.js';
 import { lazy, memo, Suspense, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -31,7 +32,9 @@ export function PageCrop({ id, page, rect, full = false, transform }: {
 }) {
   const clipId = useId();
   const { data, error } = useImage(id, page, full ? 1250 : 360);
-  if (!data) {return <div style={{ aspectRatio:'1.6' }} className="t-meta">{error?.message ?? 'Loading…'}</div>;}
+  if (!data) {return <div style={{ aspectRatio:'1.6' }} className="t-meta">
+    {error?.message ?? (full ? <AnimalLoader size="panel" label="Loading…"/> : 'Loading…')}
+  </div>;}
   const r = rect ?? { x: 0, y: 0, w: 1, h: 1 };
   const layout = svgCropTransform(data.width, data.height, r, transform);
   if (!layout.transformed) {
@@ -224,11 +227,11 @@ function useFigureDiagram(id: string, figure: KbFigure, region?: number) {
       <button type="button" className="btn line sm" aria-describedby={description} disabled={pending}
         onClick={() => void draw()}>Redraw as a diagram</button>
       <span id={description} className="t-meta" role="status">
-        {pending ? 'Redrawing with Codex…' : 'Sends this image and the page text to Codex.'}
+        {pending ? <><AnimalLoader size="inline"/> Redrawing with Codex…</> : 'Sends this image and the page text to Codex.'}
       </span>
     </div>,
     output: source && result
-      ? <Suspense fallback={null}><Diagram source={source}
+      ? <Suspense fallback={<AnimalLoader size="panel"/>}><Diagram source={source}
           pdfCaption={`Redrawn by Codex · ${result.matched} of ${result.total} labels found on the page`} /></Suspense>
       : issue && <p role="alert" className="t-meta">{issue}</p>,
   };
@@ -297,7 +300,7 @@ export default function Figure({ material: m, figure, clips, pageText }: Props &
         {f.regions.map((region, i) => region.kind === 'picture' &&
           <RegionDiagram key={i} id={m.id} figure={f} region={i} />)}
       </div>}
-    {loading && <p className="t-meta" data-extract={f.id} role="status">Reading figure…</p>}
+    {loading && <p className="t-meta" data-extract={f.id} role="status"><AnimalLoader size="inline"/> Reading figure…</p>}
     {diagramEligible && diagram.output}
     {open && <Numbers material={m} figure={f} clips={clips} close={()=>setOpen(false)} />}
   </>;
@@ -365,7 +368,7 @@ export function PageSelection({ m, page, figures, clips, focus, clear }: {
         rotation={orient.transform.rotate} flipX={orient.transform.flipX} flipY={orient.transform.flipY} space="screen"
         redraw={redraw}
         text={r => regions.data?.regions.flatMap(hit => intersects(hit.rect,r) ? [hit.text] : []).join(' ') ?? ''} />
-      {reading && <p className="t-meta" style={{position:'absolute', top:0}} data-extract={reading} role="status">Reading figure…</p>}
+      {reading && <p className="t-meta" style={{position:'absolute', top:0}} data-extract={reading} role="status"><AnimalLoader size="inline"/> Reading figure…</p>}
       {selected?.data && <Numbers material={m} figure={selected} clips={clips} close={()=>select(undefined)} />}
     </div>
   </div>;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { get, go, Icon, invalidate, report, send } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbStudyMarkIn, KbStudyUnclearItem, KbStudyUnclearList } from '../types';
 
 type MarkProps = {
@@ -67,7 +68,7 @@ export function Unclear() {
     <div className="pg-sec"><h2>Unclear</h2></div>
     {failed ? <p role="alert">Couldn’t load unclear items. <button type="button" className="btn ghost sm"
       onClick={() => fail(false)}>Retry</button></p> :
-      !items ? <p role="status">Loading…</p> : !items.length ? <p role="status">Nothing marked unclear.</p> :
+      !items ? <AnimalLoader size="panel" label="Loading unclear items…"/> : !items.length ? <p role="status">Nothing marked unclear.</p> :
       items.map(item => <div key={item.item_id} className="m54-note">
         <span>{item.question}<small>{subtitle(item)}</small></span>
         <button type="button" className="btn sm" onClick={() => ask(item)}>Ask the agent</button>

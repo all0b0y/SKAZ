@@ -19,7 +19,7 @@ export function AnimalsOptions({ row }: {row: 'zoo-on' | 'zoo' | 'zoo-size' | 'z
     return () => { cancelled = true }
   }, [look.theme, row])
   if (row === 'zoo-on') {return <button type="button" className="switch" role="switch" data-act="z9-on"
-    aria-checked={look.animals} aria-label="Animals on the home screen" onClick={() => setLook({ animals: !look.animals })} />}
+    aria-checked={look.animals} aria-label="Show animals throughout SKAZ" onClick={() => setLook({ animals: !look.animals })} />}
   const current = selected(look.zoo)
   const toggle = (id: string) => {
     const next = order.filter(k => k === id ? !current.includes(k) : current.includes(k))
@@ -69,7 +69,7 @@ export const Animals = memo(function Animals() {
       onClick={e => open(anchor ? null : e.currentTarget)}>Animals</button>
     {anchor && <Popover className="z9w" anchor={anchor} side="top" onClose={() => open(null)}>
       <div className="z9" role="dialog" aria-label="Animals">
-        <div className="z9__on"><span className="z9__h">Animals on the home screen</span><AnimalsOptions row="zoo-on"/></div>
+        <div className="z9__on"><span className="z9__h">Show animals throughout SKAZ</span><AnimalsOptions row="zoo-on"/></div>
         <div className="z9__opts" data-off={!look.animals ? '' : undefined}>
           <AnimalsOptions row="zoo"/>
           <div className="z9__row"><span>Size</span><AnimalsOptions row="zoo-size"/></div>

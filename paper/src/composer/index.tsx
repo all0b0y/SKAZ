@@ -1,4 +1,5 @@
 import { isPageHidden } from '../shared/visibility';
+import { AnimalLoader } from '../shared/AnimalLoader'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject, TextareaHTMLAttributes } from 'react';
 import { get, go, Icon, mark, openReader, report, toast, useData, useLook, useRoute } from '../core'
@@ -561,7 +562,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       <label className="cmp-alert"><input type="checkbox" checked={!!draft.textOnly}
         onChange={e => setDraft({...draft,textOnly:e.currentTarget.checked})}/> Text only · no images or frames</label>}
     {focus.folderWarning && <p role="alert" className="cmp-alert">{focus.folderWarning}</p>}
-    {open?.name !== 'picker' && hasText && picker.loading && <div className="cmp-alert" role="status">Checking the model…</div>}
+    {open?.name !== 'picker' && hasText && picker.loading && <div className="cmp-alert" role="status"><AnimalLoader size="icon"/> Checking the model…</div>}
     {open?.name !== 'picker' && picker.enabled && !picker.loading && !picker.saving && picker.verified === false &&
       <div className="cmp-alert" role="status">{picker.models.error?.message ?? (picker.refused ?
         'Check the selected account.' : 'Choose a model before sending.')}
@@ -640,6 +641,6 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
 export default memo(function Composer(props: Props) {
   const { p } = useRoute()
   const {store,ready,warning} = useDraft(props.chat?.id ?? 'new')
-  if (!ready) {return <div className="cmp" role="status">Opening draft…</div>}
+  if (!ready) {return <div className="cmp" role="status"><AnimalLoader size="inline"/> Opening draft…</div>}
   return <Editor store={store} warning={warning} key={props.chat?.id ?? JSON.stringify([p.m,p.f,p.p,p.d,p.prompt])} {...props}/>
 })

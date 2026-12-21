@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Turn } from '../chats/model'
 import { get, go, useData } from '../core'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import type { KbDecisions, KbFunnelCandidates, KbScienceWork, KbSearch } from '../types'
 import { ArticleDetail } from './ArticleDetail'
 import './chatPapers.css'
@@ -83,13 +84,13 @@ function CheckActions({disabled, checking, check}:{disabled:boolean; checking:bo
     return () => clearTimeout(timer)
   },[checking,ready,downloading,options.reload,value])
   if (checking) {
-    return <span role="status">{downloading ? 'Downloading local model' +
+    return <span role="status"><AnimalLoader size="inline"/> {downloading ? 'Downloading local model' +
       (local.progress === null ? '…' : ' · ' + Math.round(local.progress * 100) + '%') : 'Checking papers…'}</span>
   }
   if (options.error) {
     return <button type="button" className="btn ghost sm" onClick={options.reload}>Retry loading models</button>
   }
-  if (!value || !local) {return <span role="status">Loading models…</span>}
+  if (!value || !local) {return <span role="status"><AnimalLoader size="inline"/> Loading models…</span>}
   if ((value.provider === 'local' && ready) ||
     (value.provider === 'openrouter_jev' && value.openrouter_key && value.cloud_consent)) {
     return <button type="button" className="btn line sm" disabled={disabled} onClick={()=>check()}>Check now</button>
@@ -135,6 +136,7 @@ export function PaperCheck({row, opened, disabled, checking = false, check}:{
     </div>
     {(paused || checking) && <div className="x-check__actions"><CheckActions checking={checking}
       disabled={disabled || !row.checkpoint_id || row.checkpoint_revision === null} check={check}/></div>}
+    {opened && !checking && !list.data && !list.error && <AnimalLoader size="panel" label="Loading papers…"/>}
     {list.error && <button type="button" className="btn ghost sm" onClick={list.reload}>Retry loading papers</button>}
     {list.data && <ul className="x-note__list">{(expanded ? list.data : list.data.slice(0,3)).map(work => {
       const open = selected === work.id

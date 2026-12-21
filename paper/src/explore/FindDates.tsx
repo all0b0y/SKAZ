@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { invalidate, report, send } from '../core'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import type { KbPublicationIndexBatch } from '../types'
 
 type Counts = { pending: number; unknown: number }
@@ -64,6 +65,7 @@ export function FindDates({ stats, see }: { stats?: Counts; see: () => void }) {
 
   if (job && !job.finished) {
     return <div className="x54-job" role="status">
+      <AnimalLoader size="inline"/>
       <span>Looking for dates<br /><small>{job.checked} of {job.total} checked, {job.found} found</small></span>
       <progress max={Math.max(1, job.total)} value={job.checked} />
       <button type="button" className="btn ghost sm" onClick={() => active.current?.abort()}>Stop</button>

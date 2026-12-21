@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, Dialog, get, go, Icon, invalidate, send, toast, useData, useRoute } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbExternalItem, KbToolsSettings } from '../types';
 import { Failure, useJob } from './controls';
 
@@ -42,7 +43,9 @@ function Add({ kind, close }: {kind: 'mcp'|'skill'; close: () => void}) {
       </div>
       <p className="t-meta">{mcp ? 'SKAZ asks the server for its tools. Each chat still asks before a tool acts.' :
         'Enter a path or URL, or choose a local file. Skills do not grant permissions or run bundled scripts.'}</p>
-      <div className="dialog__foot"><button type="button" className="btn ghost" onClick={close} disabled={busy}>Cancel</button>
+      <div className="dialog__foot">
+        {busy && <span role="status" aria-label="Checking source"><AnimalLoader size="inline"/></span>}
+        <button type="button" className="btn ghost" onClick={close} disabled={busy}>Cancel</button>
         {!mcp && <button type="button" className="btn line" disabled={busy} onClick={() => submit(true)}>Choose SKILL.md…</button>}
         <button type="submit" className="btn fill" disabled={busy || !source.trim()}>Add</button></div>
     </form>
@@ -139,6 +142,7 @@ export default function Tools() {
         <p className="s51-sub">{mcp ? 'Apps your agent can work with.' : 'Instructions your agent can use for a task.'}</p></div>
         <button type="button" className="btn line sm" onClick={() => setAdding(true)}><Icon name="plus"/>{mcp ? 'Add MCP':'Add skill'}</button>
       </div>
+      {!tools.data && !tools.error && <AnimalLoader size="panel" label={mcp ? 'Loading connections…' : 'Loading skills…'}/>}
       <div className="set-list s51-tools">{items?.map(item => <Tool key={item.id + ':' + (p.row ?? '')} item={item}/>)}</div>
       <p className="s51-sub s51-foot">{mcp ? 'Chat permissions apply to one connection and one action. Deactivating a connection revokes them.' : 'Skills do not grant permissions or run bundled scripts.'}</p>
     </section>

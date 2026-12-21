@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { diffParts } from './r053.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, get, Icon, invalidate, report, send, toast, useData } from '../core';
@@ -39,6 +40,7 @@ export function DeletePages({ ids, close, onDeleted }: {
     }
   }
   return <Dialog title={`Delete ${title}?`} onClose={() => { if (!busy) {close();} }}>
+    {preview.loading && <AnimalLoader size="panel" label="Loading details…"/>}
     {preview.error && <p role="alert">{preview.error.message}{' '}
       <button type="button" className="btn ghost sm" onClick={preview.reload}>Retry</button></p>}
     <p>{id ? `The ${noun} is deleted with its history.` : 'The pages and their notes and history are deleted.'} This can’t be undone.</p>
@@ -51,7 +53,7 @@ export function DeletePages({ ids, close, onDeleted }: {
     </ul>
     {!note && id && <p className="t-meta">The agent may write the page again if a new source asks for it. Your note would not come back.</p>}
     <div className="dialog__foot"><button type="button" className="btn ghost" autoFocus onClick={close} disabled={busy}>Cancel</button>
-      <button type="button" className="btn danger" onClick={() => void remove()} disabled={busy || (!!id && !info)}>Delete {noun}</button></div>
+      <button type="button" className="btn danger" onClick={() => void remove()} disabled={busy || (!!id && !info)}>{busy && <AnimalLoader size="icon"/>}Delete {noun}</button></div>
   </Dialog>;
 }
 
@@ -98,7 +100,7 @@ export function PersonalNote({ page, editing, toggle }: { page: KbPage; editing:
       }} />
       <div className="w51-note__a"><span className="t-meta">{note ? 'This note is yours. The agent only links to it.' : 'Your note is never changed by the agent.'}</span><span className="sp" />
         <button type="button" className="btn ghost sm" disabled={busy} onClick={() => toggle(false)}>Cancel</button>
-        <button type="button" className="btn fill sm" disabled={busy} onClick={() => void save()}>Save</button></div></>
+        <button type="button" className="btn fill sm" disabled={busy} onClick={() => void save()}>{busy && <AnimalLoader size="icon"/>}Save</button></div></>
       : notes.length ? <><div className="w51-note__t">{notes.map(b => <p key={b.id} data-block={b.id} style={{ whiteSpace: 'pre-wrap' }}>{b.text}</p>)}</div>
         <p className="w51-note__m"><Icon name="user-round" />Yours · {note ? 'the agent only links to it' : 'the agent never changes it'} · edited {dateLabel(page.updated_at)}</p></>
         : <p className="w51-note__empty">No note yet. {!note && 'The page above is the agent’s. A note here is yours and stays as you wrote it.'}</p>}
@@ -138,14 +140,14 @@ export function History({ page, close }: { page: KbPage; close: () => void }) {
           {visible.map((v, i) => <li key={v.version}><button type="button" role="option" aria-selected={v === current} onClick={() => setSelected(i)}>
             <span className="w51h__who" data-who={v.by === 'user' ? 'you' : 'agent'}>{v.by === 'user' ? 'You' : 'Agent'}</span>
             <span className="t"><b>{v.summary}</b><small>{dateLabel(v.at)}</small></span></button></li>)}
-          {!visible.length && <li className="t-meta">{error?.message ?? (loading ? 'Loading…' : 'Nothing here.')}</li>}
+          {!visible.length && <li className="t-meta">{error?.message ?? (loading ? <AnimalLoader size="panel" label="Loading…"/> : 'Nothing here.')}</li>}
         </ol>
         <div className="w51h__v">{current && <>
           <div className="w51h__vh"><b>{current.summary}</b><small>{new Date(current.at).toLocaleString()} · by {current.by === 'user' ? 'you' : 'the agent'}</small></div>
           <Diff change={current} />
           <p className="w51h__key"><span><del>removed</del></span><span><ins>added</ins></span></p>
           <div className="w51h__a">{current === all[0] ? <span className="t-meta">This is the current version.</span> :
-            <button type="button" className="btn line sm" disabled={busy} onClick={() => void restore(current.version)}><Icon name="rotate-ccw" />Restore this version</button>}</div>
+            <button type="button" className="btn line sm" disabled={busy} onClick={() => void restore(current.version)}>{busy ? <AnimalLoader size="icon"/> : <Icon name="rotate-ccw" />}Restore this version</button>}</div>
         </>}</div>
       </div>
     </div>

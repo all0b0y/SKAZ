@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { plural } from '../reference/core';
 import { PAPER_TOOLS } from './r053.js';
 import { Tools } from './Tools';
@@ -67,6 +68,7 @@ function Info({ m, meta, percent, pages }: { m: KbMaterial; meta?: Material; per
     <h3 className="r50p__h">Cited in</h3>
     <ul className="r50p__cited">
       {links.rows.map(p => <li key={p.id}><button type="button" onClick={() => go('wiki', { p: p.id })}>{p.title}</button></li>)}
+      {links.loading && <li className="r50-none"><AnimalLoader size="inline"/> Loading…</li>}
       {!links.rows.length && !links.loading && <li className="r50-none">{links.error || 'Not in the wiki yet'}</li>}
     </ul><div ref={links.tail} style={{height:1}} />
   </>;
@@ -176,7 +178,7 @@ export default function Article({ material: m, back, progress, seg, at }: Viewer
   }, [sheets]);
   function body(sheet: Sheet, i: number) {
     if (doc && marks.tool === 'area') {return <>
-      <Suspense fallback={null}><PageSelection m={m} page={sheet.page} figures={sheet.figures} clips={clips}
+      <Suspense fallback={i === current ? <AnimalLoader size="panel"/> : null}><PageSelection m={m} page={sheet.page} figures={sheet.figures} clips={clips}
         focus={clips.rows.find(c=>c.id === focus)} clear={()=>setFocus(undefined)} /></Suspense>
       <footer>p. {sheet.page}</footer>
     </>;}
@@ -198,7 +200,7 @@ export default function Article({ material: m, back, progress, seg, at }: Viewer
         figuresAfter.push(fig);
       }
     }
-    const renderFigure = (fig: PositionedFigure) => <div className="rdr-b" key={fig.id}><Suspense fallback={<p className="t-meta">Reading figure…</p>}>
+    const renderFigure = (fig: PositionedFigure) => <div className="rdr-b" key={fig.id}><Suspense fallback={<p className="t-meta"><AnimalLoader size="icon"/> Reading figure…</p>}>
       <Figure material={m} figure={fig} clips={clips} pageText={pageText} />
     </Suspense></div>;
     return <>
@@ -208,7 +210,7 @@ export default function Article({ material: m, back, progress, seg, at }: Viewer
           <h1 className="rdr-title">{m.title}</h1>
           <p className="rdr-by">{[meta?.by, meta?.year].filter(Boolean).join(' · ')}</p>
           <Freshness id={m.id} />
-          {m.status === 'processing' && <div className="rdr-proc">Reading · the rest appears here as it is read</div>}
+          {m.status === 'processing' && <div className="rdr-proc" role="status"><AnimalLoader size="inline"/>Reading · the rest appears here as it is read</div>}
           {figures.error && <p className="t-meta" role="alert">{figures.error.message}</p>}
         </header>}
         <div className={summary ? 'm54-read' : undefined}>

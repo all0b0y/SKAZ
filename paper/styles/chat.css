@@ -134,17 +134,13 @@
 .kb-cite.is-active { background: var(--kb-accent); color: var(--kb-on-accent); }
 
 /* thought (Antigravity-style clean activity stream without clock dial) */
-@keyframes skaz-spin { to { transform: rotate(360deg); } }
 .th { margin: 0 0 10px; }
 .th__sum { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 3px 8px; margin-left: -8px; border-radius: 7px;
   color: var(--kb-muted); font-size: 13px; font-weight: 500; transition: background-color 120ms, color 120ms; }
 .th__sum:hover { background: var(--kb-hover); color: var(--kb-text); }
 .th__mark { width: 16px; height: 16px; display: inline-grid; place-items: center; border-radius: 99px; color: var(--kb-muted); --is: 13px; }
-.g-work { width: 16px; height: 16px; display: inline-grid; place-items: center; flex: none; color: var(--kb-accent); --is: 14px; }
-.g-work.sm { width: 14px; height: 14px; --is: 12px; }
-.g-work .spin { animation: skaz-spin 900ms linear infinite; }
-:is([data-motion=calm], [data-motion=off]) .g-work .spin { animation: none; }
-@media (prefers-reduced-motion: reduce) { .g-work .spin { animation: none; } }
+.g-work { display: inline-flex; align-items: center; flex: none; color: var(--kb-accent); }
+.g-work .animal-loader[data-size=inline] > .animal-loader__stage { width: 48px; }
 .th__sum.w54 { max-width: 100%; }
 .th__sum.w54 + .btn.ghost.sm { margin-inline-start: 8px; }
 .th__sum.w54 .th__label { max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -163,9 +159,6 @@
 .call[data-state=run] { color: var(--kb-text); }
 .call[data-state=run] .call__ic { color: var(--kb-accent); opacity: 1; }
 .call[data-state=error] .call__ic { color: var(--kb-danger); opacity: 1; }
-.call .spin { animation: skaz-spin 900ms linear infinite; }
-:is([data-motion=calm], [data-motion=off]) .call .spin { animation: none; }
-@media (prefers-reduced-motion: reduce) { .call .spin { animation: none; } }
 .call__lb { flex: 1; min-width: 0; color: var(--kb-muted-strong); }
 .call__lb q { color: var(--kb-text); font-weight: 560; quotes: '«' '»'; }
 .call__note { margin-left: 6px; color: var(--kb-muted); font-size: 12.5px; }

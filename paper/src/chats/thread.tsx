@@ -1,5 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useChatPapers } from '../explore/ChatPapers'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import Composer from '../composer'
 import { isEngine, modelName } from '../composer/models'
 import { Icon, invalidate, Popover, report, toast } from '../core'
@@ -152,12 +153,13 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
       {controls}
     </header>
     {find && <FindBar scroll={history.scroll} revision={history.messages.length} onScan={setScan}
-      loading={scan && history.hasOlder} onClose={toggleFind} />}
+      loading={scan && history.hasOlder && !history.failure} onClose={toggleFind} />}
     <div className="ch-scroll" ref={history.scroll} onScroll={history.onScroll} onKeyDown={history.keyScroll}
       onFocus={e => { if (e.target.closest('.q53:not([data-live])')) {setFollowing(false)} }}>
       <div className="ch-col">
         {history.failure ? <button type="button" className="btn line sm" onClick={history.retry}>Retry · {history.failure}</button>
-          : history.hasOlder && <div className="t-meta" role="status">Earlier messages</div>}
+          : history.hasOlder && <div className="t-meta" role="status">
+            {history.loadingOlder && !overview && !(find && scan) && <AnimalLoader size="icon"/>} Earlier messages</div>}
         {turns.map((turn, index) => {
           const owner = turnOrigin(turn) ?? id
           const previous = turns[index - 1]
@@ -212,7 +214,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         : <ChatComposer chat={chat} busy={answering || !!pending} onStop={onStop} onSend={submit} />}
     </div>
     {overview && <Overview conversation={{ ...conversation, chat: { ...chat, messages: history.messages } }}
-      loading={history.hasOlder} onClose={() => setOverview(false)} />}
+      loading={history.hasOlder && !history.failure} onClose={() => setOverview(false)} />}
     {dialog === 'export' && <ExportDialog entry={entry} onClose={() => setDialog(undefined)} />}
     {dialog === 'delete' && <ChangeDialog kind="delete" rows={[entry]} onClose={() => setDialog(undefined)} />}
     <Selection key={String(writable)} chatId={id} screen={threadScreen} readOnly={!writable} onSeek={setPinTarget} />

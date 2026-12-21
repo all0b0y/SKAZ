@@ -12,7 +12,7 @@ function FolderMenu({ libraryId, folder, choose, anchor, close }: Props & { anch
       limit: 41, after_id: after?.id, after_key: after?.name, after_rank: after ? rank : undefined,
     })
     return { items: rows.slice(0, 40), more: rows.length > 40 }
-  })
+  }, 'Loading folders…')
   return <Popover anchor={anchor} onClose={close} align="end" className="g54-folders" label="Folders" role="menu">
     {[undefined, ...items].map((item, index) =>
       <button key={item?.id ?? ''} className="mi" type="button" role="menuitemradio" autoFocus={!index}

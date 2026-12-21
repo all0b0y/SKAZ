@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { isPageHidden } from '../shared/visibility';
 import { isElement } from '../shared/dom';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -49,7 +50,7 @@ function Processing({total}: {total: number}) {
     return () => { clearTimeout(timer); document.removeEventListener('paper-visibility', schedule); };
   }, [data, error, reload, total]);
   if (!data?.items.length) {return null;}
-  return <section className="m50b" aria-label="SKAZ is reading"><h3 className="m50b__h">SKAZ is reading</h3>
+  return <section className="m50b" aria-label="SKAZ is reading"><h3 className="m50b__h"><AnimalLoader size="inline"/> SKAZ is reading</h3>
     <ul className="m50b__l">{data.items.map(item => <li className="m50b__o" key={item.id} data-id={item.id}>
       <span className="m50b__k"><Icon name={kindOf(item)[0]}/></span>
       <span className="t"><b>{item.title}</b><small>{stageLabel(item)}</small></span>
@@ -98,7 +99,7 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
   const key = queryKey + JSON.stringify(query);
   const load = (after?: Material, limit = query.limit) =>
     get<Page<Material>>(catalog, {...query, limit, after_key: after?.key, after_id: after?.id});
-  const {items, root, hasMore, footer, failed, loading} = usePages<Material>(key, load);
+  const {items, root, hasMore, footer, failed, loading} = usePages<Material>(key, load, 'Loading materials…');
   // Folder totals come from the public index. A search, kind or status narrows
   // the set, so use the count from the very same query as its first page.
   const folderYears = {folder_id:p.f,year_from:range?.from,year_to:range?.to};
@@ -234,7 +235,7 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
               <tbody>{rows}</tbody>
             </table></div>}
           </div>
-          {shelf && <Shelf folderId={p.f}>{rows}</Shelf>}
+          {shelf && !loading && <Shelf folderId={p.f}>{rows}</Shelf>}
           {!items.length && !failed && !loading && (kind[0] === 'all'
             ? <div className="empty"><HalftoneSymbol/><div className="empty__art" data-fx="halftone" aria-hidden="true"><Halftone/></div>
               <h3>No materials found</h3><p>Try another search or choose a different folder or status.</p></div>
@@ -312,7 +313,7 @@ export default function Materials() {
           setSearch({source: p.q, value: e.target.value});
           if (p.m) {navigate({q: e.target.value});}
         }}/></label>
-      <div className="sd-list" onContextMenu={e => showFolder(e)}>
+      <div className="sd-list" aria-busy={folders.loading} onContextMenu={e => showFolder(e)}>
         <div className="sd-group" onContextMenu={e => showFolder(e)}>Folders</div>
         <button type="button" className="sd-row" data-act="mt-folder" data-id="all" aria-current={!p.f ? 'true' : undefined}
           onClick={() => navigate({f: undefined, st: undefined})}><Icon name="library"/><span className="t">All</span><span className="n">{stats.data?.total}</span></button>
@@ -341,7 +342,7 @@ export default function Materials() {
           }}>
           <Icon name="folder-open"/><span className="t">{row.name}</span><span className="n">{row.material_count}</span>
         </button>)}
-        {folders.footer}
+        {!folders.loading && folders.footer}
         <div className="sd-group">Status</div>
         {statuses.map(([id, label, icon]) => <button type="button" key={id} className="sd-row" data-act="mt-status" data-id={id}
           aria-current={p.st === id ? 'true' : undefined} onClick={() => navigate({st: p.st === id ? undefined : id})}>
@@ -349,7 +350,7 @@ export default function Materials() {
         </button>)}
       </div>
     </Side>
-    {p.m ? <Suspense fallback={null}><Reader key={p.m} kind="material" id={p.m} seg={p.seg} onClose={() => navigate({})}/></Suspense>
+    {p.m ? <Suspense fallback={<AnimalLoader size="page" label="Loading material…"/>}><Reader key={p.m} kind="material" id={p.m} seg={p.seg} onClose={() => navigate({})}/></Suspense>
       : <Browser key={JSON.stringify([q,p.f,p.st,p.mk,p.ms,p.focus,p.sel])} q={q} stats={stats.data}
         folder={folder} menu={menu} setMenu={setMenu} drag={rows => {drag.current = rows;}} update={update} edit={setEdit}/>}
     {menu?.folderMenu && <Popover anchor={menu.anchor} role="menu" onClose={() => setMenu(null)}>

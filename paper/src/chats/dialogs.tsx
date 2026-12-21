@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import { api, Aside, Dialog, get, go, Icon, invalidate, openReader, RenameBar, report, send, toast, useData } from '../core'
 import type { KbChatExport, KbChatSearchRules, KbCitation, KbMessagePart, KbQuote, KbRef } from '../types'
 import { archiveConversation, chatPath, chatRequest, copy, deleteArchivedConversation, exportConversation, position } from './model'
@@ -197,7 +198,7 @@ export function Overview({ conversation, onClose, loading }: {
           requestAnimationFrame(() => window.dispatchEvent(new Event('paper:focus')))
         }}>Edit</button>}
       </div>
-      {loading && <p className="t-meta" role="status">Loading earlier messages…</p>}
+      {loading && <p className="t-meta" role="status"><AnimalLoader size="inline"/> Loading earlier messages…</p>}
       <h4 className="ov-h">Used sources</h4>
       {sources.size ? <div className="ov-list">{[...sources].map(([key, c]) => <button type="button" key={key} className="ref"
         disabled={!c.available} onClick={() => showSource(c)}><Icon name="file-text" />

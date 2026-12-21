@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Icon, report, toast } from '../../core'
+import { AnimalLoader } from '../../shared/AnimalLoader'
 import type { KbAnswerBlockPart } from '../../types'
 import { copy } from '../model'
 import type { Block, Evidence } from './types'
@@ -117,7 +118,7 @@ export function AnswerBlock({ part, chatId, refs, canvasIndex }: Props) {
   return <figure className={drawing ? 'b54 b54-gh' : 'b54'} data-block={block?.kind} aria-busy={drawing}
     style={reserved ? { minHeight: 180 } : undefined}>
     {drawing ? <>
-      <span>Writing an answer block</span>
+      <span role="status"><AnimalLoader size="inline"/> Writing an answer block</span>
       <i style={{ width: '88%' }} /><i style={{ width: '96%' }} /><i style={{ width: '62%' }} />
     </> : ready ? <>
       {heading && <div className="b54-h"><h4>{heading}</h4></div>}

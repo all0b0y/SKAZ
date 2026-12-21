@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import './wiki.css';
 import { dotsN } from './r053.js';
 import { Fragment, lazy, Suspense, useEffect, useMemo, useState } from 'react';
@@ -87,10 +88,14 @@ function usePageActions({rows, all}: ReturnType<typeof useCatalog>) {
   return { row: finder.row, overlays };
 }
 
-function Tail({ feed }: { feed: ReturnType<typeof useCatalog> }) {
-  return <div ref={feed.tail} style={{ minHeight: 1 }} aria-busy={!!feed.loading}>
+function Tail({ feed, sidebar = false }: { feed: ReturnType<typeof useCatalog>; sidebar?: boolean }) {
+  return <>
+    <div ref={feed.tail} style={{ height: 1 }} aria-busy={!!feed.loading}/>
+    {feed.loading && !feed.error && (feed.rows.length
+      ? <span role="status" className="t-meta"><AnimalLoader size="inline"/> Loading more…</span>
+      : !sidebar && <AnimalLoader size="panel" label="Loading pages…"/>)}
     {feed.error && <p className="t-meta" role="alert">{feed.error} <button type="button" className="lnk" onClick={feed.retry}>Retry</button></p>}
-  </div>;
+  </>;
 }
 
 function SideList({ query, total }: { query: string; total?: number }) {
@@ -111,7 +116,7 @@ function SideList({ query, total }: { query: string; total?: number }) {
     </Fragment>)}
     <div style={{ height: win.after }} />
     {!feed.rows.length && !feed.loading && !feed.error && <div className="sd-foot">No pages match this search.</div>}
-    <Tail feed={feed} />{finder.overlays}
+    <Tail feed={feed} sidebar />{finder.overlays}
   </div>;
 }
 
@@ -182,7 +187,7 @@ export default function Wiki() {
         value={search} onChange={e => setSearch(e.target.value)} /></label>
       <SideList key={query} query={query} total={total} />
     </Side>
-    {p.p ? <Suspense fallback={null}><Reader kind="wiki" id={p.p} seg={p.seg} onClose={() => go('wiki')} /></Suspense>
+    {p.p ? <Suspense fallback={<AnimalLoader size="page" label="Loading page…"/>}><Reader kind="wiki" id={p.p} seg={p.seg} onClose={() => go('wiki')} /></Suspense>
       : p.topics ? <div className="pg" key={p.topic}><div className="pg-in">
         <Header select={k => {setKind(k); go('wiki');}} stats={stats.data} total={total}/>
         <Topics id={p.topic}/>

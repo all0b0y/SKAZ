@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { useCallback, useMemo, useState } from 'react';
 import { Dialog, get, go, invalidate, report, send, toast, useData } from '../core';
 import type { KbEndpoints, KbFragment, KbFreshnessMark, KbLinkObservation } from '../types';
@@ -66,7 +67,7 @@ function Notice({mark:source, check, refresh}: {mark:KbFreshnessMark; check?:KbL
     finally {wait(false);}
   }
   return <div className="m54-note">
-    <span>{titles[mark.kind]}<small>{details(mark,pages.size,check)}</small></span>
+    <span>{busy && <AnimalLoader size="inline"/>}{titles[mark.kind]}<small>{details(mark,pages.size,check)}</small></span>
     {mark.kind === 'new_version' && mark.actions.includes('replace_version') &&
       <button type="button" className="btn sm" disabled={busy} onClick={() => void act('replace_version')}>
         {mark.version ? 'Get version ' + mark.version.replace(/^v/i,'') : 'Get new version'}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, Dialog, get, go, Icon, invalidate, report, toast, useData } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbDeckPreview, KbDeckRequest, KbJob, KbMaterial, KbMentions, KbPageRef } from '../types';
 
 import { MAT_KIND, STUDY_KIND, WIKI_KIND } from '../reference/core';
@@ -184,14 +185,15 @@ export default function NewDeck({ onClose, materialId, pageId, misses, make: ini
                 <b>{card.front}</b><small>{card.back}</small>
                 {!!card.wrong?.length && <small className="w51nd__wrong">Wrong: {card.wrong.join(' · ')}</small>}
               </div>)
-              : <p className="w51nd__none">{sources.length ? 'Writing ' + noun + '…' : 'The ' + noun + ' appear here as soon as there is something to make them from.'}</p>}
+              : sources.length || initial.loading ? <AnimalLoader size="panel" label={sources.length ? 'Writing ' + noun + '…' : 'Loading source…'}/>
+              : <p className="w51nd__none">{'The ' + noun + ' appear here as soon as there is something to make them from.'}</p>}
           </div>
         </aside>
       </div>
       <footer className="dialog__foot w51nd__ft"><span className="t-meta">{test ? 'Every right answer is checked against its source.' : 'You check each card before it is kept.'}</span><span className="sp"/>
         <button type="button" className="btn ghost" disabled={saving} onClick={onClose}>Cancel</button>
         <button type="button" className="btn fill" data-act="w51-nd-go" disabled={!plan.data?.cards.length || plan.loading || !!plan.error || saving} onClick={() => void save()}>
-          {saving ? <><Icon name="loader-circle" className="spin"/>{test ? 'Writing the test' : 'Writing cards'}</> : 'Make ' + (count ? count + ' ' + noun : 'the ' + noun)}
+          {saving ? <><AnimalLoader size="icon"/>{test ? 'Writing the test' : 'Writing cards'}</> : 'Make ' + (count ? count + ' ' + noun : 'the ' + noun)}
         </button>
       </footer>
     </div>

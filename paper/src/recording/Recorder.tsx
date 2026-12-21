@@ -1,6 +1,8 @@
 import { isPageHidden } from '../shared/visibility';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { api, get, go, invalidate, report, send, toast, useData, useLook, useRoute } from '../core';
+import { createPortal } from 'react-dom';
+import { api, get, go, invalidate, Popover, report, send, toast, useData, useLook, useRoute } from '../core';
 import type { KbFolder, KbSpeechDefaults, KbSpeechMaterial } from '../types';
 import { rec, clock as formatClock } from '../reference/rec';
 import { recordingLevel } from '../settings/device';
@@ -33,7 +35,9 @@ export function Recorder({ready}:{ready:boolean}) {
   const unavailable=!target && error;
   const [phase,setPhase]=useState<Phase>('idle');
   const [anchor,setAnchor]=useState<HTMLElement|null>(null);
-  const [busy,setBusy]=useState(false);
+  const [operation,setOperation]=useState('');
+  const busy=!!operation;
+  const [activity]=useState(()=>document.createElement('span'));
   const stream=useRef<Stream>();
   const material=useRef<KbSpeechMaterial>();
   const clock=useRef(0);
@@ -89,11 +93,12 @@ export function Recorder({ready}:{ready:boolean}) {
   }
   useLayoutEffect(()=>{operate.current=action=>{
     if(task.current) {return task.current;}
-    setBusy(true);
+    setOperation(action==='rec-stop'?'Saving recording':action==='rec-start'?'Starting recording':
+      stream.current?'Pausing recording':'Resuming recording');
     task.current=perform(action).then(()=>true,(error_:unknown)=>{
       report(error_);
       return false;
-    }).finally(()=>{task.current=undefined; setBusy(false);});
+    }).finally(()=>{task.current=undefined; setOperation('');});
     return task.current;
   };});
 
@@ -127,13 +132,14 @@ export function Recorder({ready}:{ready:boolean}) {
       window.removeEventListener('paper:record-options',options);
     };
   },[host,unavailable,reload]);
-  // Keep the microphone button mounted while the user changes the destination.
+  // The indicator has its own portal so it never replaces a focused button or the live clock.
   const destination=phase==='idle'?'':target?.name??'';
   useLayoutEffect(()=>{
     const node=slot('#kb-rec');
     node.dataset.state=phase;
     node.innerHTML=rec(phase,clock.current,destination);
-  },[phase,destination]);
+    node.append(activity);
+  },[phase,destination,activity]);
   useEffect(()=>{
     if(anchor && unavailable){report(unavailable);}
   },[anchor,unavailable]);
@@ -177,6 +183,12 @@ export function Recorder({ready}:{ready:boolean}) {
     }
     select(folder);
   }
-  return anchor&&target?<Suspense fallback={null}><Options phase={phase} current={target} anchor={anchor}
-    start={()=>void operate.current('rec-start')} choose={choose} close={()=>setAnchor(null)}/></Suspense>:null;
+  if(busy){return createPortal(<span role="status" aria-label={operation}><AnimalLoader size="icon"/></span>,activity);}
+  if(!anchor || unavailable){return null;}
+  const waiting=<AnimalLoader size="panel" label="Loading recording options…"/>;
+  return <Popover anchor={anchor} onClose={()=>setAnchor(null)} align="end" className="recw" label="Recording options">
+    <Suspense fallback={waiting}>
+      {target?<Options phase={phase} current={target} start={()=>void operate.current('rec-start')} choose={choose}/>:waiting}
+    </Suspense>
+  </Popover>;
 }

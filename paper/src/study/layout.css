@@ -1,5 +1,7 @@
 /* The deck inspector reduces the content area without changing the window width. */
 .sm-pg { container: study / inline-size; }
+.sm-opening { position:absolute; inset:0; z-index:40; }
+.sm-opening > .animal-loader { background:var(--kb-bg); }
 .sm-unclear { max-width: 720px; }
 .sm-unclear .m54-note { border-bottom: 0; }
 .sm-unclear .m54-note > span { overflow-wrap: anywhere; }

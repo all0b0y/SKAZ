@@ -143,17 +143,16 @@ svg.i.cv-change { display:inline-block; margin-inline:4px; vertical-align:-.14em
   background: linear-gradient(105deg, var(--kb-raise) 28%, color-mix(in oklab, var(--kb-bg) 52%, var(--kb-raise)) 50%, var(--kb-raise) 72%);
   background-size: 200% 100%; animation: cv-sweep 2.2s linear infinite; }
 .cv-veil-tail { margin-top: 12px; padding: 10px 12px; }
-.cv-veil__head { display: inline-flex; align-items: center; gap: 7px; color: var(--kb-muted); font-size: 12.5px; font-weight: 500; --is: 13px; }
-.cv-veil__head .spin { color: var(--kb-accent); animation: skaz-spin 900ms linear infinite; }
+.cv-veil__head { display: inline-flex; align-items: center; gap: 7px; color: var(--kb-muted); font-size: 12.5px; font-weight: 500; }
 .cv-veil__lines { display: grid; gap: 7px; }
 .cv-veil__lines i { display: block; height: 9px; margin: 0; border-radius: 4px; background: color-mix(in oklab, var(--kb-muted) 16%, transparent); }
-:is([data-motion=calm], [data-motion=off]) :is(.cv-live-stage .cv-col > div, .cv-live-stage .cv-row > div, .cv-veil, .cv-veil-tail, .cv-veil__head .spin) {
+:is([data-motion=calm], [data-motion=off]) :is(.cv-live-stage .cv-col > div, .cv-live-stage .cv-row > div, .cv-veil, .cv-veil-tail) {
   animation: none;
 }
 :is([data-motion=calm], [data-motion=off]) :is(.cv-toggle, .cv-switch, .cv-switch-thumb, .cv-choice-grp button) {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .cv-live-stage .cv-col > div, .cv-live-stage .cv-row > div, .cv-veil, .cv-veil-tail, .cv-veil__head .spin { animation: none; }
+  .cv-live-stage .cv-col > div, .cv-live-stage .cv-row > div, .cv-veil, .cv-veil-tail { animation: none; }
   .cv-toggle, .cv-switch, .cv-switch-thumb, .cv-choice-grp button { transition: none; }
 }

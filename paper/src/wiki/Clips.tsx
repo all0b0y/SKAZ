@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { elementOf } from './data';
 import { KIND_LABEL, areaButtons, redrawButton, textInside } from './r053.js';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -23,7 +24,7 @@ export const rectStyle = (rect: KbClipRect): CSSProperties => ({
 export function useClips(id: string) {
   const path = materialPath(id) + '/clips';
   const key = 'materials:clips:' + id;
-  const { data, error } = useData(key, () => get<KbClips>(path));
+  const { data, error, loading } = useData(key, () => get<KbClips>(path));
   const pending = useRef(false);
   const add = useCallback(async (clip: KbClipCreate) => {
     if (pending.current) {return false;}
@@ -54,7 +55,7 @@ export function useClips(id: string) {
       });
     } catch (error_) { report(error_); }
   }, [id, key]);
-  return useMemo(() => ({ rows: data?.clips ?? [], error, add, remove }), [data, error, add, remove]);
+  return useMemo(() => ({ rows: data?.clips ?? [], error, loading, add, remove }), [data, error, loading, add, remove]);
 }
 export type Clips = ReturnType<typeof useClips>;
 
@@ -87,7 +88,9 @@ export function ClipCards({ clips, show, thumbnail, empty }: {
     return () => io.disconnect();
   }, [limit, clips.rows.length]);
   return <div className="m52-frs">
-    {clips.error ? <p role="alert">{clips.error.message}</p> : !clips.rows.length && <p className="r50-none m52-empty">{empty}</p>}
+    {clips.error ? <p role="alert">{clips.error.message}</p>
+      : clips.loading ? <AnimalLoader size="panel" label="Loading fragments…"/>
+      : !clips.rows.length && <p className="r50-none m52-empty">{empty}</p>}
     {clips.rows.slice(0, limit).map(clip => {
       const kind = clip.target.kind;
       return <article className="m52-fr" key={clip.id} data-k={kind}>

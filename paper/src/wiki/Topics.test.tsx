@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { afterAll, afterEach, expect, it, vi } from 'vitest';
 import type { BridgeRequest } from '../types';
@@ -23,10 +23,20 @@ const choose = async (name:string)=>fireEvent.click(await screen.findByRole('rad
 const saved = async ()=>waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
 
 afterEach(() => {
+  cleanup();
   invalidate('wiki:topics');
   vi.clearAllMocks();
 });
 afterAll(()=>vi.unstubAllGlobals());
+
+it('shows one loading status while topics are pending and replaces it with the empty state', async () => {
+  request.mockImplementation(() => success({areas:[],breadcrumbs:[]}));
+  render(<Topics/>);
+  expect(screen.getByRole('status').textContent).toContain('Loading topics…');
+  expect(screen.queryByText('No topics yet.')).toBeNull();
+  await screen.findByText('No topics yet.');
+  expect(screen.queryByRole('status')).toBeNull();
+});
 
 it('J5 groups small topics, opens one and never starts automatic sorting', async () => {
   request.mockImplementation(() => success({areas:Array.from({length:9},(_,i)=>({...original,

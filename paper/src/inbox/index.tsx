@@ -1,4 +1,5 @@
 import { isPageHidden } from '../shared/visibility';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { get, go, report, send, Side, useData, useLook, useRoute } from '../core';
@@ -78,6 +79,8 @@ function NotificationList({p}: {p:Record<string,string>}) {
   const updates = useSection('updates', filter !== 'decisions', p.n);
   const rules = useData('notifications:rules', () => get<KbNotifyRules>(rulesPath));
   const data = decisions.data ?? updates.data;
+  const waitingDecisions = filter !== 'updates' && !decisions.data && !decisions.error;
+  const waitingUpdates = filter !== 'decisions' && !updates.data && !updates.error;
   const count = data?.requires_action ?? 0;
   const unread = data?.unread ?? 0;
   const page = useRef<HTMLDivElement>(null);
@@ -139,7 +142,8 @@ function NotificationList({p}: {p:Record<string,string>}) {
       </p>}
       <div className="nb-tabs" onClick={handle} dangerouslySetInnerHTML={{__html:tabs(filter, count)}}/>
       <div id="nb-body">
-        {filter !== 'updates' && <section className="nb-sec" id="nb-need">
+        {waitingDecisions && <AnimalLoader size="panel" label="Loading notifications…"/>}
+        {filter !== 'updates' && !waitingDecisions && <section className="nb-sec" id="nb-need">
           <div className="pg-sec"><h2>Needs you</h2>{!!count && <span className="nb-count tnum">{count}</span>}
             <span className="t-meta">Nothing changes until you decide</span></div>
           {decisions.items.length ? <ol className="nb-queue">{decisions.items.map(n => <Decision key={n.id} n={n}
@@ -147,7 +151,8 @@ function NotificationList({p}: {p:Record<string,string>}) {
             decisions.data && <Clear/>}
           <Retry feed={decisions}/>
         </section>}
-        {filter !== 'decisions' && <section className="nb-sec">
+        {waitingUpdates && !waitingDecisions && <AnimalLoader size="panel" label="Loading notifications…"/>}
+        {filter !== 'decisions' && !waitingUpdates && <section className="nb-sec">
           <div className="pg-sec"><h2>Updates</h2><span className="t-meta">{plural(data?.updates ?? 0, 'event', 'events')} · nothing to do</span></div>
           <Log items={updates.items} focus={p.n} now={now}/><Retry feed={updates}/>
         </section>}

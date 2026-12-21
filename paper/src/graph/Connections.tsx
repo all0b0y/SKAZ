@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Aside, get, go, Icon, useData, useLook } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbGraph, KbLibrary } from '../types';
 import { connectionsFor } from '../wiki/connections';
 import { graphView } from './graphView';
@@ -30,7 +31,7 @@ function MiniGraph({id, data}: {id: string; data: ReturnType<typeof connectionsF
 }
 
 export default function Connections({id, onClose}: {id: string; onClose: () => void}) {
-  const {data: library} = useData('library', () => get<KbLibrary>('/kb/library'), true);
+  const {data: library, error: libraryError, reload: reloadLibrary} = useData('library', () => get<KbLibrary>('/kb/library'), true);
   const key = library?.state === 'ready' ? `wiki:connections:${library.library_id}:${id}` : null;
   const {data, error, reload} = useData(key, async () =>
     connectionsFor(id, await get<KbGraph>('/kb/graph', {page_id: id})));
@@ -42,8 +43,9 @@ export default function Connections({id, onClose}: {id: string; onClose: () => v
       <button type="button" className="ib sm" data-tip="Close" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
     </div>
     <div className="g54-card" style={{paddingTop: 6}}>
-      {error ? <p role="alert">{error.message} <button type="button" className="lnk" onClick={reload}>Retry</button></p>
-        : !data ? <p role="status">Loading…</p>
+      {error || (!key && libraryError) ? <p role="alert">{error?.message ?? libraryError?.message}
+        {' '}<button type="button" className="lnk" onClick={key ? reload : reloadLibrary}>Retry</button></p>
+        : !data ? <AnimalLoader size="panel" label="Loading connections…"/>
         : <>
           {data.graph.nodes.length > 0 && <MiniGraph id={id} data={data} />}
           {neighbours?.length ? <>

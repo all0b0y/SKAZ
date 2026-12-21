@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { addMaterial, get, go, Icon, useData, useLook, useRoute } from '../core'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import type { KbFolder, KbGraph, KbLibrary } from '../types'
 import { cachedGraph, loadGraph } from './data'
 import { FolderPicker } from './FolderPicker'
@@ -171,7 +172,7 @@ function GraphScreen({ libraryId, initialPage, indexing }: Scope) {
     </div>
     {error && !graph ? <div className="empty" role="alert">
       <p>{error}</p><button type="button" className="btn sm" onClick={() => retry(attempt + 1)}>Try again</button>
-    </div> : !data ? <div className="empty" role="status">Loading…</div>
+    </div> : !data ? <AnimalLoader size="page" label="Loading graph…"/>
       : empty ? <EmptyGraph />
       : !data.nodes.length ? <div className="empty" role="status">Nothing to connect yet</div>
       : <div className="g54-c">
@@ -193,8 +194,12 @@ function GraphScreen({ libraryId, initialPage, indexing }: Scope) {
 
 export default function Graph() {
   const { p } = useRoute()
-  const { data: library } = useData('library', () => get<KbLibrary>('/kb/library'))
-  if (!library?.library_id) {return <div className="empty" role="status">Loading…</div>}
+  const { data: library, error, reload } = useData('library', () => get<KbLibrary>('/kb/library'))
+  if (!library?.library_id) {
+    return error ? <div className="empty" role="alert">
+      <p>{error.message}</p><button type="button" className="btn sm" onClick={reload}>Try again</button>
+    </div> : <AnimalLoader size="page" label="Loading graph…"/>
+  }
   return <GraphScreen key={library.library_id + ':' + (p.p ?? '')} libraryId={library.library_id}
     indexing={!!library.indexing} initialPage={p.p} />
 }

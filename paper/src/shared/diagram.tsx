@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { DiagramViewer, isSvgRoot } from './diagramViewer';
 import { Icon } from './icons';
+import { AnimalLoader } from './AnimalLoader';
 import { toast } from './state';
 import './diagram.css';
 
@@ -119,6 +120,7 @@ function Drawing({source, chatId, pdfCaption}: Props) {
   }
 
   return <figure className="kb-diagram" aria-label="Diagram" aria-busy={!result}>
+    {!result && <AnimalLoader size="panel" aria-label="Drawing diagram"/>}
     <div ref={canvas} className="kb-diagram__canvas" onClick={()=>{
       if (result && 'svg' in result && (window.getSelection()?.isCollapsed ?? true)) {open();}
     }}/>

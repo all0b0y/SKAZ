@@ -10,6 +10,7 @@ import {
 } from './core';
 import type { Section } from './core';
 import {isElement,slot} from './shared/dom';
+import {AnimalLoader, LoaderAppearance, LoadingOverlay} from './shared/AnimalLoader';
 import { Recorder } from './recording/Recorder';
 import { useReopen } from './shared/reopen';
 import { refreshCached } from './shared/network';
@@ -35,8 +36,8 @@ const IntakeTools = lazy(async () => {
 const Reader = lazy(() => import('./wiki/Reader'));
 const Palette = lazy(() => import('./search/Palette'));
 const Setup = lazy(() => import('./settings/Onboarding'));
-function Loading() {
-  return <div className="paper-loading" role="status" aria-label="Loading SKAZ"><Icon name="loader-circle" className="spin" size={28}/></div>;
+function Loading({boot=false}:{boot?:boolean}) {
+  return <AnimalLoader size="page" aria-label="Loading SKAZ" eager={boot}/>;
 }
 
 class Boundary extends Component<PropsWithChildren,{failed:boolean}> {
@@ -54,7 +55,7 @@ function Overlays({target}: {target: ReturnType<typeof useReader>}) {
   const intake = useIntake();
   return <>
     <Suspense fallback={null}><IntakeTools/></Suspense>
-    {intake && <Suspense fallback={null}><Intake {...intake} onClose={closeIntake}/></Suspense>}
+    {intake && <Suspense fallback={<LoadingOverlay/>}><Intake {...intake} onClose={closeIntake}/></Suspense>}
     {target && <Aside onClose={closeReader}>
       <Suspense fallback={<Loading/>}><Reader key={target.citations ? 'sources' : target.kind+target.id} {...target} onClose={closeReader} aside/></Suspense>
     </Aside>}
@@ -274,18 +275,19 @@ function App() {
       window.removeEventListener('paper:waiting',onWait);
     };
   },[toggleSide]);
-  return <>
+  return <LoaderAppearance.Provider value={look}>
     {createPortal(<Recorder ready={ready}/>, recorder)}
     {ready ? <Current/> : failure || error ?
           <div className="empty" role="alert">
             <h3>SKAZ couldn’t open your library</h3><p>{status.detail ?? error?.message}</p>
             <button type="button" className="btn fill" onClick={()=> failure ? void api.restartBackend?.().catch(report) : reload()}>Try again</button>
-          </div> : library?.state==='unavailable' ? <Recovery library={library} retry={reload}/> : <Loading/>}
-      {library?.state==='not_configured' && <Suspense fallback={null}><Setup onDone={reload}/></Suspense>}
+          </div> : library?.state==='unavailable' ? <Recovery library={library} retry={reload}/>
+          : library?.state==='not_configured' ? <Suspense fallback={<Loading boot/>}><Setup onDone={reload}/></Suspense>
+          : <Loading boot/>}
     {ready && createPortal(<Boundary><Overlays target={target}/></Boundary>,frame)}
-    {ready && search && <Suspense fallback={null}><Palette onClose={closeSearch}/></Suspense>}
+    {ready && search && <Suspense fallback={<LoadingOverlay/>}><Palette onClose={closeSearch}/></Suspense>}
     {createPortal(<Toast/>,frame)}
-  </>;
+  </LoaderAppearance.Provider>;
 }
 mount(slot('#app'));
 const frame=slot('.kb-app');

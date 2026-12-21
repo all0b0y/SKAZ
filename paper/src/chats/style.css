@@ -10,6 +10,7 @@
 .pop.m54-save { width:340px; max-width:calc(100% - 16px); }
 .m54-save .mi .t { overflow-wrap:anywhere; }
 .m54-saved { margin-top:8px; font-size:13.5px; color:var(--kb-muted); }
+.m54-saved .animal-loader { margin-inline-end:5px; }
 
 /* Keep the reference dot sizing and spacing when the rail exceeds the viewport. */
 .ch .ch-rail { justify-content:safe center; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none; }

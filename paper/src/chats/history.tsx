@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { RefObject } from 'react';
 import { Icon, useLook } from '../core'
 import { isElement } from '../shared/dom'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import type { BbChatCursor, BbChatMessage } from '../types'
 import { chatRequest, mergePages } from './model';
 import type { Conversation } from './model';
@@ -15,6 +16,7 @@ export function useHistory(conversation: Conversation, scan: boolean) {
   const [previous, setPrevious] = useState<Previous>()
   const [localLimit, setLocalLimit] = useState(40)
   const [failure, setFailure] = useState<string>()
+  const [loadingOlder, setLoadingOlder] = useState(false)
   const pending = useRef(false)
   const alive = useRef(true)
   const anchor = useRef<{ element: HTMLElement; top: number }>()
@@ -52,6 +54,7 @@ export function useHistory(conversation: Conversation, scan: boolean) {
     try {
       let page: Previous | undefined
       if (cursor && !local) {
+        setLoadingOlder(true)
         const reply = await chatRequest({ op: 'snapshot', chatId: chat.id, before: cursor })
         if (reply.kind !== 'snapshot' || reply.chat.id !== chat.id) {throw new Error('Can’t load older messages.')}
         if (reply.older && cursor.anchorId === reply.older.anchorId && cursor.anchorSeq === reply.older.anchorSeq &&
@@ -71,6 +74,8 @@ export function useHistory(conversation: Conversation, scan: boolean) {
     } catch (error) {
       pending.current = false
       if (alive.current) {setFailure(error instanceof Error ? error.message : 'Can’t load older messages.')}
+    } finally {
+      if (alive.current && !local) {setLoadingOlder(false)}
     }
   }, [hasOlder, failure, cursor, local, chat.id])
 
@@ -203,7 +208,7 @@ export function useHistory(conversation: Conversation, scan: boolean) {
     if (turn && turn.offsetTop < 290) {void loadMore()}
   }, [behavior, loadMore])
 
-  return { messages, screen, scroll, rail, dock, jump, onScroll, setFollowing, hasOlder, failure,
+  return { messages, screen, scroll, rail, dock, jump, onScroll, setFollowing, hasOlder, loadingOlder, failure,
     retry: () => void loadMore(true),
     keyScroll: () => { scrolling.current = performance.now() + 850 } }
 }
@@ -339,13 +344,14 @@ export function FindBar({ scroll, revision, onScan, loading, onClose }: {
     }
     return () => { highlights?.delete('chat-current') }
   }, [matches, index, scroll])
-  return <div className="ch-find">
-    <Icon name="search" /><input autoFocus type="text" placeholder="Find in this chat" aria-label="Find in this chat"
+  return <div className="ch-find" aria-busy={loading}>
+    {loading ? <AnimalLoader size="icon"/> : <Icon name="search" />}
+    <input autoFocus type="text" placeholder="Find in this chat" aria-label="Find in this chat"
       value={term} onChange={e => setTerm(e.target.value)} onKeyDown={e => {
         if (e.key === 'Enter') { e.preventDefault(); jump(e.shiftKey ? -1 : 1) }
         if (e.key === 'Escape') { e.preventDefault(); onClose() }
       }} />
-    <span className="ch-find__n tnum">{term && (matches.length ? (index + 1) + ' / ' + matches.length : '0')}{loading && ' …'}</span>
+    <span className="ch-find__n tnum">{term && (matches.length ? (index + 1) + ' / ' + matches.length : '0')}</span>
     <button type="button" className="ib xs" data-act="find-prev" aria-label="Previous" onClick={() => jump(-1)}><Icon name="chevron-down" /></button>
     <button type="button" className="ib xs" aria-label="Next" onClick={() => jump(1)}><Icon name="chevron-down" /></button>
     <button type="button" className="ib xs" aria-label="Close find" onClick={onClose}><Icon name="x" /></button>

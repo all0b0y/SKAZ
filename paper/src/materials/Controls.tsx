@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { isElement } from '../shared/dom';
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
@@ -145,7 +146,7 @@ export function EditDialog({action, onClose, onDone}: {action: Edit; onClose: ()
           maxLength={255} onFocus={e => e.currentTarget.select()} onChange={e => setName(e.target.value)}/></label>}
       <div className="dialog__foot">
         <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
-        <button type="submit" className="btn fill" disabled={!ok || busy}>{deleting ? 'Remove' : moving ? 'Move' : action.op === 'create' ? 'Create' : 'Save'}</button>
+        <button type="submit" className="btn fill" disabled={!ok || busy}>{busy && <AnimalLoader size="icon"/>}{deleting ? 'Remove' : moving ? 'Move' : action.op === 'create' ? 'Create' : 'Save'}</button>
       </div>
     </form>
   </Dialog>;
@@ -169,12 +170,13 @@ export function RemovalDialog({removal, close}: {removal: Removal; close: () => 
   }
   return <Dialog title={single ? 'Remove material' : 'Remove materials'} onClose={() => !busy && close()}>
     <p>{single ? `Remove «${single.title}»?` : `Remove ${items.length} materials and their wiki references?`} This can’t be undone.</p>
+    {preview.loading && <AnimalLoader size="panel" label="Loading details…"/>}
     {detail && <p>{detail.pages_removed.length} wiki pages removed · {detail.pages_changed.length} updated · {detail.user_notes_kept} user notes kept</p>}
     {preview.error && <p role="alert">{preview.error.message}{' '}
       <button type="button" className="btn ghost sm" onClick={preview.reload}>Retry</button></p>}
     <div className="dialog__foot">
       <button type="button" className="btn ghost" disabled={busy} onClick={close}>Cancel</button>
-      <button type="button" className="btn fill" disabled={busy || (!!single && !detail)} onClick={() => void remove()}>Remove</button>
+      <button type="button" className="btn fill" disabled={busy || (!!single && !detail)} onClick={() => void remove()}>{busy && <AnimalLoader size="icon"/>}Remove</button>
     </div>
   </Dialog>;
 }

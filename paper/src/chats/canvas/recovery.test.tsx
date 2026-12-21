@@ -70,8 +70,10 @@ it.each(cases)('loads a closed fence with $name after streaming and when reopene
 it('keeps all rows and removes the warning when closing a repaired preview', () => {
   const { broken } = cases[0]!
   const view = render(<LiveCanvas body={broken} closed={false} />)
+  expect(view.getByRole('status').querySelector('.animal-loader[data-size="inline"]')).toBeTruthy()
   view.rerender(<LiveCanvas body={broken} closed />)
   expect(view.queryByRole('status')).toBeNull()
+  expect(view.container.querySelector('.animal-loader')).toBeNull()
   expect(view.container.querySelectorAll('tbody tr')).toHaveLength(5)
   expect(view.container.textContent).toContain('B–A; C–F; D–E')
 })

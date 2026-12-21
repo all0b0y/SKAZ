@@ -1,4 +1,5 @@
 import { RF_KIND } from './reference'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import { useEffect, useRef, useState } from 'react'
 import { Dialog, get, Icon, report } from '../core'
 import type { KbFilePart, KbLocalResultFile } from '../types'
@@ -113,11 +114,11 @@ export default function ResultFile({ file, chatId, messageId }: { file: KbFilePa
       else {download(file.name, bytes)}
     } catch (error) { report(error) } finally { setBusy(false) }
   }
-  return <div className="rf53" role="group" aria-label={'Result file ' + file.name}>
+  return <div className="rf53" role="group" aria-label={'Result file ' + file.name} aria-busy={busy}>
     {png && Number.isSafeInteger(file.size) && file.size >= 33 && file.size <= thumbnailLimit
       ? <PngThumbnail key={path + ':' + file.size} path={path} file={file} />
       : <span className="rf53__tile" aria-hidden="true"><b>{ext.slice(0, 5).toUpperCase()}</b></span>}
-    <span className="rf53__t"><b>{file.name}</b><small>{description}</small></span>
+    <span className="rf53__t"><b>{file.name}</b><small>{busy && <><AnimalLoader size="icon"/> </>}{description}</small></span>
     <span className="rf53__a">
       {(png || ext === 'csv') && <button type="button" className="x-note__a" disabled={busy} onClick={() => void read(true)}>Preview</button>}
       <button type="button" className="x-note__a" disabled={busy} onClick={() => void read(false)}>Download</button>

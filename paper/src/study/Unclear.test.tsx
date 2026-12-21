@@ -12,6 +12,18 @@ afterEach(() => vi.resetAllMocks());
 const item = {item_id:'c-1', title:'Garden cards', question:'Which plant?', kind:'card',
   marked_at:'2026-12-12T12:00:00Z', block_id:'st-garden', page_id:null};
 
+it('replaces the loading status with an error and clears it after a successful retry', async () => {
+  vi.mocked(get).mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({items:[]});
+  render(<Unclear/>);
+  expect(screen.getByRole('status').textContent).toContain('Loading unclear items');
+  const retry = await screen.findByText('Retry');
+  expect(screen.queryByRole('status')).toBeNull();
+  fireEvent.click(retry);
+  expect(screen.getByRole('status').textContent).toContain('Loading unclear items');
+  expect(await screen.findByText('Nothing marked unclear.')).toBeTruthy();
+  expect(screen.queryByText(/Loading unclear items/)).toBeNull();
+});
+
 it('shows a dated mark, opens a draft, and keeps the mark until the server confirms Clear now', async () => {
   vi.mocked(get).mockResolvedValueOnce({scope:'library',items:[item]});
   render(<Unclear/>);

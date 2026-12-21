@@ -1,5 +1,6 @@
 import { createElement, Fragment, lazy, Suspense, useContext } from 'react';
 import { LocalMarkdown } from './localMarkdown';
+import { AnimalLoader } from './AnimalLoader';
 import type { ReactNode } from 'react';
 import { mathematical } from './markdown';
 import { diagramFence } from './diagramHeader';
@@ -226,7 +227,7 @@ export default function Rich({text:source,inline,chatId,marks}:{text:string;inli
       if (!local && !inline && name==='FencedCode' && node.getChildren('CodeMark').length >= 2) {
         const info = node.getChild('CodeInfo');
         if (diagramFence(info ? raw(info) : undefined, source)) {
-          return <Suspense fallback={null}><Diagram source={source} chatId={chatId}/></Suspense>;
+          return <Suspense fallback={<AnimalLoader size="panel"/>}><Diagram source={source} chatId={chatId}/></Suspense>;
         }
       }
       return <pre><code>{words(source)}</code></pre>;

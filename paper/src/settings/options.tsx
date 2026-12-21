@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Dialog, get, Icon, invalidate, send, toast, useData } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbDecisions, KbKeys, KbKeyStatus, KbSpeechSettings, KbSpeechSettingsUpdate, KbStudySettings, KbWikiSettings, KbWikiSettingsUpdate } from '../types';
 import { LANGS } from './paperObjects';
 import { languages } from './catalog';
@@ -156,6 +157,7 @@ export function Whisper() {
     setConfirm(false);
   }
   return <>
+    {downloading && <AnimalLoader size="icon"/>}
     <span className="set-v" title={model.reason ?? undefined}>{model.model}{bytes(model.size_bytes)}{downloading && (' · ' + (model.progress === null ? 'Downloading…' : Math.round(model.progress * 100) + '%'))}</span>
     {!downloading && <button type="button" className={'btn sm ' + (downloaded ? 'ghost' : 'line')} disabled={busy || speech.loading}
       onClick={() => downloaded || switchNeeded ? setConfirm(true) : run(apply)}>
@@ -180,6 +182,7 @@ export function DecisionDownload() {
   if (!model) {return <Failure {...decisions}/>;}
   const ready = model.state === 'ready' || model.state === 'running';
   return <>
+    {downloading && <AnimalLoader size="icon"/>}
     <span className="set-v t-meta" title={model.message ?? model.model_title}>{ready ? model.model_title : model.state === 'failed' ? 'Failed' :
       downloading ? 'Downloading' + (model.progress === null ? '…' : ' · ' + Math.round(100 * model.progress) + '%') : 'Not downloaded'}
       {bytes(model.total_bytes || model.required_bytes)}</span>

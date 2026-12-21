@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { elementOf } from './data';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
@@ -130,7 +131,7 @@ function Slides({ material: m, seg, back, progress, slides, loading }: ViewerPro
         {focus && <div className="m52-area" style={rectStyle(focus)} onClick={() => setFocus(undefined)} />}
       </div></div>
         {!!slide.notes && <details className="m52s__notes" open><summary>Speaker notes</summary><p>{slide.notes}</p></details>}</>
-        : <p className="t-meta">{loading ? 'Loading…' : 'No slides available.'}</p>}
+        : loading ? <AnimalLoader size="panel" label="Loading…"/> : <p className="t-meta">No slides available.</p>}
     </main>
   </MediaShell>;
 }
@@ -190,7 +191,7 @@ function Photo({ material:m, back, progress }: ViewerProps) {
     <h3 className="r50p__h">Found in the picture</h3>
     <div className="m52i__found" style={{ whiteSpace:'pre-wrap' }}>
       {m.fragments.map(f => <p key={f.id}>{f.text}</p>)}
-      {!m.fragments.length && (words.map(w => w.text).join(' ') || regions.error?.message || (regions.loading ? 'Reading…' : 'No text found.'))}
+      {!m.fragments.length && (words.map(w => w.text).join(' ') || regions.error?.message || (regions.loading ? <span role="status"><AnimalLoader size="inline"/> Reading…</span> : 'No text found.'))}
     </div>
   </> : <ClipCards clips={clips} empty="Choose «Select an area» and draw over the picture."
     show={({target:t}) => { if (t.kind === 'area') {fit(); set('hand'); setFocus(t.rect);} }}
@@ -214,7 +215,7 @@ function Photo({ material:m, back, progress }: ViewerProps) {
             {tool === 'area' && <Area rotation={angle} flipX={orient.transform.flipX} flipY={orient.transform.flipY} material={m} clips={clips} text={r => regionText(words,r)} />}
             {focus && <div className="m52-area" style={rectStyle(focus)} onClick={() => setFocus(undefined)} />}
           </div>
-        </div> : <p className="t-meta">{source.error?.message ?? (source.loading ? 'Loading…' : 'Picture unavailable.')}</p>}
+        </div> : source.loading ? <AnimalLoader size="panel" label="Loading…"/> : <p className="t-meta">{source.error?.message ?? 'Picture unavailable.'}</p>}
       </div>
       <p className="m52i__keep">{m.origin?.file_name}{words.length ? ' · the text in it was found on this computer' : ''}</p>
     </main>

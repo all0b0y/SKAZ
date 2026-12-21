@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { addMaterial, api, Brand, get, Icon, report, send, toast, useData, useLook } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbLibrary } from '../types';
 import { AnimalsOptions, Perch } from '../composer/Animals';
 import { isEngine } from '../composer/models';
@@ -38,6 +39,7 @@ function Agents() {
   const [setup,setSetup] = useState<string>();
   return <>
     <Failure {...statuses}/>
+    {statuses.loading && !statuses.data && <AnimalLoader size="panel" label="Checking agents…"/>}
     <div className="set-list o50-agents">{allAgents.map(id => {
       const status = statusOf(statuses.data,id);
       const task = taskFor(status);
@@ -73,7 +75,7 @@ function Speech() {
         </Row>}
     </div>
     <Row label="New cards a day" hint="Fewer is fine"><Cards tour/></Row>
-    <Row label="Animals" hint="On the home screen, empty pages and in Study"><AnimalsOptions row="zoo-on"/></Row>
+    <Row label="Animals" hint="On the home screen, empty pages, in Study and while loading"><AnimalsOptions row="zoo-on"/></Row>
   </div></>;
 }
 

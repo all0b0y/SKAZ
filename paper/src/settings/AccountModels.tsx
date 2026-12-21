@@ -1,5 +1,6 @@
 import { useDeferredValue, useEffect, useRef, useState } from 'react';
 import { Brand, Dialog, Icon, invalidate, Popover, send, toast } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbModelChange } from '../types';
 import { accountProvider } from '../composer/models';
 import type { Account, Agent } from './accounts';
@@ -151,7 +152,8 @@ export function AccountModels({catalog,scope,onClose,add}: {
           autoComplete="off" spellCheck={false} ref={search} value={input} onChange={e => setInput(e.target.value)}/><kbd>/</kbd></label>
       {catalog.failures.map((entry,i) => <Failure key={i} {...entry}/>)}
       <div id="s51-pvs">
-        {query ? hits.length ? <>
+        {catalog.loading && !(query ? hits : providers).length ? <AnimalLoader size="panel" label="Checking agents…"/> :
+          query ? hits.length ? <>
           <p className="s51-found">{count} model{count === 1 ? '':'s'} in {hits.length} provider{hits.length === 1 ? '':'s'}
             {hits.some(p => p.hidden) && ' · hidden providers included'}</p>
           <div className="set-list s51-list">{hits.map(render)}</div></> :
@@ -163,8 +165,7 @@ export function AccountModels({catalog,scope,onClose,add}: {
             <small>Connected, but not in the model picker</small><span className="s51-stack">{hidden.slice(0,6).map(p =>
               <Brand key={p.id} name={icon(p.id)} className="pi--provider"/>)}</span></button>
             {showHidden && <div className="set-list s51-list s51-list--hid">{hidden.map(render)}</div>}</>}
-          {!providers.length && <p className="s51-found">{catalog.loading ? 'Checking agents…':
-            <>Connect an agent to see its models. <button type="button" className="s51-link" onClick={add}>Add an account</button></>}</p>}
+          {!providers.length && <p className="s51-found">Connect an agent to see its models. <button type="button" className="s51-link" onClick={add}>Add an account</button></p>}
         </>}
       </div>
     </section>

@@ -1,5 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject, ReactNode } from 'react';
+import { AnimalLoader } from '../shared/AnimalLoader'
 import { get, Popover, useData } from '../core'
 import { KeyHint } from './KeyHint'
 import type { Material, Page } from '../materials/catalog'
@@ -152,7 +153,8 @@ export function Mentions({ q, anchor, close, pick, field, chatId, chain }: {
                 <b>{mark(row.title, q)}</b><small>{row.sub}</small></span><KeyHint label="Enter" decorative/></button>
           })}
         </Fragment>)}
-        {!rows.length && <p className="m50__none">{found.error?.message ?? (found.loading ? 'Searching…' : !q ? 'Nothing here yet' : 'Nothing called «' + q + '». Try fewer letters, or Tab to another kind.')}</p>}
+        {!rows.length && <p className="m50__none">{found.error?.message ?? (found.loading
+          ? <span role="status"><AnimalLoader size="inline"/> Searching…</span> : !q ? 'Nothing here yet' : 'Nothing called «' + q + '». Try fewer letters, or Tab to another kind.')}</p>}
       </div>
       <aside className="m50__pv" aria-live="polite"><Preview item={rows[current]}/></aside></div>
       <div className="m50__foot"><span><KeyHint label="Arrow up"/><KeyHint label="Arrow down"/> choose</span>

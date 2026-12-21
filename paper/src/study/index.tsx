@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { get, go, Icon, invalidate, report, SelectionBar, send, Side, toast, useData, useFinder, useLook, useRoute } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbDeckStudyResult, KbStudyOverview, KbStudyPart, KbStudySettings, KbStudyShelfEntry } from '../types';
 import { STUDY_KIND } from '../reference/core';
 import { Dashboard, Exam, Meter, recall } from './Dashboard';
@@ -78,9 +79,10 @@ export default function Study() {
   if (session && id) {show(undefined);}
   const overview = () => { show(undefined); go('study'); };
 
-  const begin = useCallback((args:Start) => {
+  const start = useCallback((args:Start = {}) => {
     if (starting.current) {return;}
     starting.current = true;
+    setBusy(true);
     void fetchStudy(args).then(study => {
       if (!study.total) {toast('No cards or questions are ready.'); return;}
       if (p.d || p.review || p.test || p.block || p.cards || unclear) {go('study');}
@@ -90,10 +92,6 @@ export default function Study() {
       setBusy(false);
     });
   }, [p.d,p.review,p.test,p.block,p.cards,unclear]);
-  const start = useCallback((args:Start = {}) => {
-    setBusy(true);
-    begin(args);
-  }, [begin]);
   function open(id:string) {
     if (all.find(row => row.page_id === id)?.kind === 'test') {start({test:id});}
     else { show(undefined); go('study', {d:id}); }
@@ -110,9 +108,9 @@ export default function Study() {
     if (session?.block.kind === 'test') {invalidate('study:shelf:tests');}
   }
   useEffect(() => {
-    if (p.review || p.test || p.block) {begin({five:p.review === '5', test:p.test, block:p.block});}
-    else if (p.cards) {begin({ids:[p.cards]});}
-  }, [p.review, p.test, p.block, p.cards, begin]);
+    if (p.review || p.test || p.block) {start({five:p.review === '5', test:p.test, block:p.block});}
+    else if (p.cards) {start({ids:[p.cards]});}
+  }, [p.review, p.test, p.block, p.cards, start]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (unclear || e.key !== 'Enter' || e.defaultPrevented || !stats?.ready || e.isComposing || e.repeat || session || p.d ||
@@ -123,6 +121,8 @@ export default function Study() {
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [start,stats?.ready,session,p.d,unclear]);
+  const loadingOverview = !stats && !error;
+  const loadingShelf = [deckShelf, tests, archive].some(shelf => !shelf.root && !shelf.error);
   const newDeck = () => create(true);
   function sideEntry(item:Entry) {
     const stat = byPage.get(item.page_id);
@@ -151,12 +151,15 @@ export default function Study() {
     <div className="pg" onFocusCapture={side.clear} onMouseDownCapture={side.clear}><div className="pg-in sm-pg">
       <header className="pg-head"><h1 className="pg-title">Study</h1>
         <div className="pg-meta"><Exam date={settings.data?.exam_date} today={stats?.forecast[0]?.day}/><span>{look.animals && look.zoo.length ? 'Your animals keep you company' : 'A little every day keeps the curve flat'}</span></div>
-        <div className="pg-actions"><button type="button" className="btn line sm" data-act="w51-deck" data-tip="A deck of cards or a test" data-tip-pos="below" onClick={newDeck}><Icon name="plus"/>New</button></div>
+        <div className="pg-actions">
+          {busy && <span role="status" aria-label="Preparing study session"><AnimalLoader size="inline"/></span>}
+          <button type="button" className="btn line sm" data-act="w51-deck" data-tip="A deck of cards or a test" data-tip-pos="below" onClick={newDeck}><Icon name="plus"/>New</button></div>
       </header>
       {unclear ? <Unclear/> : <>
       {error && <p role="alert">{error.message}<button type="button" className="btn ghost sm" onClick={reload}>Retry</button></p>}
+      {!busy && loadingOverview && <AnimalLoader size="panel" label="Loading study overview…"/>}
       {stats && <Dashboard stats={stats} pending={busy} start={five => start({five})}/>}
-      <div className="pg-sec"><h2>Decks</h2><span className="t-meta">FSRS · target recall 90%</span></div>
+      <div className="pg-sec"><h2>Decks</h2>{!busy && !loadingOverview && loadingShelf && <span role="status" aria-label="Loading study list"><AnimalLoader size="inline"/></span>}<span className="t-meta">FSRS · target recall 90%</span></div>
       <div className="tbl-wrap"><table className="tbl sm-table"><thead><tr>
         <th>Deck</th><th className="num">Cards</th><th className="num">Due</th><th>Recall</th><th>Next</th><th>Made from</th><th/>
       </tr></thead><tbody>
@@ -192,7 +195,9 @@ export default function Study() {
       {selected.every(row => row.kind === 'deck' && !row.archived_at) &&
         <button type="button" className="btn fill sm" onClick={() => { start({ids:selected.map(row => row.page_id)}); selection.clear(); }}>Review</button>}
     </SelectionBar>}
-    <Suspense fallback={null}>
+    <Suspense fallback={<div className="sm-opening">
+      <AnimalLoader size="page" label={session ? 'Preparing study session…' : 'Opening editor…'}/>
+    </div>}>
       {(dialog || p.m || p.deck) && <NewDeck materialId={p.m} pageId={p.deck === '1' ? undefined : p.deck} onClose={() => {
         create(false); if (p.m || p.deck) {go('study');}
       }}/>}

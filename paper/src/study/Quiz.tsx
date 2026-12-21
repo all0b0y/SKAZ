@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { chatTitle } from '../chats/model';
 import { Icon, get, go, report, send } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbStudyAnswerIn, KbStudyPart, KbStudyQuestion, KbStudyResult } from '../types';
 import { ask, citeName, useReviewMode, useSessionKeys } from './Review';
 import NewDeck from './NewDeck';
@@ -187,7 +188,7 @@ export default function Quiz({initial, close, onResult}: Props) {
             <button type="button" className="btn fill lg" disabled={busy || (!immutable && !canCheck)}
               data-act={immutable ? last || block.result ? 'tst-finish' : 'tst-next' : 'tst-check'} onClick={() => void submit(false)}>
               {immutable ? last || block.result ? 'See the result' : 'Next question' :
-                q.type === 'open' ? busy ? 'The agent is reading your answer…' : 'Ask the agent to check' : 'Check'}<kbd>↵</kbd>
+                q.type === 'open' ? busy ? <><AnimalLoader size="icon"/>The agent is reading your answer…</> : 'Ask the agent to check' : 'Check'}<kbd>↵</kbd>
             </button>}
           {!immutable && <button type="button" className="btn ghost" data-act="tst-skip" disabled={busy} onClick={() => void submit(true)}>Skip</button>}
           <MarkUnclear key={q.id} blockId={block.id} item={q} disabled={busy} onChange={unclear =>

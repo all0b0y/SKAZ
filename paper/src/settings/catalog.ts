@@ -87,7 +87,7 @@ export const rows = [
   R('theme', 'look', 'Look', 'Theme', '', 'dark light mode colour color'),
   R('base', 'look', 'Look', 'Base', 'The surfaces of both themes', 'background surface milk paper slate sand'),
   R('accent', 'look', 'Look', 'Accent', 'Focus, buttons and active items; links keep their underline', 'colour color highlight ink clay petrol plum'),
-  R('zoo-on', 'look', 'Animals', 'Animals', 'On the home screen, empty pages, the window edges and in Study. Off removes them everywhere.', 'animals creatures butterflies off on disable home'),
+  R('zoo-on', 'look', 'Animals', 'Animals', 'Animals appear while loading, on the home screen, on empty pages, along window edges and in Study. Off hides them everywhere.', 'animals creatures butterflies off on disable home loading'),
   R('zoo', 'look', 'Animals', 'Which animals', 'Only these appear anywhere in SKAZ', 'animals creatures butterflies moths jellyfish dragonflies koi cranes species'),
   R('zoo-size', 'look', 'Animals', 'Animal size', 'Each animal is drawn large and laid onto the grid at this size', 'animals size scale bigger smaller'),
   R('zoo-count', 'look', 'Animals', 'How many animals', '', 'animals count number'),

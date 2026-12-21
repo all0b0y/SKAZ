@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { isElement } from '../shared/dom';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
@@ -204,8 +205,8 @@ export default function Intake({folderId, files, onClose}: Props) {
         </select></label>}
     </div>}</div>
     <div className="dialog__foot ai-foot" data-role="ai-foot">
-      <span className="ai-sum">{ready.length ? total ? <><b>{bytes(total)}</b> · total size of source files</>
-        : ready.length + (ready.length === 1 ? ' material' : ' materials') : 'Nothing to add yet'}</span>
+      <span className="ai-sum" role="status">{(busy || waitingSettings) && <AnimalLoader size="inline"/>} {ready.length ? total ? <><b>{bytes(total)}</b> · total size of source files</>
+        : ready.length + (ready.length === 1 ? ' material' : ' materials') : busy ? 'Checking materials…' : 'Nothing to add yet'}</span>
       <button type="button" className="btn ghost" data-act="dialog-close" onClick={cancel}>Cancel</button>
       <button type="button" className="btn fill" data-act="ai-add" disabled={busy || (!ready.length && !draft) || (!draft && (waitingSettings || settingsError))}
         onClick={() => void add().catch(() => toast('Couldn’t add this material.', 'error'))}>

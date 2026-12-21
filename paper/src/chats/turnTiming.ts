@@ -86,7 +86,7 @@ function afterVisibleRender(node: HTMLDivElement, ready: (prose: boolean) => voi
     if (!shown()) {return}
     const text = (node.innerText ?? node.textContent ?? '').trim()
     if (/[\p{L}\p{N}\p{S}]/u.test(text) && !/^Preparing (?:diagram|block)…$/u.test(text)) {return true}
-    if (node.querySelector('canvas,svg[role=img],img,table')) {return false}
+    if (node.querySelector('canvas:not(.animal-loader canvas),svg[role=img],img,table')) {return false}
   }
   function check() {
     if (!visible || isPageHidden()) {cancelAnimationFrame(frame);frame=0;return}

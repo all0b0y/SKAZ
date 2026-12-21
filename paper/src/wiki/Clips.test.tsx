@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { KbMaterial } from '../types';
-import { Area, Crop } from './Clips';
+import { Area, ClipCards, Crop } from './Clips';
 import type { Clips } from './Clips';
 
 vi.mock('../core', () => ({
@@ -51,9 +51,19 @@ function drag(overlay: HTMLElement, x0: number, y0: number, x1: number, y1: numb
   return box;
 }
 
+it('waits for the reader fragments before offering the empty state', () => {
+  const clips: Clips = { rows: [], error: null, loading: true, add: vi.fn(), remove: vi.fn() };
+  const view = render(<ClipCards clips={clips} show={vi.fn()} empty="No fragments yet"/>);
+  expect(screen.getByRole('status').textContent).toContain('Loading fragments…');
+  expect(screen.queryByText('No fragments yet')).toBeNull();
+  view.rerender(<ClipCards clips={{...clips, loading:false}} show={vi.fn()} empty="No fragments yet"/>);
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByText('No fragments yet')).toBeTruthy();
+});
+
 it('draws Area in screen space while saving canonical coordinates under rotation and flip', () => {
   const add = vi.fn().mockResolvedValue(true);
-  const clips: Clips = { rows: [], error: null, add, remove: vi.fn() };
+  const clips: Clips = { rows: [], error: null, loading: false, add, remove: vi.fn() };
   const { container } = render(
     <Area material={material} clips={clips} page={1} rotation={90} flipX space="screen" text={() => 'Selected text'} />,
   );

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, formatDate, get, Icon, invalidate, send, toast, useData } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbGraphEntries, KbGraphEntry, KbGraphHistory, KbGraphMe, KbMe } from '../types';
 import { Failure, Row, Switch, useJob, useProgress } from './controls';
 import { RequestError } from '../shared/network';
@@ -19,6 +20,7 @@ function History({ id }: { id: string }) {
       .then(data => { if (current) {setHistory(data);} }, () => { if (current) {setError('Couldn’t load the history.');} });
     return () => { current = false; };
   }, [id]);
+  if (!history && !error) {return <AnimalLoader size="panel" label="Loading history…"/>;}
   return <>{error && <p role="alert">{error}</p>}
     <ol className="s51-me__h">{history?.versions.slice().reverse().map((entry,i) =>
       <li key={i}><time>{i === history.versions.length - 1 ? 'Now' : entry.created_at ?
@@ -167,8 +169,11 @@ export default function Me() {
   const { busy, run } = useJob();
   const data = me.data && 'revision' in me.data ? me.data : undefined;
   useProgress(data?.status === 'migrating' && !me.error, () => { if (!me.loading) {me.reload();} });
+  if (!me.error && (!me.data || data?.status === 'migrating')) {
+    return <AnimalLoader size="panel" label={data ? 'Preparing ME Graph…' : 'Loading Me…'}/>;
+  }
   if (!data || data.status !== 'ready') {return <><Failure {...me}/>{me.data && <p className="s51-sub">
-    {data?.status === 'migrating' ? 'Preparing ME Graph…' : 'ME Graph is unavailable.'}
+    ME Graph is unavailable.
     {data?.status === 'recovery_required' && <button type="button" className="s51-link" disabled={busy} onClick={() => run(async () => {
       await send('POST','/kb/me/retry'); me.reload();
     })}>Try again</button>}</p>}</>;}

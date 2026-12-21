@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, get, go, Icon, invalidate, report, SelectionBar, send, Side, toast, useData, useFinder, useLook, useRoute } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbAreaMap, KbDiscussion, KbFinding, KbFindingImported, KbMentions, KbPublicationDate, KbScienceSettings } from '../types';
 import { YearFilter, dateWindow, labelYears } from '../shared/YearFilter';
 import type { Years } from '../shared/YearFilter';
@@ -363,7 +364,9 @@ export default function Explore() {
           <YearFilter value={years} change={next => {rows.clear(); setYears(next);}}/>
           <span className="x-keys"><kbd>J</kbd><kbd>K</kbd> move <kbd>A</kbd> add <kbd>X</kbd> not now</span></div>
         <div className="x-list" role="grid" aria-label="Papers to add">
-          {search.pending && <section className="x-grp" role="status"><h3 className="x-grp__h">Searching for <b>«{search.pending}»</b>…</h3><span className="strip x-strip"/></section>}
+          {search.pending && !checks.data?.some(row => row.id === search.checking) ? <section className="x-grp" role="status">
+            <h3 className="x-grp__h"><AnimalLoader size="inline"/>Searching for <b>«{search.pending}»</b>…</h3>
+          </section> : !search.pending && results.loading && !results.data && !results.error && <AnimalLoader size="panel" label="Loading results…"/>}
           {[...groups].map(([key,{kind, items}]) => {
             const first = items[0];
             if (!first) {return null;}

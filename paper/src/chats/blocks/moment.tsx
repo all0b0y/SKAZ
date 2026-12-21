@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { get, go, Icon } from '../../core'
+import { AnimalLoader } from '../../shared/AnimalLoader'
 import type { KbCitation, KbPlayback } from '../../types'
 import { materialPath, time } from '../../wiki/data'
 import type { BlockProps } from './types'
@@ -82,14 +83,14 @@ function Excerpt({ block, citation, refs }: BlockProps<'moment'> & { citation: K
     }
   }
   return <div className="b54-mo">
-    <button type="button" className="pl" disabled={state === 'loading'}
+    <button type="button" className="pl" disabled={state === 'loading'} aria-busy={state === 'loading'}
       aria-label={state === 'unavailable' ? 'Open material' : playing ? 'Pause' : 'Play from ' + time(position)}
       onClick={() => {
         if (state === 'unavailable') {go('materials', {m:id,seg:citation.seg,t:start})}
         else if (playing) {pause(false)}
         else {void play()}
       }}>
-      <Icon name={state === 'unavailable' ? 'external-link' : playing ? 'pause' : 'play'} />
+      {state === 'loading' ? <AnimalLoader size="icon"/> : <Icon name={state === 'unavailable' ? 'external-link' : playing ? 'pause' : 'play'} />}
     </button>
     <div>
       <audio ref={ref} hidden preload="none" onTimeUpdate={event => progress(event.currentTarget)}

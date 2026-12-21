@@ -102,6 +102,7 @@ it('ignores a playback manifest that arrives after unmount', async () => {
   vi.mocked(get).mockReturnValueOnce(new Promise<KbPlayback>(resolve => { finish = resolve }))
   const view = render(<Moment {...props(clip)} />)
   fireEvent.click(screen.getByRole('button'))
+  expect(screen.getByRole('button').querySelector('.animal-loader[data-size="icon"]')).toBeTruthy()
   view.unmount()
   await act(async () => {finish(recording)})
   expect(play).not.toHaveBeenCalled()

@@ -292,7 +292,7 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
             <span>{step.label} ×{step.repeats.length}{step.note && ' · ' + step.note}</span></summary>
             <ol>{step.repeats.map((ms, i) => <li key={i}>{step.label}{typeof ms === 'number' && ' · ' + duration(ms)}</li>)}</ol>
           </details></li> : <li className="call" data-state={step.state}>
-        <span className="call__ic"><Icon name={step.state === 'run' ? 'loader-circle' : step.icon} className={step.state === 'run' ? 'spin' : undefined} /></span>
+        <span className="call__ic"><Icon name={step.icon}/></span>
         <span className="call__lb">{step.open ? <button type="button" onClick={step.open}>{step.label}</button> : step.label}
           {(step.state === 'error' || step.tag) && <span className="call__tag" data-tone={step.state === 'error' || step.state === 'denied' ? 'danger' : step.state === 'ok' ? 'ok' : 'neutral'}>
             {workTag(step.state === 'error' ? 'Failed' : step.tag)}
@@ -535,7 +535,7 @@ export function PendingTurn({ pending, frozen, onStop }: { pending: Pending; fro
   return <article className="turn is-last is-live">
     <div className="msg msg--user"><div className="prompt-bubble"><p className="q">{pending.text}</p><Attachments input={pending.input}/></div></div>
     <div className="msg msg--asst">{frozen
-      ? <span className="th__label" role="status">{ru() ? 'Останавливаю…' : 'Stopping…'}</span>
+      ? <span className="th__label" role="status"><WorkMark/> {ru() ? 'Останавливаю…' : 'Stopping…'}</span>
       : <Trace started={pending.started} agent={pending.agent} sending={pending.sending ?? false} live steps={[]} onStop={onStop} />}</div>
   </article>
 }

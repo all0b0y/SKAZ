@@ -1,3 +1,4 @@
+import { AnimalLoader, LoadingOverlay } from '../shared/AnimalLoader';
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { closeReader, get, go, Icon, invalidate, Markdown, openReader, report, send, toast, useData, useRoute } from '../core';
 import type { KbCitation, KbMaterial, KbPage, KbWikiFixPart } from '../types';
@@ -47,7 +48,7 @@ function Correction({ fix, shown }: { fix: Fix; shown: boolean }) {
     </button>
     <div className="wk-fix__fold"><div>
       <div className="wk-fix__new">{fix.replacement}</div><div className="wk-fix__why">{fix.reason} · found while answering «{fix.title}»</div>
-      <div className="wk-fix__actions"><button type="button" className="btn fill sm" disabled={pending || !expanded} onClick={() => void apply()}>Use this sentence</button>
+      <div className="wk-fix__actions">{pending && <AnimalLoader size="inline"/>}<button type="button" className="btn fill sm" disabled={pending || !expanded} onClick={() => void apply()}>Use this sentence</button>
         <button type="button" className="btn ghost sm" disabled={pending || !expanded} onClick={() => void keep()}>Keep mine</button></div>
     </div></div>
   </div>;
@@ -188,8 +189,8 @@ function Content({ page, context, seg, aside, onClose }: {
     {!!context?.chats.length && <section className="wk-sec"><div className="wk-sec__h"><h2>From chats</h2></div><div className="wk-refs">
       {context.chats.map(chat => <button type="button" className="ref" key={chat.id} onClick={() => go('chats', { c: chat.id })}><Icon name="message-circle" />
         <span className="t">{chatTitle(chat.title)}</span><span className="m">Chat</span></button>)}</div></section>}
-    {open === 'connections' && <Suspense fallback={null}><Connections id={page.id} onClose={dismiss} /></Suspense>}
-    {open === 'deck' && <Suspense fallback={null}><NewDeck pageId={page.id} onClose={dismiss} /></Suspense>}
+    {open === 'connections' && <Suspense fallback={<LoadingOverlay/>}><Connections id={page.id} onClose={dismiss} /></Suspense>}
+    {open === 'deck' && <Suspense fallback={<LoadingOverlay/>}><NewDeck pageId={page.id} onClose={dismiss} /></Suspense>}
     {open === 'history' && <History page={page} close={dismiss} />}
     {open === 'delete' && <DeletePages ids={[page.id]} close={dismiss} onDeleted={onClose} />}
   </div></div>;
@@ -201,5 +202,6 @@ export default function WikiPage({ id, seg, onClose, aside }: ReaderProps) {
   useEffect(() => { if (context.error) {report(context.error);} }, [context.error]);
   if (error) {return <div className="pg"><div className="pg-in"><button type="button" className="lnk" onClick={onClose}>Wiki</button>
     <p role="alert">{error.message} <button type="button" className="lnk" onClick={reload}>Retry</button></p></div></div>;}
-  return data ? <Content key={id} page={data} context={context.data} seg={seg} aside={aside} onClose={onClose} /> : null;
+  return data ? <Content key={id} page={data} context={context.data} seg={seg} aside={aside} onClose={onClose} />
+    : <AnimalLoader size="page" label="Loading page…"/>;
 }

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Icon, Side, go, useRoute } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { about, navigation, sections } from './catalog';
 import type { Tab } from './catalog';
 
@@ -85,7 +86,7 @@ export default function Settings() {
     <Navigation tab={tab} row={p.row}/>
     <div className="pg"><div className="pg-in set-pg">
       <header className="set-head"><h1 className="pg-title">{title}</h1>{about[tab] && <p>{about[tab]}</p>}</header>
-      <div id="set-body" ref={body}><Suspense fallback={null}><Body tab={tab} key={tab}/></Suspense></div>
+      <div id="set-body" ref={body}><Suspense fallback={<AnimalLoader size="panel" label="Loading settings…"/>}><Body tab={tab} key={tab}/></Suspense></div>
     </div></div>
   </>;
 }

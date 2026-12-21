@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { AnimalLoader } from '../shared/AnimalLoader'
 import { api, Brand, go, Icon, invalidate, Popover, report, send, toast } from '../core'
 import type { BbChatSnapshot, BbProviderEngine, BbProviderModel, BbProviderStatus } from '../types'
 import { engineNames, methods, statusLabel, useCatalog, usePrefs, useStatuses } from '../settings/providers'
@@ -270,6 +271,8 @@ export function Picker({picker:p, anchor, close, busy = false, onStop}: {picker:
     close()
     go('settings',{tab:'ai',account})
   }
+  const emptyModels = !grouped.size && !failed.length && !p.models.error
+  const loadingModels = emptyModels && !p.error && (p.models.loading || p.status.loading)
   return <Popover anchor={anchor} side="top" className={setup ? "pk" : "pk p54-picker"} label="Agent, model and reasoning" onClose={dismiss}>
     {setup ? <div className="pk50-sheet">
       {setup === '*' ? <div className="a50"><button type="button" className="a50__back" data-act="a50-back" onClick={() => show(undefined)}><Icon name="arrow-left"/>Agents</button>
@@ -277,7 +280,7 @@ export function Picker({picker:p, anchor, close, busy = false, onStop}: {picker:
         <div className="set-list a50__rows">{agents.filter(isEngine).map(key => <div key={key} className="set-row">
           <div className="set-row__l a50__who"><Brand name={key}/><span><b>{engines[key].name}</b><small>{methods[key]}</small></span></div>
           <div className="set-row__c"><button type="button" className="btn line sm" data-act="a50-open" data-id={key} onClick={() => show(key)}>Sign in</button></div></div>)}</div></div>
-        : <Suspense fallback={<p className="pk-note">Loading…</p>}><Setup engine={setup} back={() => show(undefined)}/></Suspense>}
+        : <Suspense fallback={<AnimalLoader size="panel" label="Loading…"/>}><Setup engine={setup} back={() => show(undefined)}/></Suspense>}
     </div> : <>
       {p.none && <Auth where="picker" open={() => show('*')}/>}
       {!!favorites.length && <div className="pk-favs" role="group" aria-label="Favorites"
@@ -351,8 +354,8 @@ export function Picker({picker:p, anchor, close, busy = false, onStop}: {picker:
             {!!p.enabled && !p.models.loading && (!p.verified || p.models.error) && <p className="pk-note" role="alert">
               {p.models.error?.message ?? (p.refused ? 'Check this account in Settings.' : model ? 'This model is no longer available.' : 'Choose a model to send.')}
               <button type="button" className="pk-more" onClick={p.models.reload}>Retry</button></p>}
-            {!grouped.size && !failed.length && !p.models.error && <p className="pk-note">{p.error?.message ??
-              (p.models.loading || p.status.loading ? 'Loading…' : 'No models available.')}</p>}
+            {emptyModels && <p className="pk-note">{p.error?.message ??
+              (loadingModels ? <span role="status"><AnimalLoader size="inline"/> Loading…</span> : 'No models available.')}</p>}
             {total > limit && <button type="button" className="pk-more" data-act="pk-more" onClick={() => setLimit(limit+50)}>{total-limit} older</button>}
             {excluded > 0 && total <= limit && <button type="button" className="pk-more" data-act="pk-more" onClick={() => {setLimit(limit + 50);showOlder(true)}}>{excluded} older</button>}
           </div>
@@ -382,7 +385,7 @@ export function Picker({picker:p, anchor, close, busy = false, onStop}: {picker:
                 }}><i/></button>)}
             </div><div className="pk-eff__ends"><span>Quicker</span><span>Deeper</span></div>
             <p className="pk-eff__note">{effort && knownEffort(effort) && notes[effort]}</p></> :
-            p.loading ? <p className="pk-note" role="status">Checking reasoning options…</p> :
+            p.loading ? <p className="pk-note" role="status">{!loadingModels && <AnimalLoader size="icon"/>} Checking reasoning options…</p> :
             !p.verified ? <p className="pk-note">Choose an available model.</p> :
             <p className="pk-note">{agentLabels[engine]} picks its own reasoning.<small>There is nothing to tune here.</small></p>}
         </div>

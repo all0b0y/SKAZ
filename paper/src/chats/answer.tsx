@@ -1,5 +1,6 @@
 import { createContext, Fragment, lazy, memo, Suspense, useContext, useMemo, useRef, useState } from 'react';
 import { useAnswerTiming } from './turnTiming'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import type { ReactNode } from 'react';
 import { Formatted, go, Icon, invalidate, openReader, report, send } from '../core'
 import { compactWebNotices, finalAnswerText, knowledgeLabel, markAt, unavailableWeb, withoutMarks } from '../shared/liveMarkdown'
@@ -272,7 +273,8 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
   useAnswerTiming(root, writable && !streaming && hasResult ? chatId : undefined, message.bbAssistant?.turnId, message)
   return <CanvasMessage turnId={canvasTurnId(message)}>
     {body.length > 0 && <div ref={root} className="kb-md">{body}</div>}
-    {files.length > 0 && <div ref={body.length ? undefined : root} className="rf53s"><Suspense fallback={<div data-format-pending="" style={{ minHeight: 72 }} />}>
+    {files.length > 0 && <div ref={body.length ? undefined : root} className="rf53s"><Suspense fallback={
+      <div data-format-pending="" role="status" aria-label="Loading files…" style={{ minHeight: 72 }}><AnimalLoader size="inline"/></div>}>
       {files.map(file => <ResultFile file={file} key={file.id} chatId={chatId} messageId={message.id} />)}
     </Suspense></div>}
     {notes}

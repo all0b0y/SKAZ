@@ -1,7 +1,7 @@
 /* ================================================================ G · the graph */
 .g54 { position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .g54-top { display: flex; align-items: center; gap: 8px; padding: 18px 22px 10px 28px; } .g54-top h1 { margin-right: 12px; font: var(--d-wght) 28px/1 var(--kb-font-display); letter-spacing: var(--d-track); }
-.g54-c { position: relative; min-height: 0; overflow: hidden; } .g54 canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; } .g54 canvas.drag { cursor: grabbing; }
+.g54-c { position: relative; min-height: 0; overflow: hidden; } .g54-c > canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; } .g54-c > canvas.drag { cursor: grabbing; }
 .g54-leg { position: absolute; left: 28px; bottom: 18px; display: flex; gap: 18px; color: var(--kb-muted); font-size: 12.5px; pointer-events: none; } .g54-leg span { display: inline-flex; align-items: center; gap: 7px; } .g54-leg i { width: 9px; height: 9px; border-radius: 50%; background: var(--kb-text); } .g54-leg i.m { background: var(--kb-bg); box-shadow: inset 0 0 0 1.5px var(--kb-muted); }
 .g54-z { position: absolute; right: 16px; bottom: 12px; display: flex; gap: 2px; }
 .g54-card { padding: 20px 24px; overflow-y: auto; flex: 1; } .g54-card h2 { font: 700 20px/1.25 var(--kb-font-display); letter-spacing: -.018em; } .g54-card .k { margin-bottom: 4px; color: var(--kb-muted); font-size: 12.5px; } .g54-card p { margin: 10px 0 16px; color: var(--kb-muted-strong); font-size: 14.5px; line-height: 1.55; } .g54-card h3 { margin: 18px 0 2px; font-size: 13px; font-weight: 650; }

@@ -4,6 +4,7 @@ import { MessageProcessor, peekValue } from '@a2ui/web_core'
 import type { ProcessableMessage } from '@a2ui/web_core'
 import type { KbCanvasBlock } from '../../types'
 import { LocalMarkdown } from '../../shared/localMarkdown'
+import { AnimalLoader } from '../../shared/AnimalLoader'
 import { Icon } from '../../shared/SpriteIcon'
 import { catalog } from './catalog'
 import { CanvasReader, prepareView, snapshot } from './document'
@@ -186,7 +187,7 @@ export function LiveCanvas({body,closed,recovered,canvasIndex=0,...address}: Wri
   return <figure className={'b54 cv' + (live ? ' cv-live-stage' : '')} data-block="canvas" aria-busy={live}>
     {!empty && <Surface doc={doc} session={session}/>}
     {live ? <div className={empty ? 'b54-gh cv-veil' : 'cv-veil-tail'} role="status">
-      <div className="cv-veil__head"><svg className="i spin" aria-hidden="true"><use href="#i-loader-circle" /></svg>
+      <div className="cv-veil__head"><AnimalLoader size="inline"/>
         <span>{ru ? 'Рисую холст…' : empty ? 'Building visual canvas…' : 'Composing next block…'}</span></div>
       {!empty && <div className="cv-veil__lines"><i style={{width:'76%'}}/><i style={{width:'48%'}}/></div>}
     </div> : <CanvasNotice {...address} canvasIndex={canvasIndex} issues={doc.issues} empty={empty} incomplete={!closed}/>}

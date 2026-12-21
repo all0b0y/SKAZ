@@ -78,7 +78,7 @@ function refRow(r: Reference) {
 
 export function Inspector({item, onOpen}: {item: Material; onOpen: () => void}) {
   const {items, footer, loading, failed} = usePages<Reference>('materials:paper:refs:' + item.id,
-    after => get<Page<Reference>>(catalog + '/' + encodeURIComponent(item.id) + '/refs', {after_id: after?.id, limit: 32}));
+    after => get<Page<Reference>>(catalog + '/' + encodeURIComponent(item.id) + '/refs', {after_id: after?.id, limit: 32}), 'Loading references…');
   const pages = items.filter(row => !study(row));
   const decks = items.filter(study);
   return <div className="m50p__in" data-id={item.id}>

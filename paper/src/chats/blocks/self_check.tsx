@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef, useState } from 'react'
 import { Icon, invalidate, Popover, report, send, toast } from '../../core'
 import { useShelf } from '../../study/Shelf'
+import { AnimalLoader } from '../../shared/AnimalLoader'
 import type { KbSelfCheckBlock } from '../../types'
 import type { BlockProps } from './types'
 
@@ -16,7 +17,7 @@ function DeckOptions({ select, create, busy }: {
     {shelf.rows.map(deck => <button type="button" className="mi" key={deck.page_id} disabled={busy}
       onClick={() => select(deck.page_id)}><Icon name="layers" /><span className="t">{deck.title}</span></button>)}
     {shelf.tail}
-    {!shelf.ready && !shelf.error && <div role="status" className="pop__sec">Loading…</div>}
+    {!shelf.ready && !shelf.error && <div role="status" className="pop__sec"><AnimalLoader size="icon"/> Loading…</div>}
     {shelf.ready && !shelf.rows.length && <button type="button" className="mi" onClick={create}>
       <Icon name="plus" /><span className="t">New deck</span>
     </button>}
@@ -57,7 +58,7 @@ function AddCard({ block }: { block: KbSelfCheckBlock }) {
     {anchor && !creating && <Popover anchor={anchor} label="Add to a deck" onClose={() => setAnchor(undefined)}>
       <DeckOptions busy={busy} select={id => void add(id)} create={() => setCreating(true)} />
     </Popover>}
-    {creating && <Suspense fallback={<span role="status">Loading…</span>}>
+    {creating && <Suspense fallback={<span role="status"><AnimalLoader size="inline"/> Loading…</span>}>
       <NewDeck onClose={() => setCreating(false)} />
     </Suspense>}
   </>

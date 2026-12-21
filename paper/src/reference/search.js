@@ -213,8 +213,9 @@ SK.item = (id) => {
       loading=!!q;
       update({materials:[],wiki:[],study:[],chats:[]});
       draw();
-      if(!q) {return;}
+      if(!q) {controls.pending(false);return;}
       const request = async()=>{
+        controls.pending(true);
         try {
           const result=await controls.load(q);
           if(n!==generation) {return;}
@@ -224,6 +225,8 @@ SK.item = (id) => {
           requestAnimationFrame(()=>{if(n===generation) {controls.measure(performance.now()-at);}});
         } catch(error) {
           if(n===generation){ loading=false;controls.error(error);draw(); }
+        } finally {
+          if(n===generation) {controls.pending(false);}
         }
       };
       timer=setTimeout(()=>{ void request(); },100);

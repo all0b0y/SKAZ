@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { elementOf } from './data';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, get, Icon, report, send, toast, useData } from '../core';
@@ -432,7 +433,7 @@ export default function Player({ material:m, at, seg, back, progress, autoplay }
           Load {names[link.provider]}</button>
       </div> : <div className="m52v__frame">
         {unavailable ? <div className="m52v__gone">
-          <b>{manifest?.file_state === 'moved' ? (m.origin?.file_name || 'The file') + ' isn’t where it was' : playback.loading ? 'Loading…' : 'Playback unavailable'}</b>
+          <b>{manifest?.file_state === 'moved' ? (m.origin?.file_name || 'The file') + ' isn’t where it was' : playback.loading ? <span role="status"><AnimalLoader size="inline"/> Loading…</span> : 'Playback unavailable'}</b>
           <p>{playback.error?.message || 'The transcript and your moments are still here.'}</p>
           <div>{manifest?.file_state === 'moved' && <button type="button" className="btn fill sm" onClick={() => void relocate()}>Find the file…</button>}
             <button type="button" className="btn line sm" onClick={() => {setSide(true); select('tr');}}>Read the transcript</button></div>

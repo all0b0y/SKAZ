@@ -2,6 +2,7 @@
 // templates here. Attribute spelling and event bindings are for React. No
 // review switches, example conversations, sample files, or scripted runs.
 import { Icon } from '../core'
+import { AnimalLoader } from '../shared/AnimalLoader'
 
 // js/chat53.js, decision cards, result file kinds and sidebar state marks
 export const KIND = {
@@ -52,5 +53,5 @@ export function WorkMark({ small, waiting }: { small?: boolean; waiting?: boolea
   if (waiting) {
     return <span className={'w54-wait' + (small ? ' sm' : '')} aria-hidden="true"><i /></span>
   }
-  return <span className={'g-work' + (small ? ' sm' : '')} aria-hidden="true"><Icon name="loader-circle" className="spin" /></span>
+  return <span className="g-work" aria-hidden="true"><AnimalLoader size={small ? 'icon' : 'inline'}/></span>
 }

@@ -1,4 +1,5 @@
 import { PinActions } from './reference'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import { useEffect, useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { formatDate, get, Icon, invalidate, Popover, report, send, toast, useData } from '../core'
@@ -39,7 +40,8 @@ export function Queue({ id, idle }: { id: string; idle: boolean }) {
   const retry = <button type="button" className="btn line sm" disabled={loading || busy}
     onClick={() => {setFailure(undefined); reload()}}>Retry</button>
   const warning = (error || failure) && <div role="alert" className="t-meta">{error?.message ?? failure} {retry}</div>
-  if (error || !queue?.length) {return warning || (loading && !queue ? <div className="t-meta" role="status">Loading queue…</div> : null)}
+  if (error || !queue?.length) {return warning || (loading && !queue
+    ? <div className="t-meta" role="status"><AnimalLoader size="icon"/> Loading queue…</div> : null)}
   return <div className="qu" data-open={open}>
     {warning}
     {held && queue.some(item => item.id === held) && <div className="t-meta" role="status">Still queued. Waiting to send.</div>}

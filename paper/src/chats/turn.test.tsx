@@ -62,6 +62,23 @@ it('leaves the tournament answer free of an automatic schedule check or correcti
   expect(screen.queryByText(/Пересчёт по таблице/)).toBeNull()
 })
 
+it('keeps a single animal visible through parallel tool calls and removes it on completion', () => {
+  const bus = new LiveText()
+  const turn = (answer:BbChatMessage) => <TurnView index={0} last chatId="chat" engine="codex" writable
+    turn={{id:'turn', answers:[answer]}} live={answer.state === 'streaming' ? bus : undefined}/>
+  const {container, rerender} = render(turn(message([])))
+  const loader = container.querySelector('.th__sum .animal-loader[data-size="inline"]')
+  expect(loader).toBeTruthy()
+  const steps = [search('one','plants'),search('two','flowers')]
+  rerender(turn(message(steps)))
+  fireEvent.click(container.querySelector('button.th__sum')!)
+  expect(container.querySelectorAll('.call[data-state="run"]')).toHaveLength(2)
+  expect(container.querySelectorAll('.animal-loader')).toHaveLength(1)
+  expect(container.querySelector('.spin')).toBeNull()
+  rerender(turn({...message([...steps.map(step => ({...step,status:'done' as const})),text]),state:'done'}))
+  expect(container.querySelector('.animal-loader')).toBeNull()
+})
+
 it('puts the current step and query above the words, without a cursor during five seconds of work', () => {
   const {container, change, label, clock, caret} = setup(message([text]))
   expect(caret()?.hidden).toBe(false)
@@ -597,6 +614,7 @@ it('leaves cold start on the first ready sample without a session change', async
   try {
     const pending = { text:'Message', agent:'Codex', begin:0, started:Date.now(), sending:true }
     const {container} = render(<PendingTurn pending={pending} onStop={vi.fn()}/>)
+    expect(container.querySelector('.th__sum .animal-loader[data-size="inline"]')).toBeTruthy()
     await act(async()=>{await vi.advanceTimersByTimeAsync(850)})
     expect(container.querySelector('.th__label')?.textContent).toBe('Starting Codex')
     await act(async()=>{await vi.advanceTimersByTimeAsync(850)})

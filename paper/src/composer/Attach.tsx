@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { api, Icon, Popover, report } from '../core'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import type { MaterialIntakeBatch } from '../types'
 import { captureRows, pillTo } from './reference.js';
 import type { Flight } from './reference.js';
@@ -86,7 +87,8 @@ export function Attach({ anchor, close, refs, choose }: Props) {
             }}>
             <span className="a9__ck" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3.6 8.4l2.9 2.9 5.9-6.6"/></svg></span>
             <Icon name={item.icon}/><span className="t">{item.title}<small>{item.type === 'material' && item.word !== item.sub ? item.word + ' · ' : ''}{item.sub}</small></span></li>)}
-          {!list.length && <li className="a9__none">{error?.message ?? (loading ? 'Searching…' : 'Nothing matches «' + query + '»')}</li>}
+          {!list.length && <li className="a9__none">{error?.message ?? (loading
+            ? <span role="status"><AnimalLoader size="inline"/> Searching…</span> : 'Nothing matches «' + query + '»')}</li>}
         </ul>
         <div className="a9__foot"><span data-role="a9-n">{picked.length ? picked.length + ' selected' : 'Choose one or several'}</span>
           <button type="button" className="btn fill sm" data-act="a9-ref" disabled={!picked.length}
@@ -103,7 +105,8 @@ export function Attach({ anchor, close, refs, choose }: Props) {
           <input type="file" multiple data-role="a9-file" aria-label="Choose files" disabled={working}
             onChange={e => {void take(Array.from(e.target.files ?? []));e.target.value=''}}/>
           <span className="a9-drop__grid" aria-hidden="true"/><span className="a9-drop__card" aria-hidden="true"><i/><i/><i/></span>
-          <b>Drop files here, or choose them</b><small>PDF, slides, photos, audio, video, .md, .txt</small>
+          <b>{working ? <span role="status"><AnimalLoader size="icon"/> Checking files…</span> : 'Drop files here, or choose them'}</b>
+          <small>PDF, slides, photos, audio, video, .md, .txt</small>
         </label>
         <ol className="a9__files" data-role="a9-files" hidden={!batch.accepted.length && !batch.rejected.length}>
           {batch.accepted.map(row => <li key={row.selectionId} className="a9__f">

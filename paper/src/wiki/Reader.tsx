@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { addMaterial, Dialog, get, go, Icon, invalidate, Popover, report, send, toast, useData, useRoute } from '../core';
 import type { ReaderTarget } from '../shared/state';
@@ -136,7 +137,7 @@ function Failed({ m, reload, onClose }: { m: KbMaterial; reload: () => void; onC
       <div className="rdr-failed">
         {!gap && <div ref={ref} className="rdr-failed__art" data-fx="halftone" aria-hidden="true" style={{position:'relative'}} />}
         <h2>SKAZ couldn’t read this {materialLabel[m.kind].toLowerCase()}</h2>
-        {gap || <p>{figures.loading ? 'Checking the saved pages…' : m.failure_reason}</p>}
+        {gap || <p>{figures.loading ? <><AnimalLoader size="inline"/> Checking the saved pages…</> : m.failure_reason}</p>}
         {figures.error && <p role="alert">{figures.error.message} <button type="button" className="lnk" onClick={figures.reload}>Retry</button></p>}
         <div className="rdr-failed__acts"><button type="button" className="btn fill sm" onClick={() => retryMaterial(m, reload)}>Try again</button>
           <button type="button" className="btn line sm" onClick={() => addMaterial(m.folder_id)}>Add the file instead</button>
@@ -156,7 +157,8 @@ function Material({ id, seg, onClose }: ReaderProps) {
   }, [m, loading, error, reload]);
   if (error || !m) {return <div className="pg"><div className="pg-in">
     <button type="button" className="rdr-back" onClick={onClose}><Icon name="arrow-left" />All materials</button>
-    {error && <p role="alert">{error.message} <button type="button" className="lnk" onClick={reload}>Retry</button></p>}
+    {error ? <p role="alert">{error.message} <button type="button" className="lnk" onClick={reload}>Retry</button></p>
+      : <AnimalLoader size="panel" label="Loading material…"/>}
   </div></div>;}
   if (m.status === 'failed') {return <Failed m={m} onClose={onClose} reload={reload} />;}
   const props: ViewerProps = { material: m, seg, at: p.t ? Number(p.t) : undefined, back: onClose, progress };
@@ -184,6 +186,7 @@ function Preview({ id, seg, kind, onClose }: ReaderProps) {
       <button type="button" className="ib sm" aria-label={kind === 'wiki' ? 'Open page' : 'Open material'} onClick={open}><Icon name="external-link" /></button>
       <button type="button" className="ib sm" aria-label="Close" onClick={onClose}><Icon name="x" /></button></div>
     <div className="as-body" ref={ref}>{error && <p role="alert">{error.message}</p>}
+      {!data && !error && <AnimalLoader size="panel" label="Loading preview…"/>}
       {data && ('blocks' in data ? <div className="wk-body t-read">{data.blocks.map(b => <p key={b.id} className={b.id === seg ? 'is-cited' : ''}>{b.text}</p>)}</div>
         : <ol className="rd-tr">{data.fragments.slice(0, 60).map(f => <li key={f.id} className={f.seg === n || f.id === seg ? 'is-cited' : ''}>
           <time>{typeof f.start_ms === 'number' ? time(f.start_ms) : f.page ? 'p. ' + f.page : '¶ ' + f.seg}</time><span>{f.text}</span></li>)}</ol>)}
@@ -193,7 +196,7 @@ function Preview({ id, seg, kind, onClose }: ReaderProps) {
 }
 
 export default function Reader(props: ReaderProps) {
-  return <Suspense fallback={null}>{props.aside && props.citations ? <SourcePreview sources={props.citations} onClose={props.onClose} />
+  return <Suspense fallback={<AnimalLoader size={props.aside ? "panel" : "page"}/>}>{props.aside && props.citations ? <SourcePreview sources={props.citations} onClose={props.onClose} />
     : props.aside ? <Preview key={props.id} {...props} />
     : props.kind === 'wiki' ? <WikiPage key={props.id} {...props} /> : <Material key={props.id} {...props} />}</Suspense>;
 }

@@ -1,6 +1,7 @@
 import './accounts.css';
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, Icon, toast } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { BbProviderSignInOutput, BbSignInAccount } from '../types';
 import { agentLabels } from './accounts';
 import type { Agent } from './accounts';
@@ -81,7 +82,8 @@ export function AccountSignIn({provider,agent,onSuccess,onClose}:Props) {
       <p style={{color:'var(--kb-muted)',fontSize:13}}>Waiting for you in the browser.{provider==='chatgpt' && ' The code lasts 15 minutes.'}</p>
     </> : failed ? <p role="alert" className="err">{view.status==='expired' ? 'This sign-in expired.' :
       attempt ? 'Couldn’t confirm the sign-in. Try again in Terminal.' : 'Couldn’t get a sign-in code from '+agentLabels[agent]+'.'}</p>
-      : <p role="status">{view.status==='terminal' ? 'Finish signing in in Terminal.' : view.status==='finished' ? 'Saving…' : 'Starting sign-in…'}</p>}
+      : <p role="status">{view.status==='terminal' ? 'Finish signing in in Terminal.' :
+        <><AnimalLoader size="inline"/> {view.status==='finished' ? 'Saving…' : 'Starting sign-in…'}</>}</p>}
     <div style={{display:'flex',gap:8,marginTop:16}}>
       {view.status==='running' && <button type="button" className="btn" onClick={()=>open(view.url)}>Open the page again</button>}
       {failed && isAccount(provider) && <button type="button" className="btn" onClick={()=>{

@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { Brand, go, Icon, invalidate, report, toast } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { AGENT_STEPS } from './paperObjects';
 import type { BbProviderStatus } from '../types';
 import { Failure, Row, State, useJob, useProgress } from './controls';
@@ -91,6 +92,7 @@ export function AgentSetup({engine,back}: {engine: Engine; back?: () => void}) {
       <div className="a50__acts">
         {result && <span className="a50__ok"><Icon name="circle-check"/>{result}</span>}
         {!result && <button type="button" className="btn fill sm" disabled={busy || !!running || statuses.loading || !status} onClick={start}>
+          {(busy || running) && <AnimalLoader size="icon"/>}
           {kind === 'signin' ? (engine === 'codex' ? 'Open sign-in page' : 'Add an account') : kind === 'update' ? 'Update now' : kind === 'manage' ? 'Refresh' : actionLabels[kind]}
         </button>}
         {back && <button type="button" className="btn ghost sm" onClick={back}>{result ? 'Back to agents':'Not now'}</button>}

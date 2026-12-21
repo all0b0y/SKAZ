@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { desktop, flushTimings, get } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import './workLog.css';
 
 const stages = new Map([
@@ -47,7 +48,7 @@ function attempts({entries}:{entries:Array<Attempt>}):Array<Row> {
 }
 
 export default function WorkLog() {
-  const [rows, setRows] = useState<Array<Row>>([]);
+  const [rows, setRows] = useState<Array<Row>>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let active = true;
@@ -69,6 +70,7 @@ export default function WorkLog() {
     });
     return () => {active = false;};
   }, []);
+  if (!rows) {return <AnimalLoader size="panel" label="Loading activity log…"/>;}
   return <>
   {failed && <p role="alert" className="s51-sub">Unable to read the full activity log.</p>}
   {!!rows.length && <table className="m54-log" aria-label="Activity log"><tbody>

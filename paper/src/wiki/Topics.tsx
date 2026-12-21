@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Dialog, get, go, Icon, invalidate, report, send, useData } from '../core';
@@ -42,7 +43,7 @@ function Edit({title,submit,close,enabled,save,children}: Overlay & {
       {error && <p className="t-meta" role="alert">{error}</p>}
       <div className="dialog__foot">
         <button type="button" className="btn ghost" disabled={pending} onClick={cancel}>Cancel</button>
-        <button type="submit" className="btn fill" disabled={!enabled || pending}>{submit}</button>
+        <button type="submit" className="btn fill" disabled={!enabled || pending}>{pending && <AnimalLoader size="icon"/>}{submit}</button>
       </div>
     </form>
   </Dialog>;
@@ -85,6 +86,7 @@ function Merge({area,close}:Overlay & {area:KbArea}) {
     <p>Move the materials and subtopics of «{area.name}» into another topic.</p>
     <div className="wk-topic-choices">
       {error && <p role="alert">{error.message}</p>}
+      {!data && !error && <AnimalLoader size="panel" label="Loading topics…"/>}
       {choices?.map(item=><label key={item.id}>
         <input type="radio" name="target" checked={target === item.id} onChange={()=>choose(item.id)}/>{item.name}
       </label>)}
@@ -98,7 +100,7 @@ function AddMaterial({area,close}:Overlay & {area:KbArea}) {
   const [id, choose] = useState('');
   const q = useDelayed(text.trim());
   const {items,loading,failed,footer} = usePages<Material>(prefix + 'pick:' + q,after=>
-    get<Page<Material>>('/kb/paper/materials',{q,after_key:after?.key,after_id:after?.id,limit:40}));
+    get<Page<Material>>('/kb/paper/materials',{q,after_key:after?.key,after_id:after?.id,limit:40}), 'Loading materials…');
   return <Edit title="Add material" submit="Move" enabled={!!id && q === text.trim()} close={close} save={async()=>{
     const body: KbEndpoints['PUT /kb/materials/{material_id}/topic']['body'] = {area_id:area.id};
     await send('PUT','/kb/materials/' + encodeURIComponent(id) + '/topic',body);
@@ -174,7 +176,7 @@ function TopicMaterials({id}:{id:string}) {
     return {more:!!data.next_cursor,items:data.materials.map(item=>({
       id:item.material_id,title:item.title,cursor:data.next_cursor ?? undefined,
     }))};
-  });
+  }, 'Loading materials…');
   return <>
     {!!page.items.length && <h3>Materials</h3>}
     {page.items.map(item=><button type="button" className="sd-row" key={item.id}
@@ -190,6 +192,7 @@ export function Topics({id}:{id?:string}) {
     if (id) {void send('POST',path(id) + '/opened').catch(report);}
   },[id]);
   return <section className="wk-topics" aria-label="Topics">
+    {!data && !error && <AnimalLoader size="panel" label="Loading topics…"/>}
     {error && <p role="alert">{error.message} <button type="button" className="lnk" onClick={reload}>Retry</button></p>}
     {current && <>
       {data?.breadcrumbs.slice(0,-1).map(item=><button key={item.id} type="button" className="lnk"

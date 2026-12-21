@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { get, go, Icon, openReader, send, toast, useData, useRoute } from '../core';
 import { citedLocations, groupCitations, sameLocation } from '../chats/citations';
@@ -150,6 +151,7 @@ function Passage({ group, citation, open, sources, onClose }: Props & {
       {by && <p className="s54-p__by">{by}</p>}
       <Locations locations={locations} citation={citation} open={open} />
       <div className="s54-txt" ref={body}>
+        {!data && !loadError && <AnimalLoader size="panel" label="Loading source…"/>}
         {loadError && <p role="alert">{loadError.message}</p>}
         {data && !hit && <p role="alert">Source unavailable</p>}
         {active?.error && <p role="alert">{active.error}</p>}
@@ -159,7 +161,7 @@ function Passage({ group, citation, open, sources, onClose }: Props & {
         {snapshot && page !== null
           ? <div className="b54-pgf">
               <div className="b54-pgf__bar" role="toolbar" aria-label="Page orientation"><OrientationControls small state={orient} /></div>
-              <div className="crop"><Suspense fallback={null}><PageCrop id={id} page={page} full transform={orient.transform} /></Suspense></div>
+              <div className="crop"><Suspense fallback={<AnimalLoader size="panel"/>}><PageCrop id={id} page={page} full transform={orient.transform} /></Suspense></div>
             </div>
           : <>
             <span className="pg-n">{page === null ? at : 'Page ' + page}</span>
@@ -174,7 +176,7 @@ function Passage({ group, citation, open, sources, onClose }: Props & {
         {page === null ? 'Open material' : 'Open at page ' + page}</button>
       {snapshot
         ? <button type="button" className="btn ghost sm" disabled={reading?.pending} onClick={() => void readAgain()}>
-          {active?.pending ? 'Reading…' : 'Read the page again'}</button>
+          {active?.pending ? <><AnimalLoader size="icon"/> Reading…</> : 'Read the page again'}</button>
         : <>
           <button type="button" className="btn ghost sm" disabled={!quote || (!chatId && s !== 'wiki')} onClick={ask}>Ask about this</button>
           <span className="sp" />

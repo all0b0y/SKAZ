@@ -29,6 +29,8 @@
 .ch .turn .th__time {white-space:nowrap;flex:none}
 .ch .turn .th__sum .th__label {min-width:0;max-width:none}
 .ch .turn .th .chev {rotate:-90deg; flex:none}
+/* A leading empty block already has a live work indicator immediately above it. */
+.ch .turn .th[data-state=run]:has(.g-work) + .kb-md > .b54-gh:first-child .animal-loader {display:none}
 .ch .turn .th[data-open=true] .chev {rotate:0deg}
 .ch .turn .th .calls {
   margin:9px 0 4px 6px; padding:2px 0 3px 16px;
@@ -54,7 +56,7 @@
   .ch .turn .th .calls {padding-left:10px}
 }
 @media (prefers-reduced-motion:reduce) {
-  .ch .turn :is(.th__fold,.th .chev,.msg__acts,.spin) {transition:none;animation:none}
+  .ch .turn :is(.th__fold,.th .chev,.msg__acts) {transition:none;animation:none}
 }
 :is([data-motion=calm],[data-motion=off]) .turn :is(.th__fold,.th .chev,.msg__acts) {transition:none}
 .ch .ch-continuation {display:flex;align-items:center;gap:12px;margin:28px 0 10px;color:var(--kb-muted);font-size:13px}

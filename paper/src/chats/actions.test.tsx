@@ -65,6 +65,14 @@ it('finds across formatting and skips controls, hidden text and unrelated paragr
   expect(findText(root, '[a+b]? 🪙@Plan.').map(range => range.toString())).toEqual(['[a+b]? 🪙@Plan.'])
 })
 
+it('marks Find as busy only while the scan is loading older messages', () => {
+  const props = {scroll:{current:document.createElement('div')}, revision:1, onScan:vi.fn(), onClose:vi.fn()}
+  const view = render(<FindBar {...props} loading/>)
+  expect(view.container.querySelector('.ch-find[aria-busy="true"] .animal-loader')).toBeTruthy()
+  view.rerender(<FindBar {...props} loading={false}/>)
+  expect(view.container.querySelector('.animal-loader')).toBeNull()
+})
+
 it('updates Find on streamed text without resetting the selected match', async () => {
   const current = document.createElement('div')
   current.scrollBy = vi.fn()

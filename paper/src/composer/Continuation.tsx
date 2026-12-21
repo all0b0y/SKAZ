@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, go, Icon, invalidate } from '../core'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import type { BbChatSnapshot } from '../types'
 import type { Choice } from './Picker'
 import { blank, draftStore, offerDrafts, populated } from './drafts'
@@ -92,7 +93,7 @@ export function Continuation({chat, choice, verified, busy, onStop, close, lock}
       {preview ? <details>
         <summary className="chat-disclosure"><Icon name="chevron-right" size={14}/>
           <span>Review the exact text · {preview.text.length.toLocaleString()} characters</span></summary>
-        <pre>{preview.text || 'No history available.'}</pre></details> : !error && <span role="status">Checking history…</span>}</>}
+        <pre>{preview.text || 'No history available.'}</pre></details> : !error && <span role="status"><AnimalLoader size="inline"/> Checking history…</span>}</>}
     {error && <p role="alert">{error} <button type="button" className="btn ghost sm" onClick={() => retry(attempt+1)}>Refresh</button></p>}
     <div className="pk-continue__buttons">
       <button type="button" className="btn fill sm" disabled={!verified || !preview?.text || working || !!blocked}

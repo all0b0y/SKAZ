@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Aside, get, go, Icon, invalidate, report, send, toast, useData } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbDeckView, KbStudyDeckStats, KbStudySettings, KbStudyShelfEntry } from '../types';
 import { recall } from './Dashboard';
 
@@ -147,6 +148,7 @@ export function DeckAside({id, entry, stats, settings, start, close, pending}: {
           <Icon name="file-text"/><span className="t">{source.title}</span><span className="m">Material</span>
         </button>)}</div></>}
       <h4 className="ov-h">Cards</h4>
+      {!deck.data && !deck.error && <AnimalLoader size="panel" label="Loading cards…"/>}
       <ol className="sm-cards">{cards.slice(0, limit).map(card => <li key={card.id}><b>{card.question}</b><span>{card.answer}</span></li>)}</ol>
       {cards.length > limit && <><p className="t-meta">{cards.length - limit} more in the full deck.</p><More key={limit} load={() => show(limit + 30)}/></>}
       {writing ? <ManualEntry id={id} close={() => change(false)}/> : <div className="sm-aside__acts">

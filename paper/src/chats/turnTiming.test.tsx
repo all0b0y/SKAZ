@@ -1,7 +1,9 @@
 import {act,render} from '@testing-library/react'
 import {useRef} from 'react'
+import type {ReactNode} from 'react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {mark} from '../shared/metrics'
+import {AnimalLoader} from '../shared/AnimalLoader'
 import {beginTurnTiming, useAnswerTiming} from './turnTiming'
 import type {BbChatMessage} from '../types'
 
@@ -11,7 +13,7 @@ const answer:BbChatMessage = {id:'answer',seq:2,role:'assistant',input:null,part
   model:null,failure:null,saved_page_id:null,state:'done',bbAssistant:{turnId:'turn',requestId:'request',fragments:[],
     startedAt:action+7360,completedAt:action+9900}}
 function View({message=answer,chat='chat',stream=false,text='Final answer'}:{
-  message?:BbChatMessage;chat?:string;stream?:boolean;text?:string
+  message?:BbChatMessage;chat?:string;stream?:boolean;text?:ReactNode
 }) {
   const root=useRef<HTMLDivElement>(null)
   useAnswerTiming(root,chat,message?.bbAssistant?.turnId,message,stream)
@@ -100,6 +102,17 @@ it('waits for visibility, cancels detached frames, and does not time an empty pl
   hidden(false);frame();frame()
   const ms=Date.now()-action
   expect(mark).toHaveBeenCalledWith('P36.codex',ms,{startMs:7360,firstMs:ms,doneMs:9900,queued:false})
+})
+
+it('does not mistake the decorative loader canvas for a rendered visual answer',async()=>{
+  beginTurnTiming('chat','request',action).accept('chat',false)
+  vi.setSystemTime(action+10_000)
+  const view=render(<View text={<AnimalLoader size="inline"/>}/>)
+  frame();frame()
+  expect(mark).not.toHaveBeenCalled()
+  await act(async()=>{view.rerender(<View text={<canvas/>}/>)})
+  frame();frame()
+  expect(mark).toHaveBeenCalledExactlyOnceWith('P36.codex',Date.now()-action,expect.anything())
 })
 
 it('never borrows a neighbouring, inherited, partial, stopped or unacknowledged answer',()=>{

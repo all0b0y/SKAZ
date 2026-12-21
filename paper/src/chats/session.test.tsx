@@ -42,6 +42,16 @@ beforeEach(() => {
 })
 afterEach(() => {mock.last = undefined})
 
+it('shows one page loader until the chat snapshot is ready', () => {
+  mock.response = undefined
+  const view = render(<Chats/>)
+  expect(view.getByRole('status').textContent).toBe('Loading chat…')
+  expect(view.container.querySelector('.animal-loader[data-size="page"]')).toBeTruthy()
+  mock.response = chat()
+  view.rerender(<Chats/>)
+  expect(view.container.querySelector('.animal-loader')).toBeNull()
+})
+
 it('stops once after a verified early delivery, while retaining the file and current agent in the optimistic row', async () => {
   let accept!: (reply:BbChatResponse)=>void
   mock.send.mockImplementationOnce(() => new Promise(resolve => {accept=resolve})).mockResolvedValueOnce({kind:'done'})

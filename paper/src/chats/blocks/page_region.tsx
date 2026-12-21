@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { go } from '../../core'
+import { AnimalLoader } from '../../shared/AnimalLoader'
 import type { BlockProps } from './types'
 
 const PageCrop = lazy(async () => ({ default: (await import('../../wiki/Figure')).PageCrop }))
@@ -18,7 +19,7 @@ export default function PageRegion({ block, part, refs }: BlockProps<'page_regio
   }
   return <div className="b54-pgf">
     <div className="crop">
-      <Suspense fallback={<span role="status">Loading…</span>}>
+      <Suspense fallback={<span role="status"><AnimalLoader size="inline"/> Loading…</span>}>
         <PageCrop id={id} page={page} rect={{x,y,w,h}} full/>
       </Suspense>
     </div>

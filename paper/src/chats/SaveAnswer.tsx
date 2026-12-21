@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import { get, go, Icon, invalidate, Popover, report, RequestError, send, useData } from '../core'
 import type { BbChatMessage, KbSavedAnalysis } from '../types'
 import { useCatalog, WIKI } from '../wiki/data'
@@ -34,7 +35,7 @@ function Destinations({ question, save }: { question?: BbChatMessage; save: (pag
     {rows.map(page => page.kind !== 'folder' && <button type="button" className="mi" key={page.id}
       onClick={() => save(page.id)}><Icon name="book-open" /><span className="t">{page.title}</span></button>)}
     {error && <button type="button" className="mi" onClick={retry}>{error} Retry</button>}
-    <div ref={tail} role="status">{loading && 'Loading…'}</div>
+    <div ref={tail} role="status">{loading && <><AnimalLoader size="icon"/> Loading…</>}</div>
   </>
 }
 
@@ -74,7 +75,7 @@ export function AnswerFooter({ i, messages, chatId, source, answer, question }: 
     {anchor && canSave && <Popover className="m54-save" anchor={anchor} label="Save to wiki" onClose={() => setAnchor(undefined)}>
       <Destinations question={question} save={pageId => void save(pageId)} />
     </Popover>}
-    {busy && !id && <p className="m54-saved" role="status">Saving…</p>}
+    {busy && !id && <p className="m54-saved" role="status"><AnimalLoader size="icon"/>Saving…</p>}
     {id && <Saved id={id} saved={saved} />}
   </>
 }

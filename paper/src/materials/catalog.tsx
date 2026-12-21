@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { get, useData } from '../core';
 import { kindInfo, paperKind } from './reference';
@@ -29,11 +30,12 @@ type Source<T> = (after?: T) => Promise<Page<T>>;
 
 // The next page belongs to a specific first-page snapshot. A filter change or
 // invalidation immediately detaches it, including any late network completion.
-export function usePages<T extends {id: string}>(key: string, load: Source<T>) {
+export function usePages<T extends {id: string}>(key: string, load: Source<T>, loadingLabel?: string) {
   const first = useData(key, () => load());
   const [tail, setTail] = useState<{root: Page<T>; page: Page<T>}>();
   const [issue, setIssue] = useState<{root: Page<T>; message: string}>();
   const pending = useRef<Page<T>>();
+  const [fetching, setFetching] = useState<Page<T>>();
   const root = first.data;
   const current = useRef(root);
 
@@ -49,6 +51,7 @@ export function usePages<T extends {id: string}>(key: string, load: Source<T>) {
     const last = page?.items.at(-1);
     if (!root || current.current !== root || !page?.more || !last || pending.current === root) {return;}
     pending.current = root;
+    setFetching(root);
     setIssue(undefined);
     void next.current(last).then(result => {
       if (current.current !== root) {return;}
@@ -58,12 +61,21 @@ export function usePages<T extends {id: string}>(key: string, load: Source<T>) {
       setTail({root, page: {items: [...page.items, ...rows], more: result.more}});
     }).catch((error: unknown) => {
       if (current.current === root) {setIssue({root, message: error instanceof Error ? error.message : 'Couldn’t load more.'});}
-    }).finally(() => { if (pending.current === root) {pending.current = undefined;} });
+    }).finally(() => {
+      if (pending.current === root) {
+        pending.current = undefined;
+        setFetching(undefined);
+      }
+    });
   }, [page, root]);
   const issueText = issue && issue.root === root ? issue.message : null;
   const footer = first.error || issueText
     ? <p className="t-meta" role="alert">{first.error?.message ?? issueText} <button type="button" className="lnk" onClick={first.error ? first.reload : more}>Try again</button></p>
-    : page?.more ? <NextPage onVisible={more} /> : null;
+    : first.loading && loadingLabel ? <AnimalLoader size="panel" label={loadingLabel}/>
+    : page?.more ? <>
+      <NextPage onVisible={more}/>
+      {fetching === root && <span className="t-meta" role="status"><AnimalLoader size="inline"/> Loading more…</span>}
+    </> : null;
   return {items, root, hasMore: !!page?.more, footer, loading: first.loading, failed: !!first.error, reload: first.reload};
 }
 
@@ -106,7 +118,7 @@ export function useFolders(q = '') {
       limit: 41, q: q || undefined, after_key: after?.name, after_id: after?.id, after_rank: after ? rank : undefined,
     });
     return {items: rows.slice(0, 40), more: rows.length > 40};
-  });
+  }, 'Loading folders…');
 }
 
 export function useFolder(id: string | undefined, folders: Array<KbFolder>) {

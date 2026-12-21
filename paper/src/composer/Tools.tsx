@@ -1,5 +1,6 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, get, go, Icon, invalidate, Popover, report, send, useData } from '../core'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import { KeyHint } from './KeyHint'
 import { animateDetails, fitHeight } from './reference.js'
 import type { BbSkill, KbExternalItem, KbToolsSettings } from '../types'
@@ -78,7 +79,9 @@ export function Slash({ anchor, close, chatId, query, insert, field }: Options &
           data-act="slash-pick" data-cmd={s.command} onMouseDown={e => e.preventDefault()} onClick={() => s.command && insert(s.command)}>
           <Icon name="wand-sparkles"/><span className="t"><mark>/{query}</mark>{s.command?.slice(query.length + 1)}
             <small>{s.name} · {s.description}</small></span>{i === current && <KeyHint label="Enter" decorative/>}</button>)
-        : <div className="mi" aria-disabled="true"><span className="t">{error?.message ?? (loading ? 'Loading…' : chatId ? query ? 'No command starts with that' : 'No commands for this agent. Find installed skills in Tools.' : 'Agent commands are available in an active chat.')}</span></div>}
+        : <div className="mi" aria-disabled="true"><span className="t">{error?.message ?? (loading
+          ? <span role="status"><AnimalLoader size="icon"/> Loading…</span>
+          : chatId ? query ? 'No command starts with that' : 'No commands for this agent. Find installed skills in Tools.' : 'Agent commands are available in an active chat.')}</span></div>}
     </div>
   </Popover>
 }
@@ -193,7 +196,8 @@ export function Tools({ anchor, close, chatId, insert }: Options) {
               </Fragment>
             })}
             {error && <p className="s9__none" role="alert">{error.message}</p>}
-            {!list.length && !error && <p className="s9__none">{loading ? 'Loading…' : 'No tool matches «' + query + '»'}</p>}</div>
+            {!list.length && !error && <p className="s9__none">{loading
+              ? <span role="status"><AnimalLoader size="inline"/> Loading…</span> : 'No tool matches «' + query + '»'}</p>}</div>
           </div>
           <div className="s9__foot"><span><KeyHint label="Arrow up"/><KeyHint label="Arrow down"/> choose</span>
             <span><KeyHint label="Enter"/> open</span><span><kbd>Space</kbd> on a switch</span></div>
@@ -215,7 +219,8 @@ export function Tools({ anchor, close, chatId, insert }: Options) {
                   <dt>Use</dt><dd>{detail.command ? 'Insert this command in your question' : setting === 'humanizer' ?
                     'Built-in style for ordinary replies' : detail.native ? 'No command for this agent' : 'The agent can read enabled instructions by name'}</dd></>}
             </dl>
-            {!!detail.native && <div className="s9s__src"><span>SKILL.md</span><pre>{source.error?.message ?? source.data ?? 'Loading…'}</pre></div>}
+            {!!detail.native && <div className="s9s__src"><span>SKILL.md</span><pre>{source.error?.message ?? source.data ??
+              <span role="status"><AnimalLoader size="icon"/> Loading…</span>}</pre></div>}
             <div className="s9s__foot">{setting ? <button type="button" className="btn ghost sm" onClick={manage}>Edit in Settings</button> :
               <small>Read-only in SKAZ · managed by {detail.origin}</small>}<span className="sp"/>
               {detail.command && <button type="button" className="btn fill sm" data-act="skill-use" data-cmd={detail.command}

@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { get, invalidate, send, toast } from '../core';
 import { halftone } from '../settings/halftone.js';
@@ -102,6 +103,7 @@ export function useScanGap(m: KbMaterial, figures?: KbFigures) {
         <b>{label} {pages.length === 1 ? 'is a picture of a page' : 'are pictures of pages'}</b>
         <p>SKAZ can’t search or cite these pages yet. It will read all scans that lack text on this computer.</p>
         <button type="button" className="btn line sm" data-act="rdr-ocr" disabled={busy} onClick={() => void read()}>
+          {busy && <AnimalLoader size="icon"/>}
           {busy ? 'Reading ' + label.toLowerCase() + '…' + count : 'Read the text on these pages'}
         </button>
         {failure && <p role="alert">{failure}</p>}

@@ -1,4 +1,5 @@
 import { WORD, WorkMark } from './reference'
+import { AnimalLoader } from '../shared/AnimalLoader'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { bbList, get, go, Icon, invalidate, Popover, report, SelectionBar, Side, Titlebar, useData, useFinder, useLook } from '../core'
 import type { KbArchivedChats, KbChatSummary } from '../types'
@@ -55,6 +56,7 @@ function useCatalog(query: string) {
   const [result, setResult] = useState<{ first: Page; page: Page }>()
   const current = result?.first === first ? result?.page ?? first : first
   const end = useRef<HTMLDivElement>(null)
+  const [fetching, setFetching] = useState<Page>()
   const [failed, setFailure] = useState<{ page: Page; reason: Error }>()
   const failure = failed && failed.page === current ? failed.reason : undefined
   useEffect(() => {
@@ -64,16 +66,18 @@ function useCatalog(query: string) {
     const observer = new IntersectionObserver(records => {
       if (!records[0]?.isIntersecting) {return}
       observer.disconnect()
+      setFetching(current)
       void loadPage(query, current).then(page => {
-        if (!disposed) {setResult({ first, page })}
+        if (!disposed) {setFetching(undefined); setResult({ first, page })}
       }, (error: unknown) => {
-        if (!disposed) { setFailure({ page: current, reason: error instanceof Error ? error : new Error('Can’t load chats.') }) }
+        if (!disposed) { setFetching(undefined); setFailure({ page: current, reason: error instanceof Error ? error : new Error('Can’t load chats.') }) }
       })
     }, { root: target.parentElement, rootMargin: '200px' })
     observer.observe(target)
     return () => { disposed = true; observer.disconnect() }
   }, [first, current, query, failure])
-  return { first, end, page: current, error: error ?? failure ?? current?.warning, reload: () => { setFailure(undefined); reload() } }
+  return { first, end, page: current, loadingMore: !!current && fetching === current,
+    error: error ?? failure ?? current?.warning, reload: () => { setFailure(undefined); reload() } }
 }
 
 function ordered(entries: Map<string, Entry>, query: string, current?: Entry) {
@@ -290,7 +294,7 @@ export default function Catalog({ current, routeId = current?.id }: { current?: 
     const timer = window.setTimeout(() => setQuery(search.trim()), 125)
     return () => window.clearTimeout(timer)
   }, [search])
-  const { first, page, end, error, reload } = useCatalog(query)
+  const { first, page, end, loadingMore, error, reload } = useCatalog(query)
   const rows = useMemo(() => ordered(new Map(page?.rows.map(row => [row.id, row])), query, current), [page, current, query])
   const ids = useMemo(() => rows.map(row => row.id), [rows])
   const stale = query !== search.trim()
@@ -386,6 +390,8 @@ export default function Catalog({ current, routeId = current?.id }: { current?: 
       <label className="field sd-search"><Icon name="search" /><input type="search" placeholder="Search chats" aria-label="Search chats"
         value={search} maxLength={300} onChange={e => { finder.clear(); setSearch(e.target.value) }} /></label>
       <div className="sd-list" key={query}>
+        {!page && !error && !rows.length && (!routeId || query) &&
+          <AnimalLoader size="panel" label={query ? 'Searching chats…' : 'Loading chats…'}/>}
         {error && <div role="alert" className="sd-foot">{error.message} <button type="button" className="btn line sm" onClick={reload}>Retry</button></div>}
         {rows.map((row, i) => {
           const label = groups[i]
@@ -410,7 +416,7 @@ export default function Catalog({ current, routeId = current?.id }: { current?: 
                   }
                 } else {handlers.onKeyDown?.(event)}
               }}>
-              {state === 'answering' || state === 'waiting' ? <WorkMark small waiting={state === 'waiting'} />
+              {state === 'waiting' || (state === 'answering' && !active) ? <WorkMark small waiting={state === 'waiting'} />
                 : <Icon name="message-circle" />}
               <span className="t">{row.title}</span>
               {state && <span className="n">{WORD[state]}</span>}
@@ -419,6 +425,7 @@ export default function Catalog({ current, routeId = current?.id }: { current?: 
           </Fragment>
         })}
         {page?.next && <div style={{ height: 1 }} ref={end} />}
+        {loadingMore && <div className="sd-foot" role="status"><AnimalLoader size="inline"/> Loading more…</div>}
         {!error && page && !page.next && !rows.length && <div className="sd-foot">No chats match.</div>}
       </div>
     </Side>

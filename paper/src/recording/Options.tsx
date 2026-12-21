@@ -9,11 +9,11 @@ import { useFolders } from '../materials/catalog';
 import {isElement,slot} from '../shared/dom';
 
 type Props = {
-  phase:'idle'|'paused'|'on';current:KbFolder;anchor:HTMLElement;
-  close:()=>void;start:()=>void;choose:(folder:KbFolder)=>Promise<void>;
+  phase:'idle'|'paused'|'on';current:KbFolder;
+  start:()=>void;choose:(folder:KbFolder)=>Promise<void>;
 };
 
-export default function Options({phase,current,anchor,start,choose,close}:Props) {
+export default function Options({phase,current,start,choose}:Props) {
   const host=useRef<HTMLDivElement>(null);
   const {items,footer}=useFolders();
   const {data:devices}=useData('settings:devices',getDevices);
@@ -73,7 +73,7 @@ export default function Options({phase,current,anchor,start,choose,close}:Props)
       if(selected){void choose(selected).catch(report);}
     }
   }
-  return <Popover anchor={anchor} onClose={close} align="end" className="recw" label="Recording options">
+  return <>
     <div style={{display:'contents'}} ref={host} onClick={e=>click(e.target)}
       onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&isElement(e.target)&&e.target.getAttribute('data-act')==='rec-mic'){e.preventDefault();click(e.target);}}}/>
     {createPortal(footer,tail)}
@@ -85,5 +85,5 @@ export default function Options({phase,current,anchor,start,choose,close}:Props)
           {device.deviceId===(devices?.mic||'') && <Icon name="check" className="ck"/>}
         </button>)}
     </Popover>}
-  </Popover>;
+  </>;
 }

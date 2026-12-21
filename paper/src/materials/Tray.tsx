@@ -1,3 +1,4 @@
+import { AnimalLoader } from '../shared/AnimalLoader';
 import { isPageHidden } from '../shared/visibility';
 import { memo, useEffect, useRef, useState } from 'react';
 import { Icon, go, notifyResult, report } from '../core';
@@ -121,6 +122,7 @@ export function IntakeTray() {
     {removal && <RemovalDialog removal={removal} close={() => setRemoval(undefined)}/>}
     {!!rows.length && <section ref={panel} className="it-tray" role="status" aria-label="Adding materials" data-done={!left}>
       <div className="it-head">
+        {!!left && <AnimalLoader size="inline"/>}
         <div className="it-ht">
           <b>{left ? 'Reading ' + units(left) : units(complete) + ' added'}</b>
           <small>{left ? 'into ' + where + ' · you can keep working' : 'in ' + where}</small>

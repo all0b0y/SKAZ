@@ -1,5 +1,6 @@
 import { Fragment, useState } from 'react';
 import { Brand, get, Icon, send, useData, useRoute } from '../core';
+import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbAgentUpdates } from '../types';
 import { isEngine } from '../composer/models';
 import { AROW } from './paperObjects';
@@ -67,6 +68,8 @@ function SettingsBody({account,row,agent}:{account?:string;row?:string;agent?:st
   return <div className="p54 set-g" data-row={modelLink?row:undefined}>
     <h2>Accounts</h2><p>Sign in or paste a key once. Any agent you allow can use it.</p>
     <Failure {...accounts}/>
+    {!scope && ((!accounts.data && accounts.loading) || (!catalog.statuses.data && catalog.statuses.loading)) &&
+      <AnimalLoader size="panel" label="Checking accounts and agents…"/>}
     {accounts.data && <Accounts data={accounts.data} catalog={catalog} target={target} open={open} models={models}/>}
     <AgentRows initial={modelLink?undefined:agent} data={accounts.data} catalog={catalog} models={models}/>
     {scope && <AccountModels catalog={catalog} scope={scope} onClose={()=>models(undefined)}

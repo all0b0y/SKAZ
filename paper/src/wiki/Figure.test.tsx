@@ -37,7 +37,7 @@ const material: KbMaterial = {
   origin: null, fragments: [], correction_counts: { applied: 0, doubtful: 0 }, translation: null, excluded_count: 0,
   wiki: { state: 'not_in_wiki', note_page_id: null, concept_count: 0, job_id: null, error: null, error_code: null },
 };
-const clips = { rows: [], error: null, add: vi.fn(), remove: vi.fn() };
+const clips = { rows: [], error: null, loading: false, add: vi.fn(), remove: vi.fn() };
 const rect = { x: 0, y: 0, w: .9, h: .9 };
 const caption = 'Fig. 1. Growth over time';
 const figure: KbFigure = { id: 'fig-1-1', page: 1, source: 'vector', caption, rect, data: null, regions: [] };

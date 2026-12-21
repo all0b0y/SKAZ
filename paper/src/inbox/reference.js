@@ -10,7 +10,6 @@ SK.ui = {
     `<button class="sd-row" data-act="${act}" ${attrs}${current ? ' aria-current="true"' : ''}>${icon ? ic(icon) : ''}<span class="t">${text}</span>${extra}${n !== null && n !== undefined ? `<span class="n">${n}</span>` : ''}</button>`,
   pageHead: ({ title, meta = '', actions = '' }) =>
     `<header class="pg-head"><h1 class="pg-title">${title}</h1>${meta ? `<div class="pg-meta">${meta}</div>` : ''}${actions ? `<div class="pg-actions">${actions}</div>` : ''}</header>`,
-  st: (label, tone = '', icon = '') => `<span class="st"${tone ? ` data-tone="${tone}"` : ''}>${icon ? ic(icon, icon === 'loader-circle' ? 'spin' : '') : ''}${label}</span>`,
   empty: ({ title, text = '', action = '' }) => `<div class="empty"><div class="empty__art" data-fx="halftone" aria-hidden="true"></div><h3>${title}</h3>${text ? `<p>${text}</p>` : ''}${action}</div>`,
   seg: (items, cur, act, label = '') => `<div class="seg" role="group"${label ? ` aria-label="${esc(label)}"` : ''}>${items.map(([v, l, i]) =>
     `<button type="button" data-act="${act}" data-v="${v}" aria-pressed="${v === cur}">${i ? ic(i) : ''}${l}</button>`).join('')}</div>`,
