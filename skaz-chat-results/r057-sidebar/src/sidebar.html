@@ -1,0 +1,1250 @@
+<!doctype html>
+<html lang="ru" data-theme="light" data-bg="paper" data-side="open" data-screen="chats" data-bottom="explore" data-trace="log">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SKAZ · r057 · боковая панель и страницы</title>
+<style>
+/*@FONTS@*/
+:root { --ease: cubic-bezier(.16, 1, .3, 1); --sqk: 1; --f: 'SKAZ Inter', ui-sans-serif, -apple-system, 'Segoe UI', sans-serif;
+  --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace; }
+@supports (corner-shape: squircle) { :root { --sqk: 1.55; } }
+[data-theme=light] { color-scheme: light;
+  --page: #e6e3dc; --rail: #efede8; --side: #f8f7f3; --bg: #fffefb; --raise: #ebe9e3; --text: #1d1c1a; --muted: #716e67;
+  --muted-strong: #3b3936; --fill: #201f1d; --on-fill: #f6f5f1; --accent: #1f3bd8; --on-accent: #fff; --ok: #2f7a52; --danger: #b8463c;
+  --edge: 0 0 0 1px rgb(40 30 20 / .07); --lift: 0 1px 2px rgb(40 30 20 / .05), 0 10px 34px rgb(40 30 20 / .09);
+  --win-shadow: 0 40px 90px rgb(40 30 20 / .16), 0 0 0 1px rgb(40 30 20 / .1); --dot: rgb(25 25 35 / .2); }
+[data-theme=dark] { color-scheme: dark;
+  --page: #080808; --rail: #0f0f0e; --side: #181816; --bg: #1c1c1a; --raise: #272723; --text: #ecebe6; --muted: #9b988f;
+  --muted-strong: #d0cec7; --fill: #ecebe6; --on-fill: #151513; --accent: #8a9bff; --on-accent: #0b0b0b; --ok: #7cc9a0; --danger: #f08a80;
+  --edge: 0 0 0 1px rgb(255 255 255 / .07); --lift: 0 12px 40px rgb(0 0 0 / .45);
+  --win-shadow: 0 40px 90px rgb(0 0 0 / .6), 0 0 0 1px rgb(255 255 255 / .08); --dot: rgb(0 0 0 / .45); }
+:root { --line: color-mix(in oklab, var(--text) 10%, transparent); --line-strong: color-mix(in oklab, var(--text) 17%, transparent);
+  --hover: color-mix(in oklab, var(--text) 6%, transparent); --press: color-mix(in oklab, var(--text) 10%, transparent);
+  --accent-soft: color-mix(in oklab, var(--accent) 12%, transparent); }
+
+* { box-sizing: border-box; margin: 0; }
+html, body { background: var(--page); color: var(--text); font: 13px/1.45 var(--f); -webkit-font-smoothing: antialiased; }
+html, .pg, .mid { scrollbar-width: none; } ::-webkit-scrollbar { display: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+input { font: inherit; color: inherit; background: none; border: 0; outline: none; min-width: 0; }
+input::placeholder { color: var(--muted); }
+kbd { font: inherit; }
+.i { width: var(--is, 18px); height: var(--is, 18px); fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block; }
+.mark { width: var(--ms, 18px); height: var(--ms, 18px); flex: none; display: block; border-radius: 22%; overflow: hidden; }
+.spin { animation: spin 900ms linear infinite; }
+@keyframes spin { to { rotate: 360deg; } }
+.sp { flex: 1; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* ------------------------------------------------------------ storybook bar */
+.bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; padding: 12px 28px;
+  background: color-mix(in oklab, var(--page) 86%, transparent); backdrop-filter: blur(16px); }
+.bar h1 { font: 760 15px/1.2 var(--f); letter-spacing: -0.01em; margin-right: auto; }
+.bar h1 small { color: var(--muted); font-weight: 500; margin-left: 8px; }
+.seg { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
+.seg__in { display: inline-flex; padding: 3px; border-radius: 10px; background: color-mix(in oklab, var(--text) 7%, transparent); }
+.seg__in button { height: 26px; padding: 0 10px; border-radius: 7px; color: var(--muted-strong); font-size: 12.5px; font-weight: 540; transition: background-color 120ms, color 120ms; }
+.seg__in button[aria-pressed=true] { background: var(--bg); color: var(--text); box-shadow: var(--edge); }
+.seg.dim { opacity: .45; }
+
+/* ------------------------------------------------------------ stage + window */
+.stage { padding: 8px 28px 36px; display: flex; justify-content: center; }
+.fit { width: 1320px; height: 880px; flex: none; transform-origin: top left; }
+.win { position: relative; width: 1320px; height: 880px; border-radius: 16px; overflow: hidden; display: grid; gap: 10px; padding: 10px;
+  grid-template-columns: var(--sw) minmax(0, 1fr); background: var(--rail); box-shadow: var(--win-shadow);
+  transition: grid-template-columns 260ms var(--ease); --sw: 292px; isolation: isolate; }
+[data-side=closed] .win { --sw: 64px; }
+[data-bg=wall][data-theme=light] .win { background:
+  radial-gradient(circle, var(--dot) .9px, transparent 1.35px) 0 0 / 4px 4px,
+  linear-gradient(200deg, rgb(255 255 255 / .38), transparent 46%),
+  repeating-linear-gradient(118deg, #c8b6a3 0 44px, #a6afbd 44px 62px, #e2d6c7 62px 104px, #7d8898 104px 112px, #d3c5b4 112px 160px, #98a4b4 160px 178px, #ece3d6 178px 214px); }
+[data-bg=wall][data-theme=dark] .win { background:
+  radial-gradient(circle, var(--dot) .9px, transparent 1.35px) 0 0 / 4px 4px,
+  linear-gradient(200deg, rgb(255 255 255 / .06), transparent 46%),
+  repeating-linear-gradient(118deg, #3a322b 0 44px, #2a2f37 44px 62px, #4a4138 62px 104px, #1d2129 104px 112px, #40382f 112px 160px, #262c35 160px 178px, #51473c 178px 214px); }
+
+/* ------------------------------------------------------------ sidebar card */
+.sb { position: relative; z-index: 3; min-width: 0; border-radius: calc(20px * var(--sqk)); corner-shape: squircle;
+  background: var(--side); box-shadow: var(--edge), var(--lift); }
+[data-bg=wall] .sb { background: color-mix(in oklab, var(--side) 84%, transparent); backdrop-filter: blur(30px) saturate(1.35); }
+.sb-wide, .sb-rail { position: absolute; top: 0; bottom: 0; left: 0; display: flex; flex-direction: column; transition: opacity 180ms, translate 260ms var(--ease); }
+.sb-wide { width: 292px; padding: 14px 12px 12px; overflow: hidden; border-radius: inherit; }
+.sb-rail { width: 64px; padding: 14px 0 12px; align-items: center; gap: 4px; opacity: 0; pointer-events: none; translate: 8px 0; }
+[data-side=closed] .sb-wide { opacity: 0; pointer-events: none; translate: -16px 0; }
+[data-side=closed] .sb-rail { opacity: 1; pointer-events: auto; translate: 0 0; transition-delay: 90ms; }
+[data-side=closed] .sb { overflow: visible; }
+[data-side=open] .sb { overflow: hidden; }
+
+.lights { display: flex; gap: 8px; height: 12px; margin: 0 0 8px 6px; flex: none; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: color-mix(in oklab, var(--text) 16%, transparent); }
+.sb-rail .lights { gap: 6px; margin: 0 0 14px; }
+
+.ib { width: 32px; height: 32px; display: grid; place-items: center; border-radius: calc(10px * var(--sqk)); corner-shape: squircle; color: var(--muted);
+  position: relative; --is: 18px; transition: background-color 120ms, color 120ms, scale 120ms; flex: none; }
+.ib:hover { background: var(--hover); color: var(--text); }
+.ib:active { scale: .94; }
+.ib.box { box-shadow: inset 0 0 0 1px var(--line-strong); background: var(--bg); color: var(--muted-strong); }
+.ib.sm { width: 28px; height: 28px; --is: 16px; }
+.ib .dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--side); }
+
+.brand { display: flex; align-items: center; gap: 2px; height: 42px; padding: 0 0 0 8px; margin-bottom: 8px; flex: none; }
+.brand .wm { margin-right: auto; height: 26px; width: auto; color: var(--text); cursor: pointer; overflow: visible; }
+.wm rect { transition: translate 700ms var(--ease), opacity 500ms; }
+.wm.scatter rect { transition: translate 520ms var(--ease), opacity 420ms; }
+
+.new { display: flex; align-items: center; gap: 11px; height: 44px; padding: 0 14px 0 15px; margin: 0 0 12px; border-radius: calc(14px * var(--sqk)); flex: none;
+  corner-shape: squircle; background: var(--fill); color: var(--on-fill); font-size: 14.5px; font-weight: 580; --is: 18px;
+  transition: background-color 140ms, scale 140ms var(--ease); }
+.new:hover { background: color-mix(in oklab, var(--fill), var(--on-fill) 9%); }
+.new:active { scale: .985; }
+.new kbd { margin-left: auto; font: 500 12px var(--mono); letter-spacing: .14em; opacity: .58; }
+
+.hl-list { position: relative; flex: none; }
+.hl { position: absolute; left: 0; top: 0; width: 0; height: 0; border-radius: calc(11px * var(--sqk)); corner-shape: squircle; background: var(--hover);
+  opacity: 0; pointer-events: none; transition: top 150ms var(--ease), height 150ms var(--ease), left 150ms var(--ease), width 150ms var(--ease), opacity 120ms; }
+.hl.off { transition: opacity 120ms; }
+.row { position: relative; z-index: 1; width: 100%; height: 34px; display: flex; align-items: center; gap: 12px; padding: 0 10px 0 11px;
+  border-radius: calc(11px * var(--sqk)); corner-shape: squircle; color: var(--muted-strong); font-size: 14.5px; font-weight: 480; --is: 18px;
+  transition: color 120ms, background-color 120ms; }
+.row > .i:first-child, .row > .mark:first-child { color: var(--muted); }
+.row:hover { color: var(--text); }
+.row .t { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.row .n { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; flex: none; }
+.row kbd.n { font: 500 11.5px var(--mono); letter-spacing: .14em; }
+.row[aria-current] { background: var(--raise); color: var(--text); font-weight: 560; }
+.row[aria-current] > .i:first-child { color: var(--text); }
+.row .due { min-width: 20px; height: 18px; padding: 0 6px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 11.5px; font-weight: 650;
+  display: grid; place-items: center; flex: none; font-variant-numeric: tabular-nums; }
+
+.rule { height: 1px; background: var(--line); margin: 10px 4px 10px; flex: none; }
+.lbl { display: flex; align-items: center; height: 26px; padding: 0 2px 0 11px; margin: 0 0 2px; color: var(--muted); flex: none;
+  font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.lbl .ib { width: 26px; height: 26px; --is: 16px; }
+.lbl + .hl-list + .lbl, .hl-list + .lbl { margin-top: 10px; }
+.sfield { display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 11px; margin: 0 0 8px; border-radius: calc(11px * var(--sqk)); corner-shape: squircle;
+  background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: 14px; --is: 16px; flex: none; }
+.sfield input { flex: 1; }
+
+/* the middle of the sidebar belongs to the open section: its own panel from the app, moved here unchanged */
+.mid { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 22px), transparent); mask-image: linear-gradient(#000 calc(100% - 22px), transparent); padding-bottom: 18px; }
+.mid.swap { animation: midin 220ms var(--ease); }
+@keyframes midin { from { opacity: 0; translate: 0 6px; } }
+.foot { padding: 10px 11px 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+
+/* open folder tree */
+.fold { height: 38px; background: var(--raise); color: var(--text); font-weight: 560; }
+.fold > .i:first-child { color: var(--text); }
+.fold .chev { color: var(--muted); --is: 16px; transition: rotate 200ms var(--ease); }
+.fold[aria-expanded=false] { background: transparent; }
+.fold[aria-expanded=false] .chev { rotate: -90deg; }
+.tree { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 220ms var(--ease), opacity 160ms; }
+.tree > div { overflow: hidden; }
+.fold[aria-expanded=false] + .tree { grid-template-rows: 0fr; opacity: 0; }
+.tree ul { list-style: none; padding: 4px 0 2px 34px; position: relative; --tree: color-mix(in oklab, var(--side), var(--text) 17%); }
+.tree li { position: relative; }
+.tree li::before { content: ''; position: absolute; left: -14px; top: -4px; width: 12px; height: calc(50% + 4px);
+  border-left: 1px solid var(--tree); border-bottom: 1px solid var(--tree); border-bottom-left-radius: 9px; }
+.tree li:not(:last-child)::after { content: ''; position: absolute; left: -14px; top: 50%; bottom: -4px; border-left: 1px solid var(--tree); }
+.tree .row { height: 32px; font-size: 14px; gap: 10px; padding-left: 8px; --is: 17px; }
+.state { font-size: 12.5px; color: var(--muted); flex: none; }
+
+/* the chat's own work marks, as in the app now: a spinning ring while working, a quiet dot when it needs you */
+.gw { width: 18px; height: 18px; display: grid; place-items: center; flex: none; color: var(--accent); --is: 15px; }
+.wait { width: 18px; height: 18px; display: grid; place-items: center; flex: none; }
+.wait i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+
+/* bottom card, two variants */
+.bc { flex: none; margin-top: 8px; border-radius: calc(16px * var(--sqk)); corner-shape: squircle; background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--line); padding: 6px; }
+.bc-search { display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 8px 0 10px; color: var(--muted); --is: 17px; font-size: 14px; }
+.bc-search input { flex: 1; color: var(--text); }
+.bc-search kbd { font: 500 11.5px var(--mono); color: var(--muted); }
+.bc-run { width: 100%; display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 8px 0 10px; border-radius: calc(11px * var(--sqk)); corner-shape: squircle;
+  box-shadow: 0 -1px 0 var(--line); font-size: 13.5px; color: var(--muted-strong); --is: 15px; transition: background-color 120ms; }
+.bc-run:hover { background: var(--hover); }
+.bc-run .t { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bc-run .n { color: var(--muted); font-size: 12.5px; }
+.bc-run > .i:last-child { color: var(--muted); }
+.bc-last { width: 100%; display: block; padding: 8px 10px 10px; border-radius: calc(13px * var(--sqk)); corner-shape: squircle; transition: background-color 120ms; }
+.bc-last:hover { background: var(--hover); }
+.bc-k { display: flex; align-items: center; height: 20px; color: var(--muted); font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.bc-k kbd { margin-left: auto; letter-spacing: .08em; text-transform: none; }
+.bc-row { display: flex; align-items: center; gap: 9px; margin-top: 6px; font-size: 14.5px; }
+.bc-row b { flex: 1; min-width: 0; font-weight: 580; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bc-q { display: block; margin: 4px 0 0 27px; color: var(--muted); font-size: 13px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+.vault { flex: none; display: flex; align-items: center; gap: 12px; height: 54px; margin-top: 6px; padding: 0 10px 0 8px; border-radius: calc(14px * var(--sqk));
+  corner-shape: squircle; transition: background-color 120ms; }
+.vault:hover { background: var(--hover); }
+.ava { width: 36px; height: 36px; border-radius: 50%; background: var(--raise); display: grid; place-items: center; flex: none; box-shadow: inset 0 0 0 1px var(--line); }
+.ava svg { width: 22px; height: 22px; }
+.vault .t { flex: 1; min-width: 0; line-height: 1.3; }
+.vault b { display: block; font-size: 14.5px; font-weight: 580; }
+.vault small { color: var(--muted); font-size: 12.5px; }
+.vault > .i { color: var(--muted); --is: 16px; }
+
+/* rail (collapsed) */
+.ri { width: 40px; height: 40px; display: grid; place-items: center; position: relative; color: var(--muted); border-radius: calc(12px * var(--sqk));
+  corner-shape: squircle; --is: 20px; --ms: 20px; transition: background-color 120ms, color 120ms; flex: none; }
+.ri:hover { background: var(--hover); color: var(--text); }
+.ri.box { box-shadow: inset 0 0 0 1px var(--line-strong); background: var(--bg); color: var(--muted-strong); --is: 18px; width: 36px; height: 36px; }
+.ri.fill { background: var(--fill); color: var(--on-fill); margin: 6px 0 8px; }
+.ri[aria-current] { background: var(--raise); color: var(--text); }
+.ri .dot { position: absolute; top: 8px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--side); }
+.ri .gw { position: absolute; right: 0; bottom: 0; width: 15px; height: 15px; border-radius: 50%; background: var(--side); --is: 12px; }
+.ri .ava { width: 34px; height: 34px; }
+.ri .lab { position: absolute; left: 0; top: 0; height: 40px; display: flex; align-items: center; gap: 12px; padding: 0 14px 0 10px; white-space: nowrap;
+  border-radius: calc(12px * var(--sqk)); corner-shape: squircle; background: var(--fill); color: var(--on-fill); font-size: 13.5px; font-weight: 600;
+  pointer-events: none; opacity: 0; clip-path: inset(0 calc(100% - 40px) 0 0 round 12px); transition: clip-path 140ms var(--ease), opacity 80ms; z-index: 5; }
+.ri .lab small { opacity: .6; font-weight: 500; }
+.ri:hover .lab { opacity: 1; clip-path: inset(0 0 0 0 round 12px); transition-delay: 300ms, 300ms; }
+.ri.box .lab { top: -2px; }
+.rsp { flex: 1; }
+.rrule { width: 24px; height: 1px; background: var(--line); margin: 6px 0; flex: none; }
+
+/* ------------------------------------------------------------ main column */
+.mc { position: relative; min-width: 0; display: grid; grid-template-rows: 40px minmax(0, 1fr); }
+[data-bg=wall] .mc { border-radius: calc(20px * var(--sqk)); corner-shape: squircle; padding: 0 6px 6px;
+  background: color-mix(in oklab, var(--rail) 80%, transparent); backdrop-filter: blur(30px) saturate(1.35); box-shadow: var(--edge), var(--lift); }
+.tb { display: flex; align-items: center; gap: 2px; padding: 0 6px; min-width: 0; }
+.tab { height: 30px; min-width: 96px; max-width: 230px; flex: 0 1 230px; display: flex; align-items: center; gap: 7px; padding: 0 11px;
+  border-radius: calc(10px * var(--sqk)); corner-shape: squircle; color: var(--muted); font-size: 12.5px; font-weight: 540; --is: 14px;
+  white-space: nowrap; overflow: hidden; transition: background-color 120ms, color 120ms; }
+.tab span { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+.tab:hover { background: var(--hover); color: var(--text); }
+.tab[aria-selected=true] { background: var(--bg); color: var(--text); box-shadow: var(--edge); }
+.tab .w { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+
+.sheet { position: relative; overflow: hidden; background: var(--bg); border-radius: calc(16px * var(--sqk)); corner-shape: squircle; box-shadow: var(--edge); }
+.sheet > .view { position: absolute; inset: 0; animation: midin 220ms var(--ease); }
+
+/* chat */
+.ch-head { position: absolute; top: 0; left: 0; right: 0; z-index: 6; height: 56px; display: flex; align-items: center; gap: 4px; padding: 0 14px 0 22px; }
+.ch-head h2 { flex: 1; min-width: 0; font: 650 15px/1.2 var(--f); letter-spacing: -0.01em; opacity: 0; }
+.webchip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; margin-right: 6px; border-radius: 99px;
+  box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--muted-strong); font-size: 12.5px; font-weight: 540; --is: 14px; }
+.webchip .i { color: var(--muted); }
+.thread { position: absolute; inset: 0; overflow: hidden; padding: 72px 0 170px; }
+.col { width: min(720px, calc(100% - 96px)); margin: 0 auto; font-size: 15px; line-height: 1.62; color: color-mix(in oklab, var(--text) 92%, transparent); }
+.you { margin-left: auto; width: fit-content; max-width: 78%; padding: 10px 16px; border-radius: calc(18px * var(--sqk)); corner-shape: squircle;
+  background: var(--raise); color: var(--text); margin-bottom: 30px; }
+.col p { margin: 0 0 14px; text-wrap: pretty; }
+.col ul { padding-left: 20px; margin: 0 0 16px; }
+.col li { margin: 0 0 6px; }
+.col li::marker { color: var(--muted); }
+.ref { display: inline-flex; align-items: center; gap: 6px; vertical-align: 1px; height: 24px; padding: 0 9px 0 7px; border-radius: 99px; background: var(--raise);
+  font-size: 12.5px; font-weight: 540; line-height: 1; color: var(--muted-strong); --is: 13px; }
+.ref .i { color: var(--muted); }
+.working { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; margin-top: 6px; }
+.caret { display: inline-block; width: 2px; height: 1.05em; vertical-align: -2px; margin-left: 2px; background: var(--text); animation: blink 1.1s steps(2, start) infinite; }
+@keyframes blink { to { visibility: hidden; } }
+.composer { position: absolute; left: 50%; bottom: 22px; translate: -50% 0; width: min(760px, calc(100% - 64px)); border-radius: calc(22px * var(--sqk));
+  corner-shape: squircle; background: color-mix(in oklab, var(--bg) 82%, transparent); backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: 0 0 0 1px var(--line-strong), 0 10px 30px rgb(0 0 0 / .06); padding: 14px 12px 10px 18px; }
+.composer .ph { color: var(--muted); font-size: 15px; height: 26px; }
+.composer .tools { display: flex; align-items: center; gap: 4px; margin-top: 8px; margin-left: -8px; }
+.composer .scope { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border-radius: 99px;
+  box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--muted-strong); font-size: 12.5px; font-weight: 540; --is: 14px; margin-left: 4px; }
+.composer .model { color: var(--muted); font-size: 12.5px; margin-right: 6px; display: inline-flex; align-items: center; gap: 6px; --ms: 15px; }
+.composer .send { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: var(--fill); color: var(--on-fill); }
+.composer .send i { width: 11px; height: 11px; border-radius: 2.5px; background: currentColor; }
+
+/* ------------------------------------------------------------ section pages, in the sidebar's language
+   Port rule: the app keeps its markup and its data. These rules replace shell.css .pg-head/.pg-title/.pg-meta and the page CSS.
+   1. One title per screen. The top bar says where you are: section › what the sidebar has selected. The sheet has no heading.
+   2. Labels are the sidebar's mono caps (.lbl, .sec, th, .card .h). Counts sit on the right, as in a sidebar row.
+   3. Lists are the sidebar's rows: no rules between them, a squircle highlight slides to the row under the pointer, the open row is on --raise.
+   4. Panels are the sidebar's cards: squircle with a 1px inset line. The selected-item panel is a small sidebar on the right (--side). */
+
+/* top bar of a section: where you are, the page's numbers, its one action */
+.crumb { flex: none; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 8px; color: var(--muted); font-size: 13px; font-weight: 540;
+  --is: 15px; white-space: nowrap; }
+.crumb > .i:first-child { color: var(--muted-strong); margin-right: 2px; }
+.crumb .up { color: var(--muted-strong); font-weight: 560; transition: color 120ms; }
+.crumb .up:hover { color: var(--text); }
+.crumb .gt { --is: 13px; color: var(--muted); opacity: .7; }
+.crumb b { color: var(--text); font-weight: 600; }
+.crumb .pick { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 7px 0 8px; border-radius: calc(9px * var(--sqk)); corner-shape: squircle;
+  color: var(--text); font-weight: 600; --is: 14px; transition: background-color 120ms; }
+.crumb .pick:hover { background: var(--hover); }
+.crumb .pick .i { color: var(--muted); }
+.tmeta { display: flex; align-items: center; gap: 14px; min-width: 0; overflow: hidden; height: 16px; margin-left: 8px; padding-left: 14px;
+  box-shadow: inset 1px 0 0 var(--line-strong); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.tmeta b { color: var(--muted-strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tb > .btn { margin-right: 2px; }
+
+.pg { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; }
+.pg-in { max-width: 1000px; margin: 0 auto; padding: 22px 36px 80px; }
+.t-meta { color: var(--muted); font-size: 12.5px; }
+
+/* a page section label is the sidebar's .lbl at page width */
+.sec { display: flex; align-items: center; gap: 10px; min-height: 28px; margin: 30px 0 4px; padding: 0 12px; color: var(--muted);
+  font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.sec .note, .card .h .note, .tr-h .note { margin-left: auto; color: var(--muted); font: 12.5px var(--f); letter-spacing: 0; text-transform: none; }
+.lbl .n { margin-right: 10px; font: 12.5px var(--f); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+
+/* buttons: the sidebar's dark "New chat" is the primary, everything else is a quiet line */
+.btn { height: 32px; display: inline-flex; align-items: center; gap: 7px; padding: 0 13px; border-radius: calc(11px * var(--sqk)); corner-shape: squircle;
+  font-size: 13px; font-weight: 560; --is: 15px; white-space: nowrap; flex: none; transition: background-color 120ms, color 120ms, scale 140ms var(--ease); }
+.btn:active { scale: .97; }
+.btn.fill { background: var(--fill); color: var(--on-fill); }
+.btn.fill:hover { background: color-mix(in oklab, var(--fill), var(--on-fill) 9%); }
+.btn.line { box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--muted-strong); }
+.btn.ghost { color: var(--muted-strong); }
+.btn.line:hover, .btn.ghost:hover { background: var(--hover); color: var(--text); }
+.btn.sm { height: 28px; padding: 0 11px; font-size: 12.5px; border-radius: calc(9px * var(--sqk)); }
+.btn.lg { height: 40px; padding: 0 16px; font-size: 14px; border-radius: calc(13px * var(--sqk)); }
+.btn kbd { margin-left: 4px; font: 500 11.5px var(--mono); opacity: .58; }
+
+/* toolbar: pickers look like the sidebar's search field */
+.tools-row { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; }
+.pk { height: 32px; display: inline-flex; align-items: center; gap: 7px; padding: 0 9px 0 11px; border-radius: calc(11px * var(--sqk)); corner-shape: squircle;
+  box-shadow: inset 0 0 0 1px var(--line); color: var(--muted-strong); font: 13px var(--f); letter-spacing: 0; text-transform: none; --is: 15px;
+  cursor: pointer; white-space: nowrap; transition: background-color 120ms; }
+.pk:hover { background: var(--hover); }
+.pk b { font-weight: 560; color: var(--text); }
+.pk .i { color: var(--muted); }
+.pk .i:last-child { --is: 14px; }
+.pk.sm { height: 28px; padding: 0 7px 0 9px; font-size: 12.5px; border-radius: calc(9px * var(--sqk)); }
+.vseg { display: inline-flex; gap: 2px; padding: 3px; border-radius: calc(11px * var(--sqk)); corner-shape: squircle; box-shadow: inset 0 0 0 1px var(--line); }
+.vseg button { min-width: 28px; height: 26px; padding: 0 8px; display: grid; place-items: center; border-radius: calc(8px * var(--sqk)); corner-shape: squircle;
+  color: var(--muted); font-size: 12.5px; font-weight: 540; --is: 15px; transition: background-color 120ms, color 120ms; }
+.vseg button:hover { color: var(--text); }
+.vseg button[aria-pressed=true] { background: var(--raise); color: var(--text); }
+.field { display: flex; align-items: center; gap: 8px; height: 32px; width: 240px; padding: 0 11px; border-radius: calc(11px * var(--sqk)); corner-shape: squircle;
+  box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: 13px; --is: 15px; }
+.field input { flex: 1; color: var(--text); }
+
+/* kind tabs are sidebar rows laid side by side */
+.tabs { display: flex; flex-wrap: wrap; gap: 2px; margin: 0 0 10px; }
+.tabs button { height: 32px; padding: 0 11px; display: inline-flex; align-items: center; gap: 8px; border-radius: calc(11px * var(--sqk)); corner-shape: squircle;
+  color: var(--muted-strong); font-size: 13.5px; font-weight: 480; transition: background-color 120ms, color 120ms; }
+.tabs button:hover { background: var(--hover); color: var(--text); }
+.tabs button[aria-selected=true] { background: var(--raise); color: var(--text); font-weight: 560; }
+.tabs .n { color: var(--muted); font-size: 12px; font-weight: 480; font-variant-numeric: tabular-nums; }
+
+/* tables: rows without rules; .hl slides behind them, as in the sidebar */
+.tbl { position: relative; z-index: 1; width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
+.tbl th { height: 30px; padding: 0 12px; text-align: left; vertical-align: middle; white-space: nowrap; color: var(--muted);
+  font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.tbl td { height: 50px; padding: 0 12px; vertical-align: middle; color: var(--muted-strong); white-space: nowrap; transition: color 120ms; }
+.tbl th:first-child, .tbl td:first-child { width: 100%; max-width: 0; }
+.tbl tbody tr { cursor: pointer; }
+.tbl tbody tr:hover td { color: var(--text); }
+.tbl tr[aria-selected=true] td { background: var(--raise); color: var(--text); }
+.tbl td:first-child { border-radius: calc(11px * var(--sqk)) 0 0 calc(11px * var(--sqk)); }
+.tbl td:last-child { border-radius: 0 calc(11px * var(--sqk)) calc(11px * var(--sqk)) 0; }
+.tbl .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.cell { display: flex; align-items: center; gap: 12px; min-width: 0; --is: 18px; }
+.cell > .i { color: var(--muted); }
+.cell .tx { flex: 1; min-width: 0; }
+.cell .tl { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cell .tl b { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); font-size: 14px; font-weight: 540; }
+.cell small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 12.5px; }
+.cell .mst, .cell .wk-pend { flex: none; }
+.cell.sm { gap: 8px; --is: 15px; color: var(--muted-strong); font-size: 12.5px; }
+.cell.sm .t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mst { display: inline-flex; align-items: center; gap: 7px; color: var(--muted-strong); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.mst i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.mst[data-tone=accent] i { background: var(--accent); } .mst[data-tone=warn] i { background: #c2862b; } .mst[data-tone=ok] i { background: var(--ok); }
+.wk-pend { font-style: normal; font-size: 11.5px; color: var(--accent); font-weight: 600; }
+.meter { display: inline-block; flex: none; width: 54px; height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; vertical-align: middle; }
+.meter i { display: block; height: 100%; border-radius: inherit; background: var(--text); }
+.read { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.duen { font-weight: 650; color: var(--accent); }
+
+/* plain list items (tests, finds) are bigger sidebar rows */
+.item { position: relative; z-index: 1; width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: calc(12px * var(--sqk));
+  corner-shape: squircle; color: var(--muted-strong); --is: 18px; }
+.item > .i:first-child { color: var(--muted); }
+.item .t { flex: 1; min-width: 0; }
+.item b { display: block; color: var(--text); font-size: 14px; font-weight: 540; }
+.item small { display: block; color: var(--muted); font-size: 12.5px; }
+.score { display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; }
+
+/* cards: the sidebar's bottom card, on the sheet */
+.card { border-radius: calc(16px * var(--sqk)); corner-shape: squircle; box-shadow: inset 0 0 0 1px var(--line); padding: 12px 16px 16px; }
+.card .h { display: flex; align-items: center; gap: 10px; min-height: 24px; color: var(--muted); font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+
+/* the selected item: a small sidebar on the right (materials) or floating over the canvas (graph) */
+.insp { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 8px 8px 8px 0; border-radius: calc(16px * var(--sqk)); corner-shape: squircle;
+  background: var(--side); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.insp-in { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 10px 22px;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 22px), transparent); mask-image: linear-gradient(#000 calc(100% - 22px), transparent); }
+.insp h3 { padding: 0 8px; font: 650 17px/1.25 var(--f); letter-spacing: -0.015em; text-wrap: balance; }
+.insp .by { padding: 3px 8px 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.insp .acts { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 6px 2px; }
+.insp .lbl { padding-left: 8px; margin-top: 16px; }
+.insp-in > .lbl:first-child { margin-top: -4px; }
+.insp .row { height: 32px; font-size: 14px; gap: 10px; padding-left: 8px; --is: 17px; }
+.insp-foot { display: flex; gap: 6px; padding: 10px 14px 14px; box-shadow: 0 -1px 0 var(--line); }
+.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; margin: 12px 0 0; padding: 0 8px; font-size: 13px; }
+.kv dt, .kv dd { min-height: 30px; display: flex; align-items: center; }
+.kv dt { color: var(--muted); }
+.kv dd { justify-content: flex-end; min-width: 0; color: var(--muted-strong); font-variant-numeric: tabular-nums; }
+.kv .ell { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.insp.float { position: absolute; z-index: 3; top: 12px; right: 12px; width: 300px; max-height: calc(100% - 76px); margin: 0;
+  background: color-mix(in oklab, var(--side) 90%, transparent); backdrop-filter: blur(20px) saturate(1.3); box-shadow: inset 0 0 0 1px var(--line), var(--lift); }
+
+/* materials: the list and the selected material */
+.mt { display: grid; grid-template-columns: minmax(0, 1fr) 300px; height: 100%; }
+.mt > .pg { position: relative; }
+.mt .pg-in { padding: 22px 22px 80px 28px; }
+
+/* graph */
+.g54 { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.g54-top { display: flex; align-items: center; gap: 6px; padding: 12px 12px 0; position: relative; z-index: 2; }
+.g54-c { position: relative; flex: 1; min-height: 0; }
+.g54-c svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.g54-c line { stroke: var(--line-strong); stroke-width: 1; }
+.g54-c circle.c { fill: var(--text); } .g54-c circle.m { fill: var(--bg); stroke: var(--muted); stroke-width: 1.5; }
+.g54-c circle.on { stroke: var(--accent); stroke-width: 3; }
+.g54-c text { fill: var(--muted-strong); font: 500 11.5px var(--f); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.g54-leg { position: absolute; left: 20px; bottom: 18px; display: flex; gap: 16px; color: var(--muted); font-size: 12.5px; }
+.g54-leg span { display: inline-flex; align-items: center; gap: 7px; } .g54-leg i { width: 9px; height: 9px; border-radius: 50%; background: var(--text); }
+.g54-leg i.m { background: none; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.g54-z { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 2px; padding: 3px; border-radius: calc(12px * var(--sqk)); corner-shape: squircle;
+  background: var(--side); box-shadow: inset 0 0 0 1px var(--line); }
+.gdot { width: 17px; height: 17px; display: grid; place-items: center; flex: none; }
+.gdot::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--text); }
+.gdot.m::before { background: none; box-shadow: inset 0 0 0 1.5px var(--muted); }
+
+/* explore */
+.x-search { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 9px 0 14px; margin-bottom: 14px; border-radius: calc(15px * var(--sqk)); corner-shape: squircle;
+  box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--muted); --is: 18px; font-size: 15px; }
+.x-search input { flex: 1; color: var(--text); }
+.x-chart { margin: 6px 0 10px; }
+.x54 svg { display: block; width: 100%; height: auto; overflow: visible; }
+.x54 text { fill: var(--muted); font: 12px var(--f); font-variant-numeric: tabular-nums; }
+.x54 .ax { stroke: var(--line-strong); } .x54 .gr { stroke: var(--line); }
+.x54 .lib { fill: var(--text); } .x54 .find { fill: var(--bg); stroke: var(--accent); stroke-width: 2; }
+.x54 .est { fill: var(--bg); stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 2 1.6; } .x54 .non { fill: var(--muted); }
+.x54 .drop { fill: color-mix(in oklab, var(--text) 16%, transparent); }
+.x54 .cov { fill: var(--bg); stroke: var(--muted); stroke-width: 1.5; }
+.x54 .topic { fill: var(--bg); stroke: var(--text); stroke-width: 1.5; }
+.x54 [data-n] { cursor: pointer; transition: opacity 200ms; }
+.x54 [data-n]:hover { stroke: var(--accent); stroke-width: 3; }
+.x54 .faded { opacity: .12; }
+.x54-leg { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 12px 0 0; color: var(--muted); font-size: 12.5px; }
+.x54-leg span { display: inline-flex; align-items: center; gap: 7px; } .x54-leg i { width: 9px; height: 9px; border-radius: 50%; background: var(--text); }
+.x54-leg i.f { background: none; box-shadow: inset 0 0 0 2px var(--accent); } .x54-leg i.e { background: none; border: 1.5px dashed var(--text); }
+.x54-leg i.n { background: var(--muted); } .x54-leg i.d { background: color-mix(in oklab, var(--text) 16%, transparent); }
+.x54-leg i.c { background: none; box-shadow: inset 0 0 0 1.5px var(--muted); } .x54-leg i.t { background: none; box-shadow: inset 0 0 0 1.5px var(--text); }
+.x54-say { min-height: 20px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.x54-say b { color: var(--text); font-weight: 600; }
+.x-keys kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; margin: 0 1px; border-radius: 5px;
+  box-shadow: inset 0 0 0 1px var(--line-strong); font: 500 11px var(--mono); }
+.x-grp { margin: 0 0 14px; }
+.x-grp h3 { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px 4px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.x-grp h3 b { color: var(--text); font-weight: 600; } .x-grp h3 .tnum { margin-left: auto; }
+.paper { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 16px; padding: 11px 12px;
+  border-radius: calc(12px * var(--sqk)); corner-shape: squircle; }
+.paper b { font-weight: 560; font-size: 14px; }
+.paper .meta { color: var(--muted); font-size: 12.5px; }
+.paper .why { grid-column: 1; color: var(--muted-strong); font-size: 13px; line-height: 1.45; }
+.paper .acts { grid-column: 2; grid-row: 1 / span 3; align-self: center; display: flex; gap: 6px; }
+.lab2 { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted-strong); margin-right: 8px; }
+.lab2 i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.lab2[data-l=new] i { background: var(--accent); } .lab2[data-l=extends] i { background: var(--ok); } .lab2[data-l=contradicts] i { background: var(--danger); }
+.lab2[data-l=covered] { color: var(--muted); }
+
+/* explore: how the search went (three variants), in a sidebar card */
+.tr { margin: 0 0 22px; border-radius: calc(16px * var(--sqk)); corner-shape: squircle; box-shadow: inset 0 0 0 1px var(--line); padding: 12px 16px 12px; }
+.tr-h { display: flex; align-items: center; gap: 9px; min-height: 24px; color: var(--muted); font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; --is: 15px; }
+.tr-h .gw { --is: 15px; }
+.tr-h .note b { color: var(--muted-strong); font-weight: 600; }
+/* log */
+.tr-log { list-style: none; padding: 0; margin: 14px 0 0; position: relative; }
+/* finished steps fold to one line; a click opens the detail */
+.tr-log li[data-done] { cursor: pointer; padding-bottom: 6px; }
+.tr-log li[data-done].open { padding-bottom: 14px; }
+.tr-log li[data-done]:not(.open) .s > :is(.why, .chips2, .req) { display: none; }
+.tr-log .cv { display: inline-grid; vertical-align: -3px; margin-left: 4px; color: var(--muted); --is: 14px; transition: transform .16s; }
+.tr-log li.open .cv { transform: rotate(90deg); }
+.tr-log li[data-done]:hover .s > b { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.tr-log::before { content: ''; position: absolute; left: 8px; top: 10px; bottom: 26px; border-left: 1px solid var(--line-strong); }
+.tr-log li { position: relative; display: grid; grid-template-columns: 18px 40px minmax(0, 1fr); gap: 0 10px; padding: 0 0 14px; }
+.tr-log .m { width: 18px; height: 18px; display: grid; place-items: center; position: relative; z-index: 1; background: var(--bg); }
+.tr-log .m i { width: 7px; height: 7px; border-radius: 50%; background: var(--text); }
+.tr-log li[data-s=wait] .m i { background: var(--bg); box-shadow: inset 0 0 0 1.5px var(--muted); }
+.tr-log li[data-s=wait] { color: var(--muted); }
+.tr-log time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 1px; }
+.tr-log .s { font-size: 13.5px; line-height: 1.5; }
+.tr-log .s > b { font-weight: 600; }
+.tr-log .s .n { color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; }
+.tr-log .why { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+.tr-log .why q { color: var(--muted-strong); font-style: italic; quotes: '«' '»'; }
+.chips2 { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.chip2 { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 99px; background: var(--raise); font-size: 12.5px; color: var(--muted-strong); --is: 13px; }
+.chip2 .i { color: var(--muted); }
+.req { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; margin-top: 6px; font-size: 12.5px; color: var(--muted-strong); max-width: 520px; }
+.req span:nth-child(3n) { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.live { margin-top: 6px; padding: 8px 10px; border-radius: calc(10px * var(--sqk)); corner-shape: squircle; background: var(--raise); font-size: 13px; color: var(--muted-strong); }
+.live b { font-weight: 600; color: var(--text); }
+.sofar { display: flex; flex-wrap: wrap; gap: 4px 0; margin-top: 8px; }
+/* funnel */
+.fn { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 12px 0 4px; }
+.fn button { text-align: left; padding: 10px 12px 10px; border-radius: calc(12px * var(--sqk)); corner-shape: squircle; box-shadow: inset 0 0 0 1px var(--line); transition: background-color 120ms, box-shadow 120ms; }
+.fn button:hover { background: var(--hover); }
+.fn button[aria-pressed=true] { background: var(--raise); box-shadow: none; }
+.fn .k { display: block; color: var(--muted); font: 500 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+.fn .v { display: block; font: 650 22px/1.15 var(--f); letter-spacing: -0.02em; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.fn .v small { font: 500 12.5px var(--f); color: var(--muted); letter-spacing: 0; }
+.fn .bar2 { display: block; height: 4px; border-radius: 99px; background: var(--line); margin-top: 8px; overflow: hidden; }
+.fn .bar2 i { display: block; height: 100%; background: var(--text); border-radius: inherit; }
+.fn .live2 .bar2 i { background: var(--accent); }
+/* compare */
+.cmp { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+.cmp th { text-align: left; color: var(--muted); padding: 0 10px 8px; white-space: nowrap; vertical-align: bottom; font: 500 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+.cmp th.pg2 { text-align: center; }
+.cmp th.pg2 span { display: inline-block; max-width: 92px; white-space: normal; line-height: 1.35; }
+.cmp td { padding: 9px 10px; border-top: 1px solid var(--line); vertical-align: middle; }
+.cmp td.c { text-align: center; }
+.cmp .p b { display: block; font-weight: 560; font-size: 13.5px; max-width: 250px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cmp .p small { color: var(--muted); font-size: 12px; }
+.mk { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; font: 700 13px var(--f); cursor: help; position: relative; }
+.mk[data-l=extends] { color: var(--ok); background: color-mix(in oklab, var(--ok) 12%, transparent); }
+.mk[data-l=contradicts] { color: var(--danger); background: color-mix(in oklab, var(--danger) 12%, transparent); }
+.mk[data-l=covered] { color: var(--muted); background: var(--raise); }
+.mk[data-l=none] { color: var(--line-strong); cursor: default; }
+.cmp .v { color: var(--muted-strong); font-size: 12.5px; line-height: 1.4; max-width: 210px; }
+.cmp tr.pending td { color: var(--muted); }
+.cmp-say { min-height: 40px; margin-top: 10px; padding: 9px 12px; border-radius: calc(10px * var(--sqk)); corner-shape: squircle; background: var(--raise); font-size: 13px; color: var(--muted-strong); line-height: 1.45; }
+.cmp-say b { color: var(--text); font-weight: 600; }
+.cmp-leg { display: flex; gap: 16px; margin-top: 10px; color: var(--muted); font-size: 12px; }
+.cmp-leg > span { display: inline-flex; align-items: center; gap: 6px; }
+.cmp-leg .mk { width: 20px; height: 20px; font-size: 11px; border-radius: 6px; cursor: default; }
+
+/* study */
+.bento { display: grid; grid-template-columns: 1.1fr 1fr; gap: 10px; }
+.now .nrow { display: flex; align-items: center; gap: 14px; margin: 12px 0 16px; }
+.now .n { font: 680 44px/1 var(--f); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.now .nrow b { display: block; font-size: 14.5px; font-weight: 560; }
+.now .nrow small { display: block; color: var(--muted); font-size: 12.5px; }
+.now .acts { display: flex; gap: 8px; }
+.week { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin: 22px 0 0; }
+.week li { display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
+.week .mk2 { height: 30px; display: grid; place-items: center; color: var(--accent); font-size: 11.5px; font-weight: 600; }
+.week i { width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+.week .on i { width: 26px; height: 26px; background: var(--text); box-shadow: none; }
+.week .today { color: var(--text); font-weight: 600; }
+
+/* ------------------------------------------------------------ popover (morph from button, fast) */
+.pop { position: absolute; z-index: 30; min-width: 220px; padding: 6px; border-radius: calc(14px * var(--sqk)); corner-shape: squircle;
+  background: var(--bg); box-shadow: 0 0 0 1px var(--line-strong), 0 18px 50px rgb(0 0 0 / .14); opacity: 0; scale: .94; pointer-events: none;
+  transition: opacity 110ms, scale 160ms var(--ease); }
+.pop.on { opacity: 1; scale: 1; pointer-events: auto; }
+.mi { width: 100%; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 9px; font-size: 13.5px; --is: 16px; --ms: 18px; }
+.mi:hover { background: var(--hover); }
+.mi > .i:first-child { color: var(--muted-strong); }
+.mi .t { flex: 1; }
+.mi .n { color: var(--muted); font-size: 12px; }
+.mi kbd { color: var(--muted); font: 500 11.5px var(--mono); letter-spacing: .1em; }
+.mi .ok { color: var(--text); --is: 15px; }
+.mi.danger, .mi.danger > .i:first-child { color: var(--danger); }
+.mi-sep { height: 1px; margin: 5px 8px; background: var(--line); }
+
+/* ------------------------------------------------------------ notes under the window */
+.notes { max-width: 1080px; margin: 0 auto; padding: 8px 28px 80px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 48px; }
+.notes h2 { font: 760 19px/1.2 var(--f); letter-spacing: -0.02em; margin: 0 0 14px; }
+.notes h2 + h2, .notes table + h2, .notes ol + h2, .notes p + h2 { margin-top: 30px; }
+.map { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.map td { padding: 9px 0; border-top: 1px solid var(--line); vertical-align: top; line-height: 1.5; }
+.map td:first-child { color: var(--muted); width: 32%; padding-right: 16px; }
+.qs { padding-left: 20px; font-size: 13.5px; line-height: 1.55; }
+.qs li { margin-bottom: 12px; }
+.qs li::marker { color: var(--muted); font-weight: 600; }
+.qs b { font-weight: 620; }
+.notes p.m { color: var(--muted); font-size: 12.5px; margin-top: 14px; line-height: 1.55; }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<!--@SPRITE@-->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-chevrons-up-down" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></symbol>
+</svg>
+
+<header class="bar">
+  <h1>Боковая панель SKAZ<small>r057 · третья версия: страницы разделов</small></h1>
+  <div class="seg">Экран<span class="seg__in" data-set="screen"><button data-v="chats">Чат</button><button data-v="materials">Materials</button><button data-v="wiki">Wiki</button><button data-v="graph">Graph</button><button data-v="explore">Explore</button><button data-v="study">Study</button></span></div>
+  <div class="seg">Низ панели<span class="seg__in" data-set="bottom"><button data-v="explore">Поиск Explore</button><button data-v="last">Последний чат</button></span></div>
+  <div class="seg" id="seg-trace">След поиска<span class="seg__in" data-set="trace"><button data-v="log">Ход</button><button data-v="funnel">Воронка</button><button data-v="compare">Сравнение</button></span></div>
+  <div class="seg">Тема<span class="seg__in" data-set="theme"><button data-v="light">Светлая</button><button data-v="dark">Тёмная</button></span></div>
+  <div class="seg">Фон<span class="seg__in" data-set="bg"><button data-v="wall">Обои</button><button data-v="paper">Бумага</button></span></div>
+  <div class="seg">Панель<span class="seg__in" data-set="side"><button data-v="open">Открыта</button><button data-v="closed">Свёрнута</button></span></div>
+</header>
+
+<div class="stage"><div class="fit" id="fit"><div class="win" id="win">
+
+  <aside class="sb" aria-label="Sidebar">
+    <div class="sb-wide">
+      <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="brand">
+        <svg class="wm" id="wm" role="img" aria-label="SKAZ"></svg>
+        <button class="ib" aria-label="Notifications, 3 new" title="Notifications · 3 new"><svg class="i"><use href="#i-bell"/></svg><span class="dot"></span></button>
+        <button class="ib" aria-label="Search or ask ⌘K" title="Search or ask ⌘K"><svg class="i"><use href="#i-search"/></svg></button>
+        <button class="ib box" data-act="side" aria-label="Collapse panel" title="Collapse panel ⌘\"><svg class="i"><use href="#i-panel-left"/></svg></button>
+      </div>
+      <button class="new" data-go="chats"><svg class="i"><use href="#i-square-pen"/></svg>New chat<kbd>⌘ N</kbd></button>
+      <nav class="hl-list" aria-label="Sections" id="nav"></nav>
+      <div class="rule"></div>
+      <div class="mid" id="mid"></div>
+      <div id="bc"></div>
+      <button class="vault" data-pop="vault">
+        <span class="ava"><svg viewBox="0 0 7 6" class="fly" aria-hidden="true"></svg></span>
+        <span class="t"><b>My vault</b><small>On this Mac · 2.4 GB</small></span>
+        <svg class="i"><use href="#i-chevrons-up-down"/></svg>
+      </button>
+    </div>
+    <div class="sb-rail" id="rail"></div>
+  </aside>
+
+  <section class="mc">
+    <div class="tb" id="tb"></div>
+    <main class="sheet" id="sheet"></main>
+  </section>
+
+  <div class="pop" id="pop-vault" role="menu">
+    <button class="mi"><svg class="i"><use href="#i-settings"/></svg><span class="t">Settings</span><kbd>⌘ ,</kbd></button>
+    <button class="mi"><svg class="i"><use href="#i-palette"/></svg><span class="t">Appearance</span></button>
+    <button class="mi"><svg class="i"><use href="#i-hard-drive"/></svg><span class="t">Storage</span><span class="n">2.4 GB</span></button>
+    <div class="mi-sep"></div>
+    <button class="mi"><svg class="i"><use href="#i-folder"/></svg><span class="t">Open another vault…</span></button>
+  </div>
+  <div class="pop" id="pop-folders" role="menu">
+    <button class="mi"><svg class="i"><use href="#i-folder-open"/></svg><span class="t">Climate policy</span><svg class="i ok"><use href="#i-check"/></svg></button>
+    <button class="mi"><svg class="i"><use href="#i-folder"/></svg><span class="t">Thesis</span><span class="n">64</span></button>
+    <button class="mi"><svg class="i"><use href="#i-folder"/></svg><span class="t">Reading group</span><span class="n">23</span></button>
+    <div class="mi-sep"></div>
+    <button class="mi"><svg class="i"><use href="#i-folder-plus"/></svg><span class="t">New folder…</span></button>
+  </div>
+  <div class="pop" id="pop-chat" role="menu">
+    <button class="mi"><svg class="i"><use href="#i-search"/></svg><span class="t">Find in chat</span><kbd>⌘F</kbd></button>
+    <button class="mi"><svg class="i"><use href="#i-share"/></svg><span class="t">Export</span></button>
+    <div class="mi-sep"></div>
+    <button class="mi"><svg class="i"><use href="#i-archive"/></svg><span class="t">Archive chat</span></button>
+    <button class="mi danger"><svg class="i"><use href="#i-trash-2"/></svg><span class="t">Delete permanently</span></button>
+  </div>
+</div></div></div>
+
+<section class="notes">
+  <div>
+    <h2>Что изменилось в третьей версии</h2>
+    <table class="map">
+      <tr><td>Одно название</td><td>Большого заголовка на листе больше нет. Где вы находитесь, говорит только верхняя строка: раздел › то, что выбрано в боковой панели (Materials › Climate policy). В корне раздела там одно слово: Wiki, Study. Цифры страницы стоят справа от названия, единственное действие страницы (Add material, New page, New) — у правого края.</td></tr>
+      <tr><td>Подписи</td><td>Части листа подписаны так же, как в панели: моноширинные заглавные (DECKS, TESTS, RESULTS, IN THE WIKI). Так же подписаны столбцы таблиц, карточки Study и ход поиска.</td></tr>
+      <tr><td>Строки</td><td>Таблицы и списки сделаны из строк панели: без линеек между ними, подсветка скользит к строке под курсором, открытая строка на тоне --raise. Вкладки видов в Wiki — те же строки, поставленные в ряд.</td></tr>
+      <tr><td>Карточки</td><td>Выбранный материал и выбранная страница в Graph показаны одной и той же «маленькой боковой панелью» справа: тон панели, squircle, строки и подписи из левой колонки. Главная кнопка везде тёмная, как New chat, а не синяя.</td></tr>
+      <tr><td>Данные</td><td>Убрано то, чего нет в бэкенде: описание материала и «Cited in chats» в карточке, число источников в карточке графа, высота столбиков недели в Study. Возвращено то, что приложение уже показывает: Reading — это прогресс чтения, статус стоит у названия; в карточке Make cards, Source, страницы In the wiki и колода Study; Add material; Concepts и Notes в карточке графа; неделя — отметки дней с карточками.</td></tr>
+      <tr><td>Graph</td><td>Выбор папки переехал из панели над графом в верхнюю строку: папка — это и есть место, где вы находитесь.</td></tr>
+      <tr><td>По умолчанию</td><td>Фон «Бумага» и низ панели «Поиск Explore», как вы выбрали. Обои и «Последний чат» остались в переключателях.</td></tr>
+    </table>
+    <h2>Перенос в приложение</h2>
+    <table class="map">
+      <tr><td>Разметка</td><td>Страницы приложения меняются в основном стилями: таблицы (tr.row, Finder), списки и кнопки остаются как есть. Переезжают три вещи из .pg-head: .pg-title, .pg-meta, .pg-actions — в общую строку над листом.</td></tr>
+      <tr><td>shell.css</td><td>.pg-head и .pg-title больше не нужны; .tbl, .tabs, .btn, .pk и .sec — общие для всех разделов. Отдельный стиль подписи — один, тот же, что у .lbl в панели.</td></tr>
+      <tr><td>Materials</td><td>.m50p (Inspector) получает вид .insp. Блок «SKAZ is reading» в макете не показан; в приложении он — та же карточка с подписью.</td></tr>
+      <tr><td>Graph</td><td>Aside из PageCard.tsx — тот же .insp, только поверх холста. FolderPicker уходит в строку над листом.</td></tr>
+      <tr><td>Study, Explore</td><td>.sm-card и ход поиска — карточки с моноширинной подписью; .sm-test и результаты Explore — строки с подсветкой.</td></tr>
+    </table>
+  </div>
+  <div>
+    <h2>Что решить</h2>
+    <ol class="qs">
+      <li><b>Explore:</b> переделка на потом, как вы и сказали. Сейчас запрос «carbon leakage evidence» виден четыре раза: в середине панели, в карточке поиска внизу, в поле страницы и в ходе поиска. При разделении на вкладки (график отдельно, поиск агентов отдельно) стоит оставить одно поле — то, что внизу панели.</li>
+      <li><b>След поиска:</b> какой вариант оставить. «Ход» показывает, как агент искал и что думал. «Воронка» — что нашёл, прямо на графике. «Сравнение» — как находки соотносятся с вашими страницами.</li>
+      <li><b>Graph:</b> оставить в середине панели папку и чаты или дать графу свою панель, например список страниц выбранной папки.</li>
+    </ol>
+    <h2>След поиска: откуда данные</h2>
+    <table class="map">
+      <tr><td>Ход</td><td>План запроса, запросы к OpenAlex, arXiv и Crossref, счётчики по шагам — бэкенд уже хранит. Новое — короткая строка «почему» у шага от модели, её сейчас нет.</td></tr>
+      <tr><td>Воронка</td><td>Каждый просмотренный кандидат с исходом и причиной словами — есть в бэкенде, в интерфейсе пока не показан.</td></tr>
+      <tr><td>Сравнение</td><td>Тезисы находки с меткой «extends / contradicts / covered» и ссылками на страницы вики — есть у каждой находки.</td></tr>
+    </table>
+    <p class="m">Прошлые версии лежат рядом: skaz-057-sidebar-v1.html и skaz-057-sidebar-v2.html.</p>
+  </div>
+</section>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const root = document.documentElement;
+const ic = (n, cls = '') => `<svg class="i ${cls}"><use href="#i-${n}"/></svg>`;
+const spin = () => `<span class="gw">${ic('loader-circle', 'spin')}</span>`;
+const wait = () => `<span class="wait"><i></i></span>`;
+function seeded(n) { const x = Math.sin(n * 91.7) * 43758.5; return x - Math.floor(x); }
+
+/* ---------------------------------------------------------------- data */
+const SECTIONS = [['materials', 'library', 'Materials', '1 284'], ['wiki', 'book-open', 'Wiki', '412'], ['graph', 'graph', 'Graph', ''],
+  ['explore', 'compass', 'Explore', '31'], ['study', 'layers', 'Study', '20 due']];
+const CHATS = [
+  ['work', 'Carbon pricing in Europe', 'Working', true], ['wait', 'Grid storage costs', 'Needs you'],
+  ['', 'Heat pumps in rentals', '1d'], ['', 'Stern Review: summary', '3d'], ['', 'ETS2 and households', 'Dec 12'], ['', 'Border carbon adjustment', 'Dec 9']];
+const row = (icon, text, n = '', more = '') => `<button class="row" ${more}>${icon.startsWith('<') ? icon : ic(icon)}<span class="t">${text}</span>${n}</button>`;
+const num = (n) => n ? `<span class="n">${n}</span>` : '';
+
+/* ---------------------------------------------------------------- sidebar middle: each section's own panel */
+const MID = {
+  chats: () => `
+    <div class="lbl">Open folder<span class="sp"></span><button class="ib" aria-label="Choose folder" title="Choose folder" data-pop="folders">${ic('ellipsis')}</button></div>
+    <div class="hl-list">
+      <button class="row fold" aria-expanded="true" data-act="fold">${ic('folder-open')}<span class="t">Climate policy</span>${ic('chevron-down', 'chev')}</button>
+      <div class="tree"><div><ul>
+        <li>${row('file-text', 'Stern Review, ch. 2', num('18 pp'), 'data-go="materials"')}</li>
+        <li>${row('video', 'Carbon pricing lecture', num('42 min'), 'data-go="materials"')}</li>
+        <li>${row('sparkles', 'Ask this folder', '<kbd class="n">⌘ J</kbd>', 'data-go="chats"')}</li>
+      </ul></div></div>
+    </div>
+    <div class="lbl">Chats<span class="sp"></span><button class="ib" aria-label="All chats" title="All chats">${ic('history')}</button></div>
+    <div class="hl-list">${CHATS.map(([s, t, w, cur]) => `<button class="row" data-go="chats" ${cur && root.dataset.screen === 'chats' ? 'aria-current="page"' : ''}>${s === 'work' ? spin() : s === 'wait' ? wait() : ic('message-circle')}<span class="t">${t}</span><span class="${s ? 'state' : 'n'}">${w}</span></button>`).join('')}</div>`,
+  materials: () => `
+    <label class="sfield">${ic('search')}<input placeholder="Search materials"></label>
+    <div class="lbl">Folders<span class="sp"></span><button class="ib" aria-label="New folder" title="New folder">${ic('plus')}</button></div>
+    <div class="hl-list">
+      ${row('library', 'All', num('1 284'))}${row('folder-open', 'Climate policy', num('18'), 'aria-current="true"')}
+      ${row('folder', 'Thesis', num('64'))}${row('folder', 'Reading group', num('23'))}${row('folder', 'Lectures', num('41'))}
+    </div>
+    <div class="lbl">Status</div>
+    <div class="hl-list">${row('loader-circle', 'Processing', num('2'))}${row('triangle-alert', 'Needs a look', num('1'))}${row('circle-x', 'Failed', num('1'))}</div>`,
+  wiki: () => `
+    <label class="sfield">${ic('search')}<input placeholder="Search wiki"></label>
+    <div class="hl-list">${row('table', 'All pages', num('412'), 'aria-current="true"')}</div>
+    <div class="lbl">Concepts</div>
+    <div class="hl-list">${row('lightbulb', 'Carbon leakage', num('Dec 20'))}${row('lightbulb', 'Market Stability Reserve', num('Dec 19'))}${row('lightbulb', 'Cap and trade', num('Dec 17'))}${row('lightbulb', 'Free allocation', num('Dec 15'))}</div>
+    <div class="lbl">Notes</div>
+    <div class="hl-list">${row('notebook-pen', 'My exam outline', num('Dec 18'))}${row('notebook-pen', 'Questions for the seminar', num('Dec 11'))}</div>
+    <div class="lbl">Analyses</div>
+    <div class="hl-list">${row('scale', 'ETS against a carbon tax', num('Dec 16'))}</div>`,
+  graph: () => MID.chats(),
+  explore: () => `
+    <div class="lbl">Searching now</div>
+    <div class="hl-list">
+      ${row(spin(), '«carbon leakage evidence»', num('12 / 31'), 'data-act="trace" aria-current="true"')}
+      ${row(spin(), 'Grid storage costs', '<span class="state">web</span>', 'data-go="chats"')}
+    </div>
+    <div class="lbl">Results</div>
+    <div class="hl-list">${row('compass', 'All', num('31'))}${row('search', 'Your search', num('12'))}${row('message-circle', 'From chats', num('9'))}${row('book-open', 'Wiki gaps', num('10'))}</div>
+    <div class="lbl">Recent searches</div>
+    <div class="hl-list">${row('history', 'heat pump subsidies')}${row('history', 'grid-scale storage costs')}${row('history', 'what drives the ETS price')}</div>
+    <div class="foot">SKAZ looks for papers only when you search here, a chat searches the web, or a wiki page has an open question.</div>`,
+  study: () => `
+    <div class="hl-list">${row('gauge', 'Overview', '', 'aria-current="true"')}${row('circle-help', 'Unclear', num('3'))}</div>
+    <div class="lbl">Decks</div>
+    <div class="hl-list">
+      ${row('layers', 'Carbon pricing basics', '<span class="due">12</span>' + num('48'))}
+      ${row('layers', 'EU ETS history', '<span class="due">8</span>' + num('31'))}
+      ${row('layers', 'Climate economics terms', num('64'))}
+    </div>
+    <div class="lbl">Tests</div>
+    <div class="hl-list">${row('list-checks', 'Stern Review, ch. 2', num('10'))}${row('list-checks', 'How the ETS works', num('15'))}</div>
+    <div class="lbl">Archived</div>
+    <div class="hl-list">${row('archive', 'Old seminar deck', num('22'))}</div>`,
+};
+
+/* ---------------------------------------------------------------- bottom card, two variants */
+const BOTTOM = {
+  explore: () => `<div class="bc">
+    <label class="bc-search">${ic('compass')}<input placeholder="Find new sources about…"><kbd>⏎</kbd></label>
+    <button class="bc-run" data-go="explore">${spin()}<span class="t">Searching «carbon leakage evidence»</span><span class="n">12 / 31</span>${ic('chevron-right')}</button>
+  </div>`,
+  last: () => `<div class="bc"><button class="bc-last" data-go="chats">
+    <span class="bc-k">Last active<kbd>⌃ Tab</kbd></span>
+    <span class="bc-row">${wait()}<b>Grid storage costs</b><span class="state">Needs you</span></span>
+    <span class="bc-q">Use the 2023 tariff table or the new 2024 one?</span>
+  </button></div>`,
+};
+
+/* ---------------------------------------------------------------- main screens */
+const TB = {
+  chats: () => `<button class="tab" aria-selected="true"><span>Carbon pricing in Europe</span></button>
+    <button class="tab">${ic('file-text')}<span>Stern Review, ch. 2</span></button>
+    <button class="tab"><i class="w"></i><span>Grid storage costs</span></button>`,
+};
+
+/* A section's top bar is its only title: section › what the sidebar has selected, then the page's numbers, then its one action.
+   The sheet below starts with content. Nothing here is new data: these are the app's .pg-title, .pg-meta and .pg-actions, moved. */
+function crumb(s, at = '') {
+  const [, i, l] = SECTIONS.find(x => x[0] === s);
+  return `<span class="crumb">${ic(i)}${at ? `<button class="up" data-go="${s}">${l}</button>${ic('chevron-right', 'gt')}${at.startsWith('<') ? at : `<b>${at}</b>`}` : `<b>${l}</b>`}</span>`;
+}
+const tmeta = (xs) => `<span class="tmeta">${xs.map(x => `<span>${x}</span>`).join('')}</span>`;
+const tact = (i, t) => `<span class="sp"></span><button class="btn line sm">${ic(i)}${t}</button>`;
+const HEAD = {
+  materials: () => crumb('materials', 'Climate policy') + tmeta(['<b>18</b> materials', '<b>17</b> ready', 'updated today']) + tact('plus', 'Add material'),
+  // «412 pages» lives on the All pages tab right below, so the bar keeps only what the tabs don't say
+  wiki: () => crumb('wiki') + tmeta(['<b>1 930</b> citations', '<b>6</b> disputed claims']) + tact('plus', 'New page'),
+  // the folder is where the graph is, so its picker is the last step of the crumb
+  graph: () => crumb('graph', `<button class="pick" data-pop="folders" aria-label="Folder: Climate policy">${ic('folder-open')}Climate policy${ic('chevron-down')}</button>`),
+  explore: () => crumb('explore') + tmeta(['Papers you don’t have yet', '<b>31</b> waiting']),
+  study: () => crumb('study') + tmeta(['Exam on <b>January 2</b> · 12 days away', 'A little every day keeps the curve flat']) + tact('plus', 'New'),
+};
+
+const readCell = (r) => r === null ? '<span class="t-meta">Not opened</span>'
+  : `<span class="read"><span class="meter"><i style="width:${r}%"></i></span><span class="tnum">${r}%</span></span>`;
+
+const VIEW = {
+  chats: () => `<div class="view">
+    <header class="ch-head"><h2>Carbon pricing in Europe</h2>
+      <span class="webchip" title="Web allowed in this chat">${ic('globe')}Web</span>
+      <button class="ib" title="Find in chat" aria-label="Find in chat">${ic('search')}</button>
+      <button class="ib" title="Chat overview" aria-label="Chat overview">${ic('align-left')}</button>
+      <button class="ib" title="Export" aria-label="Export">${ic('share')}</button>
+      <button class="ib" title="More" aria-label="More" data-pop="chat">${ic('ellipsis')}</button>
+    </header>
+    <div class="thread"><div class="col">
+      <div class="you">How did the EU carbon price change after the 2018 reform, and what drove it?</div>
+      <p>The price moved quickly. Allowances traded at about €8 at the start of 2018 and passed €20 before the year was out, a rise that the
+        lecture ties to a single change <span class="ref">${ic('video')}Carbon pricing lecture · 12:40</span></p>
+      <ul>
+        <li><b>Market Stability Reserve.</b> From 2019 it began taking surplus allowances off the market, so the cap started to bite.</li>
+        <li><b>Expectations.</b> Firms bought ahead of a tighter phase 4, which is the effect the Stern Review calls «credibility of the path» <span class="ref">${ic('file-text')}Stern Review, ch. 2 · p. 41</span></li>
+        <li><b>Fuel switching.</b> A higher price made gas cheaper to run than coal in several markets<span class="caret"></span></li>
+      </ul>
+      <div class="working">${spin()}Reading «EU ETS report 2023» · p. 12</div>
+    </div></div>
+    <div class="composer">
+      <div class="ph">Reply…</div>
+      <div class="tools">
+        <button class="ib" aria-label="Add">${ic('plus')}</button><button class="ib" aria-label="Mention">${ic('at-sign')}</button>
+        <span class="scope">${ic('folder-open')}Climate policy</span><span class="sp"></span>
+        <span class="model"><svg class="mark"><use href="#b-claude-code"/></svg>Claude Code · opus 5.5</span>
+        <button class="send" aria-label="Stop"><i></i></button>
+      </div>
+    </div>
+  </div>`,
+
+  /* app: materials/index.tsx Browser + Views.tsx Inspector. Row = materialRow(): status sits by the title,
+     Reading is the reading progress, the second line is by · year. The pane: title, by, Open / Ask / Make cards,
+     Kind, Source, Published, Reading, Added, Folder, then the pages and decks that cite it. */
+  materials: () => {
+    const R = [
+      ['file-text', 'Stern Review, ch. 2', 'HM Treasury', 2006, '18 pp', null, 100, 14, 'Today', true],
+      ['video', 'Carbon pricing lecture', 'University course', 2021, '42 min', null, 65, 9, 'Yesterday'],
+      ['file-text', 'EU ETS report 2023', 'European Commission', 2023, '64 pp', ['Reading · 62%', 'accent'], null, 0, 'Today'],
+      ['file-text', 'Carbon leakage: theory and evidence', 'Working paper', 2017, '31 pp', null, 40, 6, 'Dec 14'],
+      ['presentation', 'Border adjustments, seminar slides', 'Seminar', 2024, '24 slides', null, null, 3, 'Dec 12'],
+      ['audio-lines', 'Interview with a grid operator', 'Field recording', 2024, '38 min', null, 100, 4, 'Dec 10'],
+      ['file-text', 'The Market Stability Reserve, explained', 'Policy brief', 2019, '9 pp', null, 100, 5, 'Dec 9'],
+      ['image', 'ETS price, 2005–2024', 'Image', null, '1 image', ['Needs a look', 'warn'], null, 1, 'Dec 8'],
+    ];
+    const REFS = [['lightbulb', 'Social cost of carbon', 'Concept'], ['lightbulb', 'Discounting', 'Concept'], ['lightbulb', 'Carbon tax', 'Concept'],
+      ['lightbulb', 'Stern Review', 'Concept'], ['lightbulb', 'Cap and trade', 'Concept'], ['lightbulb', 'Allowance price', 'Concept'],
+      ['lightbulb', 'Carbon leakage', 'Concept'], ['lightbulb', 'Competitiveness', 'Concept'], ['lightbulb', 'Fuel switching', 'Concept'],
+      ['lightbulb', 'Offsets', 'Concept'], ['lightbulb', 'Phase 4', 'Concept'], ['notebook-pen', 'My exam outline', 'Note'],
+      ['notebook-pen', 'Questions for the seminar', 'Note'], ['scale', 'ETS against a carbon tax', 'Analysis']];
+    return `<div class="view mt"><div class="pg"><div class="pg-in">
+      <div class="tools-row"><span class="pk">${ic('calendar-days')}Any year${ic('chevron-down')}</span><span class="pk">Kind <b>All</b>${ic('chevron-down')}</span>
+        <span class="sp"></span><span class="pk">Sort <b>Recently added</b>${ic('chevron-down')}</span>
+        <span class="vseg" role="group" aria-label="View"><button aria-pressed="true" aria-label="List">${ic('list')}</button><button aria-pressed="false" aria-label="Shelf">${ic('layout-grid')}</button></span></div>
+      <div class="hl-list"><table class="tbl"><thead><tr><th>Material</th><th>Size</th><th>Reading</th><th class="num">Wiki</th><th>Added</th></tr></thead><tbody>
+      ${R.map(([i, t, by, yr, z, st, rd, w, a, sel]) => `<tr ${sel ? 'aria-selected="true"' : ''}><td><div class="cell">${ic(i)}<span class="tx">
+          <span class="tl"><b>${t}</b>${st ? `<span class="mst" data-tone="${st[1]}"><i></i>${st[0]}</span>` : ''}</span>
+          <small>${by} · ${yr ?? 'No date'}</small></span></div></td>
+        <td class="t-meta">${z}</td><td>${readCell(rd)}</td><td class="num">${w}</td><td class="t-meta">${a}</td></tr>`).join('')}
+      </tbody></table></div></div></div>
+      <aside class="insp" aria-label="Selected material"><div class="insp-in">
+        <h3>Stern Review, ch. 2</h3><p class="by">HM Treasury</p>
+        <div class="acts"><button class="btn fill sm">Open</button><button class="btn line sm">${ic('sparkles')}Ask</button><button class="btn line sm">Make cards</button></div>
+        <dl class="kv"><dt>Kind</dt><dd>PDF · 18 pp</dd><dt>Source</dt><dd><span class="ell">stern-review-ch2.pdf</span></dd><dt>Published</dt><dd>2006</dd>
+          <dt>Reading</dt><dd>${readCell(100)}</dd><dt>Added</dt><dd>Today</dd><dt>Folder</dt><dd><span class="pk sm">Climate policy${ic('chevron-down')}</span></dd></dl>
+        <div class="lbl">In the wiki<span class="sp"></span><span class="n">14</span></div>
+        <div class="hl-list">${REFS.map(([i, t, k]) => row(i, t, '', `title="${k}"`)).join('')}</div>
+        <div class="lbl">Study</div>
+        <div class="hl-list">${row('layers', 'Carbon pricing basics', '', 'title="Deck"')}</div>
+      </div></aside></div>`;
+  },
+
+  /* app: wiki/index.tsx Header + Index. The kind tabs and the table stay; the heading and «412 pages» go. */
+  wiki: () => {
+    const K = { Concept: 'lightbulb', Note: 'notebook-pen', Analysis: 'scale' };
+    const R = [
+      ['Carbon leakage', 'When a carbon price moves output to places without one.', 'Concept', 11, 24, 'Dec 20', 'Agent', true],
+      ['Market Stability Reserve', 'The 2019 mechanism that takes surplus allowances off the market.', 'Concept', 7, 18, 'Dec 19', 'Agent'],
+      ['My exam outline', 'Topics for the January exam, in the order of the lectures.', 'Note', 4, 9, 'Dec 18', 'You'],
+      ['Cap and trade', 'A fixed number of allowances that firms can buy and sell.', 'Concept', 9, 31, 'Dec 17', 'Agent'],
+      ['ETS against a carbon tax', 'Price certainty against quantity certainty, with the 2018 case.', 'Analysis', 6, 12, 'Dec 16', 'Agent'],
+      ['Free allocation', 'Allowances handed out for free to sectors at risk of leakage.', 'Concept', 5, 14, 'Dec 15', 'Agent'],
+      ['Questions for the seminar', 'What I still don’t understand about phase 4.', 'Note', 2, 3, 'Dec 11', 'You'],
+    ];
+    return `<div class="view pg"><div class="pg-in">
+      <div class="tabs" role="tablist" aria-label="Kinds"><button role="tab" aria-selected="true">All pages<span class="n">412</span></button><button role="tab">Topics</button>
+        <button role="tab">Concepts<span class="n">268</span></button><button role="tab">Notes<span class="n">96</span></button>
+        <button role="tab">Analyses<span class="n">31</span></button><button role="tab">Folder overviews<span class="n">17</span></button></div>
+      <div class="hl-list"><table class="tbl"><thead><tr><th>Page</th><th>Kind</th><th class="num">Sources</th><th class="num">Links</th><th>Updated</th><th>By</th></tr></thead><tbody>
+      ${R.map(([t, s, k, src, l, u, by, pend]) => `<tr><td><div class="cell">${ic(K[k])}<span class="tx"><span class="tl"><b>${t}</b>${pend ? '<em class="wk-pend">change suggested</em>' : ''}</span>
+          <small>${s}</small></span></div></td>
+        <td class="t-meta">${k}</td><td class="num">${src}</td><td class="num">${l}</td><td class="t-meta">${u}</td><td class="t-meta">${by}</td></tr>`).join('')}
+      </tbody></table></div></div></div>`;
+  },
+
+  /* app: graph/index.tsx + PageCard.tsx. «Graph» heading gone, the folder picker moved up into the crumb.
+     The card is the same small sidebar as the material pane: kind · links, title, summary, Concepts and Notes, Open page / Ask about this. */
+  graph: () => `<div class="view g54">
+    <div class="g54-top"><label class="field">${ic('search')}<input placeholder="Find a page" aria-label="Find a page"></label>
+      <span class="vseg" role="group" aria-label="Show"><button aria-pressed="true">All</button><button aria-pressed="false">Concepts</button></span></div>
+    <div class="g54-c"><svg id="gsvg"></svg>
+      <div class="g54-leg"><span><i></i>Concept</span><span><i class="m"></i>Note</span></div>
+      <div class="g54-z"><button class="ib sm" aria-label="Zoom out">${ic('minus')}</button><button class="ib sm" aria-label="Zoom in">${ic('plus')}</button><button class="ib sm" aria-label="Fit">${ic('maximize-2')}</button></div>
+    </div>
+    <aside class="insp float" aria-label="Selected page"><div class="insp-in">
+      <div class="lbl">Concept · 24 links<span class="sp"></span><button class="ib" aria-label="Close" title="Close">${ic('x')}</button></div>
+      <h3>Carbon leakage</h3>
+      <p class="by">When a carbon price moves output to places without one, emissions move with it instead of falling.</p>
+      <div class="lbl">Concepts</div>
+      <div class="hl-list">${[['Free allocation', 14], ['Border adjustment', 11], ['Competitiveness', 9], ['Cement', 6], ['Steel', 5]].map(([t, n]) => row('<span class="gdot"></span>', t, num(n))).join('')}</div>
+      <div class="lbl">Notes</div>
+      <div class="hl-list">${row('<span class="gdot m"></span>', 'My exam outline', num(9))}${row('<span class="gdot m"></span>', 'Seminar questions', num(3))}</div>
+    </div><div class="insp-foot"><button class="btn fill sm">Open page</button><button class="btn ghost sm">${ic('sparkles')}Ask about this</button></div></aside>
+  </div>`,
+
+  /* app: explore/index.tsx. Same parts in the same order; only the heading went up into the bar. */
+  explore: () => `<div class="view pg"><div class="pg-in">
+    <form class="x-search" onsubmit="return false">${ic('search')}<input value="carbon leakage evidence" aria-label="Find new sources about"><button class="btn line sm" type="button">${ic('pause')}Pause</button></form>
+    <div id="trace"></div>
+    <section class="x-chart x54" id="xchart"></section>
+    <div class="sec">Results<span class="pk sm">${ic('calendar-days')}Any year${ic('chevron-down')}</span><span class="note x-keys"><kbd>J</kbd><kbd>K</kbd> move <kbd>A</kbd> add <kbd>X</kbd> not now</span></div>
+    <section class="x-grp"><h3>Because you searched <b>«carbon leakage evidence»</b><span class="tnum">6</span></h3>
+      <div class="hl-list">${PAPERS.slice(0, 3).map(paper).join('')}</div></section>
+    <section class="x-grp"><h3>Because a chat searched the web · <b>«Grid storage costs»</b><span class="tnum">2</span></h3>
+      <div class="hl-list">${PAPERS.slice(3, 5).map(paper).join('')}</div></section>
+  </div></div>`,
+
+  /* app: study/index.tsx + Dashboard.tsx. «Now» says what the app says, Start is the primary (play, ↵),
+     the week marks days with cards as the app does, not bar heights. */
+  study: () => {
+    const D = [['Carbon pricing basics', 48, 12, .91, 'Today', 'Stern Review, ch. 2', '+2'], ['EU ETS history', 31, 8, .86, 'Today', 'EU ETS report 2023', ''],
+      ['Climate economics terms', 64, 0, .94, 'Dec 23', 'Carbon pricing lecture', '+4']];
+    const W = [['Mon', 1], ['Tue', 1], ['Wed', 1], ['Thu', 1], ['Fri', 0, 1], ['Sat', 0], ['Sun', 0]];
+    return `<div class="view pg"><div class="pg-in">
+      <div class="bento">
+        <section class="card now"><div class="h">Now</div>
+          <div class="nrow"><span class="n">20</span><span><b>cards are ready for you</b><small>about 9 minutes · a few minutes is enough</small></span></div>
+          <div class="acts"><button class="btn fill lg">${ic('play')}Start<kbd>↵</kbd></button><button class="btn line lg">Just 5 cards</button></div></section>
+        <section class="card"><div class="h">This week<span class="note">4 days with cards · rest days count too</span></div>
+          <ol class="week" aria-label="This week">${W.map(([d, on, today]) => `<li class="${on ? 'on' : ''}${today ? ' today' : ''}"><span class="mk2">${today && !on ? 'today' : '<i></i>'}</span>${d}</li>`).join('')}</ol></section>
+      </div>
+      <div class="sec">Decks<span class="note">FSRS · target recall 90%</span></div>
+      <div class="hl-list"><table class="tbl"><thead><tr><th><span class="vh">Deck</span></th><th class="num">Cards</th><th class="num">Due</th><th>Recall</th><th>Next</th><th>Made from</th><th></th></tr></thead><tbody>
+      ${D.map(([t, c, d, r, nx, from, more]) => `<tr><td><div class="cell">${ic('layers')}<span class="tx"><span class="tl"><b>${t}</b></span></span></div></td>
+        <td class="num">${c}</td><td class="num">${d ? `<span class="duen">${d}</span>` : '—'}</td>
+        <td>${readCell(Math.round(r * 100))}</td><td class="t-meta">${nx}</td>
+        <td><span class="cell sm">${ic('file-text')}<span class="t">${from}</span>${more ? `<span class="t-meta">${more}</span>` : ''}</span></td>
+        <td>${d ? '<button class="btn line sm">Review</button>' : ''}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="sec">Tests<span class="note">Questions written from your wiki</span></div>
+      <div class="hl-list">
+        <button class="item">${ic('list-checks')}<span class="t"><b>Stern Review, ch. 2</b><small>10 questions · retake in 3 days</small></span><span class="score"><span class="tnum">8 of 10</span><span class="meter"><i style="width:80%"></i></span></span></button>
+        <button class="item">${ic('list-checks')}<span class="t"><b>How the ETS works</b><small>15 questions</small></span><span class="t-meta">Not taken</span></button>
+      </div></div></div>`;
+  },
+};
+
+/* ---------------------------------------------------------------- explore data: papers, candidates, comparisons */
+const PAPERS = [
+  { t: 'Firm relocation after the 2013 change in free allocation', m: 'Working paper · 2021 · open PDF', l: 'new', lt: 'New', why: 'Plant-level data from 2013–2019. Your wiki has no evidence after 2012.' },
+  { t: 'Carbon leakage in cement and steel: a sector view', m: 'Journal article · 2019 · abstract only', l: 'extends', lt: 'Extends «Carbon leakage»', why: 'Adds numbers for cement, which your page mentions without data.' },
+  { t: 'Is leakage real? Revisiting the trade evidence', m: 'Journal article · 2022 · open PDF', l: 'contradicts', lt: 'Contradicts «Free allocation»', why: 'Finds leakage close to zero even without free allocation, against your page’s main claim.' },
+  { t: 'Storage costs for grid batteries, 2015–2023', m: 'Report · 2023 · open PDF', l: 'new', lt: 'New', why: 'The chat asked for cost curves after 2020. This one has them by year.' },
+  { t: 'Pumped hydro and lithium compared', m: 'Journal article · 2020 · abstract only', l: 'extends', lt: 'Extends «Grid storage»', why: 'Adds lifetime costs your note leaves blank.' },
+];
+function paper(p) {
+  return `<div class="paper"><b>${p.t}</b><span class="meta">${p.m}</span>
+    <span class="why"><span class="lab2" data-l="${p.l}"><i></i>${p.lt}</span>${p.why}</span>
+    <span class="acts"><button class="btn line sm">Add</button><button class="btn ghost sm">Not now</button></span></div>`;
+}
+
+const TRACE = {
+  log: () => `<section class="tr">
+    <div class="tr-h">${spin()}Searching<span class="note">started 2 min ago · Hermes · deepseek v4 · <b>12 of 31</b> compared</span></div>
+    <ol class="tr-log">
+      <li data-done><span class="m"><i></i></span><time>0:00</time><div class="s"><b>Plan</b><span class="n">3 topics · 2010–2024</span><span class="cv">${ic('chevron-right')}</span><span class="why">Split the question into three topics for the catalogues. <q>Your folder is about industry and power, so aviation stays out.</q></span>
+        <div class="chips2"><span class="chip2">carbon leakage</span><span class="chip2">EU ETS competitiveness</span><span class="chip2">border carbon adjustment</span><span class="chip2">${ic('calendar-days')}2010–2024</span></div></div></li>
+      <li data-done><span class="m"><i></i></span><time>0:04</time><div class="s"><b>Asked the catalogues</b><span class="n">170 works</span><span class="cv">${ic('chevron-right')}</span>
+        <div class="req"><span>OpenAlex</span><span>search · 3 topics</span><span>148</span><span>arXiv</span><span>search · 3 topics</span><span>22</span><span>Crossref</span><span>dates for 14 works</span><span>14</span></div>
+        <span class="why">Only the topics and paper IDs left your Mac.</span></div></li>
+      <li data-done><span class="m"><i></i></span><time>0:11</time><div class="s"><b>Dropped by rules</b><span class="n">61 of 170</span><span class="cv">${ic('chevron-right')}</span>
+        <span class="why">No abstract or open text 18 · before 2010 9 · not a paper (datasets, slides) 34</span></div></li>
+      <li data-done><span class="m"><i></i></span><time>0:40</time><div class="s"><b>Sorted by your areas</b><span class="n">31 of 109 on topic</span><span class="cv">${ic('chevron-right')}</span>
+        <span class="why"><q>Most of the rest are about shipping and aviation, which your folder doesn’t cover.</q></span></div></li>
+      <li><span class="m">${spin()}</span><time>1:52</time><div class="s"><b>Comparing with your wiki</b><span class="n">12 of 31</span>
+        <div class="live">Now: <b>«Is leakage real? Revisiting the trade evidence»</b> against your page <b>Free allocation</b></div>
+        <div class="sofar"><span class="lab2" data-l="new"><i></i>3 new</span><span class="lab2" data-l="extends"><i></i>2 extend</span><span class="lab2" data-l="contradicts"><i></i>1 contradicts</span><span class="lab2" data-l="covered"><i></i>6 already in your wiki</span></div></div></li>
+      <li data-s="wait"><span class="m"><i></i></span><time></time><div class="s"><b>Check what’s really new</b><span class="why">Starts after the comparison, for the new ones only. Uses your model, about 4 requests.</span></div></li>
+    </ol></section>`,
+  funnel: () => `<section class="tr">
+    <div class="tr-h">${spin()}Searching<span class="note">started 2 min ago · Hermes · deepseek v4</span></div>
+    <div class="fn">${FUNNEL.map(([id, k, v, of, live]) => `<button data-stage="${id}" class="${live ? 'live2' : ''}" aria-pressed="false"><span class="k">${k}</span><span class="v">${v}${of ? `<small> / ${of}</small>` : ''}</span><span class="bar2"><i style="width:${Math.max(4, v / 170 * 100)}%"></i></span></button>`).join('')}</div>
+    <p class="t-meta" style="margin-top:8px">Each step keeps fewer. Click a step to see its works on the chart below.</p></section>`,
+  compare: () => `<section class="tr">
+    <div class="tr-h">${spin()}Compared with your wiki<span class="note"><b>12 of 31</b> compared</span></div>
+    <table class="cmp"><thead><tr><th>Found</th>${CMP_PAGES.map(p => `<th class="pg2"><span>${p}</span></th>`).join('')}<th>What it adds</th><th></th></tr></thead><tbody>
+    ${CMP.map(([t, m, cells, v, pending]) => `<tr class="${pending ? 'pending' : ''}"><td class="p"><b>${t}</b><small>${m}</small></td>
+      ${cells.map((c, i) => c ? `<td class="c"><span class="mk" data-l="${c[0]}" data-say="${c[1]}" data-pg="${CMP_PAGES[i]}" tabindex="0">${{ extends: '+', contradicts: '−', covered: '=' }[c[0]]}</span></td>` : '<td class="c"><span class="mk" data-l="none">·</span></td>').join('')}
+      <td class="v">${pending ? `${spin()}` : v}</td><td>${pending ? '' : `<button class="btn ${v === 'Already in your wiki' ? 'ghost' : 'line'} sm">Add</button>`}</td></tr>`).join('')}
+    </tbody></table>
+    <div class="cmp-leg"><span><span class="mk" data-l="extends">+</span>extends your page</span><span><span class="mk" data-l="contradicts">−</span>contradicts it</span><span><span class="mk" data-l="covered">=</span>already there</span></div>
+    <div class="cmp-say" id="cmp-say">Point at a mark to see the claim the agent compared.</div></section>`,
+};
+const FUNNEL = [['checked', 'Checked', 170], ['rules', 'After rules', 109, 170], ['topic', 'On topic', 31, 109], ['compared', 'Compared', 12, 31, true], ['kept', 'Kept', 6, 12]];
+const CMP_PAGES = ['Carbon leakage', 'Free allocation', 'Border adjustment', 'Market Stability Reserve'];
+const CMP = [
+  ['Firm relocation after the 2013 change…', '2021 · open PDF', [['extends', 'Plants in exposed sectors moved 3% of output abroad after 2013.'], ['extends', 'The effect stopped where free allocation stayed at 100%.'], null, null], 'Evidence after 2012, which your wiki lacks'],
+  ['Is leakage real? Revisiting the trade…', '2022 · open PDF', [['contradicts', 'Trade data show leakage under 1%, smaller than your page says.'], ['contradicts', 'Free allocation made no measurable difference to leakage.'], null, null], 'Argues free allocation isn’t needed'],
+  ['Carbon leakage in cement and steel', '2019 · abstract only', [['extends', 'Cement leakage estimated at 5–9% at €30 per tonne.'], null, ['extends', 'A border adjustment would cover 80% of cement imports.'], null], 'Sector numbers for cement and steel'],
+  ['Allowance banking and the reserve', '2020 · open PDF', [null, null, null, ['covered', 'Same mechanism and years as your page, nothing new.']], 'Already in your wiki'],
+  ['Leakage under a border adjustment', '2023 · abstract only', [['covered', 'Repeats the 2017 estimates your page already cites.'], null, ['extends', 'Shows exporters are left uncovered by the adjustment.'], null], 'The export gap in border adjustment'],
+  ['Competitiveness of EU industry, 2005–2020', '2021 · checking text', [null, null, null, null], '', true],
+];
+
+/* explore chart: your library and the finds by year; the funnel variant adds every work the run looked at */
+function chart() {
+  const funnel = root.dataset.trace === 'funnel', X = (y) => 36 + (y - 2004) / 21 * 578, Y = (w) => 206 - w * 170;
+  let k = 7, out = '';
+  const dot = (cls, x, y, r, n, stage) => `<circle class="${cls}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" data-n="${n}" data-stage="${stage || ''}"/>`;
+  const grid = [0.2, 0.5, 0.8].map(w => `<line class="gr" x1="36" x2="614" y1="${Y(w)}" y2="${Y(w)}"/><line class="gr" x1="662" x2="848" y1="${Y(w)}" y2="${Y(w)}"/>`).join('');
+  for (let i = 0; i < 64; i++) {
+    const yr = 2005 + Math.floor(seeded(++k) * 20), w = Math.pow(seeded(++k), 1.6) * .9 + .03;
+    out += dot(seeded(++k) > .9 ? 'est' : 'lib', X(yr + seeded(++k) * .8), Y(w), 5, `In your library · ${yr}`);
+  }
+  if (funnel) {
+    const reasons = ['Dropped by rules: no abstract or open text', 'Dropped by rules: before 2010', 'Dropped by rules: a dataset, not a paper', 'Doesn’t fit: about aviation, not your folder', 'Doesn’t fit: about shipping emissions'];
+    for (let i = 0; i < 70; i++) {
+      const yr = 2006 + Math.floor(seeded(++k) * 19), rules = i < 34;
+      out += dot('drop', X(yr + seeded(++k) * .8), Y(seeded(++k) * .25 + .02), 3.2, reasons[rules ? i % 3 : 3 + i % 2] + ` · ${yr}`, rules ? 'checked' : 'rules');
+    }
+    for (let i = 0; i < 13; i++) {
+      const yr = 2012 + Math.floor(seeded(++k) * 12);
+      out += dot('topic', X(yr + seeded(++k) * .8), Y(seeded(++k) * .4 + .2), 4.5, `On topic, not compared yet · ${yr}`, 'topic');
+    }
+    for (let i = 0; i < 6; i++) {
+      const yr = 2014 + Math.floor(seeded(++k) * 9);
+      out += dot('cov', X(yr + seeded(++k) * .8), Y(seeded(++k) * .4 + .35), 5, `Already in your wiki: Carbon leakage · ${yr}`, 'compared');
+    }
+  }
+  const finds = [[2021, .55, 0], [2019, .7, 1], [2022, .62, 2], [2023, .3, 3], [2020, .25, 4], [2017, .45, -1]];
+  for (const [yr, w, p] of finds) out += dot('find', X(yr + .4), Y(w), 6, (p >= 0 ? PAPERS[p].t : 'Leakage under a border adjustment') + ` · ${yr} · ` + (p >= 0 ? PAPERS[p].lt : 'Extends «Border adjustment»'), 'kept');
+  const ticks = [2005, 2010, 2015, 2020, 2024].map(y => `<text x="${X(y)}" y="231" text-anchor="middle">${y}</text>`).join('');
+  const nodate = [0, 1, 2, 3, 4, 5, 6, 7].map(i => `<circle class="non" cx="${690 + (i % 4) * 22}" cy="${150 + Math.floor(i / 4) * 22}" r="5" data-n="No date"/>`).join('');
+  $('#xchart').innerHTML = `<svg viewBox="0 0 860 244" aria-label="Your library and the results by year">${grid}
+    <text x="36" y="12">More of your wiki ↑</text><line class="ax" x1="36" x2="614" y1="212" y2="212"/><line class="ax" x1="662" x2="848" y1="212" y2="212" stroke-dasharray="3 4"/>
+    ${ticks}<text x="755" y="231" text-anchor="middle">No date · 8</text>${nodate}${out}</svg>
+    <div class="x54-leg"><span><i></i>In your library</span><span><i class="f"></i>Found, not added</span><span><i class="e"></i>Date guessed</span><span><i class="n"></i>No date</span>
+    ${funnel ? '<span><i class="t"></i>On topic, waiting</span><span><i class="c"></i>Already in your wiki</span><span><i class="d"></i>Dropped</span>' : ''}</div>
+    <p class="x54-say" id="xsay">&nbsp;</p>`;
+}
+
+/* graph: a small deterministic force layout, run once */
+function graph() {
+  const svg = $('#gsvg'); if (!svg) return;
+  const names = ['Carbon leakage', 'Free allocation', 'Border adjustment', 'Market Stability Reserve', 'Cap and trade', 'Carbon tax', 'Allowance price', 'Fuel switching',
+    'Phase 4', 'Banking', 'Competitiveness', 'Cement', 'Steel', 'Aviation', 'Offsets', 'Social cost of carbon', 'Discounting', 'Stern Review', 'My exam outline', 'Seminar questions'];
+  const N = 46, W = 960, H = 720, nodes = [];
+  for (let i = 0; i < N; i++) nodes.push({ x: W / 2 + (seeded(i + 1) - .5) * 600, y: H / 2 + (seeded(i + 60) - .5) * 500, vx: 0, vy: 0, note: i === 18 || i === 19 || (i > 30 && i % 4 === 0), name: names[i] });
+  const edges = [];
+  for (let i = 1; i < N; i++) { edges.push([i, Math.floor(seeded(i * 3) * Math.min(i, 8))]); if (seeded(i * 7) > .55) edges.push([i, Math.floor(seeded(i * 11) * i)]); }
+  for (let it = 0; it < 260; it++) {
+    for (let a = 0; a < N; a++) for (let b = a + 1; b < N; b++) {
+      const dx = nodes[a].x - nodes[b].x, dy = nodes[a].y - nodes[b].y, d2 = dx * dx + dy * dy + 40, f = 2400 / d2;
+      nodes[a].vx += dx * f / 40; nodes[a].vy += dy * f / 40; nodes[b].vx -= dx * f / 40; nodes[b].vy -= dy * f / 40;
+    }
+    for (const [a, b] of edges) { const dx = nodes[b].x - nodes[a].x, dy = nodes[b].y - nodes[a].y; nodes[a].vx += dx * .012; nodes[a].vy += dy * .012; nodes[b].vx -= dx * .012; nodes[b].vy -= dy * .012; }
+    for (const n of nodes) { n.vx += (W / 2 - n.x) * .004; n.vy += (H / 2 - n.y) * .004; n.x += n.vx; n.y += n.vy; n.vx *= .5; n.vy *= .5; }
+  }
+  const deg = nodes.map((_, i) => edges.filter(e => e[0] === i || e[1] === i).length);
+  // Draw in the canvas's own pixels so labels keep their size; fit the layout into it, clear of the page card.
+  const cw = svg.clientWidth || 980, ch = svg.clientHeight || 760, xs = nodes.map(n => n.x), ys = nodes.map(n => n.y);
+  const [ax, bx, ay, by] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  for (const n of nodes) { n.x = 60 + (n.x - ax) / (bx - ax) * (cw - 420); n.y = 30 + (n.y - ay) / (by - ay) * (ch - 100); }
+  svg.setAttribute('viewBox', `0 0 ${cw} ${ch}`);
+  svg.innerHTML = edges.map(([a, b]) => `<line x1="${nodes[a].x}" y1="${nodes[a].y}" x2="${nodes[b].x}" y2="${nodes[b].y}"/>`).join('')
+    + nodes.map((n, i) => `<circle class="${n.note ? 'm' : 'c'} ${i === 0 ? 'on' : ''}" cx="${n.x}" cy="${n.y}" r="${3 + Math.min(deg[i], 9) * .9}"/>`).join('')
+    + labels(nodes, deg);
+}
+/* Greedy label placement: right, left, above, below; skip a spot that covers a dot or a placed label. */
+function labels(nodes, deg) {
+  const r = i => 3 + Math.min(deg[i], 9) * .9, boxes = [], out = [];
+  const free = b => !nodes.some((m, j) => m.x + r(j) + 2 > b[0] && m.x - r(j) - 2 < b[2] && m.y + r(j) + 2 > b[1] && m.y - r(j) - 2 < b[3])
+    && !boxes.some(o => o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1]);
+  nodes.forEach((n, i) => {
+    if (!n.name || !(deg[i] > 2 || i < 6 || n.note)) return;
+    const w = n.name.length * 6.3, o = r(i) + 5;
+    const spots = [[n.x + o, n.y + 4, 'start', [n.x + o - 2, n.y - 8, n.x + o + w + 2, n.y + 7]], [n.x - o, n.y + 4, 'end', [n.x - o - w - 2, n.y - 8, n.x - o + 2, n.y + 7]],
+      [n.x, n.y - o - 3, 'middle', [n.x - w / 2 - 2, n.y - o - 15, n.x + w / 2 + 2, n.y - o]], [n.x, n.y + o + 11, 'middle', [n.x - w / 2 - 2, n.y + o, n.x + w / 2 + 2, n.y + o + 15]]];
+    const s = spots.find(([, , , b]) => free(b)) || spots[0];
+    boxes.push(s[3]); out.push(`<text x="${s[0]}" y="${s[1]}" text-anchor="${s[2]}">${n.name}</text>`);
+  });
+  return out.join('');
+}
+
+/* ---------------------------------------------------------------- rendering */
+function renderNav() {
+  const s = root.dataset.screen;
+  $('#nav').innerHTML = SECTIONS.map(([id, i, l, n]) => `<button class="row" data-go="${id}" ${s === id ? 'aria-current="page"' : ''}>${ic(i)}<span class="t">${l}</span>${id === 'study' ? '<span class="due">20</span>' : num(n)}</button>`).join('');
+  bindHL($('#nav'));
+  $('#rail').innerHTML = `<div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+    <button class="ri box" data-act="side" aria-label="Open panel">${ic('panel-left')}<span class="lab">${ic('panel-left')}Open panel <small>⌘\\</small></span></button>
+    <button class="ri fill" data-go="chats" aria-label="New chat">${ic('square-pen')}<span class="lab">${ic('square-pen')}New chat <small>⌘N</small></span></button>
+    <button class="ri" aria-label="Search">${ic('search')}<span class="lab">${ic('search')}Search or ask <small>⌘K</small></span></button>
+    <span class="rrule"></span>
+    <button class="ri" data-go="chats" ${s === 'chats' ? 'aria-current="page"' : ''}>${ic('message-circle')}${spin()}<span class="lab">${ic('message-circle')}Chats <small>1 working</small></span></button>
+    ${SECTIONS.map(([id, i, l, n]) => `<button class="ri" data-go="${id}" ${s === id ? 'aria-current="page"' : ''}>${ic(i)}${id === 'explore' ? spin() : ''}<span class="lab">${ic(i)}${l}${n ? ` <small>${n}</small>` : ''}</span></button>`).join('')}
+    <button class="ri">${ic('bell')}<span class="dot"></span><span class="lab">${ic('bell')}Notifications <small>3 new</small></span></button>
+    <span class="rsp"></span>
+    <button class="ri" data-go="${root.dataset.bottom === 'last' ? 'chats' : 'explore'}">${root.dataset.bottom === 'last' ? wait() : ic('compass')}<span class="lab">${root.dataset.bottom === 'last' ? 'Grid storage costs <small>Needs you</small>' : 'Find new sources'}</span></button>
+    <button class="ri" data-pop="vault"><span class="ava"><svg viewBox="0 0 7 6" class="fly" aria-hidden="true"></svg></span></button>`;
+  flies();
+}
+function renderMid(animate) {
+  const mid = $('#mid');
+  mid.innerHTML = MID[root.dataset.screen]();
+  mid.scrollTop = 0;
+  $$('.hl-list', mid).forEach(bindHL);
+  if (animate) { mid.classList.remove('swap'); void mid.offsetWidth; mid.classList.add('swap'); }
+}
+function renderBottom() { $('#bc').innerHTML = BOTTOM[root.dataset.bottom](); }
+function renderMain() {
+  const s = root.dataset.screen;
+  $('#tb').innerHTML = s === 'chats' ? TB.chats() : HEAD[s]();
+  $('#sheet').innerHTML = VIEW[s]();
+  $$('#sheet .hl-list').forEach(bindHL);
+  if (s === 'explore') { renderTrace(); }
+  if (s === 'graph') graph();
+}
+function renderTrace() {
+  const tr = $('#trace'), xc = $('#xchart');
+  tr.innerHTML = TRACE[root.dataset.trace]();
+  // The chart leads; only the funnel's steps sit above it, because they filter it.
+  if (root.dataset.trace === 'funnel') tr.after(xc); else xc.after(tr);
+  chart();
+}
+function renderAll(animate) { renderNav(); renderMid(animate); renderBottom(); renderMain(); sync(); }
+
+/* storybook switches */
+function sync() {
+  $$('.seg__in').forEach(g => $$('button', g).forEach(b => b.setAttribute('aria-pressed', root.dataset[g.dataset.set] === b.dataset.v)));
+  $('#seg-trace').classList.toggle('dim', root.dataset.screen !== 'explore');
+}
+$$('.seg__in').forEach(g => g.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const key = g.dataset.set; root.dataset[key] = b.dataset.v; closePops();
+  if (key === 'screen') renderAll(true);
+  else if (key === 'bottom') { renderBottom(); renderNav(); }
+  else if (key === 'trace') { if (root.dataset.screen !== 'explore') { root.dataset.screen = 'explore'; renderAll(true); } else renderTrace(); }
+  sync();
+}));
+
+function fit() {
+  const f = $('#fit'), s = Math.min(1, (innerWidth - 56) / 1320, Math.max(.55, (innerHeight - 110) / 880));
+  f.style.transform = `scale(${s})`; f.style.width = 1320 * s + 'px'; f.style.height = 880 * s + 'px';
+}
+addEventListener('resize', fit); fit();
+
+/* pixel wordmark and butterfly */
+const GLYPH = {
+  S: ['.###.', '#...#', '#....', '.###.', '....#', '#...#', '.###.'], K: ['#...#', '#..#.', '#.#..', '##...', '#.#..', '#..#.', '#...#'],
+  A: ['.###.', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'], Z: ['#####', '....#', '...#.', '..#..', '.#...', '#....', '#####'],
+};
+(function wordmark() {
+  const svg = $('#wm'), step = 4, cell = 3.3; let x0 = 0, k = 0, out = '';
+  for (const ch of 'SKAZ') {
+    GLYPH[ch].forEach((line, y) => [...line].forEach((c, x) => {
+      if (c !== '#') return;
+      out += `<rect x="${(x0 + x) * step}" y="${y * step}" width="${cell}" height="${cell}" rx=".7" fill="currentColor" opacity="${(.72 + seeded(++k) * .28).toFixed(2)}" data-k="${k}"/>`;
+    }));
+    x0 += 6;
+  }
+  svg.innerHTML = out;
+  svg.setAttribute('viewBox', `0 0 ${(x0 - 1) * step - (step - cell)} ${7 * step - (step - cell)}`);
+  svg.addEventListener('click', () => {
+    if (svg.classList.contains('scatter')) return;
+    svg.classList.add('scatter');
+    $$('rect', svg).forEach(r => {
+      const a = seeded(+r.dataset.k + 7) * Math.PI * 2, d = 18 + seeded(+r.dataset.k + 3) * 34;
+      r.style.translate = `${(Math.cos(a) * d).toFixed(1)}px ${(Math.sin(a) * d - 10).toFixed(1)}px`; r.style.opacity = '0';
+    });
+    setTimeout(() => { svg.classList.remove('scatter'); $$('rect', svg).forEach(r => { r.style.translate = ''; r.style.opacity = ''; }); }, 560);
+  });
+})();
+function flies() {
+  const rows = ['##...##', '###.###', '.#####.', '...#...', '.##.##.', '##...##'];
+  let out = '', k = 40;
+  rows.forEach((line, y) => [...line].forEach((c, x) => { if (c === '#') out += `<rect x="${x}" y="${y}" width=".86" height=".86" rx=".15" fill="#6f8096" opacity="${(.6 + seeded(++k) * .4).toFixed(2)}"/>`; }));
+  $$('.fly').forEach(s => s.innerHTML = out);
+}
+
+/* follow-highlight: slides to the hovered row, skips the current one. The pages use the same one for table rows, tests and finds. */
+const HL_ITEM = '.row, .item, .paper, .tbl tbody tr';
+function bindHL(list) {
+  if (!list.querySelector(':scope > .hl')) { const hl = document.createElement('span'); hl.className = 'hl off'; list.prepend(hl); }
+  if (list._bound) return;
+  list._bound = true;
+  list.addEventListener('pointerover', e => {
+    const hl = list.querySelector(':scope > .hl'), r = e.target.closest(HL_ITEM);
+    if (!hl || !r || !list.contains(r)) return;
+    if (r.hasAttribute('aria-current') || r.getAttribute('aria-selected') === 'true' || (r.classList.contains('fold') && r.getAttribute('aria-expanded') === 'true')) { hl.style.opacity = '0'; return; }
+    let top = 0, left = 0, n = r;
+    while (n && n !== list) { top += n.offsetTop; left += n.offsetLeft; n = n.offsetParent; }
+    hl.classList.toggle('off', hl.style.opacity !== '1');
+    Object.assign(hl.style, { top: top + 'px', left: left + 'px', width: r.offsetWidth + 'px', height: r.offsetHeight + 'px', opacity: '1' });
+  });
+  list.addEventListener('pointerleave', () => { const hl = list.querySelector(':scope > .hl'); if (hl) hl.style.opacity = '0'; });
+}
+
+/* actions */
+document.addEventListener('click', e => {
+  const step = e.target.closest('.tr-log li[data-done]');
+  if (step) { step.classList.toggle('open'); return; }
+  const t = e.target.closest('[data-act], [data-pop], [data-go], [data-stage]');
+  if (!t) { if (!e.target.closest('.pop')) closePops(); return; }
+  if (t.dataset.go) { closePops(); if (root.dataset.screen !== t.dataset.go) { root.dataset.screen = t.dataset.go; renderAll(true); } return; }
+  if (t.dataset.stage && t.closest('.fn')) { stage(t); return; }
+  if (t.dataset.act === 'side') { root.dataset.side = root.dataset.side === 'open' ? 'closed' : 'open'; sync(); closePops(); }
+  if (t.dataset.act === 'fold') t.setAttribute('aria-expanded', t.getAttribute('aria-expanded') !== 'true');
+  if (t.dataset.act === 'trace') $('#trace')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (t.dataset.pop) openPop(t);
+});
+function stage(btn) {
+  const on = btn.getAttribute('aria-pressed') !== 'true';
+  $$('.fn button').forEach(b => b.setAttribute('aria-pressed', 'false'));
+  btn.setAttribute('aria-pressed', on);
+  const order = FUNNEL.map(f => f[0]), at = order.indexOf(btn.dataset.stage);
+  $$('#xchart circle[data-stage]').forEach(c => {
+    const st = c.dataset.stage; if (!st) return;
+    c.classList.toggle('faded', on && order.indexOf(st) < at);
+  });
+  $$('#xchart circle.lib, #xchart circle.est, #xchart circle.non').forEach(c => c.classList.toggle('faded', on));
+}
+/* captions: chart dots and comparison marks say why */
+document.addEventListener('pointerover', e => {
+  const d = e.target.closest('#xchart [data-n]');
+  if (d) { const [t, ...rest] = d.dataset.n.split(' · '); $('#xsay').innerHTML = `<b>${t}</b> · ${rest.join(' · ')}`; }
+  const m = e.target.closest('.mk[data-say]');
+  if (m) { const tr = m.closest('tr'); $('#cmp-say').innerHTML = `<b>${tr.querySelector('.p b').textContent}</b> against <b>${m.dataset.pg}</b>: ${m.dataset.say}`; }
+});
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') closePops();
+  if ((e.metaKey || e.ctrlKey) && e.key === '\\') { root.dataset.side = root.dataset.side === 'open' ? 'closed' : 'open'; sync(); }
+});
+function closePops() { $$('.pop.on').forEach(p => p.classList.remove('on')); }
+function openPop(btn) {
+  const pop = $('#pop-' + btn.dataset.pop), win = $('#win');
+  const was = pop.classList.contains('on'); closePops(); if (was) return;
+  let top = 0, left = 0, n = btn;
+  while (n && n !== win) { top += n.offsetTop; left += n.offsetLeft; n = n.offsetParent; }
+  const w = Math.max(240, pop.offsetWidth), right = left + btn.offsetWidth > 900;
+  const x = right ? left + btn.offsetWidth - w : Math.min(left, 1320 - w - 12);
+  pop.style.left = x + 'px';
+  const ox = right ? `${w - 16}px` : `${left - x + 16}px`;
+  if (top > 440) { pop.style.top = ''; pop.style.bottom = (880 - top + 6) + 'px'; pop.style.transformOrigin = `${ox} 100%`; }
+  else { pop.style.bottom = ''; pop.style.top = (top + btn.offsetHeight + 6) + 'px'; pop.style.transformOrigin = `${ox} 0`; }
+  requestAnimationFrame(() => pop.classList.add('on'));
+}
+
+renderAll(false);
+</script>
+</body>
+</html>
