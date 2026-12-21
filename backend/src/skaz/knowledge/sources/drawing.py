@@ -44,6 +44,8 @@ class KbChartPoint(BaseModel):
     y: float
     how: Origin
     error: float | None
+    label_box: Box | None = None
+    value_box: Box | None = None
 
 
 class KbSeries(BaseModel):
@@ -52,6 +54,7 @@ class KbSeries(BaseModel):
 
 
 class KbChartCheck(BaseModel):
+    source_verified: bool = False
     passed: bool
     max_offset: float
     unit: Unit

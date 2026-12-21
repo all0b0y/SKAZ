@@ -3,26 +3,37 @@
 // External strings always pass through the reference's esc() before insertion.
 import type { PointerEvent } from 'react';
 import { MAT_KIND, esc, ic, matStatus } from '../reference/core';
-import type { Material } from './catalog';
+import type { Material, Issue } from './catalog';
+import { label } from './labels';
 import { isElement } from '../shared/dom';
 
 // src/js/mat50.js, intake.js and screens.js
-export const KINDS = [['all', 'All'], ['documents', 'PDF and books'], ['pdf', 'PDF'], ['book', 'Books'], ['web', 'Web'], ['media', 'Talks'], ['note', 'Notes']] as const;
-export const SORTS = [['added', 'Recently added'], ['title', 'Title'], ['read', 'Reading progress'], ['cited', 'Most cited in the wiki']] as const;
+export const KINDS = [['all', 'All'], ['pdf', 'PDF'], ['book', 'Books'], ['slides','Presentations'],
+  ['docx','DOCX'], ['image','Images'], ['recording','Recordings'], ['web', 'Web'], ['note', 'Notes']] as const;
+export const SORTS = [['added', 'Recently added'], ['title', 'Title'], ['date','Publication date'], ['cited', 'Most cited in the wiki']] as const;
 export const TONE = { pdf: 'a', book: 'b', web: 'c', media: 'd', note: 'e' } as const;
 function tone(kind: string) {
   return kind === 'book' || kind === 'web' || kind === 'media' || kind === 'note' ? TONE[kind] : TONE.pdf;
 }
 export const TAG = { video: 'Video', slides: 'Slides', image: 'Photo', pdf: 'PDF', docx: 'DOCX', link: 'Link', page: 'Page', text: 'Text', audio: 'Audio' } as const;
 export const statuses = [
-      ['processing', 'Processing', 'loader-circle'],
-      ['attention', 'Needs a look', 'triangle-alert'],
-      ['failed', 'Failed', 'circle-x'],
-    ] as const;
+  ['processing','Processing','loader-circle'],
+  ['failed','Import failed','circle-x'],
+  ['paused','Wiki paused','pause'],
+  ['interrupted','Wiki interrupted','triangle-alert'],
+  ['ingest_failed','Wiki failed','circle-x'],
+  ['changed','Source changed','refresh-cw'],
+  ['ocr','Incomplete text','file-text'],
+] as const;
+export function issueLabel(row: {issue?: Issue | null; status: Material['status']}) {
+  return statuses.find(([id])=>id===(row.issue ?? row.status))?.[1] ?? 'Review import details';
+}
 
 type Kind = string;
 export function paperKind(m: Material): Kind {
   if (/\.(pptx|key)$/i.test(m.source || '')) {return 'slides';}
+  if (/\.docx$/i.test(m.source || '')) {return 'docx';}
+  if (/\.(png|jpe?g|heic|webp)$/i.test(m.source || '')) {return 'image';}
   if (m.kind === 'recording') {return 'audio';}
   if (m.kind === 'video_link') {return 'video';}
   if (m.kind === 'text') {return 'note';}
@@ -36,36 +47,31 @@ export function kindInfo(k: Kind): [string, string] {
 }
 
 export type Model = {
-  title: string; kind: Kind; status: Material['status']; wiki: number; read: number | null;
-  by: string; year: number | null; venue: string; size: string; added: string; progress: number | null;
+  title: string; kind: Kind; status: Material['status']; wiki: number; dateLabel:string; issue?: Issue | null;
+  by: string; year: number | null; venue: string; size: string; progress: number | null;
 };
 function statusHTML(m: Model) {
   if (m.status === 'processing' && m.progress === null) {
     return '<span class="mst" data-tone="accent"><i aria-hidden="true"></i>Reading</span>';
   }
-  return matStatus({...m, attn: 'Needs a look'});
-}
-
-// src/js/screens.js. The surrounding <tr> is a Finder target.
-function readingHTML(m: Model) {
-  if (m.read === null) {return '<span class="t-meta">Not opened</span>';}
-  const value = Math.round(m.read * 100);
-  return `<div class="mt-read"><span class="mt-bar" aria-hidden="true"><i style="width:${value}%"></i></span><span class="tnum">${value}%</span></div>`;
+  if (m.status==='failed' || m.status==='attention' || m.issue) {
+    return '<span class="mst" data-tone="'+(m.status==='failed'?'danger':'warn')+'"><i aria-hidden="true"></i>'+esc(issueLabel(m))+'</span>';
+  }
+  return matStatus(m);
 }
 
 export function materialRow(m: Model) {
   const [icon, kind] = kindInfo(m.kind);
   const status = statusHTML(m);
-  const year = `<button type="button" class="d" aria-haspopup="dialog">${esc(m.year ?? 'No date')}</button>`;
-  const by = m.by || (!m.venue && !m.year ? kind : '');
+  const year = `<button type="button" class="d" aria-haspopup="dialog" aria-label="${label('Edit publication date for','Изменить дату публикации')} ${esc(m.title)}">${esc(m.dateLabel)}</button>`;
+  const by = m.by || kind;
   return `<td><div class="mt-material"><span class="mt-kind" title="${kind}">${ic(icon)}</span><div class="mt-copy">
       <div class="mt-titleline"><span class="mt-name">${esc(m.title)}</span>${status}</div>
-      <div class="mt-sub">${[esc(by), year, esc(m.venue)].filter(Boolean).join(' · ')}</div>
+      <div class="mt-sub">${[esc(by), esc(m.venue)].filter(Boolean).join(' · ')}</div>
     </div></div></td>
     <td class="mt-size">${esc(m.size)}</td>
-    <td>${readingHTML(m)}</td>
-    <td class="num">${esc(m.wiki)}</td>
-    <td class="mt-added">${esc(m.added)}</td>`;
+    <td class="mt-date">${year}</td>
+    <td class="num">${esc(m.wiki)}</td>`;
 }
 
 // src/js/mat50.js. Use the supplied cover with a shared final-frame halftone.
@@ -77,9 +83,8 @@ export const coverHTML = (m: Model, big = false) => {
     <span class="m50c__fx" data-fx="halftone"><svg class="fx-halftone" aria-hidden="true" width="100%" height="100%"><use href="#material-cover"/></svg></span>
     <span class="m50c__k">${esc(kindInfo(m.kind)[1] || '')}</span>
     <b class="m50c__t">${esc(words.length > 64 ? `${words.slice(0, 63)}…` : words)}</b>
-    <span class="m50c__a">${[who, m.year].flatMap(part => part ? [esc(part)] : []).join(' · ')}</span>
-    ${m.read !== null ? `<span class="m50c__r"><i style="width:${Math.round(m.read * 100)}%"></i></span>` : ''}</span>`;
-};
+    <span class="m50c__a">${[who, m.dateLabel].flatMap(part => part ? [esc(part)] : []).join(' · ')}</span></span>`;
+}
 export function tilt(e: PointerEvent) {
   if (!isElement(e.target)) {return;}
   const b = e.target.closest('.m50s__b');
@@ -98,15 +103,17 @@ function seg(items: Array<[string, string]>, cur: string | undefined, act: strin
 
 // src/js/intake.js. The surrounding <li> owns action dispatch.
 type Staged = {id: string; name: string; keep: string; kind?: keyof typeof TAG; size?: string;
-  dup?: string; bad?: string; take?: string; video?: boolean};
+  retry?:boolean; wiki?:boolean; busy?:boolean; dup?: string; bad?: string; take?: string; video?: boolean};
 export function itemHTML(it: Staged) {
   let sub;
-  if (it.dup) {sub = `<span class="ai-dup">Already in your library — <button class="ai-a" data-act="ai-open-dup" data-id="${esc(it.dup)}">open it</button>. It won’t be added twice.</span>`;}
-  else if (it.bad) {sub = `<span class="ai-bad">${esc(it.bad)}</span>`;}
+  if (it.dup) {sub = `<span class="ai-dup">Already in your library — <button class="ai-a" ${it.busy?'disabled':''} data-act="ai-open-dup" data-id="${esc(it.dup)}">open it</button>. It won’t be added twice.</span>`;}
+  else if (it.bad) {sub = `<span class="ai-bad" role="alert">${esc(it.bad)}</span>${it.retry ? ` <button type="button" class="ai-a" data-act="ai-check" ${it.busy?'disabled':''}>Retry</button>`:''}`;}
   else {sub = `${it.size ? `${esc(it.size)} · ` : ''}keeps ${esc(it.keep)}`;}
+  const wiki=it.wiki===undefined?'':`<button type="button" class="ai-a" role="checkbox" data-act="ai-wiki-row"
+    aria-checked="${it.wiki}" aria-label="Add ${esc(it.name)} to Wiki" ${it.busy?'disabled':''}>Wiki ${it.wiki?'on':'off'}</button>`;
   const take = it.kind === 'link' && it.video ? `<div class="ai-take">${seg([['text', 'Page text'], ['video', 'Transcript'], ['both', 'Both']], it.take, 'ai-take', 'Take from the page').replaceAll('data-act="ai-take"', `data-act="ai-take" data-id="${esc(it.id)}"`)}</div>` : '';
   return `<span class="ai-tag">${it.kind ? TAG[it.kind] : 'File'}</span>
-    <div class="ai-t"><b>${esc(it.name)}</b><small>${sub}</small>${take}</div>
+    <div class="ai-t"><b>${esc(it.name)}</b><small>${sub} ${wiki}</small>${take}</div>
     <button class="ib sm" data-act="ai-rm" data-id="${esc(it.id)}" aria-label="Remove ${esc(it.name)}">${ic('x')}</button>`;
 }
 
@@ -127,16 +134,11 @@ export function valueHTML(caption: string) {
 
 // src/js/mat50.js · paneHTML and shelfHTML. The folder control, linked
 // pages and decks are mounted separately so each can page independently.
-export function paneHTML(m: Model & {id: string; step: string}) {
+export function paneHTML(m: Model & {id: string}) {
+  const label = m.issue==='changed'?'Review source':m.issue==='ocr'?'Review text':m.status==='failed'?'Review import':'Open';
   return `${coverHTML(m, true)}
       <h2 class="m50p__t">${esc(m.title)}</h2>
       <p class="m50p__by">${esc(m.by)}</p>
-      <div class="m50p__acts"><button class="btn fill sm" data-act="mt-open" data-id="${esc(m.id)}">Open</button><button class="btn line sm" data-act="m50-ask" data-id="${esc(m.id)}">Ask</button><button class="btn line sm" data-act="m50-cards" data-id="${esc(m.id)}">Make cards</button></div>
-      ${statusHTML(m) ? `<div class="m50p__st">${statusHTML(m)}${m.step ? `<small>${esc(m.step)}</small>` : ''}</div>` : ''}`;
+      <div class="m50p__acts"><button class="btn fill sm" data-act="mt-open" data-id="${esc(m.id)}">${label}</button><button class="btn line sm" data-act="m50-ask" data-id="${esc(m.id)}">Ask</button><button class="btn line sm" data-act="m50-cards" data-id="${esc(m.id)}">Make cards</button></div>
+      ${statusHTML(m) ? `<div class="m50p__st">${statusHTML(m)}</div>` : ''}`;
 }
-export function emptyPaneHTML({total, finished, cited}: {total:number; finished:number; cited:number}) {
-  return `<div data-perch="auto" data-size="13" data-cell="5" class="m50p__art"></div>
-        <p><b>${esc(total)} materials</b>${esc(finished)} read to the end · ${esc(cited)} wiki citations</p>
-        <p class="t-meta">Click a material to see it here. Double-click opens it.</p>`;
-}
-export const addTile = `<span class="m50c m50c--add">${ic('plus')}<b>Add</b><small>Drop files or paste a link</small></span>`;

@@ -83,6 +83,9 @@ class Check:
         data: dict[str, Any] = {"claim": self.claim, "ref": _ref(self.ref)}
         source = metadata.get(self.ref[0], {})
         data["published"] = source.get("published")
+        for key in ("published_end", "publication_origin", "publication_confidence"):
+            if key in source:
+                data[key] = source[key]
         if self.comparison:
             page = self.comparison.page
             data["comparison"] = {
@@ -98,12 +101,18 @@ def _timeline(leads: list[Ref], read: set[str], metadata: dict[str, dict[str, st
     if not ids:
         return {}
     today = date.today().isoformat()
-    dates = {mid: p for mid in ids if (p := metadata.get(mid, {}).get("published")) and p <= today}
+    # Do not present a file creation estimate or the beginning of a period
+    # as proof that one publication is newer than another one.
+    estimates = {mid for mid in ids if "publication_confidence" in metadata.get(mid, {})
+                 or "published_end" in metadata.get(mid, {})}
+    dates = {mid: p for mid in ids if mid not in estimates
+             and (p := metadata.get(mid, {}).get("published")) and p <= today}
     opened = [p for mid, p in dates.items() if mid in read]
     candidates = [mid for mid, p in dates.items() if mid not in read and opened
                   and all(p[:len(d)] > d[:len(p)] for d in opened)]
     ordered = sorted(candidates, key=dates.__getitem__, reverse=True)
-    return {"dated_materials": len(dates), "unknown_or_future": len(ids) - len(dates),
+    return {"dated_materials": len(dates), "unknown_or_future": len(ids) - len(dates) - len(estimates),
+            "estimated_or_period": len(estimates),
             "newer_unopened": [{"id": mid, "published": dates[mid]} for mid in ordered[:3]],
             "opened_publications": sorted(set(opened), reverse=True)[:3]}
 

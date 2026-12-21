@@ -105,12 +105,12 @@ describe('BB timeline', () => {
   });
 
   it('replaces canonical citations inline using verified SKAZ passage bounds', async () => {
-    const citation = { material_id: 'mat-test', seg: 7, available: true,
+    const citation = { material_id: 'mat-test', seg: 7, available: true, lookup_index:0, quote_status: 'mismatch' as const,
       material_title: 'Test transcript', start_ms: 3500, end_ms: 5200, page: null };
     const messages = await projectChatRows([
       { ...row, id: 'a', kind: 'conversation', role: 'assistant', text: 'Recorded ⟦m:mat-test:7|untrusted quotation⟧ here.' },
     ], { engine: 'hermes', model: null, live: false, async resolveSources(refs) {
-      expect(refs).toEqual([{ material_id: 'mat-test', seg: 7 }]);
+      expect(refs).toEqual([{ material_id: 'mat-test', seg: 7, quote: 'untrusted quotation' }]);
       return [citation];
     } });
     expect(messages[0]?.parts).toEqual([{ type: 'text', text: 'Recorded ' }, { type: 'cite', citation }, { type: 'text', text: ' here.' }]);
@@ -238,3 +238,13 @@ it('keeps interruption separate from user cancellation in parallel work',async()
   expect(answer?.parts).toMatchObject([{status:'stopped',termination:'cancelled'},
     {status:'stopped',termination:'interrupted'},{status:'done'},{status:'unknown'}])
 })
+
+it.each([47,48,49,99,100,101])('resolves all %s unique passages in bounded batches', async (n) => {
+  const result = await projectChatRows([
+    {...row,id:'a',kind:'conversation',role:'assistant',text:Array.from({length:n},(_,i)=>'mat-test:seg-'+(i+1)).join(' ')},
+  ], {engine:'opencode',model:null,live:false,async resolveSources(refs) {
+    expect(refs.length).toBeLessThanOrEqual(100);
+    return refs.map(ref=>({...ref,available:true,material_title:'Source',start_ms:null,end_ms:null,page:ref.seg}));
+  }});
+  expect(result[0]?.parts.filter(part=>part.type==='cite')).toHaveLength(n);
+});

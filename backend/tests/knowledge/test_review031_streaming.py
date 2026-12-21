@@ -67,8 +67,8 @@ async def test_an_answer_repeated_twice_in_a_row_fails_and_retry_asks_for_the_re
     assert failed["state"] == "failed"
     assert "without anything new" in failed["error"]
     assert "Nothing was saved" not in failed["error"]
-    assert "1 section before that is kept: Retry or another model in Settings → Models continues from it" in (
-        failed["error"])
+    assert ("1 section before that is kept: Retry or another model in Settings → Defaults "
+            "continues from it" in failed["error"])
     done = await _ingest(world, kb_client)
     assert done["state"] == "done", done["error"]
     assert _headings(world) == ["Энтропия", "Температура", "Рост энтропии"]

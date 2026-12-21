@@ -100,10 +100,9 @@ SK.item = (id) => {
     if (!it) {return '';}
     if (it.type === 'material') {
       const m = it.obj, cited = m.refs.map(title=>({title}));
-      const read = m.read === null || m.read === undefined ? null : Math.round(m.read * 100);
       return `<div class="ps-pv__k">${esc(it.kind)} · ${esc(SK.folder(m.folder)?.name || '')}</div>
         <h3>${mark(m.title, q)}</h3><p class="ps-pv__by">${esc([m.by,m.year,m.venue].filter(Boolean).join(' · '))}</p>
-        <dl class="ps-kv"><dt>Size</dt><dd>${esc(m.size || '—')}</dd><dt>Read</dt><dd>${read === null ? 'Not opened' : `<span class="ps-bar"><i style="width:${read}%"></i></span>${read}%`}</dd>
+        <dl class="ps-kv"><dt>Size</dt><dd>${esc(m.size || '—')}</dd>
         <dt>Cited in</dt><dd>${m.cited ? plural(m.cited, 'wiki page', 'wiki pages') : '—'}</dd></dl>
         ${SK.matStatus(m) ? `<div class="ps-pv__st">${SK.matStatus(m)}</div>` : ''}
         ${cited.length ? `<div class="ps-refs">${cited.slice(0, 3).map((p) => `<span class="ps-ref">${ic('lightbulb')}${esc(p.title)}</span>`).join('')}</div>` : ''}`;
@@ -136,7 +135,7 @@ SK.item = (id) => {
         const kind=({recording:'audio',video_link:'video',text:'note',docx:'note'})[m.kind] || m.kind;
         FOLDER.set(m.folder,{name:m.folder});
         const item={ ...m, kind:Object.hasOwn(MAT_KIND,kind)?kind:'note',by:String(m.author||''),
-          refs:m.refs||[],read:m.percent === null || m.percent === undefined ? null : m.percent/100,
+          refs:m.refs||[],
           size:m.pages?plural(m.pages,'page','pages'):m.bytes?Math.ceil(m.bytes/1024)+' KB':'' };
         MAT.set(m.id,item);
         return item;
@@ -169,6 +168,9 @@ SK.item = (id) => {
       } else {
         out = [{ ask: true, q, icon: 'sparkles', t: `Ask: ${q}`, g: 'Ask' }, ...hit.slice(0, 12).map((x) => ({ ...x, gl: { materials: 'Materials', wiki: 'Wiki', study: 'Study', chats: 'Chats', settings: 'Settings' }[x.g] }))];
       }
+      // Coming from a catalog query, Enter must open the first matching document.
+      // The normal command palette still offers its usual Ask shortcut.
+      if (controls.initialQuery) {out=out.filter(x=>!x.ask);}
       rows = out;
       hl = Math.min(hl, Math.max(0, rows.length - 1));
       let g = '';
@@ -179,7 +181,7 @@ SK.item = (id) => {
         return `${head}<button class="ps-row${x.ask ? ' ps-row--ask' : ''}${i === hl ? ' is-hl' : ''}" role="option" aria-selected="${i === hl}" data-i="${i}" data-group="${esc(x.g)}">
           <span class="ps-row__ic">${ic(x.icon)}</span><span class="t">${x.ask ? `Ask <b>«${esc(q)}»</b>` : mark(x.t, q)}${x.s ? `<small>${esc(x.s)}</small>` : ''}</span>
           <kbd aria-hidden="true">${ic('corner-down-left')}</kbd></button>`;
-      }).join('') + (q && !loading && !hit.length ? `<div class="ps-none">Nothing in ${scope === 'all' ? 'the library' : SCOPES.find(([s]) => s === scope)[1].toLowerCase()} matches — the first row can still ask.</div>` : '');
+      }).join('') + (q && !loading && !hit.length ? `<div class="ps-none">Nothing in ${scope === 'all' ? 'the library' : SCOPES.find(([s]) => s === scope)[1].toLowerCase()} matches${controls.initialQuery?'':' — the first row can still ask'}.</div>` : '');
       pv.innerHTML = preview(rows[hl], q);
       list.querySelector('.is-hl')?.scrollIntoView({ block: 'nearest' });
     };
@@ -238,7 +240,14 @@ SK.item = (id) => {
       else if (e.key === 'Enter') { e.preventDefault(); go(rows[hl]); }
       else if (e.key === 'Tab') { e.preventDefault(); const i = SCOPES.findIndex(([s]) => s === scope); scope = SCOPES[(i + (e.shiftKey ? -1 : 1) + SCOPES.length) % SCOPES.length][0]; hl = 0; draw(); }
     });
-    draw();
+    if (controls.initialQuery) {
+      scope='materials';
+      $('.ps-foot > span:last-child',box)?.remove();
+      input.placeholder='Search the library';
+      input.value=controls.initialQuery;
+      search();
+    }
+    else {draw();}
     input.focus();
     controls.overview().then(stats=>{
       D.studyStats={due:stats.due,minutes:stats.estimated_minutes};

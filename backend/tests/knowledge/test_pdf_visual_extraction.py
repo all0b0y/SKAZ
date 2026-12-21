@@ -268,14 +268,16 @@ async def test_legacy_whole_page_hides_text_only_and_crops_visuals_in_order(
     assert items[0]["rect"]["y"] < table_box.y
     assert items[0]["after_seg"] == 1  # placed right after intro, before "Table 1..."
 
-    # Table and chart crops cannot be redrawn as diagrams; picture crop can.
-    assert (await kb_client.post(f"/kb/materials/{mixed_id}/figures/fig-1-1/diagram")).status_code == 422
-    assert (await kb_client.post(f"/kb/materials/{mixed_id}/figures/fig-1-3/diagram")).status_code == 422
+    # A crop marked only as a picture is not evidence of a flowchart.
+    request = {"choice": {"engine": "opencode", "model": "some", "effort": None},
+               "orientation": "0", "operation": "a1b2c3d4e5f6"}
     monkeypatch.setattr(document_card, "recognize_image", lambda _webp: "Alpha Beta")
     agent = AsyncMock(return_value='flowchart LR\nN1["Alpha"]\nN2["Beta"]\nN1 --> N2')
     monkeypatch.setattr("skaz.knowledge.agents.figure_diagram.redraw_diagram", agent)
-    pic_res = await kb_client.post(f"/kb/materials/{mixed_id}/figures/fig-1-2/diagram")
-    assert pic_res.status_code == 200 and pic_res.json()["matched"] == 2
+    for n in (1, 2, 3):
+        result = await kb_client.post(f"/kb/materials/{mixed_id}/figures/fig-1-{n}/diagram", json=request)
+        assert result.status_code == 422 and isinstance(result.json()["detail"], str)
+    agent.assert_not_awaited()
 
 
 def test_dedupe_visual_scored_merges_cross_class_and_nested_panels() -> None:

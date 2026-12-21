@@ -18,7 +18,7 @@ from ..service import KnowledgeService
 from .card_window import is_stored_card, open_card
 from .document_card import card_pages, recognize_image, render_card_section
 from .pdf import PdfRejected
-from .reader import ReaderInvalid, ReaderRecord, records, remove_record
+from .reader import ReaderInvalid, ReaderRecord, reader_version, records, remove_record
 from .service import SourceService
 from .visual import PreparedVisual, VisualSourceUnsupported
 
@@ -78,7 +78,15 @@ class KbClipFigure(_Request):
 Target = Annotated[KbClipMoment | KbClipArea | KbClipSlide | KbClipFigure, Field(discriminator="kind")]
 
 
+class KbClipOrientation(_Request):
+    rotate: Literal[0, 90, 180, 270]
+    flipX: bool
+    flipY: bool
+
+
 class KbClip(ReaderRecord):
+    orientation: KbClipOrientation | None = None
+    version: str | None = None
     target: Target
     title: str
     note: str | None
@@ -91,6 +99,8 @@ class KbClips(BaseModel):
 
 
 class KbClipCreate(_Request):
+    orientation: KbClipOrientation | None = None
+    version: str | None = Field(default=None, max_length=128)
     target: Target
     title: str = Field(min_length=1, max_length=240)
     note: str | None = Field(default=None, max_length=10_000)
@@ -121,6 +131,22 @@ def _crop_text(data: bytes, rect: KbClipRect) -> str | None:
         return recognize_image(buffer.getvalue()) or None
 
 
+def _selection_words(
+    sources: SourceService, material_id: str, number: int, rect: KbClipRect,
+) -> str:
+    """Use the same centre rule and case-preserving words as the reader, including refreshed OCR."""
+    from .regions import text_regions
+
+    hits = text_regions(sources, material_id, page=number, words=True)
+    words = [
+        hit.text for hit in hits.regions
+        if rect.x <= hit.rect.x + hit.rect.w / 2 <= rect.x + rect.w
+        and rect.y <= hit.rect.y + hit.rect.h / 2 <= rect.y + rect.h
+        and (hit.confidence is None or hit.confidence >= .65)
+    ]
+    return " ".join(words)
+
+
 def _picture_text(
     sources: SourceService,
     material_id: str,
@@ -130,18 +156,21 @@ def _picture_text(
     if not record:
         raise NotFound("Material not found.")
     if record.kind == "image" and isinstance(target, KbClipArea) and not (target.page or target.slide):
+        if (record.origin or {}).get("ocr_refresh", {}).get("1") and (
+            selected := _selection_words(sources, material_id, 1, target.rect)
+        ):
+            return selected
         kind, raw = sources.display_content(material_id)
         if kind != "image":
             raise NotFound("Picture not found.")
         return _crop_text(base64.b64decode(raw, validate=True), target.rect)
     if not is_stored_card(record):
         raise ReaderInvalid("Choose an area, slide or figure in a document.")
-    figure = None
     if isinstance(target, KbClipFigure):
         match = re.fullmatch(r"fig-([1-9]\d*)-([1-9]\d*)", target.figure_id)
         if not match:
             raise NotFound("Figure not found.")
-        number, figure = map(int, match.groups())
+        number = int(match.group(1))
     elif target.slide:
         origin = record.origin or {}
         ext = Path(str(origin.get("file_name", ""))).suffix.lower()
@@ -156,28 +185,20 @@ def _picture_text(
         with open_card(sources.kb, record) as card:
             if number > card.pages:
                 raise ReaderInvalid("This page is outside the document.")
+            if isinstance(target, KbClipFigure):
+                from .figures import _on_page
+
+                if not any(item.id == target.figure_id for item in _on_page(card, number)):
+                    raise NotFound("Figure not found.")
+                return None
             page = card_pages(card.html(number, visual=True))[0]
-        if figure:
-            if figure > len(page.findall("figure")):
-                raise NotFound("Figure not found.")
-            return None
         if isinstance(target, KbClipSlide):
             return "\n".join(item.text or "" for item in page.iter() if item.get("data-text")) or None
         if not isinstance(target, KbClipArea):
             raise ReaderInvalid("Select a picture or a page.")
-        width, height = float(page.attrib["data-width"]), float(page.attrib["data-height"])
         rect = target.rect
-        words = []
-        for block in page.iter():
-            box = block.get("data-box")
-            if not box or not block.get("data-text") or not block.text:
-                continue
-            x0, y0, x1, y1 = map(float, box.split(","))
-            x, y = (x0 + x1) / (2 * width), (y0 + y1) / (2 * height)
-            if rect.x <= x <= rect.x + rect.w and rect.y <= y <= rect.y + rect.h:
-                words.append(block.text)
-        if words:
-            return "\n".join(words)
+        if selected := _selection_words(sources, material_id, number, rect):
+            return selected
         # For a scan the stored transcription has no positional labels.
         return _crop_text(render_card_section(page, number), rect)
     except PdfRejected as exc:
@@ -186,6 +207,13 @@ def _picture_text(
 
 def prepare(sources: SourceService, material_id: str, payload: KbClipCreate) -> KbClip:
     target = payload.target
+    repo = sources.kb.material_repo
+    record = repo.get(material_id)
+    if not record:
+        raise NotFound("Material not found.")
+    version = reader_version(record, repo.fragments(material_id))
+    if payload.version and payload.version != version:
+        raise ReaderInvalid("The source changed. Reopen it before saving a selection.")
     if isinstance(target, KbClipMoment):
         material = sources.kb.material(material_id)
         if material.kind not in ("video", "video_link", "audio", "recording"):
@@ -202,6 +230,8 @@ def prepare(sources: SourceService, material_id: str, payload: KbClipCreate) -> 
         text = _picture_text(sources, material_id, target)
     return KbClip(
         id=new_id("clip"),
+        version=version,
+        orientation=payload.orientation,
         material_id=material_id,
         created_at=utc_now_ms(),
         target=target,

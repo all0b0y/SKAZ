@@ -51,6 +51,7 @@ export const rows = [
   R('wiki-model', 'models', 'Wiki', 'Wiki model', 'Notes, concepts, connections · new jobs only', 'model effort summary pages notes'),
   R('wiki-budget', 'models', 'Wiki', 'Wiki budget per material', 'Characters to and from the model for one material, its connections included. When reached, it pauses with Continue', 'budget limit characters cost pause'),
   R('decisions', 'models', 'Wiki', 'Wiki decisions', 'Where to file a material, whether to merge or link pages', 'openrouter local'),
+  R('redraw-model', 'models', 'Reader', 'Redraw model', 'Only the diagram crop and text inside it are shared when you request a redraw.', 'reader material drawing redraw image diagram chart model agent vision'),
   R('study-model', 'models', 'Study', 'Study model', 'Makes decks and tests, checks the answers in tests', 'model effort reasoning cards deck test quiz check answers judge'),
   R('recognition-check', 'models', 'Recordings', 'Recognition check', 'Finds recognition errors in recordings', 'model corrections agent off'),
   R('mic', 'rec', 'Sound', 'Microphone', 'Default for new recordings', 'input device level permission'),

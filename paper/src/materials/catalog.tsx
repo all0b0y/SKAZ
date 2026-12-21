@@ -1,18 +1,29 @@
 import { AnimalLoader } from '../shared/AnimalLoader';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { get, useData } from '../core';
-import { kindInfo, paperKind } from './reference';
+import { label, quantity, shortMonth } from './labels';
+import { issueLabel, kindInfo, paperKind } from './reference';
 import type { Model } from './reference';
 import type { KbFolder, KbMaterialSummary } from '../types';
 import type { Named } from './actions';
 
 export type State = 'ready' | 'processing' | 'attention' | 'failed';
+export type Issue = 'paused' | 'interrupted' | 'ingest_failed' | 'changed' | 'ocr' | 'failed';
+export type Counts = Partial<Record<Issue | 'processing',number>>;
 export type Material = Pick<KbMaterialSummary, 'id' | 'title' | 'kind' | 'created_at' | 'folder_id' | 'folder_name'> & {
   key: string;
   status: State;
   by: string | null;
   source: string | null;
   year: number | null;
+  year_end?: number | null;
+  month?: number | null;
+  day?: number | null;
+  guess?: boolean;
+  publication_source?: string | null;
+  issue?: Issue | null;
+  job_id?: string | null;
+  position?: number | null;
   size: number | null;
   count: number;
   pages: number | null;
@@ -23,15 +34,31 @@ export type Material = Pick<KbMaterialSummary, 'id' | 'title' | 'kind' | 'create
   step: string | null;
 };
 export type Stats = Record<State | 'total' | 'finished' | 'cited', number> & {updated: string | null};
-export type Page<T> = {items: Array<T>; more: boolean; unknown_count?: number | null};
+export type Page<T> = {items: Array<T>; more: boolean; total?: number; counts?: Counts; unknown_count?: number | null};
 export const catalog = '/kb/paper/materials';
 export const INBOX = 'fld-inbox';
 type Source<T> = (after?: T) => Promise<Page<T>>;
 
-// The next page belongs to a specific first-page snapshot. A filter change or
-// invalidation immediately detaches it, including any late network completion.
+// On refresh re-read the visible range before publishing any part of the new
+// snapshot. Replaying its cursors avoids orphaned tails, duplicates and gaps.
 export function usePages<T extends {id: string}>(key: string, load: Source<T>, loadingLabel?: string) {
-  const first = useData(key, () => load());
+  const extent = useRef({key,size:0});
+  const first = useData(key, async () => {
+    const count = extent.current.key === key ? extent.current.size : 0;
+    const head = await load();
+    if (!head.more || head.items.length >= count) {return head;}
+    const rows = new Map(head.items.map(item => [item.id,item]));
+    let cursor = head;
+    while (cursor.more && rows.size < count && extent.current.key===key) {
+      const last = cursor.items.at(-1);
+      if (!last) {throw new Error('Couldn’t refresh the list.');}
+      cursor = await load(last);
+      const previous = rows.size;
+      for (const item of cursor.items) {rows.set(item.id,item);}
+      if (rows.size===previous && cursor.more) {throw new Error('Couldn’t refresh the list.');}
+    }
+    return {...head,items:[...rows.values()],more:cursor.more};
+  });
   const [tail, setTail] = useState<{root: Page<T>; page: Page<T>}>();
   const [issue, setIssue] = useState<{root: Page<T>; message: string}>();
   const pending = useRef<Page<T>>();
@@ -43,10 +70,11 @@ export function usePages<T extends {id: string}>(key: string, load: Source<T>, l
   const items = useMemo(() => page?.items ?? [], [page]);
   const next = useRef(load);
   useLayoutEffect(() => {
+    extent.current={key,size:items.length};
     current.current = root;
     next.current = load;
     return () => {current.current = undefined;};
-  }, [root, load]);
+  }, [root, load, key, items.length]);
   const more = useCallback(() => {
     const last = page?.items.at(-1);
     if (!root || current.current !== root || !page?.more || !last || pending.current === root) {return;}
@@ -90,9 +118,9 @@ export async function collectMaterials(items: Array<Material>, signal: AbortSign
     signal.throwIfAborted();
     const last = page.items.at(-1);
     if (!last || typeof page.more !== 'boolean') {throw new Error(incomplete);}
-    for (const {id, title} of page.items) {
+    for (const {id, title, folder_id} of page.items) {
       if (!id || found.has(id)) {throw new Error(incomplete);}
-      found.set(id, {id, title});
+      found.set(id, {id, title, folder_id});
     }
     if (!page.more) {return found;}
     page = await load(last, 80);
@@ -141,44 +169,32 @@ export function useDelayed(value: string) {
 export function kindOf(row: Material) { return kindInfo(paperKind(row)); }
 export function present(item: Material): Model {
   return {
-    ...item, kind: paperKind(item), read: item.read === null ? null : item.read / 100,
-    by: item.by || '', venue: item.source || '', size: sizeOf(item), added: added(item.created_at),
+    ...item, kind: paperKind(item), dateLabel: catalogDate(item),
+    by: item.by || '', venue: item.source || '', size: sizeOf(item),
     progress: item.progress === null ? null : item.progress / 100,
   };
 }
 export function bytes(n: number) {
-  if (n >= 1024 ** 3) {return (n / 1024 ** 3).toFixed(1) + ' GB';}
-  if (n >= 1024 ** 2) {return (n / 1024 ** 2).toFixed(1) + ' MB';}
-  return Math.max(1, Math.round(n / 1024)) + ' KB';
+  if (n >= 1024 ** 3) {return (n / 1024 ** 3).toFixed(1) + label(' GB',' ГБ');}
+  if (n >= 1024 ** 2) {return (n / 1024 ** 2).toFixed(1) + label(' MB',' МБ');}
+  return n < 1024 ? n+label(' B',' Б') : Math.round(n / 1024)+label(' KB',' КБ');
 }
 export function sizeOf(row: Material) {
-  if (row.duration) {return Math.ceil(row.duration / 60_000) + ' min';}
-  if (row.pages) {
-    const slides = kindOf(row)[1] === 'Slides';
-    return row.pages + (row.pages === 1 ? (slides ? ' slide' : ' p.') : (slides ? ' slides' : ' pp.'));
-  }
+  if (row.duration) {return Math.ceil(row.duration / 60_000)+label(' min',' мин');}
+  if (row.pages) {return quantity(row.pages,paperKind(row)==='slides'?'slide':'page');}
   if (row.size) {return bytes(row.size);}
-  return row.count ? row.count + (row.count === 1 ? ' fragment' : ' fragments') : '—';
+  return row.count ? quantity(row.count,'fragment') : '—';
 }
-const monthDay = new Intl.DateTimeFormat('en-US', {month: 'short', day: 'numeric'});
-const weekday = new Intl.DateTimeFormat('en-US', {weekday: 'short'});
-const longDay = new Intl.DateTimeFormat('en-US', {month: 'short', day: 'numeric', year: 'numeric'});
-const day = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-export function added(raw: string) {
-  const date = new Date(raw);
-  if (!Number.isFinite(date.getTime())) {return '—';}
-  const now = new Date();
-  const gap = (day(now) - day(date)) / 86_400_000;
-  if (!gap) {return 'Today';}
-  if (gap === 1) {return 'Yesterday';}
-  if (gap > 1 && gap < 7) {return weekday.format(date);}
-  if (gap >= 7 && gap < 14) {return 'Last week';}
-  return (now.getFullYear() === date.getFullYear() ? monthDay : longDay).format(date);
+export function catalogDate({year, year_end, month, day, guess}:Material) {
+  if (!year) {return '';}
+  const date = year_end && year_end > year ? year+'–'+year_end : [
+    day, month && shortMonth(month), year,
+  ].filter(Boolean).join(' ');
+  return (guess ? label('about ','около ') : '')+date;
 }
 
 export function stageLabel(row: Material) {
-  if (row.status === 'failed') {return 'Couldn’t read';}
-  if (row.status === 'attention') {return 'Needs a look';}
+  if (row.issue || row.status==='failed' || row.status==='attention') {return issueLabel(row);}
   if (row.status === 'ready') {return 'Ready';}
   if (!row.step) {return 'Reading';}
   const step = row.step.replaceAll('_', ' ');

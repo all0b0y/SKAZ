@@ -18,7 +18,7 @@ from skaz.knowledge.permissions.web_search import WebSearchStore
 from skaz.knowledge.store.schema import apply_schemas, bb_chat_bindings
 
 from .test_bb_chat_mcp import CONTROL, MAIN, _binding, _control, _mcp, _tuple, client  # noqa: F401
-from .test_bb_product_controls import _activate, _pending
+from .test_bb_product_controls import _pending
 
 MCP = "ext-123456abcdef"
 OP = "docs.get:v1"
@@ -148,8 +148,13 @@ async def test_native_search_still_waits_for_the_product_card(
 
     monkeypatch.setattr(WebSearchRunner, "choose", choose)
     monkeypatch.setattr(WebSearchRunner, "search", search)
-    thread, token, product = await _activate(client, "two-gates")
+    from .test_bb_turn_receipts import _compose, _dispatch, _start
+
+    thread, grant, product = await _start(client)
+    token = grant["grant"]
     query = "logical proof"
+    assert (await _compose(client, thread, "web-turn", query)).is_success
+    assert (await _dispatch(client, thread, grant, "web-turn")).is_success
     for decision in ("allow_chat", "deny"):
         native = await _request(client, thread, "grant", key="web_search")
         assert native.json() == {"keys": ["web_search"], "productCount": 0}

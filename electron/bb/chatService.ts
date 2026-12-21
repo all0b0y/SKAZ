@@ -2,11 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { bbQuestionTitle } from '../../frontend/src/api/bbChat';
 import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatSend } from '../../frontend/src/api/bbChat';
 import type { KbChatSummary, KbFailure } from '../../frontend/src/api/kb/types.gen';
-import type { BbChatBinding, BbChatBindings } from './chatBindings';
+import type { BbChatBinding, BbChatBindings, PreparedInput } from './chatBindings';
 import type { AgentPlan } from '../../frontend/src/api/bbPlan';
 import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import { continuationPreview, conversationChain, historicalMessages } from './chatContinuation';
-import { applyChatReceipts, readChatReceipts, readReceipt } from './chatReceipts';
+import { applyChatReceipts, readChatReceipts, readEvidence, readReceipt, receiptReference } from './chatReceipts';
 import { readChatPlan } from './chatPlan';
 import { readBbChatPage, readTurnOutcomes } from './chatPages';
 import type { ChatSendRecord, ChatSendStore, ReleasedChatSend } from './chatOutbox';
@@ -47,9 +47,44 @@ export class BbChatError extends Error {
 const fail = (code: string, message: string): never => { throw new BbChatError(code, message); };
 const pendingTitle = (chatId: string) => `SKAZ pending ${chatId}`;
 const reservation = (requestId: string) => `[SKAZ reserved request: ${requestId}]`;
-const receipt = (requestId: string) => `SKAZ transport receipt ${requestId}`;
-const deferredProfile = (requestId: string): ChatSdkPrompt =>
-  ({ type: 'text', visibility: 'agent-only', text: `SKAZ deferred profile ${requestId.toLowerCase()}` });
+const deferredProfile = (): ChatSdkPrompt =>
+  ({ type: 'text', visibility: 'agent-only', text: 'SKAZ deferred profile' });
+
+// Only the trusted composer decides whether this turn stands on its own.
+// Never infer that from a title, user text, a previous reply or document body.
+function independent(evidence: string | undefined): boolean | undefined {
+  if (evidence === undefined) {return false;}
+  const prefix='SKAZ local evidence v1 ';
+  if (typeof evidence !== 'string' || !evidence.startsWith(prefix)) {return;}
+  try {
+    const info=record(JSON.parse(evidence.slice(prefix.length)));
+    if (!info) {return;}
+    if (info.independent===undefined) {return false;}
+    return typeof info.independent==='boolean' ? info.independent : undefined;
+  } catch {return;}
+}
+
+function allowTranscript(prepared:PreparedInput | undefined) {
+  return !prepared || typeof prepared==='string'
+    || (prepared.question===undefined && independent(prepared.evidence)===false);
+}
+
+function nativeInput(requestId:string, original:string, prepared:PreparedInput | undefined,
+  history?:string | null): Array<ChatSdkPrompt> {
+  const question = typeof prepared === 'object' ? prepared?.question : undefined;
+  const body = typeof prepared === 'object' ? prepared?.text : prepared;
+  const visible = question ?? original;
+  const input: Array<ChatSdkPrompt> = [
+    { type:'text', text:visible.trim() ? visible : 'Review the attached material.' },
+    receiptReference(requestId),
+  ];
+  if (history && question === undefined) {input.push({type:'text',text:history,visibility:'agent-only'});}
+  if (typeof prepared === 'object' && prepared?.evidence) {
+    input.push({type:'text',text:prepared.evidence,visibility:'agent-only'});
+  }
+  if (body) {input.push({type:'text',text:body,visibility:'agent-only'});}
+  return input;
+}
 const planEditOnly = ({selection, mentions, quotes, attachments, text}: BbChatSend['input']) =>
   !selection && !mentions.length && !quotes.length && !attachments.length && Boolean(planChangeNote(text));
 
@@ -61,9 +96,7 @@ function hold(request: ReservationRequest) {
 }
 
 export function hasReceipt(input: unknown, requestId: string): boolean {
-  return Array.isArray(input) && input.some((entry: unknown) => entry !== null && typeof entry === 'object'
-    && 'type' in entry && entry.type === 'text' && 'visibility' in entry && entry.visibility === 'agent-only'
-    && 'text' in entry && entry.text === receipt(requestId));
+  return readReceipt(input) === requestId;
 }
 
 function hiddenReservation(item: ChatSdkQueueItem): boolean {
@@ -383,7 +416,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
       // The row is still held. Only undo this exact write, never a subsequent edit.
       await conn.client.threads.queuedMessages.update({
         threadId: binding.thread_id, queuedMessageId: updated.id, expectedUpdatedAt: updated.updatedAt,
-        input: [...input.slice(0, -1), deferredProfile(requestId)],
+        input: [...input.slice(0, -1), deferredProfile()],
       }).catch(() => undefined);
       throw error;
     }
@@ -594,11 +627,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
           await finishCancellation(conn,bound,request.requestId);
           return {kind:'sendCancelled'};
         }
-        const input: Array<ChatSdkPrompt> = [
-          { type: 'text', text: request.input.text },
-          { type: 'text', text: receipt(request.requestId), visibility: 'agent-only' },
-        ];
-        if (prepared) { input.push({ type: 'text', text: prepared, visibility: 'agent-only' }); }
+        const input = nativeInput(request.requestId, request.input.text, prepared);
         row.threadId = threadId;
         row.phase = 'sending';
         outbox.save(row);
@@ -685,9 +714,10 @@ export function createBbChatService(options: BbChatServiceOptions) {
       checkThread(binding, thread);
       checkCurrent(conn);
       const began = performance.now();
-      const history = await transferredHistory(binding, conn);
+      const prepared = await bindings.compose?.(binding, request);
       checkCurrent(conn);
-      return { began, history, prepared: await bindings.compose?.(binding, request), binding };
+      const history = await transferredHistory(binding, conn, prepared);
+      return { began, history, prepared, binding };
     };
     const [queued, context] = await Promise.allSettled([slot, prepare(bound)]);
     if (queued.status === 'rejected') { throw queued.reason; }
@@ -703,12 +733,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     await bindings.authorize(binding);
     checkCurrent(conn);
     if (signal.aborted) {return cancelHeld(conn,row,binding);}
-    const input: Array<ChatSdkPrompt> = [
-      { type: 'text', text: request.input.text.trim() ? request.input.text : 'Review the attached material.' },
-      { type: 'text', text: receipt(request.requestId), visibility: 'agent-only' },
-    ];
-    if (history) { input.push({ type: 'text', text: history, visibility: 'agent-only' }); }
-    if (prepared) { input.push({ type: 'text', text: prepared, visibility: 'agent-only' }); }
+    const input = nativeInput(request.requestId, request.input.text, prepared, history);
     const steer = request.mode === 'steer';
     const resume = !steer && !fresh && await pausedAfterStop(threads, threadId);
     checkCurrent(conn);
@@ -721,7 +746,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
       input.push({ type: 'text', visibility: 'agent-only', text: profile });
     } else if (!planEdit) {
       await bindings.checkDispatch?.(binding, request.requestId);
-      if (bindings.releaseProfile) { input.push(deferredProfile(request.requestId)); }
+      if (bindings.releaseProfile) { input.push(deferredProfile()); }
     }
     checkCurrent(conn);
     if (signal.aborted) {return cancelHeld(conn,row,binding);}
@@ -909,8 +934,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const history = new Map(latest ? cached.get(key)?.plans : undefined);
     const failures = new Map<string, KbFailure>();
     const [links, verified, plan, retry, interactions] = await Promise.all([
-      raw && !timelineMessageIdentities(timeline.rows, threadId).some(item => item.role === 'user') ? undefined
-        : readChatReceipts(threads, threadId, timeline, failures, !!request.before).catch(() => undefined),
+      readChatReceipts(threads, threadId, timeline, failures, !!request.before).catch(() => undefined),
       raw ? readTurnOutcomes(threads, threadId, timeline, failures) : undefined,
       !raw ? readChatPlan(threads, threadId, timeline, summary.engine, latest && active(thread), history, options.warn) : undefined,
       latest ? retryMessage(threads, thread, timeline) : undefined,
@@ -944,7 +968,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const completedAnswerTurns = raw || preview ? new Set([...(outcomes ?? [])].flatMap(([id, state]) => state === 'done' ? [id] : [])) : undefined;
     const messages = await projectChatRows(timeline.rows, { engine: summary.engine, model: summary.model,
       warn: options.warn, failures,
-      threadId, completedAnswerTurns, turnOutcomes: outcomes, beforePartialTurnId: timeline.beforePartialTurnId,
+      threadId, completedAnswerTurns, preserveSourceTokens:raw, turnOutcomes: outcomes, beforePartialTurnId: timeline.beforePartialTurnId,
       inputBoundaries: links?.boundaries,
       live: !raw && summary.state === 'answering' && request.before === undefined,
       resolveSources: (refs) => raw ? Promise.resolve([]) : bindings.resolveSources(row, refs),
@@ -953,6 +977,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     });
     const studyByTurn = await applyChatReceipts(links, messages, row, bindings, () => checkCurrent(conn), latest, raw);
     for (const { bbAssistant } of messages) {
+      if (bbAssistant?.withheld) {continue;}
       const own = bbAssistant && history.get(bbAssistant.turnId);
       if (bbAssistant && own) {
         const owner = links?.boundaries.get(bbAssistant.turnId)?.find(input => input.accepted <= own.sourceSeq);
@@ -983,7 +1008,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     if (text?.type === 'text') { summary.last_preview = text.text.slice(0, 180); }
     return { kind: 'snapshot', source: 'bb', archived: row.archived_at_ms !== null, older: timeline.timelinePage.olderCursor,
       retryMessageId: retry?.messageId,
-      chat: { ...summary, messages, cursor: timeline.maxSeq, ...(latest && plan && { plan }) } };
+      chat: { ...summary, messages, cursor: timeline.maxSeq, ...(latest && plan && !messages.some(m=>m.bbAssistant?.withheld && m.bbAssistant.turnId===plan.turnId) && { plan }) } };
   }
 
   async function snapshot(request: SnapshotRequest, row: BbChatBinding, conn: BbChatSession, raw = false,
@@ -1116,8 +1141,9 @@ export function createBbChatService(options: BbChatServiceOptions) {
     return { kind: 'forked', chatId: child.chat_id };
   }
 
-  async function transferredHistory(binding: BbChatBinding, conn: BbChatSession): Promise<string | undefined> {
-    if (!binding.continuation || !binding.include_history || !binding.parent_chat_id) { return; }
+  async function transferredHistory(binding: BbChatBinding, conn: BbChatSession,
+    prepared: PreparedInput | undefined): Promise<string | undefined> {
+    if (!binding.continuation || !binding.include_history || !binding.parent_chat_id || !allowTranscript(prepared)) { return; }
     const { threads } = conn.client;
     const previous = await threads.events.list({ threadId: binding.thread_id, order: 'desc', limit: 1, types: ['client/turn/requested'] });
     if (previous.some(event => event.threadId === binding.thread_id && event.type === 'client/turn/requested')) { return; }
@@ -1338,9 +1364,20 @@ export function createBbChatService(options: BbChatServiceOptions) {
       }
       case 'pin': await (request.pinned ? threads.pin({ threadId }) : threads.unpin({ threadId })); break;
       case 'queue': {
-        const items = (await threads.queuedMessages.list({ threadId })).flatMap((item) => {
-          const text = queueText(item);
-          return hiddenReservation(item) ? [] : [{ id: item.id, text, createdAt: item.createdAt }];
+        const visible = (await threads.queuedMessages.list({ threadId })).filter(item => !hiddenReservation(item));
+        const ids = visible.flatMap(item => readReceipt(item.content) ?? []);
+        const originals = new Map<string, string>();
+        if (bindings.inputs) {
+          for (let i = 0; i < ids.length; i += 50) {
+            const saved = await bindings.inputs(row, ids.slice(i,i+50));
+            checkCurrent(conn);
+            for (const [id, input] of Object.entries(saved.inputs)) {originals.set(id, input.text);}
+          }
+        }
+        const items = visible.map(item => {
+          const receipt = readReceipt(item.content);
+          const text = receipt && bindings.inputs ? originals.get(receipt) ?? 'Question unavailable' : queueText(item);
+          return { id: item.id, text, createdAt: item.createdAt };
         });
         return { kind: 'queue', items };
       }
@@ -1387,14 +1424,19 @@ export function createBbChatService(options: BbChatServiceOptions) {
             checkCurrent(conn);
             const prepared = await bindings.compose(row, { op: 'send', chatId: row.chat_id, requestId: receiptId, ...saved });
             checkCurrent(conn);
-            const input: Array<ChatSdkPrompt> = [
-              { type: 'text', text: saved.input.text.trim() ? saved.input.text : 'Review the attached material.' },
-              { type: 'text', text: receipt(receiptId), visibility: 'agent-only' },
-            ];
-            const history = await transferredHistory(row, conn);
+            // Send now refreshes the authorization and evidence. It cannot
+            // turn a previously blinded request back into the original guess.
+            if (independent(readEvidence(item.content))===true) {
+              const updated = typeof prepared==='object' ? prepared : undefined;
+              const original = saved.input.text;
+              const blinded = original.trim() && queueText(item) !== original;
+              if (independent(updated?.evidence)!==true || (blinded && (updated?.question ?? original)===original)) {
+                return fail('BB_QUEUE_ITEM_UNAVAILABLE', 'This research request changed. Review it before sending.');
+              }
+            }
+            const history = await transferredHistory(row, conn, prepared);
             checkCurrent(conn);
-            if (history) { input.push({ type: 'text', text: history, visibility: 'agent-only' }); }
-            if (prepared) { input.push({ type: 'text', text: prepared, visibility: 'agent-only' }); }
+            const input = nativeInput(receiptId, saved.input.text, prepared, history);
             const profile = !planEditOnly(saved.input) ? await bindings.releaseProfile?.(row, receiptId) : undefined;
             checkCurrent(conn);
             if (profile !== undefined) { input.push({ type: 'text', visibility: 'agent-only', text: profile }); }

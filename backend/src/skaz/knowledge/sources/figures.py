@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import re
 from collections.abc import Sequence
 from functools import lru_cache
@@ -15,12 +16,14 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from ..errors import NotFound
 from ..keyed_locks import KeyedThreadLocks
+from . import diagram_evidence
 from .card_window import CardWindow, is_stored_card, open_card
 from .clips import KbClipRect
 from .document_card import _CAPTION, _page_visual_asset, card_pages, render_card_section
 from .drawing import OVERLAY_VERSION, KbChartData, Label, Stroke, read_chart
 from .regions import pdf_rect, recognize, rect
 from .service import SourceService
+from .structures import Structure
 
 RegionKind = Literal["chart", "table", "picture", "text"]
 FigureSource = Literal["vector", "raster", "page"]
@@ -35,28 +38,46 @@ _FIGURE_CAPTION = re.compile(
 
 class KbFigureDiagram(BaseModel):
     mermaid: str | None
-    agent: Literal["Codex"]
+    agent: str
+    model: str | None = None
+    effort: str | None = None
+    orientation: str = "0"
+    edges_verified: bool = False
+    variant: str = ""
     matched: int
     total: int
     reason: str | None
 
     @classmethod
-    def unavailable(cls, reason: str) -> KbFigureDiagram:
-        return cls(mermaid=None, agent="Codex", matched=0, total=0, reason=reason)
+    def unavailable(cls, reason: str, agent: str = "") -> KbFigureDiagram:
+        return cls(mermaid=None, agent=agent, matched=0, total=0, reason=reason)
 
     @classmethod
     def checked(cls, mermaid: str, labels: int) -> KbFigureDiagram:
         return cls(mermaid=mermaid, agent="Codex", matched=labels, total=labels, reason=None)
 
 
+class KbTableCell(BaseModel):
+    row: int
+    column: int
+    heading: str
+    unit: str | None
+    text: str
+    rect: KbClipRect
+
+
 class KbPageRegion(BaseModel):
+    cells: list[KbTableCell] = Field(default_factory=list)
+    diagram_candidate: bool = False
     kind: RegionKind
     rect: KbClipRect
     label: str | None
     diagram: KbFigureDiagram | None = None
+    diagrams: list[KbFigureDiagram] = Field(default_factory=list)
 
 
 class KbFigure(BaseModel):
+    diagram_candidate: bool = False
     id: str
     page: int
     rect: KbClipRect
@@ -65,6 +86,7 @@ class KbFigure(BaseModel):
     regions: list[KbPageRegion]
     data: KbChartData | None
     diagram: KbFigureDiagram | None = None
+    diagrams: list[KbFigureDiagram] = Field(default_factory=list)
     after_seg: int | None = None
     hidden_segs: list[int] = Field(default_factory=list)
 
@@ -74,8 +96,8 @@ class KbFigures(BaseModel):
 
 
 # Bump when the model, preprocessing or region interpretation changes.
-_LAYOUT_VERSION = 2
-_DIAGRAM_VERSION = 1
+_LAYOUT_VERSION = 3
+_DIAGRAM_VERSION = 2
 _FIGURE_ID = re.compile(r"fig-([1-9]\d{0,7})-([1-9]\d{0,3})")
 _PAGE_LOCKS = KeyedThreadLocks()
 _REGIONS = TypeAdapter(list[KbPageRegion])
@@ -288,6 +310,36 @@ def _raster_data(image: Image.Image, page: int) -> KbChartData | None:
     return read_chart((0, 0, w, h), labels, strokes, "px", ink=original_ink)
 
 
+def scan_labels(page: Any, crop: KbClipRect) -> list[diagram_evidence.Label]:
+    """Verified OCR words centred inside this crop, in original page coordinates."""
+    labels = []
+    for text, (x, y, w, h), score, *_ in json.loads(page.get("data-words", "[]")):
+        if not score or score < .65 or not any(c.isalpha() for c in text):
+            continue
+        px, py = x + w / 2, y + h / 2
+        if crop.x <= px <= crop.x+crop.w and crop.y <= py <= crop.y+crop.h:
+            labels.append(diagram_evidence.Label(text, px, py))
+    return labels
+
+
+def _raster_connections(page: Any, picture: Image.Image, regions: list[KbPageRegion]) -> None:
+    if not page.get("data-words"):
+        return
+    w, h = picture.size
+    for region in regions:
+        if region.kind != "picture":
+            continue
+        box = region.rect
+        labels = scan_labels(page, box)
+        if not 2 <= len(labels) <= 48:
+            continue
+        with picture.crop((box.x*w, box.y*h, (box.x+box.w)*w, (box.y+box.h)*h)) as crop:
+            png = io.BytesIO()
+            crop.save(png, "PNG")
+            links = diagram_evidence.directed_links(png.getvalue(), box, labels)
+        region.diagram_candidate = bool(links)
+
+
 def _inspect_image(card: CardWindow, n: int, box: KbClipRect, *, whole: bool,
                    read: bool) -> tuple[list[KbPageRegion], KbChartData | None]:
     # Concurrent lists and a direct Read share the work. No database lock during rendering or inference.
@@ -299,6 +351,7 @@ def _inspect_image(card: CardWindow, n: int, box: KbClipRect, *, whole: bool,
         with Image.open(io.BytesIO(render_card_section(section, n))) as picture:
             if regions is None:
                 regions = _layout(picture)
+                _raster_connections(section, picture, regions)
                 _remember_regions(card, n, regions)
             if not read:
                 return regions, None
@@ -539,6 +592,39 @@ def _place_figure(
     return int(visible_frags[min(estimate, len(visible_frags)) - 1].seg)
 
 
+_STRUCTURES = TypeAdapter(list[Structure])
+
+
+def _structured_regions(
+    page: Any, width: float, height: float,
+) -> list[tuple[KbPageRegion, KbChartData | None]]:
+    serialized = page.get("data-structures")
+    if not serialized:
+        return []
+    try:
+        items = _STRUCTURES.validate_json(serialized)
+    except ValidationError:
+        return []
+
+    def normalized(box: tuple[float, float, float, float]) -> KbClipRect | None:
+        x, y, r, b = box
+        return rect(x / width, y / height, (r - x) / width, (b - y) / height)
+
+    result = []
+    for item in items:
+        area = normalized(item.box)
+        if not area:
+            continue
+        cells = [
+            KbTableCell(row=c.row, column=c.column, heading=c.heading,
+                        text=c.text, unit=c.unit, rect=location)
+            for c in item.cells if (location := normalized(c.box))
+        ]
+        result.append((KbPageRegion(kind=item.kind, rect=area, label=None,
+                                    diagram_candidate=item.diagram_candidate, cells=cells), item.chart))
+    return result
+
+
 def _on_page(
     card: CardWindow,
     n: int,
@@ -565,10 +651,16 @@ def _on_page(
     has_text = bool(page_fragments) or any(
         e.get("data-text") and (e.text or "").strip() for e in page.iter()
     )
+    structured = _structured_regions(page,width,height)
     if whole and has_text:
         full_box = KbClipRect(x=0.0, y=0.0, w=1.0, h=1.0)
         regions, _ = _inspect_image(card, n, full_box, whole=True, read=False)
-        visual = _dedupe_visual_scored([(1.0, r) for r in regions if r.kind in _VISUAL_KINDS])
+        visual = [v for v, _ in structured]
+        for region in _dedupe_visual_scored([(1.0, r) for r in regions if r.kind in _VISUAL_KINDS]):
+            if not any(_intersection(region.rect,v.rect) > min(_area(v.rect),_area(region.rect))*0.50
+                       for v,_ in structured):
+                visual.append(region)
+        visual.sort(key=lambda v: (v.rect.y, v.rect.x))
         if not visual:
             return []
         pending: list[tuple[
@@ -582,12 +674,12 @@ def _on_page(
         for idx, region in enumerate(visual, 1):
             fid = f"fig-{n}-{idx}"
             padded = _pad_visual_rect(region.rect, text_boxes=text_boxes)
-            data: KbChartData | None = None
-            if requested == fid and region.kind == "chart":
+            data = next((c for v,c in structured if v is region), None)
+            if requested == fid and region.kind == "chart" and not data:
                 _, data = _inspect_image(card, n, padded, whole=False, read=True)
             cap_match = _match_caption(region.rect, region.kind, captions, used_captions, len(visual))
             cap_text = cap_match[1] if cap_match is not None else None
-            hidden = _hidden_inside(
+            hidden = [] if any(v is region for v,_ in structured) else _hidden_inside(
                 padded, positioned, cap_text, page_fragments=page_fragments, kind=region.kind
             )
             pending.append((fid, padded, region, data, cap_match, hidden))
@@ -600,6 +692,7 @@ def _on_page(
                 caption=cap_match[1] if cap_match is not None else None,
                 source="raster",
                 regions=[region],
+                diagram_candidate=region.diagram_candidate,
                 data=data,
                 after_seg=_place_figure(padded, cap_match, positioned, page_fragments, page_hidden),
                 hidden_segs=hidden,
@@ -623,7 +716,7 @@ def _on_page(
         if not box:
             continue
         source: FigureSource = "page" if whole else "vector" if figure.get("data-vector") else "raster"
-        regions = []
+        regions = [v for v,_ in structured if _intersection(v.rect,box) >= _area(v.rect)*0.9]
         chart = figure.get("data-chart")
         data = KbChartData.model_validate_json(chart) if chart else None
         if data and figure.get("data-overlay") != OVERLAY_VERSION:
@@ -643,7 +736,7 @@ def _on_page(
         cap_text = cap_match[1] if cap_match is not None else None
         hidden = (
             []
-            if source == "page"
+            if source == "page" or source == "vector" or regions
             else _hidden_inside(box, positioned, cap_text, page_fragments=page_fragments)
         )
         pending_native.append((fid, box, source, regions, data, cap_match, hidden))
@@ -656,6 +749,7 @@ def _on_page(
             caption=cap_match[1] if cap_match is not None else None,
             source=source,
             regions=regions,
+            diagram_candidate=len(regions)==1 and regions[0].diagram_candidate,
             data=data,
             after_seg=None
             if source == "page"
@@ -667,11 +761,23 @@ def _on_page(
     ]
 
 
+def diagram_revision(origin: dict[str, Any] | None, page: int) -> str:
+    """The card digest binds the PNG. Also bind the extraction and this page's OCR evidence."""
+    info = origin or {}
+    identity = [info.get(key) for key in ("sha256", "extraction_version", "card_revision")]
+    identity.append((info.get("ocr_refresh") or {}).get(str(page)))
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
 def diagram_checksum(card: CardWindow, figure_id: str, region: int, box: KbClipRect,
-                     mermaid: str, labels: int) -> bytes:
+                     mermaid: str, labels: int, metadata: str = "") -> bytes:
     """Bind a checked result to the original crop, including the layout model's region ordering."""
-    fields = (card.material_id, card.digest, figure_id, str(region), str(_LAYOUT_VERSION),
-              box.model_dump_json(), str(labels), mermaid)
+    fields: tuple[str, ...] = (
+        card.material_id, card.digest, figure_id, str(region), str(_LAYOUT_VERSION),
+        box.model_dump_json(), str(labels), mermaid,
+    )
+    if metadata:
+        fields = (*fields, metadata)
     return hashlib.sha256("\0".join(fields).encode()).digest()
 
 
@@ -680,24 +786,54 @@ def restore_diagrams(card: CardWindow, items: list[KbFigure]) -> None:
     targets: dict[tuple[str, int], KbPageRegion | KbFigure] = {}
     for figure in items:
         if figure.source != "page" and figure.data is None:
+            figure.diagram = None
+            figure.diagrams = []
             targets[figure.id, -1] = figure
         for index, region in enumerate(figure.regions):
             region.diagram = None
-            if figure.source == "page" and region.kind == "picture":
+            region.diagrams = []
+            if region.kind == "picture" and (figure.source == "page" or len(figure.regions) > 1):
                 targets[figure.id, index] = region
     if not targets:
         return
     with card.kb.db.read() as db:
         rows = db.execute(
-            "SELECT figure_id,region,checksum,mermaid,labels FROM card_diagrams "
-            "WHERE material_id=? AND digest=? AND version=?",
+            "SELECT figure_id,region,checksum,mermaid,labels,variant,metadata,version FROM card_diagrams "
+            "WHERE material_id=? AND digest=? AND version IN (1,?) ORDER BY variant",
             (card.material_id, card.digest, _DIAGRAM_VERSION),
         ).fetchall()
-    for fid, position, checksum, code, labels in rows:
+    if not rows:
+        return
+    record = card.kb.material_repo.get(card.material_id)
+    if not record:
+        return
+    for fid, position, checksum, code, labels, variant, metadata, version in rows:
         target = targets.get((fid, position))
-        if (target and isinstance(code, str) and isinstance(labels, int) and labels > 0
-                and diagram_checksum(card, fid, position, target.rect, code, labels) == checksum):
-            target.diagram = KbFigureDiagram.checked(code, labels)
+        if not target or not isinstance(code, str) or not isinstance(labels, int) or labels < 1:
+            continue
+        if version == 1:
+            # Only show a legacy result when its old crop and checksum still match.
+            parts = (card.material_id, card.digest, fid, str(position), "2",
+                     target.rect.model_dump_json(), str(labels), code)
+            if not variant and hashlib.sha256("\0".join(parts).encode()).digest() == checksum:
+                target.diagram = KbFigureDiagram.checked(code, labels)
+                target.diagrams.append(target.diagram)
+            continue
+        if diagram_checksum(card, fid, position, target.rect, code, labels, metadata) != checksum:
+            continue
+        try:
+            details = json.loads(metadata)
+            if not isinstance(details, dict) or not variant or details.get("variant") != variant:
+                continue
+            match = _FIGURE_ID.fullmatch(fid)
+            if not match or details.pop("revision", None) != diagram_revision(record.origin, int(match[1])):
+                continue
+            target.diagram = KbFigureDiagram(
+                mermaid=code, matched=labels, total=labels, reason=None, **details,
+            )
+        except (TypeError, ValueError):
+            continue
+        target.diagrams.append(target.diagram)
 
 
 def list_figures(sources: SourceService, material_id: str) -> KbFigures:
@@ -733,3 +869,21 @@ def read_figure(sources: SourceService, material_id: str, figure_id: str) -> KbF
                 restore_diagrams(card, found)
                 return found[0]
     raise NotFound("Figure not found.")
+
+
+def read_chart_region(sources: SourceService, material_id: str, figure_id: str, region: int) -> KbFigure:
+    match = _FIGURE_ID.fullmatch(figure_id)
+    record = sources.kb.material_repo.get(material_id)
+    if not match or record is None or not is_stored_card(record):
+        raise NotFound("Figure not found.")
+    number = int(match[1])
+    with open_card(sources.kb, record) as card:
+        item = next((f for f in _on_page(card, number) if f.id == figure_id), None)
+        if not item or not 0 <= region < len(item.regions) or item.regions[region].kind != "chart":
+            raise NotFound("Chart region not found.")
+        selected = item.regions[region]
+        data = item.data if len(item.regions) == 1 else None
+        if not data:
+            _, data = _inspect_image(card, number, selected.rect, whole=False, read=True)
+        return item.model_copy(update={"data": data, "rect": selected.rect, "regions": [selected],
+                                       "caption": selected.label or item.caption})

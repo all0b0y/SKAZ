@@ -6,6 +6,7 @@ fake engines with a fake installer): no network, no real CLI, no download.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
@@ -87,6 +88,41 @@ async def health(api: httpx.AsyncClient) -> dict[str, dict[str, Any]]:
     response = await api.get("/kb/settings/health")
     assert response.status_code == 200, response.text
     return {section["id"]: section for section in response.json()["sections"]}
+
+
+async def test_slow_agent_check_does_not_hide_library_status(
+    app: Any, api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = app.state.runtime
+    registry = runtime.kb_agents.registry
+    status = registry._check
+    release = asyncio.Event()
+    finished = asyncio.Event()
+    calls = 0
+
+    async def delayed(engine: str) -> Any:
+        nonlocal calls
+        calls += 1
+        try:
+            await release.wait()
+            return await status(engine)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(registry, "_check", delayed)
+    try:
+        results = await asyncio.wait_for(asyncio.gather(health(api), health(api)), timeout=0.9)
+        for result in results:
+            assert "storage" in result
+            assert any(p["id"] == "agent-codex" and p["severity"] == "progress"
+                       for p in result["accounts"]["problems"])
+    finally:
+        release.set()
+    await asyncio.wait_for(finished.wait(), timeout=1)
+    result = await health(api)
+    assert calls == 1
+    assert any(p["id"] == "agent-codex" and p["severity"] != "progress"
+               for p in result["accounts"]["problems"])
 
 
 def problem(sections: dict[str, dict[str, Any]], section: str, problem_id: str) -> dict[str, Any] | None:

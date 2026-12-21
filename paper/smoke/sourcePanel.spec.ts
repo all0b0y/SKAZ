@@ -3,7 +3,7 @@ import type { BridgeRequest, KbCitation } from '../src/types';
 import { chatTest as test, expect } from './fixture';
 
 test('D2 switches documents and cited pages separately, restores the list and retries a poor page', async ({page,app}) => {
-  await page.setViewportSize({width:1319,height:800});
+  await page.setViewportSize({width:1499,height:800});
   const title = 'Reading seminar — ' + 'a long title for the printed paper '.repeat(8).trim();
   await app.evaluate((_electron,title) => {
     const add = globalThis.paperChatHarness.addCitations;
@@ -60,9 +60,9 @@ test('D2 switches documents and cited pages separately, restores the list and re
   await expect(mark).not.toHaveCSS('background-color','rgb(255, 255, 0)');
   await expect(sheet.getByText('Open at page 73')).toBeVisible();
   await expect.poll(() => sheet.locator('.s54-txt').evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
-  await page.setViewportSize({width:1320,height:800});
+  await page.setViewportSize({width:1500,height:800});
   await expect(shell).toHaveAttribute('data-side','open');
-  await page.setViewportSize({width:1319,height:800});
+  await page.setViewportSize({width:1499,height:800});
   await expect(shell).toHaveAttribute('data-side','closed');
   await sheet.getByLabel('Next source').click();
   await expect(sheet.locator('.where')).toHaveText('Source 1 of 3');
@@ -86,8 +86,15 @@ test('D2 switches documents and cited pages separately, restores the list and re
   await page.keyboard.press('Escape');
   await expect(shell).toHaveAttribute('data-side','open');
   await expect(opener).toBeFocused();
+  await page.setViewportSize({width:1500,height:800});
   await page.locator('[data-act=side-toggle]').click();
+  await expect(shell).toHaveAttribute('data-side','closed');
   await opener.click();
+  await page.setViewportSize({width:1499,height:800});
+  await expect(shell).toHaveAttribute('data-side','closed');
+  await page.setViewportSize({width:1500,height:800});
+  await expect(shell).toHaveAttribute('data-side','closed');
   await sheet.getByLabel('Close',{exact:true}).click();
+  await expect(opener).toBeFocused();
   await expect(shell).toHaveAttribute('data-side','closed');
 });

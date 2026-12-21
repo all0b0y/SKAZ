@@ -2,7 +2,12 @@ import type { PlanStep } from '../../frontend/src/api/bbPlan';
 import type { BbJson } from './client';
 
 // The runtime owns BBSdk construction. This is the subset used by chat.
-export interface ChatSdkPrompt { type: 'text'; text: string; visibility?: 'agent-only' }
+export interface ChatSdkPrompt {
+  type: 'text';
+  text: string;
+  visibility?: 'agent-only';
+  mentions?: Array<{start:number; end:number; resource:{kind:'section'; sectionId:string; label:string}}>;
+}
 interface Execution {
   model?: string;
   reasoningLevel?: string;

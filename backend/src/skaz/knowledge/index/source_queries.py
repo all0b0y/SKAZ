@@ -2,10 +2,21 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Generator, Iterable
+from dataclasses import dataclass
+from typing import Literal
+
+RankingVersion = Literal["legacy", "rounds-v2"]
+
+
+def ranking_version() -> RankingVersion:
+    """Internal rollback of repeat ordering only. Unknown values keep the current policy."""
+    return "legacy" if os.environ.get("SKAZ_MATERIAL_RANKING") == "legacy" else "rounds-v2"
+
 
 # Question words and function words contribute no topical evidence. Prefixes cover case/number
 # endings in Russian without changing the stored text (all snippets remain verbatim).
@@ -20,7 +31,8 @@ _FUNCTION = frozenset({
 })
 _END = re.compile(r"(иями|ями|ами|ого|его|ому|ему|ыми|ими|ией|иям|иях|ов|ев|ей|ам|ям|ах|ях|ом|ем|"
                   r"ые|ие|ый|ий|ой|ая|яя|ое|ее|ую|юю|их|ых|ия|ию|ии|а|я|о|и|ы|е|у|ю|ь)$")
-_NOUN_FORMS = ("", "а", "ы", "и", "е", "у", "ой", "ом", "ов", "ам", "ами", "ах")
+_NOUN_FORMS = ("", "а", "я", "ы", "и", "е", "у", "ю", "ь", "ой", "ом", "ов", "ам", "ами", "ах")
+_ADJECTIVE_FORMS = ("ый", "ая", "ое", "ые", "ого", "ому", "ым", "ых", "ыми", "ой", "ую", "ом")
 
 
 def _stem(word: str) -> str:
@@ -47,6 +59,27 @@ def title_terms(folded: str) -> list[str]:
     return terms if terms != words and any(len(t) >= 3 for t in terms) else []
 
 
+def name_forms(folded: str) -> tuple[list[str], list[list[str]]]:
+    """In a multiword name keep alternate inflections alongside the literal title.
+
+    The short stem alone is not evidence. Anchor on a second substantial term and
+    require the short adjective with one of its complete endings before applying LIMIT.
+    """
+    words = folded.split()
+    if (not 2 <= len(words) <= 5 or not re.fullmatch(r"[а-яё\s]+", folded)
+            or any(word in _FUNCTION for word in words)):
+        return [], []
+    terms, forms = [], []
+    for word in words:
+        root = _stem(word)
+        if 3 <= len(root) <= 4 and word[len(root):] in _ADJECTIVE_FORMS:
+            terms.append(root)
+            forms.append([root + end for end in _ADJECTIVE_FORMS])
+        else:
+            terms.append(root if len(root) >= 5 else word)
+    return (terms, forms) if forms and any(len(t) >= 5 for t in terms) else ([], [])
+
+
 def topical_words(query: str, *, evidence: bool, pattern: re.Pattern[str] = _WORD) -> list[str]:
     words = [w for w in pattern.findall(unicodedata.normalize("NFC", query))[:12] if w.strip("_")]
     keep = [w for w in words if w.casefold() not in _FUNCTION or w.casefold() in ("не", "без")
@@ -71,9 +104,13 @@ def library_terms(query: str, *, evidence: bool = False) -> list[str]:
             stem = _stem(word)
             if len(stem) >= 5 and len(word) > len(stem):
                 variants.append(stem)
-            elif 3 <= len(stem) <= 4 and stem != word and word[len(stem):] in _NOUN_FORMS:
+            elif 3 <= len(stem) <= 4 and stem != word:
                 # A bare short prefix would confuse плата with плато. Try whole forms only.
-                exact = [stem + ending for ending in _NOUN_FORMS if stem + ending != word]
+                ending = word[len(stem):]
+                if ending in _NOUN_FORMS:
+                    exact.extend(stem + form for form in _NOUN_FORMS if form != ending)
+                if ending in _ADJECTIVE_FORMS:
+                    exact.extend(stem + form for form in _ADJECTIVE_FORMS if form != ending)
             # unicode61 does not fold Cyrillic ё. Only expand single substitutions.
             base = variants[-1].replace("ё", "е")
             variants.append(base)
@@ -82,7 +119,7 @@ def library_terms(query: str, *, evidence: bool = False) -> list[str]:
                                 [j for j, char in enumerate(base) if char == "е"][:3])
         suffix = "" if word in ("не", "без") else "*"
         terms = [f'"{term}"{suffix}' for term in dict.fromkeys(variants)]
-        terms.extend(f'"{form}"' for form in exact)
+        terms.extend(f'"{form}"' for form in dict.fromkeys(exact))
         clauses.append(terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")")
     return list(dict.fromkeys(clauses))
 
@@ -121,74 +158,152 @@ def material_scope(only: Collection[str] | None, excluded: Collection[str], fold
     return sql, params
 
 
-def source_rows(conn: sqlite3.Connection, expression: str, limit: int, scope: str, values: list[str], *,
-                hidden: Callable[[str, int], bool] | None, diversify: bool, offset: int = 0,
-                distinct: bool = False, adjacent: list[str] | None = None) -> list[sqlite3.Row]:
-    # Do not cap the candidate cursor: a thousand repetitions or withheld fragments must never
-    # push the first eligible source out. Fetch text/snippets only for the winning rowids.
-    cursor = conn.execute(
-        'SELECT x.rowid AS rid, x.material_id, x.seg FROM fragments_fts '
-        'JOIN fragments x ON x.rowid=fragments_fts.rowid JOIN materials m ON m.id=x.material_id '
-        f'WHERE fragments_fts MATCH ?{scope} ORDER BY rank,x.rowid', (expression, *values))
-    ids = ranked_ids(cursor, limit + offset, diversify=diversify, hidden=hidden, distinct=distinct)
-    # Only fall back when the entire result is empty, never at the end of a later page.
-    if not ids and adjacent is not None:
-        ids = adjacent_evidence(conn, adjacent, limit + offset, scope, values, hidden,
-                                diversify=diversify, distinct=distinct)
-        expression = adjacent[0]
-    return _snippets(conn, expression, ids[offset:], titles_only=distinct)
+@dataclass(frozen=True)
+class Passage:
+    row: sqlite3.Row
+    adjacent: sqlite3.Row | None = None
+    matched_title: bool = False
+
+
+def _rounds(candidates: Iterable[sqlite3.Row], limit: int, diversify: bool,
+            distinct: bool, ranking: RankingVersion) -> list[sqlite3.Row]:
+    """First hit per owner, then repeat in rounds or in original rank order (legacy)."""
+    by_owner: dict[str, list[sqlite3.Row]] = {}
+    repeats: list[sqlite3.Row] = []
+    selected: set[int] = set()
+    for row in candidates:
+        owner = row[1]
+        if row[0] in selected or (distinct and owner in by_owner):
+            continue
+        bucket = by_owner.setdefault(owner if diversify or distinct else "", [])
+        if bucket and diversify and ranking == "legacy":
+            if len(repeats) < limit:
+                repeats.append(row)
+                selected.add(row[0])
+            continue
+        if len(bucket) >= limit:
+            continue
+        bucket.append(row)
+        selected.add(row[0])
+        if len(by_owner) == limit or (not diversify and len(selected) == limit):
+            break
+    if repeats:
+        return ([group[0] for group in by_owner.values()] + repeats)[:limit]
+    result: list[sqlite3.Row] = []
+    pending = list(by_owner.values())
+    round_index = 0
+    while pending:
+        following = []
+        for group in pending:
+            result.append(group[round_index])
+            if len(result) == limit:
+                return result
+            if len(group) > round_index + 1:
+                following.append(group)
+        pending = following
+        round_index += 1
+    return result
 
 
 def ranked_ids(cursor: sqlite3.Cursor, limit: int, *, diversify: bool,
-               hidden: Callable[[str, int], bool] | None = None, distinct: bool = False) -> list[int]:
-    """Order by the best matching passage of each document, then fill unused slots."""
-    primary: list[int] = []
-    repeats: list[int] = []
-    seen: set[str] = set()
-    selected: set[int] = set()
+               ranking: RankingVersion, distinct: bool = False) -> list[int]:
     try:
-        for row in cursor:
-            owner = row[1]
-            if row[0] in selected:
-                continue
-            if distinct and owner in seen:
-                continue
-            if hidden and (hidden(owner, row[2]) or (len(row) > 3 and hidden(owner, row[3]))):
-                continue
-            if diversify and owner in seen:
-                if len(repeats) < limit:
-                    repeats.append(row[0])
-                    selected.add(row[0])
-                continue
-            seen.add(owner)
-            primary.append(row[0])
-            selected.add(row[0])
-            if len(primary) == limit:
-                break
+        return [r[0] for r in _rounds(cursor, limit, diversify, distinct, ranking)]
     finally:
         cursor.close()
-    return (primary + repeats)[:limit]
 
 
-def adjacent_evidence(conn: sqlite3.Connection, terms: list[str], limit: int,
-                      scope: str, values: list[str], hidden: Callable[[str, int], bool] | None,
-                      *, diversify: bool, distinct: bool) -> list[int]:
-    """Two topical terms, split across consecutive passages of one allowed source.
+def _evidence(conn: sqlite3.Connection, expression: str, scope: str, values: list[str],
+              hidden: Callable[[str, int], bool] | None, terms: list[str],
+              words: list[str]) -> Generator[sqlite3.Row, None, None]:
+    # Do not cap candidates before exclusions or title grouping. Load excerpts for the winners only.
+    sql = ("SELECT x.rowid,x.material_id,x.seg FROM fragments_fts "
+           "JOIN fragments x ON x.rowid=fragments_fts.rowid JOIN materials m ON m.id=x.material_id "
+           f"WHERE fragments_fts MATCH ?{scope} ORDER BY rank,x.rowid")
+    direct: set[int] = set()
+    for row in conn.execute(sql, (expression, *values)):
+        if hidden is None or not hidden(row[1], row[2]):
+            if not terms:
+                yield row
+                continue
+            direct.add(row[0])
+            yield row
+    if not terms:
+        return
+    # Match both sides of each split, including when another source has a single-passage hit.
+    # Unary + keeps rowid out of the join key. Probe the two adjacent ordinals first.
+    # Every partition with the first term anchored on x. The other terms may have been
+    # asked in a different order. The caller limits this to four terms (seven partitions).
+    pairs_seen: set[tuple[int, int]] = set()
+    for mask in range(1, (1 << len(terms)) - 1, 2):
+        left = " AND ".join(term for i, term in enumerate(terms) if mask & (1 << i))
+        right = " AND ".join(term for i, term in enumerate(terms) if not mask & (1 << i))
+        pairs = conn.execute(
+            "SELECT x.rowid,x.material_id,x.seg,y.rowid,y.seg,? AS lhs,? AS rhs FROM fragments_fts "
+            "JOIN fragments x ON x.rowid=fragments_fts.rowid JOIN materials m ON m.id=x.material_id "
+            "JOIN fragments y ON y.material_id=x.material_id AND y.ordinal IN (x.ordinal-1,x.ordinal+1) "
+            "WHERE fragments_fts MATCH ? AND +y.rowid IN "
+            f"(SELECT rowid FROM fragments_fts WHERE fragments_fts MATCH ?){scope} "
+            "ORDER BY rank,x.rowid,y.ordinal",
+            (left, right, left, right, *values),
+        )
+        for row in pairs:
+            if row[0] in direct or row[3] in direct:
+                continue
+            if hidden and (hidden(row[1], row[2]) or hidden(row[1], row[4])):
+                continue
+            pair = (min(row[0], row[3]), max(row[0], row[3]))
+            if pair in pairs_seen:
+                continue
+            pairs_seen.add(pair)
+            yield row
+    if direct or len(words) != len(terms):
+        return
+    # The missing word may be in the title. Label the match rather than inventing a quote.
+    for i, word in enumerate(words):
+        if len(word) < 3:
+            continue
+        other = " AND ".join(terms[:i] + terms[i+1:])
+        for row in conn.execute(
+            "SELECT x.rowid,x.material_id,x.seg,NULL,NULL,? AS lhs,NULL AS rhs,skaz_fold(m.title) AS label "
+            "FROM fragments_fts "
+            "JOIN fragments x ON x.rowid=fragments_fts.rowid JOIN materials m ON m.id=x.material_id "
+            f"WHERE fragments_fts MATCH ?{scope} AND instr(skaz_fold(m.title),?) "
+            "ORDER BY rank,x.rowid",
+            (other, other, *values, word.casefold().replace("ё", "е")),
+        ):
+            if all(token.casefold().replace("ё", "е") in row["label"] for token in words):
+                continue
+            if not hidden or not hidden(row[1], row[2]):
+                yield row
 
-    Return the passage containing the first term as an anchor. Both must be visible
-    to the agent. Avoid the previous one-word OR fallback on an unrelated document.
-    """
-    # Unary + keeps rowid out of the join key. Probe the two adjacent ordinals first,
-    # then check membership. Otherwise SQLite can probe every second-term hit for every x.
-    cursor = conn.execute(
-        "SELECT x.rowid,x.material_id,x.seg,y.seg FROM fragments_fts "
-        "JOIN fragments x ON x.rowid=fragments_fts.rowid JOIN materials m ON m.id=x.material_id "
-        "JOIN fragments y ON y.material_id=x.material_id AND y.ordinal IN (x.ordinal-1,x.ordinal+1) "
-        "WHERE fragments_fts MATCH ? AND +y.rowid IN "
-        f"(SELECT rowid FROM fragments_fts WHERE fragments_fts MATCH ?){scope} ORDER BY rank,x.rowid",
-        (*terms, *values),
-    )
-    return ranked_ids(cursor, limit, diversify=diversify, hidden=hidden, distinct=distinct)
+
+def source_rows(conn: sqlite3.Connection, expression: str, limit: int, scope: str, values: list[str], *,
+                hidden: Callable[[str, int], bool] | None, diversify: bool, ranking: RankingVersion,
+                offset: int = 0, distinct: bool = False, adjacent: list[str] | None = None,
+                words: list[str] | None = None) -> list[Passage]:
+    candidates = _evidence(conn, expression, scope, values, hidden, adjacent or [], words or [])
+    try:
+        rows = _rounds(candidates, limit + offset, diversify, distinct, ranking)[offset:]
+    finally:
+        candidates.close()
+    # Batch by actual matching expression. A split hit has two independently addressable snippets.
+    excerpts: dict[str, set[int]] = {}
+    keys = []
+    for row in rows:
+        phrase = expression if len(row) == 3 else row[5]
+        excerpts.setdefault(phrase, set()).add(row[0])
+        pair = None
+        if not distinct and len(row) > 3 and row[3] is not None:
+            excerpts.setdefault(row[6], set()).add(row[3])
+            pair = (row[6], row[3])
+        keys.append(((phrase, row[0]), pair, len(row) > 3 and row[3] is None))
+    lookup = {}
+    for term, rowids in excerpts.items():
+        ids = list(rowids)
+        snippets = _snippets(conn, term, ids, titles_only=distinct)
+        lookup.update({(term, rid): item for rid, item in zip(ids, snippets, strict=True)})
+    return [Passage(lookup[key], lookup[second] if second else None, title) for key, second, title in keys]
 
 
 def _snippets(conn: sqlite3.Connection, expression: str, ids: list[int], *,

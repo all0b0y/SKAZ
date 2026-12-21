@@ -82,7 +82,7 @@ class FolderRepository:
     def list_all(self) -> list[FolderRecord]:
         with self.db.read() as connection:
             rows = connection.execute(
-                f"{self._SELECT} ORDER BY f.system DESC, f.name COLLATE NOCASE").fetchall()
+                f"{self._SELECT} ORDER BY f.system DESC, skaz_fold(f.name),f.id").fetchall()
         return [_folder(row) for row in rows]
 
     def catalog(
@@ -93,17 +93,17 @@ class FolderRepository:
         if user_only:
             where.append('NOT f.system')
         if query:
-            where.append('instr(lower(f.name),lower(?)) > 0')
+            where.append('instr(skaz_fold(f.name),skaz_fold(?)) > 0')
             params.append(query)
         if after:
-            where.append(f'({self._RANK},f.name COLLATE NOCASE,f.id) > (?,?,?)')
+            where.append(f'({self._RANK},skaz_fold(f.name),f.id) > (?,skaz_fold(?),?)')
             params.extend(after)
         clause = ' WHERE ' + ' AND '.join(where) if where else ''
         with self.db.read() as conn:
             return [
                 _folder(row)
                 for row in conn.execute(
-                    f"{self._SELECT}{clause} ORDER BY {self._RANK},f.name COLLATE NOCASE,f.id LIMIT ?",
+                    f"{self._SELECT}{clause} ORDER BY {self._RANK},skaz_fold(f.name),f.id LIMIT ?",
                     (*params, limit),
                 )
             ]
@@ -191,7 +191,7 @@ class MaterialRepository:
         where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
         with self.db.read() as conn:
             known, unknown = conn.execute(
-                "SELECT count(*) FILTER(WHERE p.year >= ? AND coalesce(p.year_end,p.year) <= ?), "
+                "SELECT count(*) FILTER(WHERE coalesce(p.year_end,p.year) >= ? AND p.year <= ?), "
                 "count(*) FILTER(WHERE p.year IS NULL) FROM materials m "
                 "LEFT JOIN material_publications p ON p.material_id=m.id" + where,
                 (start, end, *values),
@@ -201,7 +201,7 @@ class MaterialRepository:
     def catalog(self, limit: int, *, folder_id: str | None, kinds: Sequence[str], order: str,
                 after_key: str | None, after_id: str | None, date_section: str | None = None,
                 year_from: int | None = None, year_to: int | None = None) -> list[MaterialRecord]:
-        col = 'm.title COLLATE NOCASE' if order == 'name' else 'm.created_at'
+        col = 'skaz_fold(m.title)' if order == 'name' else 'm.created_at'
         desc = order == 'newest'
         direction, op = ('DESC', '<') if desc else ('ASC', '>')
         where, params = self._scope(folder_id, kinds)
@@ -212,10 +212,11 @@ class MaterialRepository:
                 where.append('p.year IS NULL')
             else:
                 assert year_from is not None and year_to is not None
-                where.append('p.year >= ? AND coalesce(p.year_end,p.year) <= ?')
+                where.append('coalesce(p.year_end,p.year) >= ? AND p.year <= ?')
                 params.extend((year_from, year_to))
         if after_key is not None and after_id is not None:
-            where.append(f'({col},m.id) {op} (?,?)')
+            cursor_key = 'skaz_fold(?)' if order == 'name' else '?'
+            where.append(f'({col},m.id) {op} ({cursor_key},?)')
             params.extend((after_key, after_id))
         predicate = ' WHERE ' + ' AND '.join(where) if where else ''
         sql = f'{select}{predicate} ORDER BY {col} {direction},m.id {direction} LIMIT ?'
@@ -258,10 +259,15 @@ class MaterialRepository:
         return [_fragment(row) for row in rows]
 
     def window(self, material_id: str, low: int, high: int, *, limit: int,
-               clock: tuple[int, int] | None = None) -> list[FragmentRecord]:
+               clock: tuple[int, int] | None = None, page: int | None = None,
+               resume_at: tuple[int, int] | None = None) -> list[FragmentRecord]:
         """Seek by stable segment key. Timed windows include turns crossing the left edge."""
         with self.db.read() as conn:
-            if clock is None:
+            if page is not None:
+                rows = conn.execute('SELECT * FROM fragments WHERE material_id=? AND page=? '
+                                    'AND seg BETWEEN ? AND ? ORDER BY seg LIMIT ?',
+                                    (material_id, page, low, high, limit))
+            elif clock is None:
                 rows = conn.execute('SELECT * FROM fragments WHERE material_id=? AND seg BETWEEN ? AND ? '
                                     'ORDER BY seg LIMIT ?', (material_id, low, high, limit))
             else:
@@ -272,8 +278,9 @@ class MaterialRepository:
                 rows = conn.execute(
                     "SELECT * FROM fragments WHERE material_id=? AND start_ms BETWEEN ? AND ? "
                     "AND coalesce(end_ms,start_ms)>=? AND seg BETWEEN ? AND ? "
-                    "ORDER BY start_ms,seg LIMIT ?",
-                    (material_id, max(0, start - (span[0] if span else 0)), end, start, low, high, limit),
+                    "AND (start_ms,seg)>=(?,?) ORDER BY start_ms,seg LIMIT ?",
+                    (material_id, max(0, start - (span[0] if span else 0)), end, start, low, high,
+                     *(resume_at or (0, 0)), limit),
                 )
             return [_fragment(row) for row in rows]
 

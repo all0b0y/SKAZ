@@ -16,6 +16,7 @@ export interface Item {
   word: string
   sub: string
   short?: string
+  readerAnchor?: string
   attachment?: boolean
   block?: boolean
 }

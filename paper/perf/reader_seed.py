@@ -115,6 +115,35 @@ def seed_recording(kb: KnowledgeService, folder: str, inputs: Path) -> None:
             stream.writeframesraw(bytes(8000*2*60))
     duration = 7_200_000
     mid, tokens = seed_media(kb, folder, path, "Offline two hour recording", "audio", duration)
+    seed_moments(kb, mid, tokens, duration)
+
+
+def seed_video(kb: KnowledgeService, folder: str, inputs: Path) -> None:
+    """An actual seekable video track. No decoder shim, microphone, speech engine or network."""
+    import av
+
+    path = inputs / "two-hours.webm"
+    duration = 7_200_000
+    with av.open(str(path), "w", format="webm") as container:
+        stream = container.add_stream("libvpx", rate=1)
+        stream.width = 96
+        stream.height = 54
+        stream.pix_fmt = "yuv420p"
+        stream.options = {"deadline": "realtime", "cpu-used": "8", "g": "10"}
+        for second in range(duration // 1000):
+            frame = av.VideoFrame.from_image(
+                Image.new("RGB", (96, 54), (second % 240, 75, (second // 60) % 120))
+            )
+            frame.pts = second
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    mid, tokens = seed_media(kb, folder, path, "Offline two hour video", "video", duration)
+    seed_moments(kb, mid, tokens, duration)
+
+
+def seed_moments(kb: KnowledgeService, mid: str, tokens: list[AsyncToken], duration: int) -> None:
     with records(kb, mid, "clips.json", KbClip) as clips:
         for i, start in enumerate(range(60_000, duration, 60_000)):
             clips.append(KbClip(id=new_id("clip"), material_id=mid, created_at=utc_now_ms(),
@@ -222,6 +251,7 @@ if __name__ == "__main__":
         inputs = Path(tempfile.mkdtemp(prefix="reader-inputs-", dir=root.parent))
         folder = kb.create_folder("Reader measurements").id
         seed_recording(kb, folder, inputs)
+        seed_video(kb, folder, inputs)
         seed_charts(kb, folder, inputs)
         seed_wiki(kb, folder)
     finally:

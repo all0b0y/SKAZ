@@ -72,7 +72,7 @@ it('interleaves figures in reading order and hides fragments covered by hidden_s
       data:null,
       after_seg:1,
       hidden_segs:[2],
-    } as never],
+    }],
   };
   const { container } = render(<Article material={material} back={vi.fn()} progress={vi.fn()} />);
   expect(screen.queryByText('Garbled cells')).toBeNull();

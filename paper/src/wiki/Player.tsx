@@ -115,7 +115,7 @@ const Transcript = memo(function Transcript({ m, current, seek, duration, add, f
         void add({target:{kind:'moment',start_ms:selection.start,end_ms:selection.end}, title:titleOf(selection.text) || 'Moment'})
           .then(ok => {if (ok) {select(undefined); getSelection()?.removeAllRanges();}});
       }}><Icon name="bookmark-plus" />Save as moment</button>
-        <button type="button" className="btn line sm" onClick={() => ask(m, `${selection.text} (${time(selection.start)})`)}>Ask</button>
+        <button type="button" className="btn line sm" onClick={() => ask(m, `${selection.text} (${time(selection.start)}–${time(selection.end)})`, {kind:'moment',start_ms:selection.start,end_ms:selection.end})}>Ask</button>
         <span className="m52-am__t tnum">{time(selection.start)}–{time(selection.end)}</span>
       </div>
     </PointMenu>}
@@ -182,11 +182,11 @@ function MomentForm({ range, update, close, title, allowed, duration, add, manua
 
 const names = {youtube:'YouTube',vimeo:'Vimeo',rutube:'RUTUBE',vk:'VK'};
 
-export default function Player({ material:m, at, seg, back, progress, autoplay }: ViewerProps) {
+export default function Player({ material:m, at, seg, back, progress, position, autoplay }: ViewerProps) {
   const path = materialPath(m.id);
   const playback = useData('reader:playback:' + m.id, () => get<KbPlayback>(path + '/playback'));
   const manifest = playback.data;
-  const clips = useClips(m.id);
+  const clips = useClips(m.id,m.version);
   const moments = useMemo(() => clips.rows.filter(isMoment)
     .sort((a,b) => a.target.start_ms - b.target.start_ms), [clips.rows]);
   const [tab, select] = useState('tr');
@@ -263,8 +263,13 @@ export default function Player({ material:m, at, seg, back, progress, autoplay }
       }
     }
   }, [duration,limit,link,connected,embedded,setClock]);
-  const starting = useMemo(() => at ?? (seg ? m.fragments.find(f => f.id === seg || String(f.seg) === seg)?.start_ms : undefined) ?? 0,
-    [at, seg, m.fragments]);
+  const [restoredTime,setRestoredTime] = useState<number>();
+  const restore = !seg && at === undefined && typeof position === 'number' && (mediaLength || manifest?.duration_ms)
+    ? Math.round(duration * position / 100) : undefined;
+  if (restore !== undefined && restoredTime === undefined) {setRestoredTime(restore);}
+  const starting = useMemo(() =>
+    at ?? (seg ? m.fragments.find(f => f.id === seg || String(f.seg) === seg)?.start_ms : undefined) ?? restoredTime ?? 0,
+    [at,seg,m.fragments,restoredTime]);
   const previous = useRef<number>();
   const positionOnOpen = useCallback(() => {
     const media = video.current;
@@ -411,7 +416,7 @@ export default function Player({ material:m, at, seg, back, progress, autoplay }
       <button type="button" className="btn line sm" onClick={stop}>Stop</button></div>
       : <button type="button" className="btn line sm m52-replay" disabled={!moments.length || unavailable || manual}
         onClick={() => playRange(moments,0,true)}><Icon name="repeat" />Replay moments</button>}
-    <ClipCards clips={clips} show={clip => { if (isMoment(clip)) {playRange([clip]);} }}
+    <ClipCards material={m} clips={clips} show={clip => { if (isMoment(clip)) {playRange([clip]);} }}
       empty="Press M while it plays, or select lines in the transcript." />
   </> : <ol className="r50-toc">{manifest?.chapters.map(c => <li key={c.start_ms}><button type="button" onClick={() => seek(c.start_ms,true)}>
     <span className="t">{c.title}</span><span className="m tnum">{time(c.start_ms)}</span></button></li>)}</ol>,

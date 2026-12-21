@@ -7,6 +7,7 @@ const id = (value: unknown): value is string => typeof value === 'string' && var
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 interface InputRecord {
+  reader_anchor?: unknown; sources_revision?: unknown;
   startedAt?: unknown; includeHistory?: unknown; version?: unknown;
   limit?: unknown; offset?: unknown; pageId?: unknown;
   segmentId?: unknown; anchorId?: unknown; anchorSeq?: unknown; as_global?: unknown; attachments?: unknown; before?: unknown;
@@ -44,13 +45,15 @@ function sourceKind(value: unknown): boolean {
 }
 
 function input(value: unknown): boolean {
-  return record(value) && fields(value, ['text', 'attachments', 'mentions', 'quotes', 'selection', 'text_only'])
+  return record(value) && fields(value, ['text', 'attachments', 'mentions', 'quotes', 'selection', 'text_only', 'reader_anchor', 'sources_revision'])
     && text(value.text, 100_000) && array(value.attachments, id, 50)
     && array(value.mentions, (mention) => record(mention) && fields(mention, ['type', 'id', 'title'])
         && sourceKind(mention.type) && id(mention.id) && text(mention.title, 1000), 50)
     && array(value.quotes, (quote) => record(quote) && fields(quote, ['source', 'id', 'text', 'block_id', 'seg', 'message_id'])
         && sourceKind(quote.source) && id(quote.id) && text(quote.text, 8000)
         && optionalId(quote.block_id) && optionalId(quote.message_id) && (absent(quote.seg) || count(quote.seg)))
+    && (absent(value.reader_anchor) || text(value.reader_anchor, 24_000))
+    && (absent(value.sources_revision) || (text(value.sources_revision, 64) && /^[0-9a-f]{64}$/u.test(value.sources_revision)))
     && (absent(value.selection) || selection(value.selection))
     && (value.text_only === undefined || typeof value.text_only === 'boolean');
 }

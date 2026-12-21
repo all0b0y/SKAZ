@@ -89,6 +89,7 @@ def _prune_checkpoints(connection: sqlite3.Connection) -> None:
     connection.execute("DELETE FROM wiki_history WHERE page_id NOT IN (SELECT id FROM pages)")
     connection.execute("DELETE FROM wiki_checkpoints WHERE material_id NOT IN (SELECT id FROM materials)")
     connection.execute("DELETE FROM wiki_partial_results WHERE material_id NOT IN (SELECT id FROM materials)")
+    connection.execute("DELETE FROM publication_local_review WHERE id NOT IN (SELECT id FROM materials)")
 
 
 def _merge_scan(conn: sqlite3.Connection, result: ScanResult, stop: StopCheck | None) -> None:
@@ -144,7 +145,7 @@ def clear_index(db: KnowledgeDatabase) -> None:
     were the new one's while the new one can't be read (QA E15).
     """
     with db.write() as connection:
-        for table in (*_REBUILT, "wiki_history",
+        for table in (*_REBUILT, "wiki_history", "publication_local_review",
                       "edges", "graph_names", "graph_refs", "graph_dirty", "corrections"):
             connection.execute(f"DELETE FROM {table}")
 

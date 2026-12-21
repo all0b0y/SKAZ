@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import sqlite3
 import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -62,7 +63,7 @@ from .gone import GoneMaterials
 from .graph import Graph, GraphIndex
 from .jobs import JobContext, WikiBusy, WikiJobs
 from .links import LinkResolver, LinkView, block_link_targets
-from .move import move_material
+from .move import move_material, retry_links
 from .note_drafts import DraftJobs, KbSaveNote, publish
 from .overview import FolderOverviews
 from .page_ops import PageDeletePlan, execute_page_delete, plan_page_delete, rename_page
@@ -198,6 +199,7 @@ class WikiService:
         self.kb.after_scan.append(self._after_scan)
 
     def _after_scan(self) -> None:
+        retry_links(self.kb)
         if self.kb.wiki_index_stale:  # decks and tests just left the wiki (N4-7): the index forgets them
             self.kb.wiki_index_stale = False
             self._refresh_index()
@@ -662,26 +664,47 @@ class WikiService:
             raise MaterialBusy("This material is being added to the wiki. Wait until it finishes or stop it.")
 
     def delete_material(self, material_id: str) -> DeletePlan:
-        self._check_deletable(material_id)
         with self.ctx.write_lock:
+            self._check_deletable(material_id)
             plan = plan_delete(self.kb, self.graph, material_id)
-            execute_delete(self.kb, plan)
-            library = self.kb.require()
-            append_log(library, self.ingest.settings().language, plan.title)
-            self._retire_notices(material_id)
-        self.graph.refresh()
-        self._refresh_index()
-        self._touch()
+            self.apply_removal(plan, {material_id: plan.title})
         return plan
 
+    def apply_removal(self, plan: DeletePlan, titles: Mapping[str, str]) -> None:
+        """Under the wiki writer lock. Optional post-commit work must not report a failed delete."""
+        execute_delete(self.kb, plan)
+        library = self.kb.require()
+        for mid, title in titles.items():
+            try:
+                append_log(library, self.ingest.settings().language, title)
+                self._retire_notices(mid)
+            except (OSError, ValueError, KnowledgeError, sqlite3.Error) as error:
+                logger.warning("Delete committed, wiki log update failed: %s", error_note(error))
+        self._refresh_after_change()
+        self._touch()
+
+    def _refresh_after_change(self) -> None:
+        try:
+            self.graph.refresh()
+            self._refresh_index()
+        except (OSError, ValueError, KnowledgeError, sqlite3.Error) as error:
+            logger.warning("Library updated, wiki refresh deferred: %s", error_note(error))
+
     def move_material(self, material_id: str, *, title: str | None, folder_id: str | None) -> MaterialDetail:
-        with self.ctx.write_lock:
-            journal = move_material(self.kb, material_id, title=title, folder_id=folder_id)
-        if journal:  # the lines name pages; the log gets ids and a count only
-            logger.info("move %s: %d page(s) could not be updated", material_id, len(journal))
-        self.graph.refresh()
-        self._refresh_index()
+        self.move_with_warnings(material_id, title=title, folder_id=folder_id)
         return self.kb.material(material_id)
+
+    def move_with_warnings(
+        self, material_id: str, *, title: str | None, folder_id: str | None,
+        expected_title: str | None = None, expected_folder_id: str | None = None,
+    ) -> list[str]:
+        with self.ctx.write_lock:
+            journal = move_material(self.kb, material_id, title=title, folder_id=folder_id,
+                                    expected_title=expected_title, expected_folder_id=expected_folder_id)
+        if journal:
+            logger.info("move %s: %d page(s) could not be updated", material_id, len(journal))
+        self._refresh_after_change()
+        return journal
 
     def _refresh_index(self) -> None:
         try:
@@ -693,6 +716,8 @@ class WikiService:
     # -- pages ----------------------------------------------------------------
 
     def page(self, page_id: str) -> PageDetail:
+        with self.ctx.write_lock:
+            retry_links(self.kb, pid=page_id)
         view = self.kb.page(page_id)
         targets = {target for entry in view.entries for target in block_link_targets(entry.text)}
         with self.kb.db.read() as connection:

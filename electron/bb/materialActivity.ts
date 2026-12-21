@@ -1,12 +1,39 @@
-import type { BbChatMessage } from '../../frontend/src/api/bbChat';
+import type { BbChatMessage, BbLocalEvidence } from '../../frontend/src/api/bbChat';
 import type { KbStudyPart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
-import { record } from './capabilityValues';
+import { count, record } from './capabilityValues';
 import type { BbChatSdk } from './chatSdk';
 import toolLabels from './toolLabels.json';
 
+const evidencePrefix = 'SKAZ local evidence v1 ';
+const evidenceFields = new Set(['matched', 'read', 'verified', 'partial', 'failed', 'aggregate', 'independent']);
+
+/** The receipt owner binds the requested input to a reply. Never project the
+ * calculator payload, underlying text, visible input or a second marker. */
+export function localEvidence(input: unknown): BbLocalEvidence | undefined {
+  if (!Array.isArray(input)) {return;}
+  let found: BbLocalEvidence | undefined;
+  for (const raw of input) {
+    const part = record(raw);
+    if (part?.type !== 'text' || part.visibility !== 'agent-only' ||
+      typeof part.text !== 'string' || !part.text.startsWith(evidencePrefix)) {continue;}
+    if (found || part.text.length > 128_000) {return;}
+    try {
+      const data = record(JSON.parse(part.text.slice(evidencePrefix.length)));
+      if (!data || Object.keys(data).some(key => !evidenceFields.has(key)) ||
+        ('independent' in data && data.independent !== true) ||
+        ('aggregate' in data && !record(data.aggregate))) {return;}
+      const {matched, read, verified, partial, failed} = data;
+      if (typeof matched !== 'number' || count(matched) === null || typeof read !== 'number' || count(read) === null ||
+        typeof verified !== 'boolean' || typeof partial !== 'boolean' || typeof failed !== 'boolean') {return;}
+      found = {matched, read, verified, partial, failed};
+    } catch {return;}
+  }
+  return found;
+}
+
 type Reference = { material_id: string; seg?: number };
 type Counter = 'found_materials' | 'read_materials';
-type Action = { name: string; label: string; skillKey?: string; counter?: Counter; refs: Array<Reference> };
+type Action = { name: string; label: string; skillKey?: string; counter?: Counter; refs: Array<Reference>; error?: boolean };
 const labels = new Map(Object.entries(toolLabels));
 const internalLabels = new Map<string, { name: string; running: string; done: string }>([
   ['execute', { name: 'tool', running: 'Running tools', done: 'Agent activity' }],
@@ -15,8 +42,10 @@ const internalLabels = new Map<string, { name: string; running: string; done: st
   ['bash', { name: 'command', running: 'Running a step', done: 'Completed a step' }],
   ['skaz_plan', { name: 'skaz_plan', running: 'Updating plan', done: 'Update plan' }],
 ]);
-const materialTools = new Set([
-  'skaz_search', 'skaz_grep', 'skaz_list_materials', 'skaz_get_fragment', 'skaz_read_material', 'skaz_recent_speech',
+const materialAttempts = new Map([
+  ['skaz_search', 'Searched the library'], ['skaz_grep', 'Searched the library'],
+  ['skaz_list_materials', 'Requested materials'], ['skaz_get_fragment', 'Requested a source passage'],
+  ['skaz_read_material', 'Requested material text'], ['skaz_recent_speech', 'Requested recent speech'],
 ]);
 /** Tools whose SKAZ JSON result names the deck or test they put under the answer. */
 const studyTools = new Set(['skaz_study_make_deck', 'skaz_study_make_test', 'skaz_study_show']);
@@ -123,32 +152,58 @@ function action(value: unknown, routed = false): Array<Action> {
       }
     }
   }
-  const data = materialTools.has(name) ? payload(name, call.result) : null;
-  if (!data) { return [{ name, label, refs }]; }
+  const attempt = materialAttempts.get(name);
+  if (!attempt) {return [{name,label,refs}];}
+  const data = payload(name, call.result);
+  if (!data) { return [{name,label:attempt,refs}]; }
   const add = (id: unknown, seg?: unknown) => {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/u.test(id)) { return; }
     if (seg === undefined) { refs.push({ material_id: id }); }
     else if (typeof seg === 'number' && Number.isSafeInteger(seg) && seg > 0) { refs.push({ material_id: id, seg }); }
   };
+  const incomplete = data.incomplete === true || data.partial === true || data.has_more === true ||
+    data.truncated === true || Boolean(data.next_cursor);
+  if (data.status === 'error' || data.failed === true || data.timed_out === true) {
+    return [{name, label:data.timed_out === true ? 'Search timed out' : 'Library unavailable', error:true, refs}];
+  }
   if (Array.isArray(data.materials)) {
     for (const row of data.materials) { add(record(row)?.id); }
     for (const row of Array.isArray(data.fragments) ? data.fragments : []) {
       const hit = record(row);
       if (typeof hit?.seg === 'number') { add(hit.material_id, hit.seg); }
     }
-    return [{ name, label, refs, counter: 'found_materials' }];
+    if (refs.length) {return [{ name, label, refs, counter: 'found_materials' }];}
+    const wiki = [data.pages, data.blocks].some(rows => Array.isArray(rows) && rows.length);
+    if (wiki) {return [{name,label:'Searched the library',refs}];}
+    if (incomplete) {return [{name,label:'Incomplete search',refs}];}
+    const empty = [data.materials, data.fragments, data.pages, data.blocks]
+      .every(rows => rows === undefined || (Array.isArray(rows) && !rows.length));
+    if (!empty) {return [{name,label:'Search result unavailable',refs}];}
+    return [{name,label:data.has_more === false ? 'No matches' : 'Searched the library',refs}];
   }
   const id = record(data.material)?.id;
   const fragments = data.fragment ? [data.fragment] : data.fragments;
-  if (!id || !Array.isArray(fragments)) { return [{ name, label, refs }]; }
+  if (name === 'skaz_recent_speech' && Array.isArray(fragments) && !fragments.length) {
+    return [{name,label:'No transcript available',refs}];
+  }
+  if (!id || !Array.isArray(fragments)) { return [{name,label:attempt,refs}]; }
   for (const row of fragments) {
     const fragment = record(row);
-    if (fragment?.text && typeof fragment.seg === 'number') { add(id, fragment.seg); }
+    if (typeof fragment?.text === 'string' && fragment.text.trim() && typeof fragment.seg === 'number') {
+      add(id, fragment.seg);
+    }
+  }
+  if (!refs.length) {
+    const unavailable = incomplete || (Array.isArray(data.excluded_segs) && data.excluded_segs.length > 0);
+    return [{name,label:unavailable ? 'Source unavailable' : 'No text in this range',refs}];
   }
   return [{ name, label, refs, counter: 'read_materials' }];
 }
 
 type ToolOwner = { message: BbChatMessage; part: KbToolPart };
+
+const withheld = (message: BbChatMessage) => message.bbInputUnavailable || message.bbAssistant?.withheld ||
+  (message.state === 'interrupted' && !message.parts.length);
 
 function splitTurn(replies: ReadonlyArray<BbChatMessage> | undefined): boolean {
   return Boolean(replies && (replies.length > 1 || replies[0]?.bbAssistant?.inputSeq !== undefined));
@@ -197,7 +252,7 @@ export async function projectMaterialActivity(
     const replies = turns.get(id) ?? [];
     replies.push(message);
     turns.set(id, replies);
-    if (message.parts.some(p => p.type === 'tool' && (p.status === 'done' ||
+    if (!withheld(message) && message.parts.some(p => p.type === 'tool' && (p.status === 'done' ||
         (p.status === 'error' && (p.name === 'tool' || (message.engine === 'codex' && p.name === 'skaz_mcp_call')))))) {
       first = Math.min(first, message.seq);
     }
@@ -206,7 +261,7 @@ export async function projectMaterialActivity(
   const assigned = new Set<string>();
   for (const message of messages) {
     const turnId = message.bbAssistant?.turnId;
-    if (!turnId) { continue; }
+    if (!turnId || withheld(message)) { continue; }
     const ids = studyByTurn?.get(message.id) ?? (splitTurn(turns.get(turnId)) ? undefined : studyByTurn?.get(turnId));
     if (ids) {
       verified.set(message, [...new Set(ids)].map(id => ({id})));
@@ -231,7 +286,8 @@ export async function projectMaterialActivity(
       if (!replies || (event?.parentToolCallId ?? null) !== null || (item?.parentToolCallId ?? null) !== null
         || item?.type !== 'toolCall' || (item.status !== 'completed' && item.status !== 'failed' && item.status !== 'error')) { continue; }
       const matched = toolOwner(replies, seq, item.callId, item.id);
-      if (!matched || (matched.part.status !== 'done' && matched.part.status !== 'error') || calls.has(matched.part)) { continue; }
+      if (!matched || withheld(matched.message) || (matched.part.status !== 'done' && matched.part.status !== 'error')
+        || calls.has(matched.part)) { continue; }
       const { message, part } = matched;
       // Stored Codex request_answer events can omit the decision entirely.
       // A direct terminal adapter refusal is a fact about this call only.
@@ -258,6 +314,7 @@ export async function projectMaterialActivity(
       const failed = failedCall(item) || part.status === 'error';
       if (failed || routed?.some(failedCall)) {part.status = 'error';}
       const actions = routed ? routed.flatMap(child => action(child, true)) : action(item);
+      if (actions.some(child => child.error)) {part.status = 'error';}
       if (actions.length) { calls.set(part, actions); }
       if (!failed && !verified.has(message)) {
         const blocks = (routed ? routed.flatMap(child => failedCall(child) ? [] : studyBlock(child)) : studyBlock(item))
@@ -284,7 +341,7 @@ export async function projectMaterialActivity(
     }
   }
   for (const message of messages) {
-    if (!message.bbAssistant) { continue; }
+    if (!message.bbAssistant || withheld(message)) { continue; }
     // Keep equal names distinguishable without passing internal identifiers or
     // the instructions to the view. Number by first appearance in this answer.
     const skills = new Map<string, Map<string, number>>();
@@ -301,9 +358,23 @@ export async function projectMaterialActivity(
       const counts = { found_materials: new Set<string>(), read_materials: new Set<string>() };
       if (part.type !== 'tool') { continue; }
       const actions = calls.get(part);
-      if (!actions) { continue; }
+      if (!actions) {
+        if (part.status === 'done') {part.label = materialAttempts.get(part.name) ?? part.label;}
+        continue;
+      }
+      delete part.found_materials;
+      delete part.read_materials;
       const concrete: Array<Action & { repeats: number }> = [];
       for (const item of actions) {
+        const counter = item.counter;
+        if (counter) {
+          const available = countsAvailable ? item.refs.filter(ref => keys.has(JSON.stringify(ref))) : [];
+          if (!available.length) {
+            item.label = countsAvailable ? 'Source unavailable' : 'Access check unavailable';
+            if ('note' in part) {delete part.note;}
+          }
+          for (const ref of available) {counts[counter].add(ref.material_id);}
+        }
         if (item.name === 'tool') {continue;}
         const previous = concrete.find(c => c.name === item.name && c.skillKey === item.skillKey && c.label === item.label);
         if (previous) {previous.repeats += 1; continue;}
@@ -322,13 +393,8 @@ export async function projectMaterialActivity(
       }
       // BB wall time spans both the native prompt and the SKAZ permission dialog.
       if (part.status === 'done' && actions.some(item => item.name === 'skaz_mcp_call')) { delete part.duration_ms; }
-      for (const { counter, refs: rows } of actions) {
-        if (!counter || !countsAvailable) { continue; }
-        for (const ref of rows) {
-          if (keys.has(JSON.stringify(ref))) { counts[counter].add(ref.material_id); }
-        }
-        part[counter] = counts[counter].size;
-      }
+      if (counts.found_materials.size) {part.found_materials = counts.found_materials.size;}
+      if (counts.read_materials.size) {part.read_materials = counts.read_materials.size;}
     }
   }
   const refs_ = [...made.values()].flat();

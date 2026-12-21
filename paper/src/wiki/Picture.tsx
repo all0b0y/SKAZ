@@ -6,8 +6,9 @@ import { get, Icon, useData } from '../core';
 import type { KbClip, KbClipRect, KbMaterialDisplay, KbSlides, KbTextRegion, KbTextRegions } from '../types';
 import { Area, ClipCards, Crop, rectStyle, useClips } from './Clips';
 import { materialPath } from './data';
+import { SlideFigures } from './Figure';
 import { OrientationControls } from './OrientationControls';
-import { cssImageTransform, photoTransformKey, slideTransformKey, useImageTransform } from './imageTransform';
+import { cssImageTransform, photoTransformKey, setImageTransform, slideTransformKey, useImageTransform } from './imageTransform';
 import { MediaShell } from './MediaShell';
 import { IMAGE_TOOLS, SLIDE_TOOLS, photoFit, photoZoom } from './r053.js';
 import type { ViewerProps } from './Reader';
@@ -22,15 +23,17 @@ function SlideThumb({ materialId, slideNumber, image }: { materialId: string; sl
   return <img style={{ width:'100%', transform: cssImageTransform(transform) }} src={image} alt="" loading="lazy" />;
 }
 
-function SlideClipCrop({ materialId, slideNumber, image, rect }: {
+function SlideClipCrop({ materialId, slideNumber, image, rect, saved }: {
+  saved?:KbClip['orientation'];
   materialId: string; slideNumber: number; image: string; rect?: KbClipRect;
 }) {
   const { transform } = useImageTransform(slideTransformKey(materialId, slideNumber));
-  return <Crop image={image} rect={rect} transform={transform} />;
+  return <Crop image={image} rect={rect} transform={saved ?? transform} />;
 }
 
 function regionText(regions: Array<KbTextRegion>, r: KbClipRect) {
-  return regions.flatMap(({ rect, text }) => {
+  return regions.flatMap(({ rect, text, confidence }) => {
+    if (typeof confidence === 'number' && confidence < .65) {return [];}
     const x = rect.x + rect.w/2, y = rect.y + rect.h/2;
     return x >= r.x && x <= r.x+r.w && y >= r.y && y <= r.y+r.h ? [text] : [];
   }).join(' ');
@@ -56,19 +59,27 @@ function Presentation(props: ViewerProps) {
   return <Slides {...props} slides={data?.slides ?? []} loading={loading} />;
 }
 
-function Slides({ material: m, seg, back, progress, slides, loading }: ViewerProps & { slides: KbSlides['slides']; loading: boolean }) {
+function Slides({ material: m, seg, back, progress, position, slides, loading }: ViewerProps & { slides: KbSlides['slides']; loading: boolean }) {
   const [tab, select] = useState('fr');
   const [tool, set] = useState<'text' | 'area'>('text');
   const [number, choose] = useState(m.fragments.find(f => f.id === seg || String(f.seg) === seg)?.page ?? 1);
   const [focus, setFocus] = useState<KbClipRect>();
   const [slideRatio, setSlideRatio] = useState<{ n: number; ratio: number }>();
   const nav = useRef<HTMLElement>(null);
-  const clips = useClips(m.id);
+  const clips = useClips(m.id,m.version);
   const slide = slides.find(s => s.n === number) ?? slides[0];
   const orient = useImageTransform(slide ? slideTransformKey(m.id, slide.n) : undefined);
   const regions = useData(slide ? `reader:regions:${m.id}:${slide.n}` : null,
-    () => get<KbTextRegions>(materialPath(m.id) + '/text-regions', { page: slide?.n }));
+    () => get<KbTextRegions>(materialPath(m.id) + '/text-regions', { page: slide?.n, words:true }));
+  const positioned = useRef(false);
+  useEffect(() => {
+    if (!seg && !positioned.current && typeof position === 'number' && slides.length) {
+      positioned.current = true;
+      choose(Math.max(1, Math.min(slides.length, Math.round(position * slides.length / 100))));
+    }
+  }, [position, seg, slides.length]);
   const jump = useCallback((n: number) => {
+    positioned.current = true;
     if (n < 1 || n > slides.length) {return;}
     setFocus(undefined); choose(n); progress(n * 100 / slides.length);
   }, [slides.length, progress]);
@@ -86,6 +97,7 @@ function Slides({ material: m, seg, back, progress, slides, loading }: ViewerPro
   function show(clip: KbClip) {
     const t = clip.target;
     if ((t.kind === 'slide' || t.kind === 'area') && t.slide) {
+      if (clip.orientation) {setImageTransform(slideTransformKey(m.id,t.slide),clip.orientation);}
       jump(t.slide); set('text'); if (t.kind === 'area') {setFocus(t.rect);}
     }
   }
@@ -93,17 +105,17 @@ function Slides({ material: m, seg, back, progress, slides, loading }: ViewerPro
     <span className="r50p__sep" /><span className="r50p__pg tnum m52s__pg"><b>{number}</b> / {slides.length}</span>
     <span className="r50p__sep" /><Tools tools={SLIDE_TOOLS} value={tool} set={value => { set(value); setFocus(undefined); }} />
     <button type="button" className="r50-ib" aria-label="Save this slide" disabled={!slide} onClick={() => { if (slide) {void clips.add({
-      title: (slide.title || 'Slide ' + number).slice(0,240), target:{kind:'slide', slide: slide.n},
+      title: (slide.title || 'Slide ' + number).slice(0,240), orientation:orient.transform, target:{kind:'slide', slide: slide.n},
     });} }}><Icon name="bookmark-plus" /></button>
     <span className="r50p__sep" /><OrientationControls state={orient} disabled={!slide} tipPos="below" />
   </>;
-  const pane = tab === 'fr' ? <ClipCards clips={clips} show={show} empty="Draw an area on a slide, or save the whole slide."
-    thumbnail={({target:t}) => {
+  const pane = tab === 'fr' ? <ClipCards material={m} clips={clips} show={show} empty="Draw an area on a slide, or save the whole slide."
+    thumbnail={({target:t,orientation}) => {
       if (t.kind !== 'slide' && t.kind !== 'area') {return null;}
       const slideNumber = t.slide;
       if (!slideNumber) {return null;}
       const image = slides.find(s => s.n === slideNumber)?.image;
-      return image ? <SlideClipCrop materialId={m.id} slideNumber={slideNumber} image={image} rect={t.kind === 'area' ? t.rect : undefined} /> : null;
+      return image ? <SlideClipCrop saved={orientation} materialId={m.id} slideNumber={slideNumber} image={image} rect={t.kind === 'area' ? t.rect : undefined} /> : null;
     }} /> : <ol className="m52s__outline">{slides.map(s => <li key={s.n}><button type="button" onClick={() => jump(s.n)}>
       <b><span className="tnum">{s.n}</span> {s.title}</b><span>{s.text}</span></button></li>)}</ol>;
   return <MediaShell kind="slides" material={m} back={back} tools={tools} tabs={[['fr','Fragments',clips.rows.length],['tx','Text']]} tab={tab} select={select} pane={pane}>
@@ -130,7 +142,9 @@ function Slides({ material: m, seg, back, progress, slides, loading }: ViewerPro
           <WordLayer regions={regions.data?.regions ?? []} enabled />}
         {focus && <div className="m52-area" style={rectStyle(focus)} onClick={() => setFocus(undefined)} />}
       </div></div>
-        {!!slide.notes && <details className="m52s__notes" open><summary>Speaker notes</summary><p>{slide.notes}</p></details>}</>
+        <div style={{overflow:'auto',maxHeight:'36vh'}}><SlideFigures key={slide.n} m={m} slide={slide.n} clips={clips} orient={orient}/>
+        {regions.data?.issue === 'language' && <p className="t-meta" role="status">A local recognition language is missing. Only recognized words are available.</p>}
+        {!!slide.notes && <details className="m52s__notes" open><summary>Speaker notes</summary><p>{slide.notes}</p></details>}</div></>
         : loading ? <AnimalLoader size="panel" label="Loading…"/> : <p className="t-meta">No slides available.</p>}
     </main>
   </MediaShell>;
@@ -148,7 +162,7 @@ function Photo({ material:m, back, progress }: ViewerProps) {
   const picture = useRef<HTMLImageElement>(null);
   const pan = useRef<{x:number;y:number}>();
   const [focus, setFocus] = useState<KbClipRect>();
-  const clips = useClips(m.id);
+  const clips = useClips(m.id,m.version);
   const url = source.data?.format === 'image' ? 'data:image/webp;base64,' + source.data.content : undefined;
   const regions = useData(url ? 'reader:ocr:' + m.id : null, () => get<KbTextRegions>(materialPath(m.id) + '/text-regions'));
   const words = regions.data?.regions ?? [];
@@ -193,9 +207,9 @@ function Photo({ material:m, back, progress }: ViewerProps) {
       {m.fragments.map(f => <p key={f.id}>{f.text}</p>)}
       {!m.fragments.length && (words.map(w => w.text).join(' ') || regions.error?.message || (regions.loading ? <span role="status"><AnimalLoader size="inline"/> Reading…</span> : 'No text found.'))}
     </div>
-  </> : <ClipCards clips={clips} empty="Choose «Select an area» and draw over the picture."
-    show={({target:t}) => { if (t.kind === 'area') {fit(); set('hand'); setFocus(t.rect);} }}
-    thumbnail={({target:t}) => url && t.kind === 'area' ? <Crop image={url} rect={t.rect} transform={orient.transform} /> : null} />;
+  </> : <ClipCards material={m} clips={clips} empty="Choose «Select an area» and draw over the picture."
+    show={({target:t,orientation}) => { if (t.kind === 'area') {if (orientation) {setImageTransform(photoTransformKey(m.id),orientation);} fit(); set('hand'); setFocus(t.rect);} }}
+    thumbnail={({target:t,orientation}) => url && t.kind === 'area' ? <Crop image={url} rect={t.rect} transform={orientation ?? orient.transform} /> : null} />;
   return <MediaShell kind="image" material={m} back={back} tools={tools} tab={tab} select={select} pane={pane} tabs={[['tx','Text'],['fr','Fragments',clips.rows.length]]}>
     <main className="m52__stage m52i" data-tool={tool} data-ocr={ocr}>
       <div className="m52i__view" ref={viewport} onPointerDown={e => {

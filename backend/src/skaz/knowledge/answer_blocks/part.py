@@ -10,6 +10,15 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
+QuoteStatus = Literal["matched", "short", "mismatch", "missing", "unavailable"]
+
+
+def saved_quote_status(value: object) -> QuoteStatus | None:
+    if value in ("matched", "short", "mismatch", "missing", "unavailable"):
+        return value
+    return None
+
+
 BlockState = Literal["drawing", "ready", "broken"]
 #: The raw data kept with a broken block (shown under "Show the data", sent with "Ask the agent to fix").
 MAX_RAW_CHARS = 20_000
@@ -25,6 +34,7 @@ class MaterialSource:
     seg: int
     #: Verbatim words of the fragment (checked), ``None`` = the whole fragment.
     quote: str | None = None
+    quote_status: QuoteStatus | None = None
 
 
 @dataclass(frozen=True)
@@ -89,7 +99,8 @@ class BlockPart:
 
 def source_to_json(source: BlockSource) -> dict[str, Any]:
     if isinstance(source, MaterialSource):
-        return {"type": "cite", "material_id": source.material_id, "seg": source.seg, "quote": source.quote}
+        return {"type": "cite", "material_id": source.material_id, "seg": source.seg, "quote": source.quote,
+                **({"quote_status": source.quote_status} if source.quote_status else {})}
     if isinstance(source, PageSource):
         return {"type": "page", "page_id": source.page_id, "block_id": source.block_id, "title": source.title,
                 "kind": source.kind}
@@ -101,7 +112,8 @@ def source_from_json(data: Mapping[str, Any]) -> BlockSource | None:
     kind = data.get("type")
     if kind == "cite":
         quote = data.get("quote")
-        return MaterialSource(str(data["material_id"]), int(data["seg"]), _optional(quote))
+        return MaterialSource(str(data["material_id"]), int(data["seg"]), _optional(quote),
+                              saved_quote_status(data.get("quote_status")))
     if kind == "page":
         block_id = data.get("block_id")
         return PageSource(str(data["page_id"]), None if block_id is None else str(block_id),

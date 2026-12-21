@@ -76,6 +76,8 @@ export function selectionButtons(mode, color) {
   if (mode === 'draft') {return `
       ${COLORS.slice(0, 4).map(([c, l]) => `<button class="r50-dot" data-act="r51-dc" data-c="${c}" aria-pressed="${mk.dataset.c === c}" aria-label="${l}" data-tip="${l}"></button>`).join('')}
       <span class="r50-sel__sep"></span>
+      <button data-act="r50-copy" aria-label="Copy" data-tip="Copy">${ic('copy')}</button>
+      <button class="r50-sel__ask" data-act="r50-ask-sel">Ask</button>
       <button class="r51-keep" data-act="r51-keep" data-tip="Enter">${ic('check')}Keep</button>
       <button data-act="r51-drop" aria-label="Don't keep" data-tip="Esc">${ic('x')}</button>`;}
   if (mode === 'saved') {return `

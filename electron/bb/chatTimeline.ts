@@ -7,7 +7,7 @@ import type { KbCitation, KbMessage, KbMessagePart, KbToolPart } from '../../fro
 import { libraryAction, normalizeSkazToolName } from './materialActivity';
 import { record as fields, text as plainText } from './capabilityValues';
 
-export interface BbSourceRef { material_id: string; seg: number }
+export interface BbSourceRef { material_id: string; seg: number; quote?: string }
 export interface BbAnswerInput { id: string; text: string; aliases?: Array<string> }
 export interface BbAnswerPresentation { id: string; parts: Array<KbMessagePart>; savedPageId: string | null }
 interface ProjectionOptions {
@@ -22,6 +22,8 @@ interface ProjectionOptions {
   /** Only later requests accepted into the same native turn (Send now). */
   inputBoundaries?: ReadonlyMap<string, ReadonlyArray<{accepted:number; inputSeq:number}>>;
   completedAnswerTurns?: ReadonlySet<string>;
+  /** Internal projection only, before the backend rechecks the exact original tokens. */
+  preserveSourceTokens?: boolean;
   resolveSources: (refs: Array<BbSourceRef>) => Promise<Array<KbCitation>>;
   resolveAnswerParts?: (answers: Array<BbAnswerInput>) => Promise<ReadonlyArray<BbAnswerPresentation>>;
 }
@@ -66,7 +68,7 @@ export const isReservation = (value: string) => /^\[SKAZ reserved request: [0-9a
 // bb also represents an old system/manager/user_message as an assistant row.
 const legacyManagerMessage = (id: string) => /:assistant:legacy:\d+$/u.test(id);
 export { assistantMessageId };
-const refKey = ({ material_id, seg }: BbSourceRef) => `${material_id}:seg-${seg}`;
+const refKey = ({ material_id, seg, quote }: BbSourceRef) => JSON.stringify([material_id, seg, quote]);
 
 interface CitationMatch {
   ref: BbSourceRef;
@@ -76,11 +78,14 @@ interface CitationMatch {
 
 function refs(text: string): Array<CitationMatch> {
   const matches: Array<CitationMatch> = [];
-  const pattern = /⟦m:(mat-[a-zA-Z0-9_-]{1,96}):([1-9]\d{0,7})(?:\|[^⟦⟧\r\n]{0,4000})?⟧|\b(mat-[a-zA-Z0-9_-]{1,96}):seg-([1-9]\d{0,7})\b/gu;
+  const pattern = /⟦m:(mat-[a-zA-Z0-9_-]{1,96}):(?:seg-)?([1-9]\d{0,8})(?:\|([^⟦⟧\r\n]{0,4000}))?⟧|\b(mat-[a-zA-Z0-9_-]{1,96}):seg-([1-9]\d{0,7})\b/gu;
   for (const match of text.matchAll(pattern)) {
-    const id = match[1] ?? match[3];
-    if (id) {matches.push({ ref: { material_id: id, seg: Number(match[2] ?? match[4]) }, start: match.index, end: match.index + match[0].length });}
-    if (matches.length === 48) {break;}
+    const id = match[1] ?? match[4];
+    const quote = match[3]?.trim().replaceAll(/^["“”«»']+|["“”«»']+$/gu, '').trim();
+    if (id) {
+      matches.push({ ref: { material_id: id, seg: Number(match[2] ?? match[5]), ...(quote && { quote }) },
+        start: match.index, end: match.index + match[0].length });
+    }
   }
   return matches;
 }
@@ -90,9 +95,8 @@ function inlineSources(text: string, matches: Array<CitationMatch>, available: M
   let start = 0;
   for (const match of matches) {
     const citation = available.get(refKey(match.ref));
-    if (!citation) {continue;}
     if (start < match.start) {parts.push({ type: 'text', text: text.slice(start, match.start) });}
-    parts.push({ type: 'cite', citation });
+    parts.push(citation ? { type: 'cite', citation } : { type: 'text', text: '[Source unavailable]' });
     start = match.end;
   }
   if (start < text.length) {parts.push({ type: 'text', text: text.slice(start) });}
@@ -535,6 +539,7 @@ export async function projectChatRows(rows: Array<unknown>, options: ProjectionO
     return [{row,message:projected,inputSeq}];
   });
   if (options.resolveAnswerParts) { await presentCompleted(entries, options.resolveAnswerParts, options.warn); }
+  if (options.preserveSourceTokens) {return finish(entries);}
   const messages = entries.map((entry) => entry.message);
   const sourcesByPart = new Map<KbMessagePart, Array<CitationMatch>>();
   const unique = new Map<string, BbSourceRef>();
@@ -544,14 +549,30 @@ export async function projectChatRows(rows: Array<unknown>, options: ProjectionO
       if (part.type !== 'text') {continue;}
       const matches = refs(part.text);
       for (const { ref } of matches) {
-        if (unique.size < 100) {unique.set(refKey(ref), ref);}
+        unique.set(refKey(ref), ref);
       }
       if (matches.length) {sourcesByPart.set(part, matches);}
     }
   }
   if (unique.size === 0) { return finish(entries); }
-  const citations = await options.resolveSources([...unique.values()]);
-  const found = new Map(citations.filter((entry) => unique.has(refKey(entry))).map((entry) => [refKey(entry), entry]));
+  const requests = [...unique.values()];
+  const found = new Map<string, KbCitation>();
+  for (let offset = 0; offset < requests.length; offset += 100) {
+    const batch = requests.slice(offset, offset + 100);
+    try {
+      const citations = await options.resolveSources(batch);
+      for (const item of citations) {
+        const ref = typeof item.lookup_index === 'number' ? batch[item.lookup_index] :
+          batch.find(candidate => candidate.material_id === item.material_id && candidate.seg === item.seg && !candidate.quote);
+        if (!ref || ref.material_id !== item.material_id || ref.seg !== item.seg) {continue;}
+        if (ref.quote && !item.quote_status) {continue;}
+        found.set(refKey(ref), item);
+      }
+    } catch {
+      // Keep the answer and any successful batches. Never show an unchecked citation as verified.
+      options.warn?.('Source verification failed for a batch.');
+    }
+  }
   for (const entry of messages) {
     entry.parts = entry.parts.flatMap((part) => part.type === 'text' && sourcesByPart.has(part)
       ? inlineSources(part.text, sourcesByPart.get(part) ?? [], found) : [part]);

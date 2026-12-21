@@ -1,6 +1,6 @@
 import type { BbLiveAssistantText } from '../../frontend/src/api/bbChat';
 
-export const LIVE_TEXT_EVENTS = ['turn/started', 'turn/completed', 'item/started', 'item/agentMessage/delta', 'item/completed',
+export const LIVE_TEXT_EVENTS = ['turn/started', 'turn/completed', 'turn/input/accepted', 'item/started', 'item/agentMessage/delta', 'item/completed',
   'thread/tokenUsage/updated', 'thread/contextWindowUsage/updated'];
 const MAX_ITEMS = 12;
 const CHUNK = 32_768;

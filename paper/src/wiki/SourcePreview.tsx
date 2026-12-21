@@ -61,6 +61,12 @@ function Locations({ locations, citation, open }: {
 // D2, sourcePanel. Navigation is per document, while the active quote belongs to a single segment.
 export function SourcePreview({ sources, onClose }: Props) {
   const {rows,index} = sources;
+  useLayoutEffect(() => {
+    if (!sources.chatId) {return;}
+    const event = 'paper:scope:' + sources.chatId;
+    window.addEventListener(event,onClose);
+    return () => window.removeEventListener(event,onClose);
+  },[sources.chatId,onClose]);
   const documents = useMemo(() => groupCitations(rows), [rows]);
   const available = documents.filter(doc => doc.rows.some(row => row.available));
   const citation = rows[index];

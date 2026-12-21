@@ -78,10 +78,18 @@ async def test_clip_area_and_slide(kb_app: Any, kb_client: httpx.AsyncClient) ->
     base = f"/kb/materials/{item.material_id}/clips"
     rect = {"x": 0, "y": 0, "w": 1, "h": 0.5}
     area = {"kind": "area", "slide": 1, "page": None, "rect": rect}
-    saved = await kb_client.post(base, json={"target": area, "title": "Morning"})
+    version = (await kb_client.get(base.removesuffix("/clips"))).json()["version"]
+    orientation = {"rotate": 90, "flipX": True, "flipY": False}
+    request = {"target": area, "title": "Morning", "orientation": orientation}
+    assert (await kb_client.post(base, json={**request, "version": "0"*64})).status_code == 422
+    saved = await kb_client.post(base, json={**request, "version": version})
     assert saved.status_code == 201, saved.text
     assert saved.json()["text"] == "Recall after sleep is better than recall after rest."
     assert saved.json()["target"] == area
+    assert saved.json()["version"] == version
+    assert saved.json()["orientation"] == orientation
+    sources.kb.rescan()
+    assert (await kb_client.get(base)).json()["clips"] == [saved.json()]
     slide = {"kind": "slide", "slide": 1}
     whole = (await kb_client.post(base, json={"target": slide, "title": "Slide"})).json()
     assert "practice" in whole["text"] and "sleep" in whole["text"]

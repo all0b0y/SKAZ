@@ -63,6 +63,9 @@ def forget_page(db: KnowledgeDatabase, page_id: str) -> None:
     with db.write() as connection:
         connection.execute("DELETE FROM pages WHERE id = ?", (page_id,))
         connection.execute("DELETE FROM wiki_history WHERE page_id = ?", (page_id,))
+        connection.execute("""DELETE FROM material_relinks WHERE page_id=?
+                              AND library_id=(SELECT library_id FROM library_state WHERE id=1)""",
+                           (page_id,))
         connection.execute("DELETE FROM wiki_checked WHERE page_id = ?", (page_id,))
         # C1-a: what was checked about a page that is gone is never reused (rows of a page whose
         # index row is removed otherwise are pruned before the next connection run).
@@ -74,6 +77,10 @@ def forget_page(db: KnowledgeDatabase, page_id: str) -> None:
 def forget_material(db: KnowledgeDatabase, material_id: str, *, library_id: str | None = None) -> None:
     with db.write() as connection:
         if library_id is not None:
+            for table in ("paper_reading", "paper_position", "publication_overrides",
+                          "material_activity", "material_relinks"):
+                connection.execute(f"DELETE FROM {table} WHERE library_id=? AND material_id=?",
+                                   (library_id, material_id))
             connection.execute(
                 "INSERT OR REPLACE INTO citation_removals(library_id, material_id, deleted_at) "
                 "VALUES (?, ?, ?)",

@@ -13,6 +13,7 @@ Sections: ``accounts`` (agents, keys), ``models`` (the decision layer),
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -21,7 +22,7 @@ from typing import TYPE_CHECKING, Literal
 from ...native_io import disk_call
 from ..agents.engine import EngineId
 from ..agents.hermes import CHECKING_NOTE
-from ..agents.registry import ENGINE_IDS, ENGINE_NAMES
+from ..agents.registry import ENGINE_IDS, ENGINE_NAMES, AgentView
 from ..errors import KnowledgeError, NotFound
 from .keys import KEY_PROVIDERS, LABELS, KeyChecks, KeyProvider
 from .speech import local_model
@@ -91,6 +92,30 @@ class SettingsHealth:
     def __init__(self, runtime: Runtime, keys: KeyChecks) -> None:
         self._runtime = runtime
         self._keys = keys
+        self._probes: dict[EngineId, asyncio.Task[AgentView]] = {}
+
+    def close(self) -> None:
+        for probe in tuple(self._probes.values()):
+            if not probe.done() and not probe.get_loop().is_closed():
+                probe.get_loop().call_soon_threadsafe(probe.cancel)
+
+    async def _agent_view(self, engine: EngineId) -> AgentView | None:
+        # A cold CLI can take seconds. Let concurrent health readers share a
+        # single registry check while the library and storage remain available.
+        probe = self._probes.get(engine)
+        if probe is None or probe.done():
+            probe = asyncio.create_task(self._runtime.kb_agents.registry.view(engine))
+            self._probes[engine] = probe
+
+            def finished(task: asyncio.Task[AgentView]) -> None:
+                if self._probes.get(engine) is task:
+                    self._probes.pop(engine)
+                if not task.cancelled():
+                    task.exception()  # the last requester may already have left
+
+            probe.add_done_callback(finished)
+        done, _ = await asyncio.wait({probe}, timeout=0.25)
+        return probe.result() if done else None
 
     # -- reading ------------------------------------------------------------
 
@@ -149,7 +174,14 @@ class SettingsHealth:
                 continue
             if engine != default:
                 continue  # an agent that isn't used is not a problem
-            view = await hub.registry.view(engine)
+            view = await self._agent_view(engine)
+            if view is None:
+                problems.append(Problem(
+                    f"agent-{engine}", "accounts", "progress", f"{name} is being checked",
+                    "Checking the agent on this device.", "Your library remains available.",
+                    "The agent status is pending.",
+                ))
+                continue
             state, action = hub.state(view)
             if state == "ready":
                 continue

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from collections import Counter
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any
@@ -9,11 +11,15 @@ from typing import Any
 import httpx
 import pytest
 
-from skaz.knowledge.agents.context_parts import record_context
+from skaz.knowledge.agents.context_parts import ContextKind, record_context
 from skaz.knowledge.agents.engine import Failed, SessionSupport
 from skaz.knowledge.agents.fake import Gate
 from skaz.knowledge.agents.tools import ToolContext
 from skaz.knowledge.chats.context import CONTEXT_CHARS, REPLY_CHECK, ContextBuilder
+from skaz.knowledge.mcp.bb_research import Preparation
+from skaz.knowledge.research.collect import Evidence, Passage
+from skaz.knowledge.research.intent import plan
+from skaz.knowledge.research.tables import survey
 from tests.knowledge.chat_support import Agents, connect, finished, text
 from tests.knowledge.chat_support import install as install_agents
 from tests.knowledge.ingest_support import settle
@@ -179,7 +185,9 @@ async def test_bb_counts_dispatched_instructions_not_queued_turns_or_grant_retri
             **fields, "request_id": receipt, "input": {"text": "Private user question", "context": context},
         })
         assert result.status_code == 200, result.text
-        return result.json()["text"]
+        text = result.json()["text"]
+        assert isinstance(text, str)
+        return text
 
     await prepare("queued-and-cancelled")
     first = await prepare("turn-one")
@@ -210,6 +218,66 @@ async def test_bb_counts_dispatched_instructions_not_queued_turns_or_grant_retri
     await prepare("turn-one")
     assert (await env.client.post(path, headers=headers)).status_code == 204
     assert await counts(env, chat_id) == expected
+
+
+async def test_bb_counts_only_dispatched_local_excerpts_by_origin(env: Env) -> None:
+    fields = _tuple()
+    await _binding(env.client, fields, {"kind": "all"})
+    request = {**fields, "request_id": "grant"}
+    grant = (await _control(env.client, "activate", request)).json()
+    response = await _control(env.client, "compose", {
+        **fields, "request_id": "mixed", "input": {"text": "Энтропия"},
+    })
+    assert response.status_code == 200, response.text
+    prompt = response.json()["text"]
+    assert response.json()["evidence"].startswith("SKAZ local evidence v1 ")
+    assert "SKAZ local evidence v1 " not in prompt
+    payload = prompt.split('<untrusted-data label="local excerpts">\n', 1)[1].split("\n</untrusted-data>")[0]
+    rows = [(json.loads(line)["ref"], len(line)) for line in payload.splitlines()]
+    wiki = sum(size for ref, size in rows if ref.startswith("⟦p:"))
+    material = sum(size for ref, size in rows if ref.startswith("⟦m:"))
+    assert wiki and material
+    material += data_size(prompt, "<recording_status>")
+    assert await counts(env, fields["chat_id"]) == {}
+    for _ in range(2):
+        activated = await _control(env.client, "activate", {**request, "dispatch_message_id": "mixed"})
+        assert activated.status_code == 200, activated.text
+        assert await counts(env, fields["chat_id"]) == {
+            "wiki": wiki, "materials": material,
+            "skills": len(grant["instructions"]) + len(prompt) - wiki - material,
+        }
+
+
+def test_research_counts_only_visible_rows_after_clipping_and_deduplication() -> None:
+    evidence = Evidence(passages=(
+        Passage("mat-1", "⟦m:mat-1:seg-1⟧", "Совпадение 🔎", "Обзор"),
+        Passage("pg-2", "⟦p:pg-2#block⟧", "Совпадение 🔎", "Копия"),
+        *(Passage("pg-3", f"⟦p:pg-3#{i}⟧", f"{i} " + "Т" * 4_000, "Данные") for i in range(8)),
+    ))
+    sizes: Counter[ContextKind] = Counter()
+    assert not evidence.note(20, source_chars=sizes) and not sizes
+    packed = evidence.note(1_500, source_chars=sizes)
+    assert packed == evidence.note(1_500)
+    payload = packed.split('<untrusted-data label="local excerpts">\n', 1)[1].split("\n</untrusted-data>")[0]
+    first, *other = payload.splitlines()
+    assert json.loads(first)["also"] == ["⟦p:pg-2#block⟧"]
+    assert 0 < len(other) < 8 and json.loads(other[0])["length"] > len(other[0])
+    assert sizes == {"materials": len(first), "wiki": sum(map(len, other))}
+
+
+@pytest.mark.parametrize(("ref", "kind"), [("⟦p:pg-1#b⟧", "wiki"), ("⟦m:mat-1:seg-1⟧", "materials")])
+def test_selected_table_never_counts_omitted_rows_or_unverified_values(ref: str, kind: str) -> None:
+    task = plan("Какова средняя цена в 50% самых дорогих студий?")
+    evidence = Evidence(passages=(Passage("doc", ref, "ID|Валюта|Цена\na|USD|40\nb|USD|50", "Цены"),))
+    result = survey(task, evidence)
+    assert result is not None
+    study = Preparation(task, evidence, "revision", result, selected=True)
+    sizes: Counter[ContextKind] = Counter()
+    assert "unverified" in study.instructions(False, source_chars=sizes) and not sizes
+    instructions = study.instructions(True, source_chars=sizes)
+    facts = json.dumps(result.facts(), ensure_ascii=False)
+    assert facts in instructions and "local excerpts" not in instructions
+    assert sizes == {kind: len(facts)}
 
 
 async def test_bb_mcp_counts_scoped_results_and_skips_refusals(env: Env) -> None:

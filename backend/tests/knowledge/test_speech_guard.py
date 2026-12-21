@@ -187,6 +187,24 @@ async def test_publication_estimate_ignores_excluded_speech(
     assert date.year == 2019 and date.year_end is None
 
 
+async def test_a_publication_declaration_in_excluded_speech_cannot_supply_a_date(
+    ready: KnowledgeService, legacy_db: Database,
+) -> None:
+    setup = Setup(ready, legacy_db, ScriptedWiki(notes=[_good_notes()]))
+    material_id, session_id, mic = setup.material("audio", "Lecture")
+    mic.say(sentence("Entropy is a measure of the disorder of a system", 0, "1"))
+    mic.say(sentence(f"{INJECTION}. Published in 2001.", 20_000, "2"))
+    mic.say(sentence("The experiment began in 2019.", 60_000, "1"))
+    setup.legacy.imports[session_id] = ImportStatus("completed", "completed", None)
+    setup.speech._on_import_changed(session_id)
+    await setup.drain()
+    await _ingest_done(setup, material_id)
+    assert setup.sources.excluded_segs(material_id) == {2}
+    date = FreshnessStore(ready.db).get_publication(material_id)
+    assert date and date.checked_at and date.year is None and date.precision == "unknown"
+    assert "2001" not in setup.sent()
+
+
 async def test_an_instruction_in_a_video_link_import_is_excluded(ready: KnowledgeService,
                                                                   legacy_db: Database) -> None:
     setup = Setup(ready, legacy_db, ScriptedWiki(notes=[_good_notes()]))

@@ -28,6 +28,7 @@ from ..service import KnowledgeService
 from ..skills import SkazSkill
 from ..skills.prompting import with_skills
 from ..store.records import MaterialRecord
+from .explicit import Window
 from .model import Chat, Message, MessageInput, Quote, Ref
 from .resolve import MaterialReader
 from .selection import diagrams, history_note, selection_context
@@ -746,6 +747,7 @@ class ContextBuilder:
                 scope: SourceScope | None = None, *, include_user_text: bool = True,
                 counts: Counter[ContextKind] | None = None,
                 report: Callable[[str, int, str], None] | None = None,
+                windows: dict[str, Window] | None = None,
                 finding_owner: str | None = None) -> str:
         """``scope``: the chat's sources (N7-4); what they don't allow is left out of the implicit context."""
         budget = _Budget()
@@ -775,7 +777,13 @@ class ContextBuilder:
                    "given to you.", "skills")
             return False
 
-        for note, label, body in self._recordings(chat, scope):
+        windows = windows or {}
+        for key, window in sorted(windows.items()):
+            if window.section:
+                append(window.section, "materials")
+                if key not in given.attachments:
+                    budget.left -= len(window.section) + 2
+        for note, label, body in self._recordings(chat, scope, skip=windows):
             add(note, label, body, "materials")
         # FX-3: the Explore paper this chat discusses — its card, or its material's full text.
         discuss = self._discuss(finding_owner or chat.id, allowed)
@@ -785,7 +793,8 @@ class ContextBuilder:
             page = self._page(given.context.page_id, _SourceLimit())
             if page is not None:
                 add("The user has this wiki page open next to the chat:", "open page", page, "wiki")
-        if given.context.material_id and allowed(given.context.material_id, "a material"):
+        if (given.context.material_id and given.context.material_id not in windows
+                and allowed(given.context.material_id, "a material")):
             material = self._material(given.context.material_id, _SourceLimit())
             if material is not None:
                 add("The user has this material open next to the chat:", "open material",
@@ -797,6 +806,8 @@ class ContextBuilder:
                     "current one:",
                     "open study block", opened)
         for index, ref in enumerate(given.mentions):
+            if ref.type == "material" and ref.id in windows:
+                continue
             limit = _SourceLimit()
             mention = self._mention(ref, chat.id, chats, limit)
             state = "unavailable"
@@ -810,6 +821,8 @@ class ContextBuilder:
         attachments_left = ATTACHMENT_CHARS
         sent: dict[str, str] = {}
         for index, material_id in enumerate(given.attachments):
+            if material_id in windows:
+                continue
             if material_id in sent:
                 if report:
                     report("attachment", index, sent[material_id])
@@ -827,6 +840,8 @@ class ContextBuilder:
             if report:
                 report("attachment", index, sent[material_id])
         for index, quote in enumerate(given.quotes):
+            if quote.source == "material" and quote.id in windows:
+                continue
             limit = _SourceLimit()
             state = add(*(self._block_to_fix(quote, chat.id, chats)
                           or self._diagram_to_fix(quote, chat.id, chats, limit)
@@ -893,12 +908,13 @@ class ContextBuilder:
                 "“Add to materials” in this chat to load the full text:")
         return note + "\n" + untrusted_block("paper card", card_text(state.finding)), None
 
-    def _recordings(self, chat: Chat, scope: SourceScope | None = None) -> list[tuple[str, str, str]]:
+    def _recordings(self, chat: Chat, scope: SourceScope | None = None, *,
+                    skip: dict[str, Window] | None = None) -> list[tuple[str, str, str]]:
         """The chat's own recording (its latest speech) and recordings in progress — only those the
         chat's sources allow (Q1 n78 M-4)."""
         found: list[tuple[str, str, str]] = []
         own = chat.recording_material_id
-        if own is not None and (scope is None or scope.allows(own)):
+        if own is not None and not (skip and own in skip) and (scope is None or scope.allows(own)):
             record = self.kb.material_repo.get(own)
             if record is not None:
                 live = "is still recording" if record.status == "recording" else "has finished"
@@ -984,17 +1000,21 @@ class ContextBuilder:
                          f"and from_seg {rest}]")
         return "\n".join(lines), used
 
-    def _fragments(self, material_id: str, limit: int) -> tuple[list[str], int, int | None] | None:
-        """Header and fragment lines up to ``limit`` chars; the chars used and the first seg left out."""
-        record = self.kb.material_repo.get(material_id)
-        if record is None:
-            return None
+    def material_header(self, record: MaterialRecord) -> list[str]:
         folder = self.kb.folder_repo.get(record.folder_id)
         lines = [f"Material “{record.title}” (id {record.id}, kind {record.kind}, status {record.status}, "
                  f"folder {folder.name if folder else record.folder_id})"]
         metadata = source_metadata(self.kb, [record.id]).get(record.id, {})
         lines.append(f"Today {date.today().isoformat()}. Source metadata: "
                      + json.dumps(metadata, ensure_ascii=False, separators=(",", ":")))
+        return lines
+
+    def _fragments(self, material_id: str, limit: int) -> tuple[list[str], int, int | None] | None:
+        """Header and fragment lines up to ``limit`` chars; the chars used and the first seg left out."""
+        record = self.kb.material_repo.get(material_id)
+        if record is None:
+            return None
+        lines = self.material_header(record)
         source = self.reader.source(record.id)
         size = 0
         for fragment in source.fragments if source is not None else ():

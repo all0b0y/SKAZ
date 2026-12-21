@@ -28,7 +28,7 @@ import { McpFiles } from './McpFiles'
 import { CanvasTurn } from './canvas/state'
 import { canvasTurnId } from '../../../frontend/src/api/bbCanvas'
 import { finalMessage } from '../../../frontend/src/api/bbPresentation'
-import { countMaterials, ru, toolCaption, workTag } from './workLabels'
+import { countMaterials, countSources, ru, toolCaption, workTag } from './workLabels'
 import { orderWebSteps } from './webOrder'
 import './conversation.css'
 
@@ -155,10 +155,31 @@ function outcome(value: string) {
   return normalized.charAt(0).toUpperCase() + normalized.slice(1)
 }
 
+function initialSearch(message: BbChatMessage): Array<Step> {
+  const first = message.bbAssistant?.bbLocalEvidence
+  if (!first || message.bbInputUnavailable || message.bbAssistant?.withheld || (!message.parts.length &&
+    (message.state === 'cancelled' || message.state === 'interrupted'))) {return []}
+  const {matched, read, partial, failed, verified} = first
+  const id = 'local-search-' + message.id
+  const result = failed ? (ru() ? 'Поиск в библиотеке недоступен' : 'Library search unavailable')
+    : partial ? (ru() ? 'Поиск завершён частично' : 'Incomplete search')
+      : matched || read ? (ru() ? 'Поиск в библиотеке' : 'Searched the library')
+        : (ru() ? 'Совпадений нет' : 'No matches')
+  const rows: Array<Step> = [{id, icon:'search', state:failed ? 'error' : 'ok', messageId:message.id,
+    label:result + (matched > 0 ? ' · ' + countSources(matched) : '')}]
+  if (read > 0) {
+    rows.push({id:id+'-read', icon:'book-open', state:'ok',
+      label:(ru() ? 'Чтение · ' : 'Read ') + countSources(read)})
+    if (verified) {rows.push({id:id+'-check', icon:'list-checks', state:'ok',
+      label:ru() ? 'Расчёт проверен' : 'Calculation checked'})}
+  }
+  return rows
+}
+
 function stepsFor(message: BbChatMessage, live: boolean): Array<Step> {
   const parts = message.parts
   const fragments = new Map(message.bbAssistant?.fragments.map(f => [f.partStart,f]))
-  const rows: Array<Step> = []
+  const rows = initialSearch(message)
   for (const [index, part] of parts.entries()) {
     const fragment = fragments.get(index)
     if (fragment?.phase === 'commentary') {
@@ -174,8 +195,11 @@ function stepsFor(message: BbChatMessage, live: boolean): Array<Step> {
       const note = 'note' in part && typeof part.note === 'string' ? part.note : undefined
       const command = 'command' in part && typeof part.command === 'string' ? part.command : undefined
       const emptyReasoning = part.name === 'reasoning' && !note && !command && state !== 'error'
-      const count = part.found_materials ?? part.read_materials
-      const countLabel = typeof count === 'number' ? ' · ' + countMaterials(count) : ''
+      const found = part.found_materials ?? 0
+      const read = part.read_materials ?? 0
+      const countLabel = found > 0 && read > 0
+        ? (ru() ? ' · Найдено ' : ' · Found ') + found + (ru() ? ' · Прочитано ' : ' · Read ') + read
+        : found || read ? ' · ' + countMaterials(found || read) : ''
       const termination = 'termination' in part && typeof part.termination === 'string' ? outcome(part.termination) : 'Stopped'
       const label = part.name === 'tool' && /^[a-zA-Z0-9_.:-]+$/u.test(part.label) ? 'Tool · ' + part.label.replaceAll(/[_.:]+/gu,' ') : part.label
       rows.push({ name:part.name, icon: toolIcon(part.name), state, label: toolCaption(label) + countLabel,
@@ -362,11 +386,24 @@ type TurnProps = {
   live?: LiveText; frozen?: boolean; waiting?: boolean; decisions?: Decisions; retry?: () => void
 }
 
+function RepeatQuestion({input, send}: {input:string; send:FollowUp}) {
+  const [busy,setBusy] = useState(false)
+  async function repeat() {
+    if (busy) {return}
+    setBusy(true)
+    try {await send(input)} catch (error) {report(error)} finally {setBusy(false)}
+  }
+  return <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void repeat()}>
+    {ru() ? 'Повторить вопрос' : 'Resend question'}
+  </button>
+}
+
 export const TurnView = memo(function TurnView({ papers, turn, index, first, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, pendingDecisions, retry, retryFailed, questions, followUp, sendMessage, onStop, plan }: TurnProps) {
   const steps = turn.answers.flatMap(row => stepsFor(row, !!live))
   const finals = useMemo(() => turn.answers.map(finalMessage),[turn.answers])
   const answer = finals.at(-1)
   const question = turn.question
+  const hidden = turn.answers.some(row => row.bbAssistant?.withheldReason === 'sources')
   const stopped = !!frozen || answer?.state === 'cancelled' || answer?.state === 'interrupted'
   const partial = stopped && (live?.hasText(answer?.bbAssistant?.turnId) ||
     finals.some(row => row.parts.some(part => part.type === 'answer_block' || (part.type === 'text' && part.text.trim()))))
@@ -376,6 +413,16 @@ export const TurnView = memo(function TurnView({ papers, turn, index, first, las
   const started = Date.parse(question?.created_at ?? answer?.created_at ?? '') || mountedAt
   const requests = pendingDecisions ?? decisions
   const pending = requests && (!!requests.native.length || requests.product.some(p => p.status === 'pending'))
+  // Retry only a complete plain question on the current writable turn. A new
+  // text-only message would silently discard files, selections or permissions.
+  const input = question?.input
+  if (last && writable && !pending && !live && !stopped && !failed && sendMessage && answer &&
+    !question?.bbInputUnavailable && !question?.bbFiles?.length && input?.text.trim() && !input.selection &&
+    !input.mentions.length && !input.quotes.length && !input.attachments.length && !input.text_only) {
+    const problem = steps.find(row => row.messageId === answer.id && row.state === 'error' &&
+      (row.id === 'local-search-' + answer.id || ['skaz_search','skaz_grep'].includes(row.name ?? '')))
+    if (problem) {problem.action = <RepeatQuestion input={input.text} send={sendMessage}/>}
+  }
   if (decisions) {
     const history = [...decisions.resolved].sort((a,b) => (a.part.resolvedSeq ?? 0) - (b.part.resolvedSeq ?? 0))
     for (const { part, decision } of history) {
@@ -492,6 +539,9 @@ export const TurnView = memo(function TurnView({ papers, turn, index, first, las
     {question && <Question message={question} first={first} />}
     {writable && question && <ToolSetup text={textOf(question)}/>}
     <div className="msg msg--asst" data-message-id={answer?.id}>
+      {hidden ? <div className="stopped" role="status">{ru()
+        ? 'Ответ скрыт. Изменился доступ или недоступны исходные данные.'
+        : 'Answer hidden. Access changed or the source data is unavailable.'}</div> : <>
       {trace}
       {questions?.map(part => <ClosedQuestion key={part.id} part={part} who={engineNames[engine]} send={followUp} />)}
       <AnswerSources messages={finals} chatId={writable ? chatId : undefined}>
@@ -517,6 +567,7 @@ export const TurnView = memo(function TurnView({ papers, turn, index, first, las
       {!live && answer && (!stopped || partial) && <AnswerFooter key={answer.id} i={index} chatId={chatId} answer={answer}
         question={question} source={legacy ? 'legacy' : writable ? 'bb' : undefined}
         messages={finals} />}
+      </>}
     </div>
   </article></CanvasTurn>
 })

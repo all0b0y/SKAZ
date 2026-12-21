@@ -25,6 +25,7 @@ from ..sources.material_info import (
     wiki_states,
 )
 from ..sources.pdf_layout import poorly_read
+from ..sources.reader import reader_version
 from ..speech.carriers import CarrierRepository
 from ..store.records import MaterialRecord
 from ..wiki.delete import DeletePlan, PageRefView
@@ -121,6 +122,9 @@ def detail_view(detail: MaterialDetail, corrections: WikiService | None, *, fold
             height=detail.origin.get("height"),
             sha256=detail.origin.get("sha256"),
             display_format=detail.origin.get("display_format"),
+            extraction_version=detail.origin.get("extraction_version"),
+            ocr_issues=detail.origin.get("ocr_issues"),
+            ocr_engines=detail.origin.get("ocr_engines"),
         )
     fragments: list[KbFragment]
     if corrections is None:  # no wiki service (tests of the index alone): the recognised text as is
@@ -178,9 +182,12 @@ def material_view(kb: KnowledgeService, material_id: str,
             failure = intake_failure(intake)
     # N2: computed from the wiki as it is (code only); only once the material is in the wiki.
     overlap = material_overlap(kb, material_id) if wiki.state == "in_wiki" else None
-    return detail_view(detail, corrections, folder_name=folder.name if folder else "", wiki=wiki,
+    view = detail_view(detail, corrections, folder_name=folder.name if folder else "", wiki=wiki,
                        translation=translation, excluded=excluded, unreadable=unreadable,
                        failure=failure, can_retry=can_retry, overlap=overlap)
+    if record:
+        view.version = reader_version(record, kb.material_repo.fragments(material_id))
+    return view
 
 
 def _material(kb: KbDep, wiki: WikiService, material_id: str) -> KbMaterial:

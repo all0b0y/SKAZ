@@ -75,7 +75,7 @@ class WebPageReader:
         self.store, self.rules, self.runs = store, rules, runs
         self.fetcher = fetcher or SafeFetcher()
         self.cache_dir = cache_dir or Path(tempfile.gettempdir()) / "skaz-web"
-        self._snapshots: OrderedDict[tuple[str, str], _Snapshot] = OrderedDict()
+        self._snapshots: OrderedDict[tuple[str, str, str], _Snapshot] = OrderedDict()
 
     def _guard(self, chat_id: str, record: WebSearchRecord, original: str, destination: str) -> None:
         guard_read(self.store, self.rules, chat_id, record.id, original, destination)
@@ -86,7 +86,9 @@ class WebPageReader:
             raise ToolInputError("Web page reading is only available in an active chat answer.")
         if len(args.url.encode("utf-8")) > 4096:
             raise ToolInputError("This web address is too long.")
-        key = (ref.run_id, args.url)
+        # A BB activation can span several answers. Pin pagination to the
+        # original turn, but fetch afresh for the next question on that URL.
+        key = (ref.run_id, ref.message_id, args.url)
         cached = self._snapshots.get(key)
         if args.offset and not args.snapshot_id:
             raise ToolInputError("Continue with the snapshot_id returned by the first read.")

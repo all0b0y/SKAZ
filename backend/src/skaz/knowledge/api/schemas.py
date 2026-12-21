@@ -68,6 +68,9 @@ class KbOrigin(BaseModel):
     height: int | None = None
     sha256: str | None = None
     display_format: Literal["document"] | None = None
+    extraction_version: int | None = None
+    ocr_issues: dict[str, str] | None = None
+    ocr_engines: dict[str, str] | None = None
 
 
 #: ``paused``: stopped at the material's wiki budget (C1-d); "Continue" is ``POST /kb/materials/{id}/ingest``.
@@ -151,6 +154,7 @@ class KbMaterialWiki(BaseModel):
 
 
 class KbMaterial(KbMaterialSummary):
+    version: str | None = None
     origin: KbOrigin | None
     fragments: list[KbFragment]
     correction_counts: KbCorrectionCounts
@@ -194,6 +198,15 @@ class KbCitation(BaseModel):
     page: int | None
     #: The verbatim quote the claim rests on; highlight it rather than the whole fragment.
     quote: str | None = None
+    #: Matching the excerpt and supporting the claim are independent checks.
+    quote_status: Literal["matched", "short", "mismatch", "missing", "unavailable"] | None = Field(
+        default=None, exclude_if=lambda x: x is None,
+    )
+    claim_status: Literal["unverified", "supported", "contradicted"] | None = Field(
+        default=None, exclude_if=lambda x: x is None,
+    )
+    #: Position in a private lookup batch when one passage has different candidate excerpts.
+    lookup_index: int | None = Field(default=None, exclude_if=lambda x: x is None)
     #: Paragraph number of an article or text (``¶ 6``) when there is no time or page (QA C13).
     index: int | None = None
     #: Unknown for sources removed before deletion dates were recorded.

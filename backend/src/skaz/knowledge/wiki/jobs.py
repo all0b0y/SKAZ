@@ -67,6 +67,7 @@ class WikiJobs:
         self.jobs = jobs
         self.profile = profile
         self._tasks: dict[str, tuple[JobKind, str | None, asyncio.Task[None]]] = {}
+        self.reading_scans: set[str] = set()
         self._closing = False
         self._paused_work: dict[str, Work] = {}
         self._work_locks: dict[tuple[JobKind, str | None], asyncio.Lock] = {}
@@ -186,6 +187,14 @@ class WikiJobs:
                 self._tasks.pop(job_id, None)
                 if state == "paused" and code == ENGINE_LIMIT and self.jobs.changed is not None:
                     self.jobs.changed()
+
+    async def stop_scan(self, material_id: str, job_id: str) -> None:
+        task = self._tasks.get(job_id)
+        if task is None or task[:2] != ("corrections", material_id) or job_id not in self.reading_scans:
+            raise WikiBusy("The scan is no longer running or the pages are being saved.")
+        self.reading_scans.discard(job_id)
+        task[2].cancel()
+        await self.wait(job_id)
 
     async def wait(self, job_id: str) -> None:
         entry = self._tasks.get(job_id)

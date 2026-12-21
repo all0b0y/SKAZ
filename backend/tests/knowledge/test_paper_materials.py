@@ -67,7 +67,7 @@ async def test_reader_undo_is_scoped_ordered_and_one_use(kb_client: httpx.AsyncC
     assert (await kb_client.post(path + "/restore")).status_code == 404
 
 
-@pytest.mark.parametrize("sort", ["added", "title", "read", "cited"])
+@pytest.mark.parametrize("sort", ["added", "title", "read", "cited", "date"])
 async def test_catalog_paging(kb_client: httpx.AsyncClient, sort: str) -> None:
     (await kb_client.post("/kb/library", json={"path": None})).raise_for_status()
     ids = [await _add(kb_client, title) for title in ("Zebra", "Fox", "Лёд")]
@@ -90,7 +90,9 @@ async def test_catalog_paging(kb_client: httpx.AsyncClient, sort: str) -> None:
     assert not (await kb_client.get(CATALOG, params={"kind": "media"})).json()["items"]
 
 
-async def test_years_apply_before_paging_and_count_only_in_scope(kb_client: httpx.AsyncClient, kb_app: Any) -> None:
+async def test_years_apply_before_paging_and_count_only_in_scope(
+    kb_client: httpx.AsyncClient, kb_app: Any,
+) -> None:
     (await kb_client.post("/kb/library", json={"path": None})).raise_for_status()
     titles = ("Reading A", "Reading B", "Reading C", "Reading D", "Other")
     old, known, unknown, span, _ = [await _add(kb_client, title) for title in titles]
@@ -101,7 +103,7 @@ async def test_years_apply_before_paging_and_count_only_in_scope(kb_client: http
         conn.execute("UPDATE material_publications SET year_end=2028 WHERE material_id=?", (span,))
     window = {"year_from": "2020", "year_to": "2026", "folder_id": "fld-inbox"}
     counts = await kb_client.get("/kb/materials/publication-counts", params=window)
-    assert counts.json() == {"known": 1, "unknown": 2}
+    assert counts.json() == {"known": 2, "unknown": 2}
     for section in ("known", "unknown"):
         bucket = await kb_client.get("/kb/materials", params={**window, "date_section": section})
         assert len(bucket.json()) == counts.json()[section]
@@ -110,10 +112,18 @@ async def test_years_apply_before_paging_and_count_only_in_scope(kb_client: http
     assert first["more"] and first["unknown_count"] == 1
     [row] = first["items"]
     assert row["id"] == known
-    second = (await kb_client.get(CATALOG, params={**params, "after_id": known, "after_key": row["key"]})).json()
-    assert not second["more"] and [x["id"] for x in second["items"]] == [unknown]
+    cursor = {**params, "after_id": known, "after_key": row["key"]}
+    second = (await kb_client.get(CATALOG, params=cursor)).json()
+    assert second["more"] and [x["id"] for x in second["items"]] == [unknown]
+    third = (await kb_client.get(CATALOG, params={
+        **params, "after_id": unknown, "after_key": second["items"][0]["key"],
+    })).json()
+    assert not third["more"] and [x["id"] for x in third["items"]] == [span]
+    assert first["total"] == 3 and third["items"][0]["year_end"] == 2028
+    assert (await kb_client.get(CATALOG, params={"q": "2028"})).json()["items"][0]["id"] == span
     excluded = (await kb_client.get(CATALOG, params={**params, "include_unknown": "false"})).json()
-    assert excluded["unknown_count"] == 1 and not excluded["more"] and excluded["items"] == [row]
+    assert excluded["unknown_count"] == 1 and excluded["more"] and excluded["items"] == [row]
+    assert excluded["total"] == 2
     selected = (await kb_client.get(CATALOG, params={**params, "selected": f"{old},{unknown}"})).json()
     assert selected["unknown_count"] == 1 and [x["id"] for x in selected["items"]] == [unknown]
     books = (await kb_client.get(CATALOG, params={**params, "kind": "documents"})).json()
@@ -155,6 +165,11 @@ async def test_reading_and_references(kb_client: httpx.AsyncClient, kb_app: Any)
         items = (await kb_client.get(CATALOG, params={"sort": order})).json()["items"]
         assert items[0]["id"] == mid and items[0]["read"] == 98 and items[0]["wiki"] == 2
         assert items[1]["read"] is None
+    assert result.json() == {"percent": 98, "position": 3}
+    assert items[0]["position"] == 3
+    assert (await kb_client.get(CATALOG + "/stats")).json()["finished"] == 0
+    completed = await kb_client.put(f"{CATALOG}/{mid}/progress", json={"percent": 100, "position": 28})
+    assert completed.json() == {"percent": 100, "position": 28}
     assert (await kb_client.get(CATALOG + "/stats")).json()["finished"] == 1
     missing = await kb_client.put(f"{CATALOG}/mat-unknown/progress", json={"percent": 100})
     assert missing.status_code == 404

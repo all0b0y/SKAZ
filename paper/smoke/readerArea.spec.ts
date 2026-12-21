@@ -7,7 +7,7 @@ const heading = 'Offline sample of a periodic function';
 
 async function selectHeading(page:Page) {
   // reader_seed.chart_file prints the heading at (50,760) on a 640 × 800 pt PDF page.
-  const image = page.locator('.r50p__sheet > div > svg.f52-svg').first();
+  const image = page.locator('.r50p__sheet .f52-sel__stage > svg.f52-svg').first();
   await expect(image.locator('image')).toBeAttached();
   await image.evaluate(el => el.scrollIntoView({block:'start'}));
   const box = await image.boundingBox();
@@ -65,8 +65,10 @@ readerTest('PDF area keeps its text and page in Ask and supports Undo for save a
   await selectHeading(page);
   await menu.getByRole('button',{name:'Ask',exact:true}).click();
   await expect(page.locator('[data-rail=chats]')).toHaveAttribute('aria-current','page');
-  const draft = page.locator('textarea.cmp__field');
+  const draft = page.getByRole('textbox',{name:'Message',exact:true});
+  await expect(page.locator('.m50-tok[data-type=material]')).toHaveText('@'+title);
   await expect(draft).toHaveValue(/Offline chart document/);
-  await expect(draft).toHaveValue(/«Offline sample of a periodic function\s*· p\. 1»/);
+  await expect(draft).toHaveValue(/«p\. 1 · Area \(x, y, w, h\) [^\n]+\nOffline sample of a periodic function»/);
+  expect((await draft.inputValue()).match(/p\. 1/g)).toHaveLength(1);
   await expect(draft).not.toHaveValue(/One thousand samples|Raster plot/);
 });

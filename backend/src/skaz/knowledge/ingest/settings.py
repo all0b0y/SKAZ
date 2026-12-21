@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from ..agents.engine import background_effort
 from ..errors import KnowledgeError
 from ..store.repositories import SettingsRepository
 
@@ -101,7 +102,8 @@ def _remembered(raw: Any) -> dict[str, tuple[str, str | None]]:
             continue
         model, effort = entry.get("model"), entry.get("effort")
         if isinstance(model, str) and model:
-            out[engine] = (model, effort if isinstance(effort, str) and effort else None)
+            level = effort if isinstance(effort, str) and effort else None
+            out[engine] = (model, background_effort(engine, level))
     return out
 
 
@@ -115,7 +117,7 @@ def read_settings(repo: SettingsRepository) -> WikiSettings:
         language_chosen=isinstance(language, str) and bool(_LANGUAGE.match(language)),
         engine=engine if engine in ENGINE_IDS else None,
         model=model if isinstance(model, str) and model else None,
-        effort=effort if isinstance(effort, str) and effort and model else None,
+        effort=background_effort(engine, effort) if isinstance(effort, str) and effort and model else None,
         auto_add_files_links=bool(repo.get(AUTO_ADD_FILES_LINKS, True)),
         auto_add_text=bool(repo.get(AUTO_ADD_TEXT, False)),
         background_connections=bool(repo.get(BACKGROUND_CONNECTIONS, False)),
@@ -157,6 +159,7 @@ def update_settings(repo: SettingsRepository, *, language: str | None = None, en
                    else effort if effort is not None
                    else restored[1] if restored is not None
                    else None if engine_changed or model_changed else current.effort)
+    next_effort = background_effort(next_engine, next_effort)
     for name, value, limit in (("model", next_model, 1024), ("reasoning", next_effort, 64)):
         if value is not None and (not value or value != value.strip() or len(value) > limit
                                   or any(ord(char) < 32 or ord(char) == 127 for char in value)):

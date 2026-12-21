@@ -1,12 +1,13 @@
 """Literal substring matches on normalized labels. The longest term selects trigram candidates."""
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Sequence
 
-from .keys import search_key
-from .source_queries import title_terms, topical_words
+from .keys import identifiers, search_key
+from .source_queries import name_forms, title_terms, topical_words
 
 # Keep C++, C# and GLOB characters inside identifiers literal, even within a question.
 _PAGE_WORD = re.compile(r"\w+(?:[?*]\w+|\[\w+\]\w*)*(?:\+\+|#)?")
@@ -46,16 +47,25 @@ def _label_filter(terms: Sequence[str], *, indexed: bool, page: bool) -> tuple[s
 
 
 def _execute(conn: sqlite3.Connection, terms: Sequence[str], sql: str,
-             params: Sequence[object], before: Sequence[object], *, page: bool) -> sqlite3.Cursor:
+             params: Sequence[object], before: Sequence[object], *, page: bool, code: str,
+             forms: Sequence[Sequence[str]] = ()) -> sqlite3.Cursor:
     """Preserve title results if the optional trigram index is missing."""
-    tables, predicate, args = _label_filter(terms, indexed=True, page=page)
+    def run(indexed: bool) -> sqlite3.Cursor:
+        tables, predicate, args = _label_filter(terms, indexed=indexed, page=page)
+        if code:
+            predicate += " AND skaz_identifiers(l.folded,?)"
+            args.append(code)
+        for endings in forms:
+            predicate += " AND EXISTS(SELECT 1 FROM json_each(?) WHERE instr(l.folded,value)>0)"
+            args.append(json.dumps(endings))
+        return conn.execute(sql.format(tables, predicate), (*before, *args, *params))
+
     try:
-        return conn.execute(sql.format(tables, predicate), (*before, *args, *params))
+        return run(True)
     except sqlite3.OperationalError as exc:
-        if "label_fts" not in str(exc) or "label_fts" not in predicate:
+        if "label_fts" not in str(exc):
             raise
-        tables, predicate, args = _label_filter(terms, indexed=False, page=page)
-        return conn.execute(sql.format(tables, predicate), (*before, *args, *params))
+        return run(False)
 
 
 def label_rows(conn: sqlite3.Connection, key: str, sql: str, params: Sequence[object], *,
@@ -65,9 +75,15 @@ def label_rows(conn: sqlite3.Connection, key: str, sql: str, params: Sequence[ob
     page = words is None
     terms = words if words is not None else topical_words(key, evidence=True, pattern=_PAGE_WORD)
     terms = terms or [key]
+    code = key if identifiers(key) else ""
     before = (key, key) if ranked else ()
-    rows = _execute(conn, terms, sql, params, before, page=page).fetchall()
+    if not page:
+        roots, endings = name_forms(key)
+        if roots:
+            matches = _execute(conn, roots, sql, params, before, page=page, code=code, forms=endings)
+            return matches.fetchall(), terms
+    rows = _execute(conn, terms, sql, params, before, page=page, code=code).fetchall()
     if not rows and (expanded := title_terms(" ".join(terms) if page else key)):
         before = (key, " ".join(expanded)) if ranked else ()
-        return _execute(conn, expanded, sql, params, before, page=page).fetchall(), expanded
+        return _execute(conn, expanded, sql, params, before, page=page, code=code).fetchall(), expanded
     return rows, terms

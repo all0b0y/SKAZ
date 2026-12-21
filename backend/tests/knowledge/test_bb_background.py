@@ -226,7 +226,7 @@ async def test_release_routes_keep_existing_allowed_engine_and_exclude_claude(
         raise EngineUnavailable(engine, "The selected agent is signed out.", "login")
 
     monkeypatch.setattr(legacy, "require_known", unavailable)
-    with pytest.raises(EngineUnavailable, match="Settings → Models"):
+    with pytest.raises(EngineUnavailable, match="Settings → Defaults"):
         await release.require_known("codex")
     with pytest.raises(EngineUnavailable, match=r"^The selected agent is signed out\.$"):
         await BackgroundAgentRegistry(lambda: legacy, release=False).require_known("codex")

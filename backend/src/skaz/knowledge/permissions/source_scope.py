@@ -25,7 +25,9 @@ from .search_rules import ChatRules, SearchRulesStore
 from .store import RunRef
 
 #: Read tools whose ``material_id`` names one material.
-MATERIAL_TOOLS = frozenset({"skaz_read_material", "skaz_recent_speech", "skaz_get_fragment", "skaz_grep"})
+MATERIAL_TOOLS = frozenset({
+    "skaz_read_material", "skaz_recent_speech", "skaz_get_fragment", "skaz_grep", "skaz_search",
+})
 NOT_IN_SOURCES = ("This material is not among the sources the user chose for this chat. Answer from "
                   "the chosen sources and say what they don't cover.")
 EXCLUDED = "The user excluded this material from this chat. Don't use it; say what is missing instead."

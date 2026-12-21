@@ -551,10 +551,11 @@ class NotesRun:
             noun = unit if kept != 1 else unit[:-1]
             pronoun = "them" if kept != 1 else "it"
             verb = "are" if kept != 1 else "is"
-            rest = (f"The {kept} {noun} before that {verb} kept: Retry or another model in Settings → Models "
+            rest = (f"The {kept} {noun} before that {verb} kept: "
+                    "Retry or another model in Settings → Defaults "
                     f"continues from {pronoun}.")
         else:
-            rest = "Nothing was saved; retry, or choose another model in Settings → Models."
+            rest = "Nothing was saved; retry, or choose another model in Settings → Defaults."
         if looped is None:
             return (f"The model kept answering without anything new while writing the {operation.name}, "
                     f"twice in a row. {rest}")

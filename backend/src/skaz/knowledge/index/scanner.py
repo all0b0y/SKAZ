@@ -269,6 +269,7 @@ def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopChe
         result.skipped.extend(m.rel_dir for m in materials_by_id.pop(mid, ()))
     result.materials = _pick(materials_by_id, known.materials, lambda m: m.rel_dir, result.skipped)
 
+    indexed_pages = set(known.pages.values())
     pages_by_id: dict[str, list[ScannedPage]] = defaultdict(list)
     for page_folder in PAGE_FOLDERS:
         directory = library.root / page_folder
@@ -289,7 +290,13 @@ def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopChe
                     continue
                 page = read_page(library, path)
             except (PageFormatError, UnicodeDecodeError):
-                continue  # not a SKAZ page: neither shown nor touched
+                # Unknown Markdown belongs to the user. A formerly indexed page,
+                # however, may be only partly synchronized. Do not prune its
+                # history and links as if it had been explicitly deleted.
+                relative = library.relative(path)
+                if relative in indexed_pages:
+                    result.unreadable.append(relative)
+                continue
             except OSError:
                 result.unreadable.append(library.relative(path))
                 continue

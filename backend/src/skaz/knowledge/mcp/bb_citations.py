@@ -5,6 +5,7 @@ import json
 
 from ..api.citation_details import Details, citation_details
 from ..api.schemas import KbCitation
+from ..chats.resolve import quote_status
 from ..sources.guard.visibility import ExclusionsUnreadable, excluded_segs, read_excluded
 from .bb_bindings import BbChatBindings
 from .bb_models import BbCitations, BbMaterialActivity
@@ -54,14 +55,21 @@ def resolve_citations(bindings: BbChatBindings, request: BbCitations) -> list[Kb
         details = citation_details(connection, resolved.binding.library_id, {item for item, _ in keys})
         hidden: dict[str, frozenset[int] | None] = {}
         result: list[KbCitation] = []
-        for material_id, seg in keys:
+        seen: set[tuple[str, int, str | None]] = set()
+        for index, ref in enumerate(request.refs):
+            material_id, seg = ref.material_id, ref.seg
+            if (material_id, seg) not in keys or (material_id, seg, ref.quote) in seen:
+                continue
+            seen.add((material_id, seg, ref.quote))
+            lookup = index if "quote" in ref.model_fields_set else None
             record = found.get((material_id, seg))
             meta = details.get(material_id, Details())
             if record is None:
                 if "deleted_at" in meta:
                     result.append(KbCitation(material_id=material_id, seg=seg, available=False,
                                              material_title=None, start_ms=None, end_ms=None, page=None,
-                                             deleted_at=meta["deleted_at"]))
+                                             deleted_at=meta["deleted_at"], lookup_index=lookup,
+                                             quote_status="unavailable", claim_status="unverified"))
                 continue
             if material_id not in hidden:
                 try:
@@ -72,7 +80,10 @@ def resolve_citations(bindings: BbChatBindings, request: BbCitations) -> list[Kb
             if excluded is None or seg in excluded:
                 continue
             fragment, title = record
+            status = quote_status(ref.quote, fragment.text)
             result.append(KbCitation(material_id=material_id, seg=seg, available=True, material_title=title,
+                                     quote_status=status, claim_status="unverified", lookup_index=lookup,
+                                     quote=ref.quote if status == "matched" else None,
                                      start_ms=fragment.start_ms, end_ms=fragment.end_ms,
                                      page=fragment.page, **meta))
         return result

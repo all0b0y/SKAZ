@@ -243,8 +243,11 @@ class Presenter:
         if isinstance(part, TextOnlyPart):
             return KbMessagePart(KbTextOnlyPart(type="text_only", label=part.label))
         if isinstance(part, CitePart):
-            return KbMessagePart(KbCitePart(type="cite",
-                                            citation=self.citation(part.material_id, part.seg, part.quote)))
+            ref = self.citation(part.material_id, part.seg, part.quote)
+            if part.quote_status:
+                ref.quote_status = part.quote_status if ref.available else "unavailable"
+                ref.claim_status = (part.claim_status or "unverified") if ref.available else "unverified"
+            return KbMessagePart(KbCitePart(type="cite", citation=ref))
         if isinstance(part, WebCitePart):
             return KbMessagePart(KbWebCitePart(type="web_cite", id=part.id, title=part.title,
                                                url=part.url, text=part.text, fetched_at=part.fetched_at))

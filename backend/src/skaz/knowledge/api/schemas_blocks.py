@@ -92,8 +92,11 @@ def answer_block_part(part: BlockPart, citation: Callable[[str, int, str | None]
     sources: list[KbBlockCiteSource | KbBlockPageSource | KbBlockWebSource] = []
     for source in part.sources:
         if isinstance(source, MaterialSource):
-            sources.append(KbBlockCiteSource(type="cite", citation=citation(source.material_id, source.seg,
-                                                                            source.quote)))
+            cite = citation(source.material_id, source.seg, source.quote)
+            if source.quote_status:
+                cite.quote_status = source.quote_status if cite.available else "unavailable"
+                cite.claim_status = "unverified"
+            sources.append(KbBlockCiteSource(type="cite", citation=cite))
         elif isinstance(source, PageSource):
             ref = page(source.page_id, source.title, source.kind)
             sources.append(KbBlockPageSource(type="page", page=ref, block_id=source.block_id,

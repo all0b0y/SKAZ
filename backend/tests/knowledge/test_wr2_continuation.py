@@ -279,7 +279,7 @@ async def test_a_second_concept_loop_right_away_fails_and_another_model_continue
     failed = await _ingest(world, kb_client)
     assert failed["state"] == "failed" and failed["can_retry"] is True
     assert failed["error"].startswith("The model kept repeating itself while writing the concepts")
-    assert ("The 2 concepts before that are kept: Retry or another model in Settings → Models"
+    assert ("The 2 concepts before that are kept: Retry or another model in Settings → Defaults"
             in failed["error"])
     world.runtime.kb.rescan()  # SKAZ restarted: the startup scan keeps the answers (WR1)
     chosen = await kb_client.put("/kb/settings/wiki",

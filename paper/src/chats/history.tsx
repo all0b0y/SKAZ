@@ -19,18 +19,38 @@ export function useHistory(conversation: Conversation, scan: boolean) {
   const [loadingOlder, setLoadingOlder] = useState(false)
   const pending = useRef(false)
   const alive = useRef(true)
+  const scopeRevision = useRef(0)
+  const [retired, retire] = useState<WeakSet<Array<BbChatMessage>>>(() => new WeakSet())
+  const checking = retired.has(chat.messages)
   const anchor = useRef<{ element: HTMLElement; top: number }>()
   const cursor = previous ? previous.cursor : older
   const local = source === 'archive'
-  const hasOlder = local ? chat.messages.length > localLimit : !!cursor
-  const messages = useMemo(() => local ? chat.messages.slice(-localLimit) : mergePages(previous?.messages ?? [], chat.messages),
-    [chat.messages, previous, local, localLimit])
+  const hasOlder = !checking && (local ? chat.messages.length > localLimit : !!cursor)
+  const messages = useMemo(() => checking ? [] :
+    local ? chat.messages.slice(-localLimit) : mergePages(previous?.messages ?? [], chat.messages),
+    [chat.messages, previous, local, localLimit, checking])
+  useLayoutEffect(() => {
+    if (local) {return}
+    const event = 'paper:scope:' + chat.id
+    const reset = () => {
+      scopeRevision.current++
+      pending.current = false
+      anchor.current = undefined
+      setLoadingOlder(false)
+      setFailure(undefined)
+      setPrevious(undefined)
+      retire(new WeakSet([chat.messages]))
+    }
+    window.addEventListener(event,reset)
+    return () => window.removeEventListener(event,reset)
+  },[chat.id,chat.messages,local])
   // A new send advances BB's trailing page. Keep rows which just crossed
   // its boundary so reading back never develops a gap between cursors.
   const tail = useRef(conversation)
   useLayoutEffect(() => {
     const prior = tail.current
     tail.current = conversation
+    if (retired.has(prior.chat.messages)) {return}
     if (local || prior === conversation || !prior.chat.messages.length) {return}
     const leading = chat.messages[0]?.id
     const shift = prior.chat.messages.findIndex(row => row.id === leading)
@@ -39,7 +59,7 @@ export function useHistory(conversation: Conversation, scan: boolean) {
       messages: mergePages(old?.messages ?? [], prior.chat.messages.slice(0, shift)),
       cursor: old ? old.cursor : prior.older,
     }))}
-  }, [conversation, chat.messages, local])
+  }, [conversation, chat.messages, local, retired])
   const sticky = useRef(true)
   const setFollowing = useCallback((value: boolean) => { sticky.current = value }, [])
   const rail = useRef<HTMLDivElement>(null)
@@ -51,6 +71,7 @@ export function useHistory(conversation: Conversation, scan: boolean) {
     if (!hasOlder || pending.current || (failure && !retry)) {return}
     if (retry) {setFailure(undefined)}
     pending.current = true
+    const revision = scopeRevision.current
     try {
       let page: Previous | undefined
       if (cursor && !local) {
@@ -63,7 +84,7 @@ export function useHistory(conversation: Conversation, scan: boolean) {
         }
         page = { messages: reply.chat.messages, cursor: reply.older }
       }
-      if (!alive.current) {return}
+      if (!alive.current || revision !== scopeRevision.current) {return}
       const first = scroll.current?.querySelector<HTMLElement>('.turn')
       if (first) {anchor.current = { element: first, top: first.offsetTop }}
       if (page) {
@@ -72,10 +93,11 @@ export function useHistory(conversation: Conversation, scan: boolean) {
       }
       else {setLocalLimit(n => n + 40)}
     } catch (error) {
+      if (revision !== scopeRevision.current) {return}
       pending.current = false
       if (alive.current) {setFailure(error instanceof Error ? error.message : 'Can’t load older messages.')}
     } finally {
-      if (alive.current && !local) {setLoadingOlder(false)}
+      if (alive.current && !local && revision === scopeRevision.current) {setLoadingOlder(false)}
     }
   }, [hasOlder, failure, cursor, local, chat.id])
 

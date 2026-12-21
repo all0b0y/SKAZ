@@ -14,7 +14,7 @@ export const colors: Array<Color> = COLORS.map(([c]) => c);
 const name = (color: Color) => COLORS.find(([c]) => c === color)?.[1] ?? color;
 type Popup = {
   anchors: Array<KbAnchor>; quote: string; pageLabel?: string; rect: DOMRect;
-  draft?: boolean; saved?: KbAnnotation;
+  draft?: boolean; saved?: KbAnnotation; operation?: string;
 };
 type Passages = Map<string, { fragment: KbFragment; page: number }>;
 type Mark = KbAnnotationCreate & { id?: string };
@@ -40,7 +40,7 @@ function selectedAnchors(root: HTMLElement, range: Range, passages: Passages) {
     if (!range.intersectsNode(block)) {continue;}
     const el = block.querySelector<HTMLElement>('[data-fragment]');
     const fragment = el?.dataset.fragment && passages.get(el.dataset.fragment)?.fragment;
-    if (!el || !fragment) {return [];}
+    if (!el || !fragment || el.dataset.rendered) {return [];}
     if (!range.intersectsNode(el)) {continue;}
     const part = range.cloneRange();
     if (!el.contains(range.startContainer)) {part.setStart(el, 0);}
@@ -72,7 +72,7 @@ function selectedText(root: HTMLElement, passages: Passages): Popup | undefined 
   const page = first && passages.get(first.fragment_id)?.page;
   const start = elementOf(range.startContainer) ?? range.startContainer.parentElement;
   return {
-    anchors, quote: first ? anchors.map(a => a.quote).join('\n\n').trim() : text,
+    anchors, operation: crypto.randomUUID(), quote: first ? anchors.map(a => a.quote).join('\n\n').trim() : text,
     pageLabel: page ? 'p. ' + page : start?.closest<HTMLElement>('[data-page]')?.dataset.page,
     rect: range.getClientRects()[0] ?? range.getBoundingClientRect(),
   };
@@ -118,6 +118,9 @@ export function useAnnotations(m: KbMaterial, showPanel: () => void, sheets: Arr
   const [editing, setEditing] = useState<string>();
   const [draftColor, setDraftColor] = useState(color);
   const pending = useRef(false);
+  const areaOperation = useRef<{area:HTMLElement; id:string}>();
+  const batch = useCallback((operation:string, parts:Array<KbAnnotationCreate>) =>
+    send<KbAnnotations>('POST', path + '/batch', {operation, version:m.version, parts}),[m,path]);
   const all = data?.annotations ?? [];
   const byFragment = useMemo(() => {
     const map = new Map<string, Array<Mark>>();
@@ -157,6 +160,10 @@ export function useAnnotations(m: KbMaterial, showPanel: () => void, sheets: Arr
     for (const element of root.querySelectorAll<HTMLElement>('[data-fragment]')) {
       const fragment = element.dataset.fragment && passages.get(element.dataset.fragment)?.fragment;
       if (!fragment) {continue;}
+      if (element.dataset.rendered) {
+        if (textInside(element, area).trim()) {toast('Select plain text to save a highlight.'); return false;}
+        continue;
+      }
       const prefix = document.createRange();
       prefix.selectNodeContents(element);
       let first = -1, last = -1;
@@ -179,8 +186,9 @@ export function useAnnotations(m: KbMaterial, showPanel: () => void, sheets: Arr
     if (!anchors.length) {toast('There is no text in this area'); return false;}
     pending.current = true;
     try {
-      for (const anchor of anchors)
-        {await send<KbAnnotation>('POST',path,{anchor, color, style:'highlight'});}
+      if (areaOperation.current?.area !== area) {areaOperation.current = {area,id:crypto.randomUUID()};}
+      await batch(areaOperation.current.id, anchors.map(anchor => ({anchor, color, style:'highlight'})));
+      areaOperation.current = undefined;
       showPanel(); toast('Highlighted the text in this area', 'ok');
       return true;
     } catch (error_) { report(error_); return false; }
@@ -191,10 +199,9 @@ export function useAnnotations(m: KbMaterial, showPanel: () => void, sheets: Arr
     pending.current = true;
     let first: string | undefined;
     try {
-      for (const anchor of popup.anchors) {
-        const created = await send<KbAnnotation>('POST', path, { anchor, color: markColor, style });
-        first ??= created.id;
-      }
+      const created = await batch(popup.operation ?? crypto.randomUUID(),
+        popup.anchors.map(anchor => ({anchor, color:markColor, style})));
+      first = created.annotations[0]?.id;
       if (comment && first) {showPanel(); setEditing(first);}
     } catch (error_) { report(error_); }
     finally {
@@ -205,7 +212,7 @@ export function useAnnotations(m: KbMaterial, showPanel: () => void, sheets: Arr
       }
       pending.current = false;
     }
-  }, [popup, path, cacheKey, showPanel]);
+  }, [popup, batch, cacheKey, showPanel]);
   useEffect(() => {
     if (!popup?.draft) {return;}
     function enter(e: KeyboardEvent) {
@@ -253,7 +260,10 @@ export function useAnnotations(m: KbMaterial, showPanel: () => void, sheets: Arr
             case 'r51-drop': close(); break;
             case 'r51-recolor': if (tint && saved) {void mutate(saved.id, { color:tint });} break;
             case 'r51-cmt': if (saved) {showPanel(); setEditing(saved.id); close();} break;
-            case 'r51-ask-hl': case 'r50-ask-sel': ask(m, popup.quote); break;
+            case 'r51-ask-hl': case 'r50-ask-sel': ask(m, popup.quote, {
+              kind:'text', page:popup.anchors[0]?.page ?? (Number(popup.pageLabel?.replace(/^p\. /,'')) || undefined),
+              ranges:popup.anchors.map(({fragment_id,start,end,page}) => ({fragment_id,start,end,page})),
+            }); break;
             case 'r51-del': if (saved) {void mutate(saved.id);} break;
             case 'r50-hl': if (tint) {void keep(tint,'highlight');} break;
             case 'r50-ul': void keep(color, 'underline'); break;
@@ -268,6 +278,12 @@ export function useAnnotations(m: KbMaterial, showPanel: () => void, sheets: Arr
   return { all, passages, byFragment, tool, setTool, color, palette, setPalette, overlays, selection, click, mutate, saveArea, editing, setEditing, error, loading };
 }
 
+function attached(a: KbAnnotation, passages:Passages) {
+  const {fragment_id, page, start, end, quote} = a.anchor;
+  const f = passages.get(fragment_id)?.fragment;
+  return f?.page === page && Array.from(f.text).slice(start,end).join('') === quote;
+}
+
 export function AnnotationList({ marks, jump, filter, setFilter }: {
   marks: ReturnType<typeof useAnnotations>; jump: (key: string) => void; filter?: Color; setFilter: (color?: Color) => void;
 }) {
@@ -277,9 +293,10 @@ export function AnnotationList({ marks, jump, filter, setFilter }: {
       aria-pressed={filter === c} onClick={() => setFilter(filter === c ? undefined : c)} />)}
       <span className="r50p__count tnum">{marks.all.length}</span></div>
     <div className="r50p__anns">{shown.map(a => <article key={a.id} className="r50p__ann" data-c={a.color}>
+      {!attached(a, marks.passages) && <p role="status">The original text changed. This highlight could not be located.</p>}
       <header><i aria-hidden /><span className="tnum">Page {a.anchor.page ?? marks.passages.get(a.anchor.fragment_id)?.page ?? '—'}</span>
         <button type="button" className="r50-ib sm r51-del" aria-label="Delete this highlight" onClick={() => void marks.mutate(a.id)}><Icon name="trash-2" /></button>
-        <button type="button" className="r50-ib sm" aria-label="Show in the text" onClick={() => jump(a.anchor.fragment_id)}><Icon name="arrow-right" /></button>
+        <button type="button" className="r50-ib sm" aria-label="Show in the text" disabled={!attached(a,marks.passages)} onClick={() => jump(a.anchor.fragment_id)}><Icon name="arrow-right" /></button>
       </header><blockquote>{a.anchor.quote}</blockquote>
       {marks.editing === a.id ? <form onSubmit={e => { e.preventDefault(); void marks.mutate(a.id, {comment: String(new FormData(e.currentTarget).get('comment') || '').trim() || null}); }}>
         <textarea name="comment" className="w51-note__ed" aria-label="Comment" autoFocus defaultValue={a.comment ?? ''} rows={3}

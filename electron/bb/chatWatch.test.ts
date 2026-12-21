@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bbActivity } from './activity';
-import { createBbChatWatch, createTimedAssistantText, releasingChatInput, setChatTimingSink } from './chatWatch';
+import type { BbJson } from './client';
+import { availableTokens, createBbChatWatch, createTimedAssistantText, releasingChatInput, setChatTimingSink } from './chatWatch';
 
 describe('chat invalidations', () => {
   it('coalesces SDK changes and drops events after switching libraries', async () => {
@@ -237,6 +238,9 @@ it('CH-38 records 7360 ms from gesture and 360 ms after release, with numeric us
       result:{content:[{type:'text',text:'private'.repeat(100)}]}}}});
     clock.accept({...base,seq:3,type:'thread/tokenUsage/updated',data:{tokenUsage:{last:{inputTokens:105,cachedInputTokens:75}}}});
     clock.accept({...base,seq:4,type:'thread/contextWindowUsage/updated',data:{contextWindowUsage:{usedTokens:125,modelContextWindow:1000,estimated:false}}});
+    expect(availableTokens(client,'thread','codex')).toBe(875);
+    expect(availableTokens(client,'thread','codex','another-model')).toBeUndefined();
+    expect(availableTokens(client,'other','codex')).toBeUndefined();
     clock.accept({...base,seq:5,type:'item/started',data:{item:{id:'a',type:'agentMessage'}}});
     clock.accept({...base,seq:6,type:'item/agentMessage/delta',data:{itemId:'a',delta:'private'}});
     expect(clock.snapshot()?.actionAt).toBe(at-7360);
@@ -247,3 +251,53 @@ it('CH-38 records 7360 ms from gesture and 360 ms after release, with numeric us
     expect(JSON.stringify(sink)).not.toContain('private');
   } finally {setChatTimingSink();vi.useRealTimers();}
 });
+
+it.each(['allowed','revoked','aggregate','stopped','switched','steered'] as const)(
+  'checks authority before a native live packet (%s)',async mode=>{
+    const threadId='thread';
+    const marker={type:'text',visibility:'agent-only',text:'SKAZ transport receipt native-receipt'};
+    const metadata={type:'text',visibility:'agent-only',text:'SKAZ local evidence v1 {"aggregate":{"verified":false}}'};
+    const scope={kind:'turn',turnId:'turn'};
+    const started={threadId,createdAt:3,seq:2,scope,type:'turn/started',data:{clientRequestId:'q'}};
+    const requested={threadId,createdAt:2,seq:1,type:'client/turn/requested',data:{requestId:'q',
+      input:mode==='aggregate'?[marker,metadata]:[marker]}};
+    const stopped={threadId,createdAt:5,seq:5,type:'system/thread/interrupted',data:{reason:'manual-stop'}};
+    const event={threadId,scope,createdAt:4};
+    const list=vi.fn(async({types,order}:{types?:ReadonlyArray<string>;order?:string}):Promise<BbJson>=>{
+      if (mode==='steered' && types?.includes('client/turn/requested')) {
+        return [{...started,type:'turn/input/accepted',seq:3},{...requested,seq:2},
+          {...started,seq:1,data:{clientRequestId:'prior'}}];
+      }
+      if (types?.includes('client/turn/requested')) {return mode==='stopped'?[stopped,started,requested]:[started,requested];}
+      if (order==='desc') {return [started];}
+      return [{...event,type:'item/started',seq:3,data:{item:{type:'agentMessage',id:'text'}}},
+        {...event,type:'item/agentMessage/delta',seq:4,data:{itemId:'text',delta:'UNVERIFIED_DRAFT'}}];
+    });
+    const received=vi.fn();
+    const session={libraryId:'lib',hostId:'host',projectId:'project',client:{
+      subscribe(){return ()=>{};},
+      threads:{get:async()=>({id:threadId,projectId:'project',providerId:'codex',status:'running'}),
+        events:{list,wait:async()=>null}},
+    }};
+    let open=true;
+    const request=vi.fn().mockImplementation(async (_method:string,path:string)=>{
+      if (path.endsWith('turn-inputs')) {
+        if (mode==='switched') {open=false;}
+        return {inputs:{},withheld:mode==='revoked'?['native-receipt']:[]};
+      }
+      return {library_id:'lib',chat_id:'chat',project_id:'project',host_id:'host',thread_id:threadId,
+        provider_id:'codex',archived_at_ms:null,scope_revision:'a'.repeat(64)};
+    });
+    const watch=createBbChatWatch({getSession:()=>open?session:undefined},{request},received);
+    try {
+      await watch.watch('chat');
+      await vi.waitFor(()=>expect(list.mock.calls.length).toBeGreaterThanOrEqual(3));
+      await new Promise(resolve=>{setTimeout(resolve,0);});
+      const packets=JSON.stringify(received.mock.calls);
+      expect(packets.includes('UNVERIFIED_DRAFT')).toBe(mode==='allowed');
+      if (mode==='allowed'||mode==='revoked') {
+        expect(request).toHaveBeenCalledWith('POST','/kb/internal/bb/turn-inputs',
+          expect.objectContaining({request_ids:['native-receipt'],check_only:true}),expect.anything());
+      }
+    } finally {watch.stop();}
+  });

@@ -10,6 +10,8 @@ type Options<T> = {
   // Select across a paged result without mounting the off-screen rows.
   all?: {scope: unknown; retainVisible?: boolean; load?: (signal: AbortSignal) => Promise<Map<string,T>>};
   onOpen:(id:string)=>void;
+  previewId?: string;
+  onSelect?:()=>void;
   onDoubleClick?:(id:string)=>void;
   onPreview?:(id:string)=>void;
   onRename?:(id:string)=>void;
@@ -92,6 +94,7 @@ export function useFinder<T = never>(opts: Options<T>) {
     }
   }, [records,selected,onCopy]);
   function selectAll() {
+    opts.onSelect?.();
     const load = opts.all?.load;
     if (request.current) {return;}
     if (!load || records) {set(new Set(records?.keys() ?? opts.ids)); return;}
@@ -120,6 +123,7 @@ export function useFinder<T = never>(opts: Options<T>) {
   },[active,clear]);
 
   function select(id:string, multi:boolean, shift:boolean) {
+    opts.onSelect?.();
     stop();
     const pivot = anchor.current && opts.ids.indexOf(anchor.current);
     const item = opts.ids.indexOf(id);
@@ -129,6 +133,7 @@ export function useFinder<T = never>(opts: Options<T>) {
       set(new Set(multi ? [...selected,...slice] : slice));
     } else {
       const next = new Set(multi ? selected : []);
+      if (multi && !next.size && opts.previewId && opts.ids.includes(opts.previewId)) {next.add(opts.previewId);}
       if (next.has(id)) {next.delete(id);}
       else {next.add(id);}
       if (!multi || !next.size) {remember(undefined);}

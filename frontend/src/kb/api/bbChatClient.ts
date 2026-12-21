@@ -73,6 +73,17 @@ function joinTurn(older: BbChatMessage, current: BbChatMessage): BbChatMessage {
   const oldTurn = assistantTurn(older);
   const nextTurn = assistantTurn(current);
   if (!oldTurn || !nextTurn || oldTurn.turnId !== nextTurn.turnId) { return current; }
+  if (oldTurn.requestId && nextTurn.requestId && oldTurn.requestId !== nextTurn.requestId) {return current;}
+  // Access checks and replacement answers cover the whole request. A raw
+  // fragment from either overlapping page must not restore discarded prose.
+  if (nextTurn.withheld) {return current;}
+  if (oldTurn.withheld) {return older;}
+  if (nextTurn.replaced || (current.state === 'interrupted' && !current.parts.length)) {return current;}
+  if (oldTurn.replaced) {
+    // A verified final can supersede a masked, still streaming placeholder.
+    return older.state === 'streaming' && current.state === 'done' && nextTurn.bbLocalEvidence?.verified
+      ? current : older;
+  }
   const rows = new Map<string, FragmentParts>();
   function add(row: FragmentParts) {
     const key = row.source.callId ? `call:${row.source.callId}` : `row:${row.source.id}`;
@@ -112,6 +123,7 @@ export function refreshBbChatMessages(previous: ReadonlyArray<KbMessage>, latest
     if (!current) { return message.seq < floor ? [message] : []; }
     const oldTurn = assistantTurn(message);
     const nextTurn = assistantTurn(current);
+    if (oldTurn?.withheld || oldTurn?.replaced) {return [message];}
     if (!oldTurn || !nextTurn?.beforePartial || oldTurn.turnId !== nextTurn.turnId) { return []; }
     const currentStart = nextTurn.fragments[0]?.sourceSeqStart ?? current.seq;
     const currentCalls = new Set(nextTurn.fragments.map(({ callId }) => callId));

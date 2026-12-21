@@ -30,7 +30,7 @@ async function stage(page: Page, content: string) {
 }
 
 async function noWiki(page: Page) {
-  const auto = page.getByRole('switch', {name: 'Add to wiki after reading'});
+  const auto = page.getByLabel('Add to wiki after reading',{exact:true});
   await auto.click();
   if (await auto.isChecked()) {await auto.click();}
   await expect(auto).not.toBeChecked();
@@ -54,8 +54,8 @@ async function captureCopy(app: ElectronApplication) {
 
 test('intake stages addresses locally, rejects malformed input and escapes titles', async ({page}) => {
   await materials(page);
-  await expect(page.getByText('No materials found')).toBeVisible();
-  await page.locator('.sd-head').getByLabel('Add material').click();
+  await expect(page.getByText('Your library is empty')).toBeVisible();
+  await page.getByLabel('Add material',{exact:true}).click();
   const dlg = page.getByRole('dialog', {name: 'Add material'});
   const submit = dlg.locator('[data-act=ai-add]');
   await expect(submit).toBeDisabled();
@@ -88,7 +88,7 @@ test('intake stages addresses locally, rejects malformed input and escapes title
       return true;
     };
   });
-  await page.locator('.sd-head').getByLabel('Add material').click();
+  await page.getByLabel('Add material',{exact:true}).click();
   await dlg.getByText('Record instead').click();
   await expect(page.locator('body')).toHaveAttribute('data-record-requested','yes');
   await expect(dlg).toHaveCount(0);
@@ -120,9 +120,27 @@ test('[perf:P35] multi-note intake, progress, details and persistent reading', a
   await expect(page.locator('.rdr-title')).toContainText('Field observation');
   await closeReader(page);
   const first = page.locator('.mt-row').filter({hasText: 'Field observation'});
-  await expect(first.locator('.mt-read')).toBeVisible();
+  await expect(first.locator('.mt-read')).toHaveCount(0);
+  await expect(first.locator('.mt-date')).toBeVisible();
+  await expect(first.locator('.mt-date button')).toHaveText('');
   await first.dblclick();
   await expect(page.locator('.rdr-title')).toContainText('Field observation');
+});
+
+test('catalog full-text search keeps the query, opens a material and hides reading progress', async ({page}) => {
+  await materials(page, ['Field observations']);
+  await page.getByLabel('Search materials').fill('local text');
+  await page.getByText('Search text in all materials').click();
+  const input = page.locator('.ps-top input');
+  await expect(input).toHaveValue('local text');
+  const hit = page.locator('.ps-row[data-group=materials]').first();
+  await expect(hit).toContainText('Field observations');
+  await expect(hit).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.ps-row--ask')).toHaveCount(0);
+  await expect(page.locator('.ps-kv')).toBeVisible();
+  await expect(page.locator('.ps-kv')).not.toContainText(/Not opened|Read|%/);
+  await input.press('Enter');
+  await expect(page.locator('.rdr-title')).toContainText('Field observations');
 });
 
 test('[perf:P29] [perf:P31] [perf:P32] page boundaries, folded search, kind, status, sort and shelf', async ({page, app}) => {
@@ -206,16 +224,18 @@ test('[perf:P29] [perf:P31] [perf:P32] page boundaries, folded search, kind, sta
     await page.getByRole('button', {name:'Kind', exact:true}).click();
     await page.getByRole('option', {name, exact:true}).click();
   }
-  for (const name of ['PDF','Books','Web','Talks']) {
+  for (const name of ['PDF','Books','Web','Recordings','Presentations','DOCX','Images']) {
     await chooseKind(name);
-    await expect(page.locator('.m50-none')).toContainText('No ' + name);
-    await page.getByText('Show all kinds').click();
+    await expect(page.getByText('No materials found')).toBeVisible();
+    await expect(page.getByLabel('Kind',{exact:true})).toHaveText(name);
+    await page.getByText('Clear filters').click();
     await expect(rows.first()).toBeVisible();
   }
   await chooseKind('Notes');
   await expect(rows).toHaveCount(40);
   await chooseKind('All');
-  for (const label of ['Processing', 'Needs a look', 'Failed']) {
+  await expect(page.getByText('Needs a look')).toHaveCount(0);
+  for (const label of ['Processing', 'Import failed']) {
     const filter = page.locator('[data-act=mt-status]').filter({hasText: label});
     await filter.click();
     await expect(page.getByText('No materials found')).toBeVisible();
@@ -223,7 +243,7 @@ test('[perf:P29] [perf:P31] [perf:P32] page boundaries, folded search, kind, sta
     await expect(rows.first()).toBeVisible();
   }
   const sort = page.locator('.m50t').getByLabel('Sort');
-  for (const option of ['Reading progress','Most cited in the wiki','Recently added','Title']) {
+  for (const option of ['Publication date','Most cited in the wiki','Recently added','Title']) {
     await sort.click();
     await page.getByRole('option', {name: option}).click();
     await expect(sort).toHaveText(option);
@@ -237,7 +257,8 @@ test('[perf:P29] [perf:P31] [perf:P32] page boundaries, folded search, kind, sta
   await page.locator('.m50p__acts').getByText('Open').click();
   await expect(page.locator('.rdr-title')).toHaveText('Journal 00');
   await closeReader(page);
-  await page.locator('.m50s__add button').click();
+  await expect(page.locator('.m50s__add button')).toHaveCount(0);
+  await page.getByLabel('Add material',{exact:true}).click();
   await page.getByLabel('Link or any text').press('Escape');
   await page.locator('.m50t__v').getByLabel('List').click();
   await expect(rows.first()).toBeVisible();
@@ -251,14 +272,14 @@ test('folder menu, material picker, drag, multi-selection and destructive confir
   const dialog = page.locator('.scrim .dialog');
   await dialog.getByLabel('Name').fill('Field notes');
   await dialog.getByText('Create').click();
-  await expect(page.locator('.pg-title')).toHaveText('Field notes');
+  await expect(page.locator('.mt-heading h2')).toContainText('Field notes');
   const folder = page.locator('[data-act=mt-folder]').filter({hasText: 'Field notes'});
   await folder.click({button: 'right'});
   await menu.getByText('Rename').click();
   await page.locator('.paper-rename input').fill('Field notes 2');
   await page.locator('.paper-rename').getByText('Save').click();
   await expect(folder).toContainText('Field notes 2');
-  await page.locator('.sd-head').getByLabel('Add material').click();
+  await page.getByLabel('Add material',{exact:true}).click();
   await stage(page, 'Folder preselected');
   await expect(dialog.getByLabel('Folder', {exact:true})).toHaveText('Field notes 2');
   await dialog.getByLabel('Folder', {exact:true}).click();
@@ -290,6 +311,8 @@ test('folder menu, material picker, drag, multi-selection and destructive confir
   await dialog.getByRole('button', {name:'Move',exact:true}).click();
   await expect(rows).toHaveCount(0);
   await expect(folder.locator('.n')).toHaveText('0');
+  await expect(dialog.locator('.mt-outcomes li')).toHaveCount(2);
+  await dialog.getByRole('button',{name:'Done'}).click();
   await folder.press('Control+Backspace');
   await dialog.getByText('Remove', {exact:true}).click();
   await expect(folder).toHaveCount(0);
@@ -301,7 +324,9 @@ test('folder menu, material picker, drag, multi-selection and destructive confir
   await expect(rows).toHaveCount(3);
   await bar.getByText('Remove').click();
   await dialog.getByText('Remove', {exact:true}).click();
-  await expect(page.getByText('No materials found')).toBeVisible();
+  await expect(dialog.locator('.mt-outcomes li')).toHaveCount(3);
+  await dialog.getByRole('button',{name:'Done'}).click();
+  await expect(page.getByText('Your library is empty')).toBeVisible();
 });
 
 test('Finder actions, keyboard preview, single confirmation and context menus', async ({page, app}) => {
@@ -333,7 +358,7 @@ test('Finder actions, keyboard preview, single confirmation and context menus', 
   await dialog.getByText('Cancel').click();
   await rows.first().click({button:'right'});
   await menu.getByText('Remove…').click();
-  await expect(dialog).toContainText('wiki pages removed');
+  await expect(dialog).toContainText('Wiki pages removed');
   await dialog.getByText('Cancel').click();
   await rows.first().click({button:'right'});
   await menu.getByText('Open').click();
@@ -373,7 +398,7 @@ test('native picker, local .txt ingest and duplicate opening', async ({page, app
     dialog.showOpenDialog = async () => ({canceled:false, filePaths:[file]});
   }, local);
   const choose = async () => {
-    await page.locator('.sd-head').getByLabel('Add material').click();
+    await page.getByLabel('Add material',{exact:true}).click();
     await page.locator('[data-act=ai-files]').click();
     await expect(page.locator('.ai-it')).toContainText('field-observation.txt');
   };

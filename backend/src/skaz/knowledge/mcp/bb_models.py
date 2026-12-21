@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from ..api.schemas_chats import KbDiscussFinding, KbSend
+from ..api.schemas_chats import KbDiscussFinding, KbMessageInput, KbSend
 from ..api.schemas_search import KbChatSearchRulesUpdate
 from ..store.database import MAX_DB_INT
 
@@ -108,6 +108,7 @@ class BbBinding(BbThread):
 
 
 class BbCitationReference(_Input):
+    quote: str | None = Field(default=None, max_length=4_000)
     material_id: Identifier
     seg: int = Field(ge=1, le=MAX_DB_INT, strict=True)
 
@@ -148,6 +149,7 @@ class BbContextChat(_Input):
 
 
 class _Context(_Input):
+    available_tokens: int | None = Field(default=None, strict=True, ge=0, le=100_000_000)
     chat_context: list[BbContextChat] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="after")
@@ -159,19 +161,34 @@ class _Context(_Input):
         return self
 
 
+class BbSourceInput(KbSend):
+    reader_anchor: str | None = Field(default=None, max_length=24_000)
+    sources_revision: Revision | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy(cls, value: object) -> object:
+        return value.model_dump() if type(value) is KbSend else value
+
+
+class BbSavedInput(KbMessageInput):
+    reader_anchor: str | None = Field(default=None, max_length=24_000, exclude_if=lambda x: x is None)
+    sources_revision: Revision | None = Field(default=None, exclude_if=lambda x: x is None)
+
+
 class BbPreview(_Context):
     chat_id: Identifier | None = None
     host_id: Identifier | None = None
     project_id: Identifier | None = None
     scope: BindingScope = AllSources(kind="all")
     search_rules: KbChatSearchRulesUpdate | None = None
-    input: KbSend
+    input: BbSourceInput
     answer: BbAnswerText | None = None
 
 
 class BbCompose(BbThread, _Context):
     request_id: Identifier | None = None
-    input: KbSend
+    input: BbSourceInput
     answer: BbAnswerText | None = None
     plan_change: bool = Field(default=False, strict=True)
     defer_profile: bool = Field(default=False, strict=True)
@@ -212,6 +229,7 @@ class BbSaveAnswer(BbTranscript):
 
 
 class BbTurnInputs(BbThread):
+    check_only: bool = Field(default=False, strict=True)
     request_ids: list[Identifier] = Field(min_length=1, max_length=1000)
 
 

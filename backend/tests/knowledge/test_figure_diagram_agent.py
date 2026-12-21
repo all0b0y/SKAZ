@@ -12,6 +12,7 @@ from skaz.knowledge.agents.engine import Failed, ModelOption, TextDelta
 from skaz.knowledge.agents.fake import FakeEngine, Gate, Script
 from skaz.knowledge.agents.last_choice import LastChoice
 from skaz.knowledge.agents.model_prefs import PREFS_KEY
+from skaz.knowledge.agents.redraw_choice import RedrawChoice, available_models
 from skaz.knowledge.agents.registry import EngineRegistry
 from skaz.knowledge.service import KnowledgeService
 from skaz.visual_transport041.capabilities import AdapterTransportProbe
@@ -36,7 +37,8 @@ def _agents(kb: KnowledgeService, script: Script) -> tuple[BackgroundAgentRegist
     ), script=script)
     registry = EngineRegistry({"codex": codex, "hermes": FakeEngine("hermes"),
                                "claude_code": FakeEngine("claude_code")}, kb.settings)
-    LastChoice(kb.settings).remember("codex", _CHOICE, "low")
+    LastChoice(kb.settings).remember("codex", "other", None)
+    RedrawChoice(engine="codex", model=_CHOICE, effort="low").save(kb.settings)
     return BackgroundAgentRegistry(lambda: registry), codex
 
 
@@ -44,6 +46,16 @@ async def _draw(agents: BackgroundAgentRegistry, *, png: bytes = _CROP, text: st
     return await figure_diagram.redraw_diagram(
         agents, material_id="mat", figure_id="fig-2-1", page=2, digest="a" * 64, png=png, page_text=text,
     )
+
+
+async def test_only_verified_visible_redraw_models_are_listed_without_a_turn(ready: KnowledgeService) -> None:
+    agents, codex = _agents(ready, [])
+    assert await available_models(agents, "codex") == {"other": [], _CHOICE: ["low", "high"]}
+    ready.settings.set(PREFS_KEY, {"models": {"codex::other": False}})
+    assert await available_models(agents, "codex") == {_CHOICE: ["low", "high"]}
+    codex.visual_transport_probe = AdapterTransportProbe("codex", False)
+    assert await available_models(agents, "codex") == {}
+    assert not codex.turns
 
 
 async def test_single_verified_crop_and_untrusted_page_text(ready: KnowledgeService) -> None:
@@ -72,7 +84,7 @@ async def test_no_silent_model_or_text_fallback(ready: KnowledgeService, model: 
     elif model == "no-transport":
         codex.visual_transport_probe = AdapterTransportProbe("codex", False)
     else:
-        LastChoice(ready.settings).remember("codex", model, None)
+        RedrawChoice(engine="codex", model=model).save(ready.settings)
     with pytest.raises(figure_diagram.DiagramAgentError):
         await _draw(agents)
     assert not codex.turns
@@ -101,3 +113,28 @@ async def test_interrupt_when_diagram_times_out(
     with pytest.raises(figure_diagram.DiagramAgentError, match="timed out"):
         await asyncio.wait_for(_draw(agents), timeout=2)
     assert len(codex.turns) == 1 and not codex.active_runs()
+
+
+
+async def test_opencode_independent_of_chat_rechecks_each_send(ready: KnowledgeService) -> None:
+    class OpenCode(FakeEngine):
+        visual_transport_probe = AdapterTransportProbe("opencode", True)
+
+    agent = OpenCode("opencode", models=(
+        ModelOption("photo", "Diagram model", input_modalities=("text", "image")),
+    ), script=[TextDelta("", _GRAPH)])
+    registry = EngineRegistry({"codex": FakeEngine(), "opencode": agent,
+                               "hermes": FakeEngine("hermes"), "claude_code": FakeEngine("claude_code")},
+                              ready.settings)
+    agents = BackgroundAgentRegistry(lambda: registry)
+    LastChoice(ready.settings).remember("codex", "chat-only", None)
+    with pytest.raises(figure_diagram.DiagramAgentError, match="Select"):
+        await _draw(agents)
+    RedrawChoice(engine="opencode", model="photo", effort="default").save(ready.settings)
+    assert await _draw(agents) == _GRAPH
+    [turn] = agent.turns
+    assert turn.model == "photo" and turn.visuals[0].engine == "opencode" and turn.effort is None
+    agent.visual_transport_probe = AdapterTransportProbe("opencode", False)
+    with pytest.raises(figure_diagram.DiagramAgentError):
+        await _draw(agents)
+    assert len(agent.turns) == 1

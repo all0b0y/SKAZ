@@ -18,9 +18,18 @@ from dataclasses import dataclass
 
 from ..logsafe import error_note
 from ..store.database import KnowledgeDatabase
-from .keys import search_key
+from .keys import identifiers, search_key
 from .names import label_rows
-from .source_queries import id_clause, library_terms, material_scope, ranked_ids, source_rows
+from .source_queries import (
+    RankingVersion,
+    id_clause,
+    library_terms,
+    material_scope,
+    ranked_ids,
+    ranking_version,
+    source_rows,
+    topical_words,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +55,15 @@ class FragmentHit:
     start_ms: int | None
     page: int | None
     snippet: tuple[SnippetPart, ...]
+    adjacent: FragmentHit | None = None
+    matched_title: bool = False
+
+
+def _fragment_hit(row: sqlite3.Row, adjacent: sqlite3.Row | None = None,
+                  matched_title: bool = False) -> FragmentHit:
+    return FragmentHit(row["material_id"], row["title"], row["kind"], int(row["seg"]), row["start_ms"],
+                       row["page"], snippet_parts(row["marked"]),
+                       _fragment_hit(adjacent) if adjacent else None, matched_title)
 
 
 @dataclass(frozen=True)
@@ -96,7 +114,7 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
            excluded: Collection[str] = (), folder: str | None = None, kinds: Collection[str] | None = None,
            material: str | None = None, hidden: Callable[[str, int], bool] | None = None,
            evidence: bool = False, fragment_offset: int = 0, block_offset: int = 0, page_offset: int = 0,
-           titles_only: bool = False) -> SearchResults:
+           titles_only: bool = False, ranking: RankingVersion | None = None) -> SearchResults:
     """``only`` / ``excluded``: material and page ids a chat's sources allow (N7-4), applied before the
     ranking cut so a chosen source outside the library's top hits is still found (Q1 n78 M-1)."""
     terms = library_terms(query, evidence=evidence)
@@ -114,7 +132,11 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
         block_params.extend(vals)
     if material is not None:
         block_sql += " AND 0"
+    if identifiers(query):
+        fragment_sql += " AND skaz_identifiers(x.text,?)"
+        fragment_params.append(query)
     diversify = material is None and (only is None or len(only) != 1)
+    ranking = ranking or ranking_version()
     with db.read() as connection:
         try:
             fragment_rows = source_rows(
@@ -125,12 +147,14 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
                 fragment_params,
                 hidden=hidden,
                 diversify=diversify,
+                ranking=ranking,
                 offset=fragment_offset,
                 distinct=titles_only,
-                adjacent=terms if evidence and len(terms) == 2 else None,
+                adjacent=terms if evidence and 2 <= len(terms) <= 4 and not identifiers(query) else None,
+                words=topical_words(query, evidence=evidence),
             )
             block_rows = _blocks(connection, expression, limit, block_sql, block_params,
-                                 offset=block_offset, titles_only=titles_only)
+                                 offset=block_offset, titles_only=titles_only, query=query, ranking=ranking)
             # Resolve the literal/inflected fallback on the entire prefix before slicing.
             pages = _pages(connection, query, limit + page_offset, block_sql, block_params)[page_offset:]
         except sqlite3.OperationalError as error:
@@ -139,11 +163,7 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
             return SearchResults(query=query, degraded=True)
     return SearchResults(
         query=query,
-        fragments=tuple(
-            FragmentHit(row["material_id"], row["title"], row["kind"], int(row["seg"]), row["start_ms"],
-                        row["page"], snippet_parts(row["marked"]))
-            for row in fragment_rows
-        ),
+        fragments=tuple(_fragment_hit(p.row, p.adjacent, p.matched_title) for p in fragment_rows),
         blocks=tuple(
             BlockHit(row["page_id"], row["title"], row["page_kind"], row["block_id"], row["kind"],
                      row["owner"], snippet_parts(row["marked"]))
@@ -154,13 +174,17 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
 
 
 def _blocks(connection: sqlite3.Connection, expression: str, limit: int, scope: str,
-            params: list[str], *, offset: int, titles_only: bool) -> list[sqlite3.Row]:
+            params: list[str], *, offset: int, titles_only: bool, query: str,
+            ranking: RankingVersion) -> list[sqlite3.Row]:
+    if identifiers(query):
+        scope += " AND skaz_identifiers(blocks_fts.text,?)"
+        params = [*params, query]
     cursor = connection.execute(
         "SELECT blocks_fts.rowid, p.id FROM blocks_fts JOIN pages p ON p.id=blocks_fts.page_id "
         f"WHERE blocks_fts MATCH ? AND {WIKI_PAGES_ONLY}{scope} ORDER BY rank,blocks_fts.rowid",
         (expression, *params),
     )
-    ids = ranked_ids(cursor, limit + offset, diversify=True, distinct=titles_only)[offset:]
+    ids = ranked_ids(cursor, limit + offset, diversify=True, distinct=titles_only, ranking=ranking)[offset:]
     if not ids:
         return []
     if titles_only:

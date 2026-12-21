@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, assert, expect, it, vi } from 'vitest';
 import type { KbMaterial } from '../types';
 import { Area, ClipCards, Crop } from './Clips';
 import type { Clips } from './Clips';
@@ -16,8 +16,8 @@ vi.mock('../core', () => ({
   Popover: ({ children }: { children: ReactNode }) => <div role="dialog">{children}</div>,
 }));
 vi.mock('./Reader', () => ({ ask: vi.fn() }));
-vi.mock('./data', () => ({
-  elementOf: (t: EventTarget | null) => (t instanceof Element ? t : null),
+vi.mock(import('./data'), async importOriginal => ({
+  ...await importOriginal(),
   materialPath: (id: string) => '/kb/materials/' + id,
   copy: vi.fn(),
   time: () => '0:00',
@@ -42,7 +42,7 @@ function drag(overlay: HTMLElement, x0: number, y0: number, x1: number, y1: numb
   Object.defineProperty(overlay, 'releasePointerCapture', { configurable: true, value: () => {} });
   fireEvent.pointerDown(overlay, { button: 0, pointerId: 1, clientX: x0, clientY: y0 });
   fireEvent.pointerMove(overlay, { pointerId: 1, clientX: x1, clientY: y1 });
-  const box = overlay.querySelector('.m52-area') as HTMLElement | null;
+  const box = overlay.querySelector<HTMLElement>('.m52-area');
   if (box) {
     Object.defineProperty(box, 'offsetWidth', { configurable: true, value: 40 });
     Object.defineProperty(box, 'offsetHeight', { configurable: true, value: 30 });
@@ -62,23 +62,26 @@ it('waits for the reader fragments before offering the empty state', () => {
 });
 
 it('draws Area in screen space while saving canonical coordinates under rotation and flip', () => {
-  const add = vi.fn().mockResolvedValue(true);
+  const add = vi.fn<Clips['add']>().mockResolvedValue(true);
   const clips: Clips = { rows: [], error: null, loading: false, add, remove: vi.fn() };
   const { container } = render(
     <Area material={material} clips={clips} page={1} rotation={90} flipX space="screen" text={() => 'Selected text'} />,
   );
-  const overlay = container.firstElementChild as HTMLElement;
+  const overlay = container.querySelector<HTMLDivElement>(':scope > div');
+  assert(overlay);
   const box = drag(overlay, 10, 20, 50, 40);
-  expect(box).toBeTruthy();
+  assert(box);
   // Screen box follows the pointer directly (10%..50%, 20%..40%).
-  expect(Number.parseFloat(box!.style.left)).toBeCloseTo(10, 5);
-  expect(Number.parseFloat(box!.style.top)).toBeCloseTo(20, 5);
-  expect(Number.parseFloat(box!.style.width)).toBeCloseTo(40, 5);
-  expect(Number.parseFloat(box!.style.height)).toBeCloseTo(20, 5);
+  expect(Number.parseFloat(box.style.left)).toBeCloseTo(10, 5);
+  expect(Number.parseFloat(box.style.top)).toBeCloseTo(20, 5);
+  expect(Number.parseFloat(box.style.width)).toBeCloseTo(40, 5);
+  expect(Number.parseFloat(box.style.height)).toBeCloseTo(20, 5);
 
   fireEvent.click(screen.getByText('Save fragment'));
   expect(add).toHaveBeenCalledOnce();
-  const saved = add.mock.calls[0]?.[0].target.rect as { x: number; y: number; w: number; h: number };
+  const target = add.mock.calls[0]?.[0].target;
+  assert(target?.kind === 'area');
+  const saved = target.rect;
   // Screen (10,20)-(50,40) with flipX -> (90,20)-(50,40), then invert rotate(90): [y, 1-x] -> (20,10)-(40,50).
   expect(saved.x).toBeCloseTo(0.2, 5);
   expect(saved.y).toBeCloseTo(0.1, 5);
@@ -91,8 +94,8 @@ it('renders Crop as a transformed SVG once natural image dimensions load', () =>
     <Crop image="data:image/png;base64,AA==" rect={{ x: 0.1, y: 0.2, w: 0.5, h: 0.25 }}
       transform={{ rotate: 90, flipX: false, flipY: false }} />,
   );
-  const img = container.querySelector('img') as HTMLImageElement;
-  expect(img).toBeTruthy();
+  const img = container.querySelector('img');
+  assert(img);
   Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 400 });
   Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 200 });
   fireEvent.load(img);

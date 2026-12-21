@@ -24,6 +24,7 @@ from .fragments import (
 from .guard import Finding, clean_invisible, detect_instruction
 from .html import ArticleExtraction, extract_article
 from .markdown_blocks import block_of_offset, markdown_blocks
+from .slide_notes import ChartSource
 from .visual import (
     MAX_IMAGE_BYTES,
     PreparedVisual,
@@ -177,11 +178,17 @@ def prepare_text_file(data: bytes, file_name: str, *, origin: Origin) -> Prepare
     )
 
 
-def prepare_pdf(data: bytes, *, origin: Origin, fallback: str, original: Original) -> Prepared:
-    extraction, card = build_card(data, fallback)
-    kind: MaterialKind = "book" if extraction.page_count >= BOOK_PAGES else "pdf"
-    # A freshly rendered presentation PDF describes the conversion time, not the source.
+def prepare_pdf(
+    data: bytes, *, origin: Origin, fallback: str, original: Original,
+    chart_sources: dict[int, list[ChartSource]] | None = None,
+) -> Prepared:
     converted = Path(origin.file_name or "").suffix.lower() in PRESENTATION_EXTENSIONS
+    extraction, card = (
+        build_card(data, fallback, chart_sources=chart_sources, presentation=converted)
+        if converted or chart_sources else build_card(data, fallback)
+    )
+    # A freshly rendered presentation PDF describes the conversion time, not the source.
+    kind: MaterialKind = "book" if not converted and extraction.page_count >= BOOK_PAGES else "pdf"
     return Prepared(
         kind=kind,
         title=extraction.title,
@@ -190,10 +197,15 @@ def prepare_pdf(data: bytes, *, origin: Origin, fallback: str, original: Origina
         findings=flag_instructions(extraction.findings),
         origin=origin.model_copy(update={
             **({} if converted else extraction.file_dates),
+            "source_format": "slides" if converted else "pdf",
+            "size_bytes": (origin.model_extra or {}).get("size_bytes") or (None if converted else len(data)),
             "sha256": (origin.model_extra or {}).get("sha256") or sha256(data).hexdigest(),
             "stored_sha256": sha256(card).hexdigest(),
             "display_format": "document",
             "page_count": extraction.page_count,
+            "extraction_version": 2,
+            "ocr_issues": extraction.ocr_issues,
+            "ocr_engines": extraction.ocr_engines,
         }),
         extractor="pdf",
         original=Original(CARD_NAME, data=card),

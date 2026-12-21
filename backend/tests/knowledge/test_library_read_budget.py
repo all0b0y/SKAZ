@@ -42,14 +42,18 @@ async def test_codex_dynamic_tools_share_a_budget_and_keep_final_answer_possible
     # No read is required, and neither a control tool nor bad arguments consume a slot.
     assert "timeline" in await call(-2, BLOCKS, names=["timeline"])
     assert "Invalid arguments" in await call(-1, "skaz_search")
+    # A malformed id fails before dispatch. Looking for a valid but absent id is a read.
+    assert "Invalid arguments" in await call(-3, "skaz_get_fragment", material_id="absent", seg=1)
+    assert "Invalid arguments" in await call(-4, "skaz_recent_speech", material_id="absent", minutes=5)
+    assert "Invalid arguments" in await call(-5, "skaz_read_material", material_id="absent")
     assert "fragments" in await call(1, "skaz_search", query="nonsuch")
-    assert "not found" in await call(2, "skaz_get_fragment", material_id="absent", seg=1)
+    assert "not found" in await call(2, "skaz_get_fragment", material_id="mat-absent", seg=1)
     assert "unavailable" in await call(2)  # replayed call id never reaches the registry
     assert "fragments" in await call(3, "skaz_grep", pattern="nonsuch")
     assert "not found" in await call(4, "skaz_neighbors", page_id="absent")
     assert "not found" in await call(5, "skaz_read_page", page_id="absent")
-    assert "not found" in await call(6, "skaz_recent_speech", material_id="absent", minutes=5)
-    assert "not found" in await call(7, "skaz_read_material", material_id="absent")
+    assert "not found" in await call(6, "skaz_recent_speech", material_id="mat-absent", minutes=5)
+    assert "not found" in await call(7, "skaz_read_material", material_id="mat-absent")
     assert "pages" in await call(8, "skaz_wiki_index")
     assert "materials" in await call(9, "skaz_list_materials")
     for i in range(10, 100):

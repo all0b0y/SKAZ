@@ -13,12 +13,24 @@ export function storedDocument(m: KbMaterial) {
 
 function missingPages(m: KbMaterial, figures?: KbFigures) {
   if (!storedDocument(m) || !figures || (m.status !== 'ready' && m.status !== 'failed')) {return [];}
-  // unreadable_pages describes bad PDF fonts. A picture-only scan can have no
-  // such finding. /figures omits blocked images and read_scans skips pages with text.
   const covered = new Set(m.fragments.map(f => f.page));
-  const pages = new Set(figures.figures.map(f => f.page).filter(n => !covered.has(n)));
+  const issues = m.origin?.ocr_issues ?? {};
+  const pages = new Set(figures.figures.map(f => f.page).filter(n => !covered.has(n) && issues[n] !== 'blank'));
+  // Mixed scans can have a good line in the index and an unreadable line below it.
+  for (const [key, reason] of Object.entries(issues)) {
+    const n = Number(key);
+    if (reason !== 'blank' && Number.isSafeInteger(n) && n > 0) {pages.add(n);}
+  }
   return [...pages].sort((a,b) => a - b);
 }
+
+const issueMessage = new Map([
+  ['language', 'A local recognition language is missing. Install the language data, then try again.'],
+  ['timeout', 'Reading timed out. Try one page at a time.'],
+  ['unavailable', 'Local text recognition is unavailable. Check the OCR installation.'],
+  ['corrupt', 'SKAZ couldn’t read this scan. Check the page and OCR installation.'],
+  ['low_confidence', 'Some text was uncertain. Check the original before quoting it.'],
+]);
 
 function running(job: KbJob) {
   return job.state === 'running' || job.state === 'queued';
@@ -44,6 +56,9 @@ export function useScanGap(m: KbMaterial, figures?: KbFigures) {
   const [job, setJob] = useState<KbJob>();
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState('');
+  const [selected, setSelected] = useState(0);
+  const [stopping, setStopping] = useState(false);
+  const target = pages.includes(selected) ? selected : 0;
   const busy = starting || !!(job && running(job));
   const failure = problem || (job && !busy && job.state !== 'done' && (job.error || 'Reading stopped. Try again.'));
   const first = pages[0];
@@ -62,6 +77,8 @@ export function useScanGap(m: KbMaterial, figures?: KbFigures) {
     if (!job) {return;}
     if (!running(job)) {
       if (job.state === 'done') {
+        invalidate('reader:regions:' + id + ':');
+        invalidate('reader:ocr:' + id);
         invalidate('materials:reader:' + id);
         invalidate('materials:figures:' + id);
         invalidate('materials:preview:' + id);
@@ -89,23 +106,50 @@ export function useScanGap(m: KbMaterial, figures?: KbFigures) {
     setJob(undefined);
     setProblem('');
     try {
-      setJob(await send<KbJob>('POST', materialPath(id) + '/recognition-check'));
+      const query = target ? '?page=' + target : '';
+      setJob(await send<KbJob>('POST', materialPath(id) + '/recognition-check' + query));
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'Couldn’t start reading.');
     } finally {setStarting(false);}
   }
-  const label = pageLabel(pages);
+  async function stop() {
+    if (!job || stopping || !running(job)) {return;}
+    setStopping(true);
+    try {
+      const path = materialPath(id) + '/recognition-check/' + encodeURIComponent(job.id) + '/cancel';
+      setJob(await send<KbJob>('POST', path));
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'Couldn’t stop reading.');
+    } finally {setStopping(false);}
+  }
+  if (!first && storedDocument(m) && m.status === 'ready' && (m.origin?.extraction_version ?? 1) < 2) {
+    const page = m.fragments.find(f => f.page)?.page ?? 1;
+    return { first: page, gap: <p className="t-meta">
+      This document uses an older layout. Add the same original file again to refresh the text and figures.
+      Existing passages and citations will stay in place.
+    </p> };
+  }
+  const label = pageLabel(target ? [target] : pages);
+  const reasons = new Set((target ? [target] : pages).map(n => issueMessage.get(m.origin?.ocr_issues?.[n] ?? '')).filter(Boolean));
   const count = job?.progress.parts_total ? ` ${job.progress.parts_done}/${job.progress.parts_total}` : '';
   return { first, gap: first ? <div className="rdr-b" data-mark={'p. ' + first}>
     <div className="rdr-gap" data-gap="">
       <div className="rdr-gap__pages" aria-hidden="true">{pages.slice(0,4).map(n => <PaperPage key={n} n={n} />)}</div>
       <div className="rdr-gap__t">
-        <b>{label} {pages.length === 1 ? 'is a picture of a page' : 'are pictures of pages'}</b>
-        <p>SKAZ can’t search or cite these pages yet. It will read all scans that lack text on this computer.</p>
+        <b>{label} · Incomplete text</b>
+        {[...reasons].map(reason => <p key={reason}>{reason}</p>)}
+        <p>Read on this computer. Existing passages and citations will stay in place.</p>
+        {pages.length > 1 && <select aria-label="Pages to read" value={target} disabled={busy}
+          onChange={event => setSelected(Number(event.currentTarget.value))}>
+          <option value="0">All incomplete pages</option>
+          {pages.map(n => <option key={n} value={n}>Page {n}</option>)}
+        </select>}
         <button type="button" className="btn line sm" data-act="rdr-ocr" disabled={busy} onClick={() => void read()}>
           {busy && <AnimalLoader size="icon"/>}
-          {busy ? 'Reading ' + label.toLowerCase() + '…' + count : 'Read the text on these pages'}
+          {busy ? 'Reading ' + label.toLowerCase() + '…' + count : 'Read text'}
         </button>
+        {job && running(job) && <button type="button" className="btn line sm" disabled={stopping}
+          onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Stop'}</button>}
         {failure && <p role="alert">{failure}</p>}
       </div>
     </div>

@@ -26,6 +26,7 @@ export function isDigestTag(value: unknown): value is string {
 
 // A JSON body larger than this is almost certainly a bug or abuse; settings
 // updates and questions are tiny. Audio never travels through this path.
+const removalRoute = /^\/kb\/paper\/materials\/delete-(?:preview|confirm)$/;
 const MAX_JSON_BODY_CHARS = 64 * 1024;
 /** Every bridge request is answered or abandoned within this time. */
 export const REQUEST_TIMEOUT_MS = 120_000;
@@ -69,8 +70,13 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/(?:pages\/[1-9]\d*|slides|text-regions|figures)$/ },
   { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/pages\/[1-9]\d*\/read$/, noBody: true },
   { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/figures\/[^/]+\/read$/ },
-  // The backend resolves the page, crop and text. The renderer supplies IDs only.
-  { method: 'POST', pattern: /^\/kb\/materials\/[A-Za-z0-9_-]+\/figures\/fig-[1-9]\d{0,7}-[1-9]\d{0,3}(?:\/regions\/(?:0|[1-9]\d*))?\/diagram$/, noBody: true },
+  { method: 'POST', pattern: /^\/kb\/materials\/[A-Za-z0-9_-]+\/figures\/fig-[1-9]\d{0,7}-[1-9]\d{0,3}\/regions\/(?:0|[1-9]\d*)\/read$/, noBody: true },
+  // Renderer supplies the approved choice and orientation. All crop data comes from the backend.
+  { method: 'POST', pattern: /^\/kb\/materials\/[A-Za-z0-9_-]+\/figures\/fig-[1-9]\d{0,7}-[1-9]\d{0,3}(?:\/regions\/(?:0|[1-9]\d*))?\/diagram$/ },
+  { method: 'DELETE', pattern: /^\/kb\/materials\/[A-Za-z0-9_-]+\/figures\/fig-[1-9]\d{0,7}-[1-9]\d{0,3}\/(?:requests\/[a-zA-Z0-9_-]{12,80}|diagrams\/(?:-1|0|[1-9]\d*)\/(?:legacy|[a-f0-9]{64}))$/, noBody: true },
+  { method: 'GET', pattern: /^\/kb\/settings\/redraw(?:\/models\/(?:codex|opencode|hermes))?$/, noBody: true },
+  { method: 'PUT', pattern: /^\/kb\/settings\/redraw$/ },
+  { method: 'POST', pattern: /^\/kb\/materials\/[A-Za-z0-9_-]+\/annotations\/batch$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/playback$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/clips$/ },
   { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/clips$/ },
@@ -91,6 +97,7 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'POST', pattern: /^\/kb\/paper\/study\/decks\/[^/]+\/cards$/ },
   { method: 'GET', pattern: /^\/kb\/paper\/materials(?:\/stats|\/[^/]+\/refs)?$/ },
   { method: 'POST', pattern: /^\/kb\/paper\/materials\/duplicate$/ },
+  { method: 'POST', pattern: removalRoute },
   { method: 'PATCH', pattern: /^\/kb\/paper\/materials\/[^/]+$/ },
   { method: 'PUT', pattern: /^\/kb\/paper\/materials\/[^/]+\/progress$/ },
   { method: 'DELETE', pattern: /^\/kb\/paper\/materials\/[^/]+\/(?:clips|annotations)\/[^/]+$/ },
@@ -429,6 +436,20 @@ export function validateBridgeRequest(req: BridgeRequestShape): string | null {
   const allowed = ROUTES.find((r) => r.method === req.method && r.pattern.test(req.path));
   if (!allowed) { return `method/path not allowed: ${req.method} ${req.path}`; }
   if (allowed.noBody && req.body !== undefined) { return 'This request takes no body.'; }
+  if (req.method === 'POST' && req.path.endsWith('/diagram')) {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || !('choice' in body) || !body.choice || typeof body.choice !== 'object'
+      || !('engine' in body.choice) || typeof body.choice.engine !== 'string' || !['codex','hermes','opencode'].includes(body.choice.engine)
+      || !('model' in body.choice) || typeof body.choice.model !== 'string' || !body.choice.model || body.choice.model.length > 1024
+      || ('effort' in body.choice && body.choice.effort !== null && typeof body.choice.effort !== 'string')
+      || Object.keys(body.choice).some(key => !['engine','model','effort'].includes(key))
+      || !('operation' in body) || typeof body.operation !== 'string' || !/^[A-Za-z0-9_-]{12,80}$/.test(body.operation)
+      || ('orientation' in body && (typeof body.orientation !== 'string' || !/^(?:0|90|180|270)x?y?$/.test(body.orientation)))
+      || ('retry' in body && typeof body.retry !== 'boolean')
+      || Object.keys(body).some(key => !['choice','operation','orientation','retry'].includes(key))) {
+      return 'Invalid redraw request body.';
+    }
+  }
   if (req.deckTag !== undefined &&
       (req.method !== 'POST' || req.path !== '/kb/study/decks' || !isDigestTag(req.deckTag))) {
     return 'Invalid deck preview tag';
@@ -438,6 +459,18 @@ export function validateBridgeRequest(req: BridgeRequestShape): string | null {
     return 'Invalid graph tag';
   }
 
+  const removal = req.method === 'POST' && removalRoute.test(req.path);
+  if (removal) {
+    const body = req.body;
+    const confirm = req.path.endsWith('delete-confirm');
+    if (!body || typeof body !== 'object' || !('ids' in body) || !Array.isArray(body.ids)
+      || !body.ids.length || body.ids.length > 5000
+      || body.ids.some(id => typeof id !== 'string' || !id.length || id.length > 128)
+      || Object.keys(body).length !== (confirm ? 2 : 1)
+      || (confirm && (!('revision' in body) || typeof body.revision !== 'string' || !/^[a-f0-9]{64}$/.test(body.revision)))) {
+      return 'Invalid material removal request';
+    }
+  }
   if (req.body !== undefined) {
     let serialized: string;
     try {
@@ -452,7 +485,7 @@ export function validateBridgeRequest(req: BridgeRequestShape): string | null {
       || (req.method === 'POST' && req.path === '/kb/wiki/notes');
     const maxChars = req.method === 'POST' && req.path === '/kb/materials/text'
       ? Infinity
-      : chatInput || noteInput
+      : chatInput || noteInput || removal
         ? 1_000_000
         : MAX_JSON_BODY_CHARS;
     if (serialized.length > maxChars) {

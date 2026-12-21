@@ -123,6 +123,20 @@ function sourceInfo(c: KbCitation) {
   return [c.by, c.year].filter(Boolean).join(' · ')
 }
 
+function evidence(c: KbCitation) {
+  if (!c.quote_status || !c.available) {return ''}
+  const excerpt = {
+    matched:'The quoted words match.',
+    missing:'Source linked without a quote.',
+    mismatch:'Quote does not match the cited passage.',
+    short:'The quote is too short to verify.',
+    unavailable:'Source unavailable.',
+  }[c.quote_status]
+  const claim = c.claim_status === 'contradicted' ? 'The source contradicts the claim.' :
+    c.claim_status === 'supported' ? 'The cited text states this directly.' : 'The claim has not been verified.'
+  return excerpt + ' ' + claim
+}
+
 function SourceRow({ group, open }: { group: CitationGroup; open: (c: KbCitation) => void }) {
   const [all, setAll] = useState(false)
   const first = group.rows.find(c => c.available) ?? group.rows[0]
@@ -136,6 +150,7 @@ function SourceRow({ group, open }: { group: CitationGroup; open: (c: KbCitation
       <button type="button" className="s54-t" disabled={!first.available} title={title} onClick={() => open(first)}>{title}</button>
       <div className="s54-m">
         {info && <span>{info}</span>}
+        {[...new Set(group.rows.map(evidence).filter(Boolean))].map(label => <span key={label}>{label}</span>)}
         {(all ? locations : locations.slice(0, 8)).map(c =>
           <button type="button" key={locationLabel(c)} onClick={() => open(c)}>{locationLabel(c)}</button>)}
         {!all && locations.length > 8 && <button type="button" onClick={() => setAll(true)}>+{locations.length - 8}</button>}
@@ -162,10 +177,13 @@ export function AnswerSources({ messages, chatId, children }: {
       const at = locationLabel(c)
       const data = { 'data-src': number, 'data-material': c.material_id, 'data-answer-id': answerId, 'data-seg': c.seg }
       if (!c.available) {return <span className="kb-cite is-gone" {...data} title={sourceInfo(c)}>{number}</span>}
-      return <button type="button" className="kb-cite" {...data} title={c.material_title ?? undefined}
-        aria-label={'Source ' + number + (at ? ', ' + at : '')} onClick={() => open(c)}>
+      const status = evidence(c)
+      const warning = c.claim_status === 'contradicted' ? 'Contradicted by source' :
+        c.quote_status === 'mismatch' ? 'Quote mismatch' : c.quote_status === 'short' ? 'Quote too short' : ''
+      return <><button type="button" className="kb-cite" {...data} title={[c.material_title,status].filter(Boolean).join(' · ')}
+        aria-label={'Source ' + number + (at ? ', ' + at : '') + (status ? '. ' + status : '')} onClick={() => open(c)}>
         {number}{at && !captioned && <sub>{at}</sub>}
-      </button>
+      </button>{warning && <small title={status}> ({warning})</small>}</>
     }
     return { documents, open, cite }
   }, [messages, chatId])

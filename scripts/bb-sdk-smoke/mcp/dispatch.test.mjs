@@ -49,6 +49,15 @@ await test('BB dispatch selects the actual receipt; the extra credential never r
   assert.equal(options.headers.Authorization, `Bearer ${grant}`);
   assert.equal(options.redirect, 'error');
   assert.equal(options.headers['X-SKAZ-Profile-Hash'], createHash('sha256').update('').digest('hex'));
+  const section = {type:'text', text:'SKAZ context', visibility:'agent-only',
+    mentions:[{start:0,end:12,resource:{kind:'section',sectionId:'skaz-dispatch:'+request,label:'SKAZ context'}}]};
+  const invoke = (...blocks) => dispatch({...context,input:{blocks}});
+  assert.equal((await invoke(section)).action, 'proceed');
+  assert.ok(http.mock.calls.at(-1).arguments[0].endsWith('/dispatch/' + request));
+  assert.equal((await invoke(section,section)).action, 'reject');
+  assert.equal((await invoke({...section,mentions:[]})).action, 'reject');
+  assert.equal((await invoke({...section,visibility:undefined})).action, 'proceed');
+  assert.equal(http.mock.callCount(), 2);
   const me = '<skaz_me_turn>\nPrivate synthetic text.\n</skaz_me_turn>';
   http.mock.mockImplementation(async () => ({ status: 409 }));
   const stale = await dispatch({ ...context, input: { blocks: [

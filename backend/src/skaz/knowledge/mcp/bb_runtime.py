@@ -25,6 +25,8 @@ from ..permissions.store import RunRef
 from ..permissions.web_read import WEB_READ_TOOL
 from ..permissions.web_tool import WEB_TOOL
 from ..permissions.wiki_tools import WIKI_TOOL_NAMES
+from ..research.intent import SEARCH_FIELDS, plan
+from ..research.intent import refusal as search_refusal
 from ..service import KnowledgeService
 from ..skills import SKILL_READER
 from ..study.tools import STUDY_TOOL_NAMES
@@ -80,6 +82,7 @@ class BbChatMcp:
         # or instructions are retained, and abandoned queues cannot grow this cache indefinitely.
         self._turn_sizes: OrderedDict[tuple[str, str], Counter[ContextKind] | None] = OrderedDict()
         self._profile_sizes: dict[tuple[str, str], int] = {}
+        self._rejected_searches: Counter[str] = Counter()
         self._tokens = McpTokens(ttl_s=ttl_s, prefix="")
         self._wiki_tools: frozenset[str] = frozenset()
         self._wiki_fix_tools: frozenset[str] = frozenset()
@@ -296,6 +299,7 @@ class BbChatMcp:
 
     def _forget(self, activation_id: str) -> None:
         self._sessions.pop(activation_id, None)
+        self._rejected_searches.pop(activation_id, None)
         self.server.revoke_run(activation_id)
         for callback in list(self._on_forget):
             callback(activation_id)
@@ -460,6 +464,7 @@ class BbChatMcp:
                 self._sessions[activation_id] = replace(session, expires_at_ms=expires)
             self._tokens.extend_run(activation_id)
             self._tokens.reset_run_calls(activation_id)
+            self._rejected_searches.pop(activation_id, None)
             self.server.calculations.end_turn(activation_id)
             self.server.registry.research.forget(activation_id)
         return True
@@ -498,6 +503,25 @@ class BbChatMcp:
         except (LibraryUnavailable, sqlite3.Error):
             return None
 
+    def _check_search(self, run_id: str, name: str, args: Any) -> str | None:
+        # Serialise the final check with dispatch. Retrying a receipt cannot renew
+        # this allowance, nor can switching from local search to a different route.
+        with self._lock:
+            turn = self.turn_ref(run_id)
+            question = self.turn_request(turn) if turn else None
+            if question is None:
+                return "RESEARCH_INACTIVE: search requires an active question. Do not retry elsewhere."
+            if self._rejected_searches[run_id] < 2:
+                error = search_refusal(plan(question), name, args)
+                if error is None:
+                    return None
+                self._rejected_searches[run_id] += 1
+                log.info("RESEARCH_REFUSED route=%s attempt=%d", name, self._rejected_searches[run_id])
+                if self._rejected_searches[run_id] == 1:
+                    return "RESEARCH_REFUSED: " + error
+            return ("RESEARCH_LIMIT: stop searching. Report only supported results and the missing evidence. "
+                    "Do not switch channels or retry.")
+
     async def _tool_scope(self, name: str, args: Any,
                           context: ToolContext | None) -> tuple[str | None, ResultNarrowing | None]:
         if context is None:
@@ -505,6 +529,10 @@ class BbChatMcp:
         resolved = await disk_call(self._active, context.run_id)
         if resolved is None:
             return "The BB MCP grant is unavailable.", None
+        if name in SEARCH_FIELDS:
+            error = await disk_call(self._check_search, context.run_id, name, args)
+            if error:
+                return error, None
         if resolved.sources is None:
             return None, None
         if name in self._wiki_tools:

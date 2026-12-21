@@ -1111,7 +1111,7 @@ async def test_scope_denied_scanned_pdf_without_visual_cue_is_refused(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("scenario", "title", "text_only_available"), [
-    ("page_out_of_range", "PDF page is out of range", True),
+    ("page_out_of_range", "PDF page is out of range", False),
     ("page_range_required", "Specify PDF pages", False),
     ("pdf_render_unavailable", "PDF pages are unavailable", True),
     ("video_frames_unsupported", "Video frames are unavailable", True),
@@ -1127,7 +1127,7 @@ async def test_source_preflight_refusals_explain_the_actual_problem(
     text_only_available: bool,
 ) -> None:
     await connect(kb_client, runtime)
-    _setup_routing_matrix(runtime)
+    engines = _setup_routing_matrix(runtime)
     if scenario == "video_frames_unsupported":
         video = runtime.kb.create_material(
             INBOX_ID, "Lecture link", "video_link",
@@ -1164,6 +1164,18 @@ async def test_source_preflight_refusals_explain_the_actual_problem(
     assert outcome["reason_code"] == "missing_payload"
     assert outcome["title"] == title
     assert outcome["text_only_available"] is text_only_available
+    if scenario == "page_out_of_range":
+        # Page 1 has usable text. It must never be substituted for the requested page 99.
+        chat = await kb_client.post("/kb/chats", json={"engine": "claude_code", "model": "sonnet"})
+        assert chat.status_code == 201, chat.text
+        chat_id = chat.json()["id"]
+        refused = await kb_client.post(f"/kb/chats/{chat_id}/messages", json={
+            "text": query, "attachments": [material_id], "text_only": True,
+        })
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["code"] == "VISUAL_TEXT_ONLY_UNAVAILABLE"
+        assert not engines["claude_code"].turns
+        assert (await kb_client.get(f"/kb/chats/{chat_id}")).json()["messages"] == []
 
 
 @pytest.mark.asyncio
@@ -1220,7 +1232,11 @@ async def test_plain_text_preflight_does_not_report_verified_image_support(
         id="several-textless-pages",
     ),
     pytest.param(
-        [line("Chart caption", 690), b""], "Compare charts on pages 2 and 1", 2, True, id="mixed-pages",
+        [line("Chart caption", 690), b""], "Compare charts on pages 2 and 1", 2, False, id="mixed-pages",
+    ),
+    pytest.param(
+        [line("Chart caption", 690), line("Chart legend", 690)],
+        "Compare charts on pages 2 and 1", 2, True, id="both-pages-have-text",
     ),
     pytest.param(
         [line("Chart caption", 690), b""], "Inspect the chart caption", 1, True, id="implicit-page",
@@ -1322,8 +1338,8 @@ async def test_unsupported_model_does_not_offer_other_pdf_pages_as_text(
     assert not engine.turns
 
 
-@pytest.mark.parametrize("reference", ["page 0", "page 99", "pages 2 and 99"])
-async def test_invalid_pdf_page_reference_preserves_source_wide_text_only(
+@pytest.mark.parametrize("reference", ["page 0", "page 99", "pages 2 and 99", "pages 1 and 99"])
+async def test_invalid_pdf_page_reference_requires_corrected_selection_for_text_only(
     kb_client: httpx.AsyncClient, runtime: Runtime, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     reference: str,
 ) -> None:
@@ -1346,13 +1362,22 @@ async def test_invalid_pdf_page_reference_preserves_source_wide_text_only(
     monkeypatch.setattr(runtime.kb_sources.visual, "page_renderer", unexpected_render)
     pre = await kb_client.post("/kb/chats/visual-preflight", json={"chat_id": cid, **body})
     assert pre.status_code == 200, pre.text
-    assert not pre.json()["supported"] and pre.json()["text_only_available"]
+    assert not pre.json()["supported"] and pre.json()["text_only_available"] is False
     assert pre.json()["title"] == "PDF page is out of range"
     refused = await kb_client.post(messages, json=body)
     assert refused.status_code == 422, refused.text
-    assert refused.json()["title"] == "PDF page is out of range" and refused.json()["text_only_available"]
+    assert refused.json()["title"] == "PDF page is out of range"
+    assert refused.json()["text_only_available"] is False
     assert not engine.turns
     retried = await kb_client.post(messages, json={**body, "text_only": True})
+    assert retried.status_code == 422, retried.text
+    assert retried.json()["code"] == "VISUAL_TEXT_ONLY_UNAVAILABLE"
+    assert not engine.turns
+    assert (await kb_client.get(f"/kb/chats/{cid}")).json()["messages"] == []
+    # A corrected selection with actual text must still succeed without rendering.
+    retried = await kb_client.post(messages, json={
+        **body, "text": "Inspect the chart on page 1", "text_only": True,
+    })
     assert retried.status_code == 202, retried.text
     assert {"type": "text_only", "label": TEXT_ONLY_DISCLOSURE} in retried.json()["assistant"]["parts"]
     await settle(lambda: runtime.kb_chats.state_of(cid) == "idle")

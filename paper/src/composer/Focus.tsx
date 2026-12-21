@@ -90,6 +90,12 @@ export function useFocus(id?: string, folder?: KbSourceRef, store?: DraftStore, 
       if (changes.web_mode === undefined) {delete body.web_mode}
       const result = await send<ChatRules>('PUT', path, {...body,web_revision:revision.current})
       revision.current = result.web_revision
+      // A queued second edit may fail. Retire older pages at every committed
+      // source change, before the new snapshot is requested.
+      if (changes.mode || changes.sources || changes.excluded || changes.sources_only !== undefined) {
+        window.dispatchEvent(new Event('paper:scope:' + id))
+        invalidate('chats:thread:' + id)
+      }
       if (pending.current === write) {
         publishData('focus:' + id,result)
         change(undefined)

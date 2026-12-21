@@ -74,7 +74,8 @@ function textOfPart(part: KbMessagePart) {
   switch (part.type) {
     case 'text': return part.text
     case 'answer_block': return part.markdown ?? ''
-    case 'cite': return '[' + (part.citation.material_title ?? 'Source') + ' · ' + position(part.citation) + ']'
+    case 'cite': return '[' + (part.citation.material_title ?? 'Source') + ' · ' + position(part.citation) + ']' +
+      (part.citation.quote_status === 'mismatch' ? ' [quote mismatch]' : part.citation.quote_status === 'short' ? ' [quote too short]' : '')
     case 'web_cite': return part.url
     case 'file': return part.name
     case 'page': return part.page.title

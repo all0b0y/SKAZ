@@ -102,7 +102,7 @@ class BackgroundAgentRegistry:
                     raise
                 raise EngineUnavailable(
                     engine,
-                    f"{error.message} Choose an available background model in Settings → Models.",
+                    f"{error.message} Choose an available background model in Settings → Defaults.",
                     error.action,
                 ) from error
         if not (await replacement.status()).ready:

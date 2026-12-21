@@ -8,6 +8,8 @@ const MAX_INSTRUCTIONS_CHARS = 32_768;
 const THREAD_ID = /^[A-Za-z0-9_-]{1,128}$/u;
 const GRANT = /^[A-Za-z0-9_-]{43}$/u;
 const RECEIPT_PREFIX = 'SKAZ transport receipt ';
+const SECTION_LABEL = 'SKAZ context';
+const SECTION_PREFIX = 'skaz-dispatch:';
 const DEFERRED_PREFIX = 'SKAZ deferred profile ';
 const PROFILE_BLOCK = /<skaz_me_turn>\n[\s\S]*?<\/skaz_me_turn>/gu;
 const RECEIPT = /^SKAZ transport receipt [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
@@ -78,22 +80,30 @@ export default function skazPlugin(bb) {
   const directory = join(dataDir, 'skaz-mcp-grants');
   bb.experimental_hooks.on('message.dispatch', async (context) => {
     const candidates = context.input.blocks.filter((part) => part.type === 'text' && part.visibility === 'agent-only'
-      && typeof part.text === 'string' && part.text.startsWith(RECEIPT_PREFIX));
+      && typeof part.text === 'string' && (part.text === SECTION_LABEL || part.text.startsWith(RECEIPT_PREFIX)));
     const candidate = candidates[0];
     if (!candidate) { return { action: 'proceed' }; }
     if (candidates.length !== 1) { return reject(); }
-    if (typeof candidate.text !== 'string' || !RECEIPT.test(candidate.text)) {
+    let receiptText = candidate.text;
+    if (candidate.text === SECTION_LABEL) {
+      const mention = candidate.mentions?.length === 1 ? candidate.mentions[0] : null;
+      const ref = mention?.resource;
+      if (mention?.start !== 0 || mention.end !== SECTION_LABEL.length || ref?.kind !== 'section'
+        || ref.label !== SECTION_LABEL || !ref.sectionId.startsWith(SECTION_PREFIX)) { return reject(); }
+      receiptText = RECEIPT_PREFIX + ref.sectionId.slice(SECTION_PREFIX.length);
+    }
+    if (typeof receiptText !== 'string' || !RECEIPT.test(receiptText)) {
       return { action: 'wait', reason: 'Waiting for access to the original SKAZ library.', recheckAt: Date.now() + 2000 };
     }
     const provider = { id: context.requestedExecution.providerId };
     const active = readGrant(directory, { ...context, provider });
     if (active) {
-      const id = candidate.text.slice(RECEIPT_PREFIX.length).toLowerCase();
+      const id = receiptText.slice(RECEIPT_PREFIX.length).toLowerCase();
       const threadId = context.thread.id;
       const url = `http://127.0.0.1:${active.port}/kb/mcp/bb/${threadId}`;
       const credentials = { Authorization: `Bearer ${active.grant}`, 'X-SKAZ-Dispatch-Key': active.dispatchKey };
       const queued = context.queuedMessages?.length === 1 ? context.queuedMessages[0] : undefined;
-      const marker = DEFERRED_PREFIX + id;
+      const marker = candidate.text === SECTION_LABEL ? DEFERRED_PREFIX.trimEnd() : DEFERRED_PREFIX + id;
       const deferred = context.input.blocks.some((part) => part.type === 'text'
         && part.visibility === 'agent-only' && part.text === marker);
       // A dispatch hook also runs before BB checks thread-busy and host-offline waits.

@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Dialog, get, go, invalidate, send, useData } from '../core';
 import type { KbDecisions, KbRecognitionSettings, KbStudyAgent } from '../types';
+import { useRedrawSettings } from '../wiki/redraw';
+import { RedrawPicker } from './RedrawPicker';
 import { BUDGET } from './paperObjects';
 import { Dropdown, Failure, Row, Seg, Sheet, useJob } from './controls';
 import type { Choice, Group } from './controls';
@@ -43,8 +45,10 @@ function Decisions() {
   </>;
 }
 
+const selectedEffort = (engine?: string|null, effort?: string|null) =>
+  engine === 'opencode' && effort === 'default' ? null : effort || null;
 const choiceKey = (engine?: string|null, model?: string|null, effort?: string|null) =>
-  JSON.stringify([engine || null, model || null, effort || null]);
+  JSON.stringify([engine || null, model || null, selectedEffort(engine, effort)]);
 
 type ModelPick = {engine: KbStudyAgent['engine']; model: string | null; effort: string | null};
 const SAME_AS_CHATS = 'chats';
@@ -62,7 +66,7 @@ function modelChoices(providers: Array<Provider>) {
         if (!model.visible || model.engine !== engine) {continue;}
         for (const effort of model.reasoning.length ? model.reasoning : [null]) {
           const id = choiceKey(engine, model.id, effort);
-          choices.set(id, {engine, model:model.id, effort});
+          choices.set(id, {engine, model:model.id, effort:selectedEffort(engine,effort)});
           options.push([id, (model.displayName || model.id) + (effort ? ' · ' + effort : ''), provider.name]);
         }
       }
@@ -80,6 +84,7 @@ export default function Defaults() {
   const { busy, run } = useJob();
   const study = useCards();
   const {groups, choices} = useMemo(() => modelChoices(models.providers),[models.providers]);
+  const redraw = useRedrawSettings();
   const defaultAgent = prefs?.default;
   const last = defaultAgent && prefs?.last_choices[defaultAgent];
   const current = models.providers.flatMap(p => p.models).find(m => m.engine === defaultAgent &&
@@ -92,7 +97,7 @@ export default function Defaults() {
   const values = BUDGET.map(value => value * 1000);
   const budget = setting?.wiki_budget_characters;
   return <>
-    {[...models.failures,wiki,recognition,study].map((load,i) => <Failure key={i} {...load}/>)}
+    {[...models.failures,wiki,recognition,study,redraw].map((load,i) => <Failure key={i} {...load}/>)}
     <Sheet tab="models" controls={{
       'default-agent': <Seg label="Default agent" value={defaultAgent} disabled={!prefs || busy || models.prefs.loading}
         items={[[ 'codex','Codex'],['claude_code','Claude Code',unsupported],['hermes','Hermes'],['opencode','OpenCode']]}
@@ -114,6 +119,7 @@ export default function Defaults() {
           <button type="button" role="radio" key={v} disabled={!setting || busy} aria-checked={budget === v}
             onClick={() => run(() => saveWiki({wiki_budget_characters:v}))}><i/><span>{v/1000}k</span></button>)}</div></>,
       decisions: <Decisions/>,
+      'redraw-model': <RedrawPicker providers={models.providers} settings={redraw.data}/>,
       'study-model': <Dropdown label="Study model" groups={studyGroups} value={study.data && (own ? choiceKey(own.engine, own.model, own.effort) : SAME_AS_CHATS)}
         placeholder={[own?.model, own?.effort].filter(Boolean).join(' · ')} disabled={busy || !study.data}
         onChange={key => {

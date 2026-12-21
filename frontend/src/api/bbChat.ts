@@ -46,7 +46,13 @@ export interface BbLiveAssistantText {
   }>;
 }
 
+export type BbLocalEvidence = { matched: number; read: number; failed: boolean; partial: boolean; verified: boolean };
+
 export interface BbChatAssistant {
+  bbLocalEvidence?: BbLocalEvidence;
+  withheld?: boolean;
+  withheldReason?: 'sources';
+  replaced?: boolean;
   requestId?: string;
   turnId: string;
   /** A later user request accepted into an already running native turn. */
@@ -77,7 +83,7 @@ export interface BbChatSend {
   requestId: string;
   startedAt?: number;
   chatId?: string;
-  input: KbMessageInput;
+  input: KbMessageInput & { reader_anchor?: string; sources_revision?: string };
   context: KbOpenContext;
   providerId?: BbChatProvider;
   model?: string | null;
@@ -88,7 +94,8 @@ export interface BbChatSend {
 }
 
 export type BbSourcePreview = { kind: 'sources'; sources: Array<{ kind: 'mention' | 'attachment' | 'quote'; index: number;
-  state: 'included' | 'partial' | 'unavailable' | 'omitted'; reason?: string }>; requires_visual: boolean; can_text_only: boolean };
+  state: 'included' | 'partial' | 'unavailable' | 'omitted'; reason?: string; from_seg?: number;
+  start_char?: number; useful_chars?: number; packet_chars?: number }>; revision?: string; requires_visual: boolean; can_text_only: boolean };
 export type BbPreviewRequest = Omit<BbChatSend, 'op' | 'requestId' | 'startedAt'> & { op: 'previewSources' };
 
 export type BbChatRequest = BbChatSend | BbPreviewRequest

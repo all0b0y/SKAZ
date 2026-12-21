@@ -89,7 +89,7 @@ export interface BbThreads extends CapabilityThreads {
     respond(args: ThreadRef & { interactionId: string; response: BbJson }): Promise<BbJson>;
   };
   events: {
-    list(args: ThreadQuery & { afterSeq?: number; limit?: number; order?: 'asc' | 'desc'; types?: ReadonlyArray<string> }): Promise<BbJson>;
+    list(args: ThreadQuery & { afterSeq?: number; beforeSeq?: number; limit?: number; order?: 'asc' | 'desc'; types?: ReadonlyArray<string> }): Promise<BbJson>;
     wait(args: ThreadQuery & { type: string; waitMs?: number; afterSeq?: number }): Promise<BbJson>;
   };
 }

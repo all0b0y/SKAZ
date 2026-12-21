@@ -127,15 +127,18 @@ export default function Explore() {
   const checks = usePaperChecks(p.run);
   const search = useSearch(checks.data?.find(running));
   const input = useRef<HTMLInputElement>(null);
-  const [filter, show] = useState<Filter>(filters.find(([id]) => id === p.tab)?.[0] ?? 'all');
-  useEffect(() => {
-    const next = filters.find(([id]) => id === p.tab)?.[0];
-    if (next) { show(next); select(undefined); }
-  }, [p.tab]);
+  const routeFilter = filters.find(([id]) => id === p.tab)?.[0];
+  const [lastRoute, rememberRoute] = useState(routeFilter);
+  const [filter, show] = useState<Filter>(routeFilter ?? 'all');
   const [years, setYears] = useState<Years>();
   const dates = useMemo(() => years && dateWindow(years),[years]);
   const [revisions, revise] = useState(new Map<string,KbPublicationDate>());
   const [sel, select] = useState<string>();
+  // A link from chat must not paint the previously selected paper under a new tab.
+  if (routeFilter !== lastRoute) {
+    rememberRoute(routeFilter);
+    if (routeFilter) { show(routeFilter); select(undefined); }
+  }
   const [imports, setImports] = useState(new Map<string,string>());
   const added = new Set(results.items.filter(f => imports.has(f.work.id)).map(f => f.id));
   const [hidden, setHidden] = useState(new Set<string>());

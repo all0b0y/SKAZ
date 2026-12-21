@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from ..markdown.text import name_key
@@ -14,6 +15,29 @@ _PUBLISHER_DOI = re.compile(r"/doi/(?:abs/|full/|pdf/|epdf/)?(10\.\d{4,9}/[^?#\s
 def search_key(text: str) -> str:
     """Do not relax filenames, source identity or the verbatim snippet."""
     return name_key(text).replace("ё", "е")
+
+
+_HYPHENS = str.maketrans("‐‑‒–−", "-----")
+
+
+def identifiers(query: str) -> tuple[re.Pattern[str], ...]:
+    """Match alphanumeric codes and standalone numbers. A trailing * explicitly means prefix."""
+    normalized = unicodedata.normalize("NFC", query).translate(_HYPHENS).strip()
+    if normalized.isdecimal():
+        return (re.compile(r"(?<!\w)" + normalized + r"(?!\w)"),)
+    tokens = re.findall(r"\w+(?:-\w+)*\*?", normalized)
+    return tuple(
+        re.compile(r"(?<![\w-])" + re.escape(token.rstrip("*").casefold())
+                   + ("" if token.endswith("*") else r"(?![\w-])"))
+        for token in dict.fromkeys(tokens)
+        if any(c.isdigit() for c in token) and any(c.isalpha() for c in token)
+    )
+
+
+def matches_identifiers(text: str, query: str) -> bool:
+    """Keep the code's boundaries, hyphens, script and leading zeros across all indexes."""
+    haystack = unicodedata.normalize("NFC", text).translate(_HYPHENS).casefold()
+    return all(pattern.search(haystack) for pattern in identifiers(query))
 
 
 def url_key(url: str | None) -> str | None:

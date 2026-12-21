@@ -32,6 +32,14 @@ class CardChanged(PdfRejected):
     pass
 
 
+def revision_name(meta: dict[str, object]) -> str:
+    """The refreshed representation never overwrites the original portable card."""
+    digest = meta.get("stored_sha256")
+    if meta.get("card_revision") == 2 and isinstance(digest, str) and re.fullmatch("[a-f0-9]{64}", digest):
+        return f"material-{digest}.html"
+    return CARD_NAME
+
+
 def _stamp(file: BinaryIO) -> str:
     info = os.fstat(file.fileno())
     return ":".join(
@@ -97,19 +105,20 @@ def open_card(kb: KnowledgeService, record: MaterialRecord) -> Iterator[CardWind
         raise CardChanged('The stored material is outside its authorized folder.')
     if sys.platform != 'win32' and directory.resolve() != directory:
         raise CardChanged('The stored material is outside its authorized folder.')
+    name = revision_name(record.origin or {})
     expected = (record.origin or {}).get('stored_sha256')
     if not isinstance(expected, str) or not re.fullmatch('[a-f0-9]{64}', expected):
         raise CardChanged('The document has no verified intake revision.')
     try:
         if sys.platform == 'win32':
-            card_path = directory / CARD_NAME
+            card_path = directory / name
             if directory.is_symlink() or card_path.is_symlink():
                 raise OSError('Symlinked card path')
             fd = os.open(card_path, os.O_RDONLY | getattr(os, 'O_BINARY', 0))
         else:
             parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
-                fd = os.open(CARD_NAME, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+                fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
             finally:
                 os.close(parent)
     except OSError as error:

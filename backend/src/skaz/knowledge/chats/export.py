@@ -94,7 +94,7 @@ class _Labels:
             return md.link(title, url)
         return self.sources.add(title, quote(url, safe="/:#?@!$&'*+,;=%~"))
 
-    def cite(self, material_id: str, seg: int) -> str:
+    def cite(self, material_id: str, seg: int, status: str | None = None) -> str:
         record = self.kb.material_repo.get(material_id)
         if record is None:
             from ..api.citation_details import Details, citation_details
@@ -114,7 +114,8 @@ class _Labels:
             elif fragment.page is not None:
                 where = f" · p. {fragment.page}"
         path = quote(f"{record.rel_dir}/{record.source_file}")
-        return self.link(f"{record.title}{where}", f"{path}#^seg-{seg}")
+        note = {"mismatch": " [quote mismatch]", "short": " [quote too short]"}.get(status or "", "")
+        return self.link(f"{record.title}{where}", f"{path}#^seg-{seg}") + note
 
     def time(self, material_id: str, seg: int) -> str | None:
         found = self.kb.material_repo.fragment_map({(material_id, seg)}).get((material_id, seg))
@@ -127,7 +128,7 @@ class _Labels:
         times: list[str | None] = []
         for source in part.sources:
             if isinstance(source, MaterialSource):
-                labels.append(self.cite(source.material_id, source.seg))
+                labels.append(self.cite(source.material_id, source.seg, source.quote_status))
                 times.append(self.time(source.material_id, source.seg))
             elif isinstance(source, PageSource):
                 labels.append(self.page(PagePart(source.page_id, source.block_id, source.title, source.kind)))
@@ -160,7 +161,7 @@ def _render_parts(parts: Sequence[Part], labels: _Labels) -> str:
         if isinstance(part, TextPart):
             out.append(part.text)
         elif isinstance(part, CitePart):
-            chip(labels.cite(part.material_id, part.seg))
+            chip(labels.cite(part.material_id, part.seg, part.quote_status))
         elif isinstance(part, WebCitePart):
             chip(labels.link(part.title or part.url, part.url))
         elif isinstance(part, PagePart):

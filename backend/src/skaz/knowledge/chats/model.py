@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal, cast
 
 from ..agents.engine import HERMES_FALLBACK_POLICY_UNAVAILABLE, EngineId, FailureCode, FailureKind
-from ..answer_blocks.part import BlockPart, block_from_json, block_to_json
+from ..answer_blocks.part import BlockPart, QuoteStatus, block_from_json, block_to_json, saved_quote_status
 from ..answer_blocks.part import WebCitePart as WebCitePart
 from .fix_part import WikiFixPart, fix_from_json, fix_to_json
 
@@ -63,6 +63,8 @@ class CitePart:
     seg: int
     #: The verbatim words of the fragment the agent relied on, checked; ``None`` = the whole fragment.
     quote: str | None = None
+    quote_status: QuoteStatus | None = None
+    claim_status: Literal["supported", "contradicted", "unverified"] | None = None
 
 
 @dataclass(frozen=True)
@@ -185,7 +187,8 @@ def part_to_json(part: Part) -> dict[str, Any]:
             result["frame_citations"] = [asdict(frame) for frame in part.frame_citations]
         return result
     if isinstance(part, CitePart):
-        return {"type": "cite", "material_id": part.material_id, "seg": part.seg, "quote": part.quote}
+        return {"type": "cite", "material_id": part.material_id, "seg": part.seg, "quote": part.quote,
+                **({"quote_status": part.quote_status} if part.quote_status else {})}
     if isinstance(part, WebCitePart):
         return {"type": "web_cite", **asdict(part)}
     if isinstance(part, PagePart):
@@ -239,7 +242,8 @@ def part_from_json(data: Mapping[str, Any]) -> Part | None:
                        for frame in data.get("frame_citations", ()))
         return TextPart(str(data.get("text", "")), frames)
     if kind == "cite":
-        return CitePart(str(data["material_id"]), int(data["seg"]), _optional(data.get("quote")))
+        return CitePart(str(data["material_id"]), int(data["seg"]), _optional(data.get("quote")),
+                        saved_quote_status(data.get("quote_status")))
     if kind == "web_cite":
         return WebCitePart.from_json(data)
     if kind == "page":

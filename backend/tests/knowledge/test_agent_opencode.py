@@ -44,6 +44,7 @@ from skaz.knowledge.agents.opencode import (
     MODEL_UNAVAILABLE,
     NO_PROVIDER,
     OPENCODE_POLICY,
+    TOOL_BLOCKED,
     OpenCodeEngine,
     classify_error,
     ensure_private_folder,
@@ -367,7 +368,7 @@ async def test_a_tool_outside_skaz_stops_the_run(tmp_path: Path) -> None:
             "status": "pending", "locations": [], "rawInput": {"command": "ls ~"}}
     engine, fake = engine_for(tmp_path, scenario(updates=[bash], hang=True), mcp=RecordingMcp())
     events = await asyncio.wait_for(drain(engine, turn()), 20)
-    assert events == [Failed("run-1", "incompatible", LIMITS_NOT_APPLIED)]
+    assert events == [Failed("run-1", "other", TOOL_BLOCKED, retry_blocked=True)]
     assert fake.received("session/cancel")
 
 
@@ -723,18 +724,106 @@ async def test_v2_continue_refreshes_mcp_access_and_preserves_start_instructions
     await engine.delete_session(session_id)
 
 
+@pytest.mark.parametrize("tool", ["outside_fixture", "skaz_search"])
+async def test_study_preview_rejects_unsolicited_tools_without_an_update_or_retry(
+    tmp_path: Path, tool: str,
+) -> None:
+    from skaz.knowledge.study.deck_agent import _SCHEMA
+    from skaz.knowledge.wiki.agent import AgentCaller, WikiJobFailed
+
+    update = {"sessionUpdate": "tool_call", "toolCallId": "stub1", "name": tool,
+              "title": "Private text", "status": "pending", "rawInput": {}}
+    engine, fake = engine_for(tmp_path, v2_scenario(updates=[update], hang=True))
+    caller = AgentCaller(engine, "study-deck", model=V2_ID, retry_delays_s=(0,))
+    with pytest.raises(WikiJobFailed) as failure:
+        await asyncio.wait_for(caller.ask("Cards", [TurnMessage("user", "Local example")], _SCHEMA), 20)
+    await engine.settle_history()
+    assert "tool" in failure.value.message and "not allowed" in failure.value.message
+    assert "Update OpenCode" not in failure.value.message
+    assert "couldn't start" not in failure.value.message
+    assert "Private text" not in failure.value.message
+    assert failure.value.code is None
+    assert len(fake.received("session/prompt")) == 1
+    assert len(fake.received("session/cancel")) == 1
+
+
+async def test_v2_unverified_session_mode_is_refused_before_a_prompt(tmp_path: Path) -> None:
+    plan = v2_scenario(updates=[])
+    session = copy.deepcopy(plan["session_new"])
+    for option in session["configOptions"]:
+        if option["id"] == "mode":
+            option["currentValue"] = "other"
+    plan["session_new"] = session
+    engine, fake = engine_for(tmp_path, plan)
+    [failed] = await drain(engine, turn(tools=None, model=V2_ID))
+    assert isinstance(failed, Failed) and failed.kind == "incompatible" and failed.unsent
+    assert "mode" in failed.message and "Update OpenCode" not in failed.message
+    assert not fake.received("session/prompt")
+
+
 async def test_v2_tool_technical_name_takes_precedence_over_title(tmp_path: Path) -> None:
     update = {"sessionUpdate": "tool_call", "toolCallId": "outside", "name": "execute",
               "title": "skaz_search", "status": "in_progress", "rawInput": {"code": "x"}}
     engine, fake = engine_for(tmp_path, v2_scenario(updates=[update], hang=True), mcp=RecordingMcp())
-    assert await drain(engine, turn(model=V2_ID)) == [Failed("run-1", "incompatible", LIMITS_NOT_APPLIED)]
+    [blocked] = await drain(engine, turn(model=V2_ID))
+    assert blocked == Failed("run-1", "other", TOOL_BLOCKED, retry_blocked=True)
     assert fake.received("session/cancel")
+
+
+def test_reject_ambiguous_or_unqualified_tool_name() -> None:
+    from skaz.knowledge.agents.opencode import _granted_tool
+
+    grants = frozenset({"skaz_search", "search"})
+    assert _granted_tool("skaz_search", grants) is None
+    assert _granted_tool("search", grants) is None
+    assert _granted_tool("skaz_skaz_search", grants) == "skaz_search"
+    assert _granted_tool("skaz_skaz_skaz_search", grants) is None
+
+
+@pytest.mark.parametrize("wire_name", ["skaz_search", "skaz_skaz_search"])
+async def test_opencode_canonical_name_for_an_already_prefixed_grant(
+    tmp_path: Path, wire_name: str,
+) -> None:
+    updates = [
+        {"sessionUpdate": "tool_call", "toolCallId": "one", "status": "in_progress",
+         "title": wire_name, "rawInput": {"query": "example"}},
+        {"sessionUpdate": "tool_call_update", "toolCallId": "one", "status": "completed",
+         "name": "skaz_skaz_search", "rawOutput": "ok"},
+    ]
+    mcp = RecordingMcp()
+    engine, fake = engine_for(tmp_path, scenario(updates=updates), mcp=mcp)
+    tool = ToolSpec("skaz_search", "Search", {"type": "object"})
+    events = await drain(engine, turn(tools=(tool,)))
+    assert isinstance(events[-1], Completed)
+    assert [event.name for event in events if isinstance(event, ToolCall)] == ["skaz_search"]
+    assert not fake.received("session/cancel")
+    assert mcp.granted == [("run-1", ("skaz_search",))] and mcp.revoked == ["run-1"]
+
+
+@pytest.mark.parametrize("prefix", [True, False])
+async def test_only_the_exact_mcp_grant_for_this_turn_is_accepted(tmp_path: Path, prefix: bool) -> None:
+    calls: list[dict[str, Any]] = [{
+        "sessionUpdate": "tool_call", "toolCallId": "one", "status": "pending",
+        "name": "skaz_search" if prefix else "skaz_ungranted", "rawInput": {},
+    }]
+    if prefix:
+        calls.append({"sessionUpdate": "tool_call_update", "toolCallId": "one", "status": "pending",
+                      "name": "outside", "rawInput": {}})
+    mcp = RecordingMcp()
+    engine, fake = engine_for(tmp_path, v2_scenario(updates=calls, hang=True), mcp=mcp)
+    [blocked] = await drain(engine, turn(model=V2_ID))
+    assert blocked == Failed("run-1", "other", TOOL_BLOCKED, retry_blocked=True)
+    assert fake.received("session/cancel")
+    assert mcp.revoked == ["run-1"]
 
 
 async def test_v2_run_without_tools_needs_no_mcp_config(tmp_path: Path) -> None:
     engine, fake = engine_for(tmp_path, v2_scenario(updates=[]))
     assert isinstance((await drain(engine, turn(model=V2_ID, tools=None)))[-1], Completed)
-    assert "mcp" not in json.loads(acp_start(fake)["run_config"])
+    config = json.loads(acp_start(fake)["run_config"])
+    assert "mcp" not in config
+    assert config["agent"]["skaz"]["permission"] == {"*": "deny", "skaz_*": "deny"}
+    assert config["agent"]["skaz"]["tools"] == {"*": False, "skaz_*": False}
     assert fake.received("session/new")[0]["params"]["mcpServers"] == []
 
 

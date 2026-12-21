@@ -488,24 +488,33 @@ class SearchRulesStore:
                 grant = connection.execute("SELECT 1 FROM web_search_grants WHERE chat_id = ?",
                                            (chat_id,)).fetchone()
                 rules = replace(rules, web_mode="allow" if grant else "ask")
-            if rules.mode == "agent":
-                return replace(rules, eligible=frozenset(), folders=frozenset())
-            selected = frozenset(rules.sources) if rules.sources_only else None
-            eligible = selected
-            folders: frozenset[str] | None = None
-            if rules.mode == "wiki":
-                ids = frozenset(r[0] for r in connection.execute("SELECT id FROM pages"))
-                eligible = ids if selected is None else selected & ids
-                folders = frozenset()
-            elif rules.mode == "materials" or selected:
-                pairs = connection.execute("SELECT id, folder_id FROM materials")
-                ids = frozenset(item for item, folder in pairs
-                                if selected is None or item in selected or folder in selected)
-                eligible = ids if rules.mode == "materials" or selected is None else ids | selected
-                if selected:
-                    folders = frozenset(r[0] for r in connection.execute("SELECT id FROM folders")
-                                        if r[0] in selected)
-            return replace(rules, eligible=eligible, folders=folders)
+            return self._resolve_sources(connection, rules)
+
+    def for_preview(self, rules: ChatRules) -> ChatRules:
+        """Home has no chat ID. Resolve its local sources exactly as a stored chat, without grants."""
+        with self.db.read() as connection:
+            return self._resolve_sources(connection, rules)
+
+    @staticmethod
+    def _resolve_sources(connection: sqlite3.Connection, rules: ChatRules) -> ChatRules:
+        if rules.mode == "agent":
+            return replace(rules, eligible=frozenset(), folders=frozenset())
+        selected = frozenset(rules.sources) if rules.sources_only else None
+        eligible = selected
+        folders: frozenset[str] | None = None
+        if rules.mode == "wiki":
+            ids = frozenset(r[0] for r in connection.execute("SELECT id FROM pages"))
+            eligible = ids if selected is None else selected & ids
+            folders = frozenset()
+        elif rules.mode == "materials" or selected:
+            pairs = connection.execute("SELECT id, folder_id FROM materials")
+            ids = frozenset(item for item, folder in pairs
+                            if selected is None or item in selected or folder in selected)
+            eligible = ids if rules.mode == "materials" or selected is None else ids | selected
+            if selected:
+                folders = frozenset(r[0] for r in connection.execute("SELECT id FROM folders")
+                                    if r[0] in selected)
+        return replace(rules, eligible=eligible, folders=folders)
 
     def set_chat(self, chat_id: str, rules: ChatRules, *, update_grant: bool = False) -> ChatRules:
         before = self.chat(chat_id)

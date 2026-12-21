@@ -16,7 +16,7 @@ from typing import Any
 
 from ...native_io import disk_call
 from ..agents.background_registry import BackgroundLookup
-from ..agents.engine import AgentTurn, Failed, TurnMessage, collect
+from ..agents.engine import AgentTurn, Failed, TurnMessage, background_effort, collect
 from ..chats.store import ChatRepository
 from ..errors import KnowledgeError
 from ..service import KnowledgeService
@@ -57,7 +57,7 @@ def make_judge(kb: KnowledgeService, registry: Callable[[], BackgroundLookup]) -
                 raise KnowledgeError("The chat of this test is gone.")
             engine_id, model, effort = chat.engine, chat.model, chat.effort
         engine = await registry().require_known(engine_id)
-        model, effort = _offered(registry(), engine_id, model, effort)
+        model, effort = _offered(registry(), engine_id, model, background_effort(engine_id, effort))
         turn = AgentTurn(
             run_id=f"judge-{uuid.uuid4().hex[:12]}",
             messages=(TurnMessage("user", call.data),),

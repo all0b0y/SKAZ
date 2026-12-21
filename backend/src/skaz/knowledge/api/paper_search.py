@@ -14,7 +14,9 @@ from fastapi import APIRouter, Query
 
 from ..index.keys import search_key
 from ..index.names import label_rows
+from ..index.recovery import alternatives
 from ..index.search import fts_query
+from ..index.search import search as search_index
 from ..service import KnowledgeService
 from ..sources.material_search import search_materials
 from ..store.schema.chats import WIKI_STUDY_CHAT_ID
@@ -103,8 +105,17 @@ async def mentions(kb: KbDep, q: Annotated[str, Query(max_length=200)] = "",
 def _search(kb: KnowledgeService, query: str, limit: int) -> dict[str, Any]:
     start = perf_counter()
     library = kb.require().library_id
-    hits = kb.search(query, limit=limit)
+    hits = search_index(kb.db, query, limit=limit, evidence=True)
     titles, _ = search_materials(kb.db, query, limit=limit)
+    method = ""
+    if not (hits.degraded or titles or hits.fragments or hits.pages or hits.blocks):
+        for candidate, alternative in alternatives(kb.db, query):
+            hits = search_index(kb.db, alternative, limit=limit, evidence=True)
+            titles, _ = search_materials(kb.db, alternative, limit=limit)
+            if hits.degraded or titles or hits.fragments or hits.pages or hits.blocks:
+                method = candidate
+                break
+    matched = {item.id: item.matched_field for item in titles}
     materials = list(dict.fromkeys([r.id for r in titles] + [f.material_id for f in hits.fragments]))[:limit]
     pages = list(dict.fromkeys([p.id for p in hits.pages] + [b.page_id for b in hits.blocks]))[:limit]
     with kb.db.read() as db:
@@ -152,7 +163,9 @@ def _search(kb: KnowledgeService, query: str, limit: int) -> dict[str, Any]:
                     ORDER BY seq DESC LIMIT 1) last
               FROM json_each(?) j JOIN chat_threads t ON t.id=j.value ORDER BY j.key
         """, (json.dumps(chat_ids),)).fetchall()
-    return {"materials": [dict(m, refs=json.loads(m["refs"])) for m in mats],
+    return {"materials": [dict(m, refs=json.loads(m["refs"]), matched_field=matched.get(m["id"], "text"))
+                          for m in mats],
+            **({"match_method": method, "matched_query": hits.query} if method else {}),
             "wiki": [dict(p, links=json.loads(p["links"])) for p in wiki], "limit": limit,
             "study": list(map(dict, study)), "chats": list(map(dict, chats)),
             "degraded": hits.degraded, "elapsed": round((perf_counter() - start) * 1000, 3)}

@@ -18,7 +18,8 @@ import { conversationChain, historicalId, shareableMessageText } from './chatCon
 import { hasBbChatSdk } from './chatSdk';
 import { BbChatError, createBbChatService } from './chatService';
 import { projectChatRows } from './chatTimeline';
-import { readChatReceipts } from './chatReceipts';
+import { applyChatReceipts, readChatReceipts } from './chatReceipts';
+import { availableTokens } from './chatWatch';
 import type { BbAnswerPresentation, BbSourceRef } from './chatTimeline';
 import { hasLiveSkazMcpGrant, keepSkazMcpInstructions, removeSkazMcpGrant, skazMcpGrantChange, writeSkazMcpGrant } from './grants';
 import type { SkazMcpGrant } from './grants';
@@ -220,8 +221,11 @@ export function createProductBbChatService(options: ProductChatOptions) {
           const completed = new Set([...outcome].flatMap(([id, state]) => state === 'done' ? [id] : []));
           const messages = await projectChatRows(timeline.rows, {
             engine: null, model: null, live: false, threadId, beforePartialTurnId: timeline.beforePartialTurnId,
-            completedAnswerTurns: completed, turnOutcomes: outcome, inputBoundaries: receipts.boundaries, resolveSources: async () => [],
+            completedAnswerTurns: completed, turnOutcomes: outcome, inputBoundaries: receipts.boundaries, preserveSourceTokens: true, resolveSources: async () => [],
           });
+          await applyChatReceipts(receipts,messages,source,bindings,()=>{
+            if (session !== bootstrap.getSession()) {throw new BbChatError('BB_LIBRARY_CHANGED','The active library changed.');}
+          },false,true);
           const match = messages.find(item => item.role === 'assistant' && item.state === 'done' && (prior
             ? historicalId(source.chat_id, item.id) === answerId
               || item.bbAssistant?.fragments.some(({ id }) => historicalId(source.chat_id, id) === answerId)
@@ -248,7 +252,7 @@ export function createProductBbChatService(options: ProductChatOptions) {
     return answer;
   }
   interface StoredInputs {
-    inputs: Record<string, KbMessageInput>; contexts?: Record<string, KbOpenContext>; study_ids?: Record<string, Array<string>>;
+    inputs: Record<string, KbMessageInput>; withheld?: Array<string>; changed?: Array<string>; contexts?: Record<string, KbOpenContext>; study_ids?: Record<string, Array<string>>;
     files?: Record<string, Array<{id: string; name: string}>>;
   }
   const readInputs = (binding: BbChatBinding, ids: Array<string>) =>
@@ -276,7 +280,10 @@ export function createProductBbChatService(options: ProductChatOptions) {
       ]);
       const ready = new Set([...outcomes].flatMap(([id, state]) => state === 'done' ? [id] : []));
       const publicRows = await projectChatRows(page.rows, { engine: null, model: null, live: false, threadId, turnOutcomes: outcomes,
-        completedAnswerTurns: ready, inputBoundaries: receipts.boundaries, resolveSources: async () => [] });
+        completedAnswerTurns: ready, inputBoundaries: receipts.boundaries, preserveSourceTokens: true, resolveSources: async () => [] });
+      await applyChatReceipts(receipts,publicRows,other,bindings,()=>{
+        if (session !== bootstrap.getSession()) {throw new BbChatError('BB_LIBRARY_CHANGED','The active library changed.');}
+      },false,true);
       let truncated = !!page.timelinePage.olderCursor || publicRows.length > 8;
       const messages = publicRows.flatMap(message => {
         if (message.role === 'system' || message.state !== 'done' || message.bbAssistant?.beforePartial) { return []; }
@@ -310,6 +317,8 @@ export function createProductBbChatService(options: ProductChatOptions) {
       const chat_context = await contextForChats(request, bound ?? undefined);
       if (session !== bootstrap.getSession()) { throw new BbChatError('BB_LIBRARY_CHANGED', 'The active library changed.'); }
       const preview = await backend.request<Omit<BbSourcePreview, 'kind'>>('POST', `${BASE}/preview`, {
+        available_tokens: bound && hasBbChatSdk(session.client)
+          ? availableTokens(session.client, bound.thread_id, bound.provider_id, request.model ?? bound.model) : undefined,
         chat_id: bound?.chat_id ?? (adoption ? request.chatId : undefined), input: { ...request.input, context: request.context }, chat_context, answer,
         ...(!bound && { scope: adoption?.scope ?? request.scope, search_rules: request.searchRules,
           project_id: session.projectId, host_id: session.hostId }),
@@ -445,18 +454,24 @@ export function createProductBbChatService(options: ProductChatOptions) {
     },
     async compose(binding, request) {
       const answer = await selectedAnswer(binding, request);
+      const client = bootstrap.getSession()?.client;
       // A plan edit is sent separately from any accompanying user message.
       // It may steer an active turn or resume a chat after the agent stops.
       const { input } = request;
       const planEdit = !input.selection && !input.mentions.length && !input.quotes.length
         && !input.attachments.length && planChangeNote(input.text);
       try {
-        const { text } = await backend.request<{ text: string }>('POST', `${BASE}/compose`, {
+        const { text, question, evidence } = await backend.request<{ text: string; question?: string; evidence?: string }>('POST', `${BASE}/compose`, {
+          available_tokens: client && hasBbChatSdk(client)
+            ? availableTokens(client, binding.thread_id, binding.provider_id, request.model ?? binding.model) : undefined,
           ...tuple(binding), request_id: request.requestId, input: { ...request.input, context: request.context }, answer,
           ...(planEdit ? { plan_change: true } : { defer_profile: true }), chat_context: await contextForChats(request, binding),
         });
-        return text;
+        return question === undefined && evidence === undefined ? text : { text, question, evidence };
       } catch (error) {
+        if (error instanceof BbBackendError && (error.code === 'BB_SOURCES_CHANGED' || error.code === 'BB_READER_CHANGED')) {
+          throw new BbChatError(error.code, 'The selected material changed. Review it before sending.');
+        }
         if (error instanceof BbBackendError && error.code === 'BB_VISUAL_UNAVAILABLE') {
           throw new BbChatError(error.code, 'This agent cannot see the requested visual source. Choose text-only to send the transcript.');
         }
@@ -465,7 +480,8 @@ export function createProductBbChatService(options: ProductChatOptions) {
         }
         if (error instanceof BbBackendError && error.code && [
           'BB_MENTION_UNAVAILABLE', 'BB_QUOTE_UNAVAILABLE', 'BB_ATTACHMENT_UNAVAILABLE', 'BB_SELECTION_UNAVAILABLE',
-          'BB_CONTEXT_LIMIT', 'BB_ME_CHANGED',
+          'BB_CONTEXT_LIMIT', 'BB_ME_CHANGED', 'BB_PAGE_MISSING', 'BB_PAGE_NO_TEXT', 'BB_SELECTION_LIMIT',
+          'BB_REGION_NO_TEXT', 'BB_MOMENT_NO_TEXT', 'BB_FULL_TEXT_REQUIRED', 'BB_SOURCE_NO_TEXT',
         ].includes(error.code)) {
           throw new BbChatError(error.code, 'The selected context changed. Review your sources and try again. Your draft is still here.');
         }

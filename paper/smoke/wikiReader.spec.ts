@@ -46,8 +46,11 @@ test('article tools, highlight drafts, colours, saved comments and Unicode quote
     await expect(tools.getByLabel(name, {exact:true})).toHaveAttribute('aria-pressed','false');
     await tools.getByLabel(name, {exact:true}).click();
   }
+  await tools.getByLabel('Bookmark page').click();
+  await expect(tools.getByLabel('Remove bookmark')).toHaveAttribute('aria-pressed','true');
   await page.getByRole('tab', {name:'Outline'}).click();
   await page.locator('.r50-toc button').first().click();
+  await expect(page.locator('.r50p__sheet').first()).toBeFocused();
   await page.getByRole('tab', {name:'Annotations'}).click();
   await tools.getByLabel('Colour').click();
   await page.getByRole('radio', {name:'Green'}).click();
@@ -80,6 +83,11 @@ test('article tools, highlight drafts, colours, saved comments and Unicode quote
   await tools.getByLabel('All materials').click();
   await open();
   await expect(form).toContainText('Review again');
+  await expect(tools.getByLabel('Remove bookmark')).toBeVisible();
+  await page.locator('.f52-side').getByRole('button',{name:'p. 1',exact:true}).click();
+  await expect(first).toBeFocused();
+  await tools.getByLabel('Remove bookmark').click();
+  await expect(tools.getByLabel('Bookmark page')).toBeVisible();
   await form.getByText('Review again').click();
   await form.getByText('Cancel').click();
   await mark.click();
@@ -138,7 +146,7 @@ readerTest('compare a vector plot, inspect and copy the data, save a figure and 
   await expect(clip).toHaveCount(0);
   const article = page.getByRole('toolbar', {name:'Reader tools'});
   await article.getByLabel('Select an area').click();
-  const original = page.locator('.r50p__sheet > div').first();
+  const original = page.locator('.r50p__sheet .f52-sel__stage').first();
   await expect(original.locator('svg image')).toBeAttached();
   await draw(page, original);
   await page.getByText('Redraw chart', {exact:true}).click();
@@ -157,12 +165,20 @@ readerTest('compare a vector plot, inspect and copy the data, save a figure and 
   const tools = page.getByRole('toolbar', {name:'Viewer tools'});
   await tools.getByLabel('Zoom in').click();
   await tools.getByLabel('Zoom out').click();
-  await tools.getByLabel('Rotate').click();
+  const photo = page.locator('.m52i__img img');
+  await expect.poll(()=>photo.evaluate(node=>{const img=node.closest('img');return !!img?.complete && img.naturalWidth>0;})).toBe(true);
+  for (const label of ['Rotate left','Rotate right','Flip horizontal','Flip vertical']) {
+    const button = tools.getByLabel(label,{exact:true});
+    await button.click();
+    if (label.startsWith('Flip')) {await expect(button).toHaveAttribute('aria-pressed','true');}
+  }
+  await expect(tools.getByLabel('Reset orientation')).toBeVisible();
+  await tools.getByLabel('Reset orientation').click();
+  await expect(tools.getByLabel('Reset orientation')).toHaveCount(0);
   await tools.getByText('Fit').click();
   await tools.getByLabel('Show the text SKAZ found').click();
   await tools.getByLabel('Select text').click();
   await tools.getByLabel('Select an area').click();
-  const photo = page.locator('.m52i__img img');
   await draw(page, photo);
   await page.getByLabel('Clear the area').click();
   await draw(page, photo);
@@ -184,6 +200,9 @@ readerTest('compare a vector plot, inspect and copy the data, save a figure and 
   await tools.getByText('Create note').click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('No passages to draft from');
+  await expect(dialog.getByLabel('Title')).toBeEditable();
+  await expect(dialog.getByLabel('Note')).toBeEditable();
+  await expect(dialog.getByText('Generate draft')).toHaveCount(0);
   await dialog.getByText('Discard').click();
   await tools.getByText('Create note').click();
   await dialog.getByLabel('Title').fill('About the curve');
@@ -195,9 +214,10 @@ readerTest('compare a vector plot, inspect and copy the data, save a figure and 
 });
 
 readerTest('local playback, seek, keyboard shortcuts, transcript and replay a queue of moments', async ({page}) => {
-  await showInput(page, 'Offline two hour recording');
+  await showInput(page, 'Offline two hour video');
   const media = page.locator('video');
   await expect.poll(() => media.evaluate(el => el.closest('video')?.duration)).toBe(7200);
+  await expect.poll(() => media.evaluate(el => el.closest('video')?.videoWidth)).toBe(96);
   const player = page.locator('.m52[data-kind=video]');
   await expect(player.locator('.m52v__frame > *')).toHaveCount(1);
   await expect(player.locator('.m52v__frame > video[controls]')).toBeVisible();
@@ -260,4 +280,15 @@ readerTest('local playback, seek, keyboard shortcuts, transcript and replay a qu
   await page.getByLabel('Follow the video').check();
   await expect(page.locator('.m52t [data-on]')).toBeInViewport();
   await expect(page.locator('.m52t [data-on]')).toContainText('1:30:00');
+});
+
+
+readerTest('WAV with synthetic transcript opens in reading mode and retains source timestamps',async ({page})=>{
+  await showInput(page,'Offline two hour recording');
+  const view = page.locator('.r50p__pages');
+  await expect(view).toBeVisible();
+  await expect(view.locator('[data-fragment]').first()).toContainText('Sample passage number 1.');
+  await expect(view.locator('.rdr-time').first()).toContainText('00:00');
+  await expect(view.locator('.rdr-time').nth(1)).toContainText('00:06');
+  await expect(page.locator('video,audio,iframe')).toHaveCount(0);
 });

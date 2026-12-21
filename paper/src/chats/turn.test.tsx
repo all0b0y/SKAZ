@@ -11,7 +11,8 @@ import Rich from '../shared/rich'
 vi.mock('../shared/markdown', async load => ({ ...await load<{prepareMarkdown: () => void}>(),
   Formatted: (props: { text: string; marks?: ReadonlyArray<ReactNode> }) => <Rich {...props} inline={false} /> }))
 vi.mock('../core', () => ({ Icon: ({ name, className }: { name: string; className?: string }) => <svg data-icon={name} className={className} />, mark: vi.fn(), go: vi.fn() }))
-vi.mock('./SaveAnswer', () => ({ AnswerFooter: () => null }))
+const footer = vi.hoisted(() => vi.fn(() => null))
+vi.mock('./SaveAnswer', () => ({ AnswerFooter: footer }))
 vi.mock('../composer/references', () => ({ tokenLabel: vi.fn() }))
 vi.mock('./question', () => ({ ClosedQuestion: () => null }))
 vi.mock('./dialogs', () => ({ linkTo: vi.fn() }))
@@ -282,7 +283,27 @@ it('shows one stop before the first word, including when the turn is reopened', 
   check()
   change({...message([search('a','')]), state:'interrupted'})
   check()
+  change({...message([]), state:'interrupted', bbAssistant:{turnId:'a',withheld:true,fragments:[]}})
+  check()
   expect(screen.queryByRole('button',{name:'Retry delivery'})).toBeNull()
+})
+
+it.each(['en','ru'])('explains a hidden answer without a clock, retry or footer in %s', lang => {
+  const previous = document.documentElement.lang
+  document.documentElement.lang = lang
+  footer.mockClear()
+  try {
+    const answer:BbChatMessage = {...message([]),state:'interrupted',work_duration_ms:4000,
+      bbAssistant:{turnId:'a',withheld:true,withheldReason:'sources',fragments:[]}}
+    const {container} = render(<TurnView turn={{id:'turn',answers:[answer]}} index={0} last chatId="chat"
+      engine="codex" writable retry={vi.fn()} retryFailed />)
+    expect(screen.getByRole('status').textContent).toBe(lang === 'ru'
+      ? 'Ответ скрыт. Изменился доступ или недоступны исходные данные.'
+      : 'Answer hidden. Access changed or the source data is unavailable.')
+    expect(container.textContent).not.toMatch(/Stopped|Останов|4 s|4 с|Retry|Copy/iu)
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(footer).not.toHaveBeenCalled()
+  } finally {document.documentElement.lang = previous}
 })
 
 it('explains an incomplete reply only when the stopped turn contains an answer', () => {
@@ -672,5 +693,48 @@ it('localizes the activity summary, counts and different terminal outcomes',()=>
     expect(container.textContent).toContain('Прервано')
     expect(container.textContent).toContain('Отменено')
     expect(container.textContent).not.toMatch(/library|stopped|materials/iu)
+  } finally {document.documentElement.lang=lang}
+})
+
+it('reports the authorized first pass in order before provider steps without internal metadata',()=>{
+  const evidence={matched:4, read:2, partial:false, failed:false, verified:true}
+  const reply={...message([{...search('one',''),status:'done' as const,label:'Searched the library',found_materials:1}]),
+    state:'done' as const, bbAssistant:{turnId:'turn',fragments:[],bbLocalEvidence:evidence}}
+  const {container,change}=setup(reply,false)
+  fireEvent.click(container.querySelector('button.th__sum')!)
+  const labels=()=>Array.from(container.querySelectorAll('.call__lb'),el=>el.textContent)
+  expect(labels()).toEqual(['Searched the library · 4 sources','Read 2 sources','Calculation checked',
+    'Searched the library · 1 material'])
+  change({...reply})
+  expect(labels()).toHaveLength(4)
+  change({...reply,bbInputUnavailable:true})
+  expect(container.textContent).not.toMatch(/4 sources|Calculation checked|bbLocalEvidence|SKAZ local evidence/u)
+})
+
+it('makes a zero, incomplete and failed local search distinct and lets the user repeat the same question',()=>{
+  const lang=document.documentElement.lang
+  document.documentElement.lang='ru'
+  try {
+    const send = vi.fn(async()=>{})
+    const input={text:'Что такое метеорит?',attachments:[],mentions:[],quotes:[]}
+    const question={...message([]),id:'question',state:'done' as const,role:'user' as const,input}
+    const view=(failed=false,partial=false,unavailable=false)=><TurnView engine="opencode" index={0} chatId="chat"
+      last writable sendMessage={send} turn={{id:'turn',question:{...question,bbInputUnavailable:unavailable},answers:[
+        {...message([text]), state:'done',bbAssistant:{turnId:'a',fragments:[],
+          bbLocalEvidence:{matched:0,read:0,failed,partial,verified:false}}}]}}/>
+    const {container,rerender}=render(view())
+    fireEvent.click(container.querySelector('button.th__sum')!)
+    expect(container.textContent).toContain('Совпадений нет')
+    expect(container.textContent).not.toMatch(/0 источников|0 материалов|Ошибка/u)
+    rerender(view(false,true))
+    expect(container.textContent).toContain('Поиск завершён частично')
+    expect(container.textContent).not.toContain('Совпадений нет')
+    rerender(view(true,false,true))
+    expect(screen.queryByRole('button',{name:'Повторить вопрос'})).toBeNull()
+    rerender(view(true))
+    expect(container.textContent).toContain('Поиск в библиотеке недоступен')
+    expect(container.textContent).not.toContain('Совпадений нет')
+    fireEvent.click(screen.getByRole('button',{name:'Повторить вопрос'}))
+    expect(send).toHaveBeenCalledExactlyOnceWith(input.text)
   } finally {document.documentElement.lang=lang}
 })

@@ -10,7 +10,9 @@ import httpx
 import pytest
 
 from skaz.knowledge.agents.engine import ModelOption
+from skaz.knowledge.agents.fake import FakeEngine
 from skaz.knowledge.ingest import prompts
+from skaz.knowledge.ingest.settings import WIKI_EFFORT, WIKI_REMEMBERED
 from skaz.knowledge.markdown.source import FragmentInput
 
 from .ingest_support import PatternDetector, ScriptedWiki, add_material, block, cite, notes, settle
@@ -91,6 +93,35 @@ async def test_notes_parts_and_continuation_without_publication(
     with runtime.kb.db.read() as db:
         assert db.execute("SELECT * FROM wiki_execution").fetchall() == []
         assert db.execute("SELECT * FROM wiki_checkpoints").fetchall() == []
+
+
+async def test_opencode_default_draft_keeps_the_selected_wiki_model(
+    kb_app: Any, kb_client: httpx.AsyncClient,
+) -> None:
+    model = "openai/fixture"
+    wiki = ScriptedWiki(notes=[notes(("Prisms", [
+        block("from_source", "Prisms separate colours.", cite(1, FIRST)),
+    ]))])
+    wiki.engine = FakeEngine("opencode", script=wiki._answer,
+                             models=[ModelOption(model, "Choice", ("high",))])
+    mid = await _setup(kb_app, kb_client, wiki)
+    runtime = kb_app.state.runtime
+    result = await kb_client.put("/kb/settings/wiki", json={
+        "wiki_engine": "opencode", "wiki_model": model, "wiki_effort": "default",
+    })
+    assert result.status_code == 200 and result.json()["wiki_effort"] is None
+    assert result.json()["wiki_remembered"]["opencode"] == {"model": model, "effort": None}
+    runtime.kb.settings.set(WIKI_EFFORT, "default")  # legacy preference
+    old = {"opencode": {"model": model, "effort": "default"}}
+    runtime.kb.settings.set(WIKI_REMEMBERED, old)
+    stored = (await kb_client.get("/kb/settings/wiki")).json()
+    assert stored["wiki_effort"] is None and stored["wiki_remembered"]["opencode"]["effort"] is None
+    job = await _finish(kb_client, mid)
+    assert job["state"] == "done", job
+    [turn] = wiki.engine.turns
+    assert turn.model == model and turn.effort is None
+    assert runtime.kb.settings.get(WIKI_EFFORT) == "default"
+    assert runtime.kb.settings.get(WIKI_REMEMBERED) == old
 
 
 async def test_discard_stops_a_running_agent_turn(kb_app: Any, kb_client: httpx.AsyncClient) -> None:

@@ -173,7 +173,9 @@ OPENCODE_V2: Version = (2, 0, 0)
 NAME = "OpenCode"
 NOT_INSTALLED = "OpenCode is not installed."
 NO_PROVIDER = "Sign in to a model provider in OpenCode (opened from SKAZ) to use OpenCode."
-LIMITS_NOT_APPLIED = "OpenCode did not apply SKAZ's tool limits, so SKAZ stopped. Update OpenCode."
+LIMITS_NOT_APPLIED = "SKAZ couldn't verify OpenCode's tool permissions. No request was sent."
+MODE_NOT_VERIFIED = "OpenCode didn't confirm SKAZ's restricted mode. No request was sent."
+TOOL_BLOCKED = "OpenCode requested a tool not allowed for this task. SKAZ cancelled the request."
 UNREADABLE_NOTE = "OpenCode started but didn't say its version. Check it again."
 RUN_FAIL_NOTE = "SKAZ couldn't start OpenCode. Check it again; if that keeps happening, reinstall it."
 CHOOSE_MODEL = "Choose an OpenCode model in SKAZ: it has no model of a provider you signed in to."
@@ -489,10 +491,16 @@ def opencode_prompt(turn: AgentTurn) -> str:
     return prompt
 
 
-def run_config_text(instructions: str, *, mcp: Mapping[str, Any] | None = None) -> str:
+def run_config_text(instructions: str, *, mcp: Mapping[str, Any] | None = None,
+                    tool_free: bool = False) -> str:
     """The per-run config file: the ``skaz`` agent's prompt, braces escaped (no ``{env:}``/``{file:}``)."""
     prompt = json.dumps(instructions, ensure_ascii=True).replace("{", "\\u007b").replace("}", "\\u007d")
     extra = ', "mcp": ' + json.dumps(mcp) if mcp is not None else ""
+    if tool_free:
+        # No MCP grant on a background job. Explicitly override the inherited skaz_* permission too.
+        if mcp is not None:
+            raise ValueError("A tool-free OpenCode run cannot register an MCP server.")
+        prompt += ', "permission": {"*": "deny", "skaz_*": "deny"}, "tools": {"*": false, "skaz_*": false}'
     return '{"agent": {"' + SKAZ_AGENT + '": {"prompt": ' + prompt + "}}" + extra + "}\n"
 
 
@@ -534,6 +542,20 @@ def _values(option: Mapping[str, Any] | None) -> list[str]:
             out.extend(str(inner["value"]) for inner in item["options"]
                        if isinstance(inner, dict) and isinstance(inner.get("value"), str))
     return out
+
+
+def _granted_tool(raw: str, granted: frozenset[str]) -> str | None:
+    """ACP may label a SKAZ tool by its announced name or its server-qualified name.
+
+    Only accept an unambiguous match to an actual per-turn grant. Never accept a
+    bare non-SKAZ name, even if its spelling also occurs in the local tool list.
+    """
+    if not raw.startswith(TOOL_PREFIX) or raw == TOOL_PREFIX:
+        return None
+    local = raw[len(TOOL_PREFIX):]
+    if local in granted:
+        return None if raw in granted else local
+    return raw if raw in granted else None
 
 
 def _chunk_text(update: Mapping[str, Any]) -> str:
@@ -1298,8 +1320,9 @@ class OpenCodeEngine:
                 run_config = kept
             else:
                 run_config = work / "skaz-run.json"
-                run_config.write_text(run_config_text(turn.instructions.strip() or "Answer the request."),
-                                      encoding="utf-8")
+                instructions = turn.instructions.strip() or "Answer the request."
+                config_text = run_config_text(instructions, tool_free=plan is None and not turn.tools)
+                run_config.write_text(config_text, encoding="utf-8")
             folder = work
             if plan is not None:
                 folder = self.chat_dir  # one stable folder for every chat session (its ``directory``)
@@ -1374,7 +1397,7 @@ class OpenCodeEngine:
         options = session.get("configOptions")
         mode = _config_option(options, "mode")
         if mode is None or mode.get("currentValue") != SKAZ_AGENT:
-            raise _Refused(Failed(run_id, "incompatible", LIMITS_NOT_APPLIED))
+            raise _Refused(Failed(run_id, "incompatible", MODE_NOT_VERIFIED, unsent=True))
         await self._select(turn, options, credentials, session_id, connection)
         if active.cancel.is_set():
             yield Failed(run_id, "cancelled", "The answer was stopped.")
@@ -1417,7 +1440,8 @@ class OpenCodeEngine:
             request = asyncio.create_task(connection.request(
                 "session/prompt", {"sessionId": session_id, "prompt": prompt_blocks}))
             outside = False
-            async for event in self._updates(run_id, session_id, connection, request):
+            granted = frozenset(tool.name for tool in turn.tools or ())
+            async for event in self._updates(run_id, session_id, connection, request, granted):
                 if event is None:  # a tool outside SKAZ's: stop at once, never wait for its result
                     outside = True
                     active.cancel.set()
@@ -1428,7 +1452,9 @@ class OpenCodeEngine:
             if outside:
                 request.cancel()
                 await asyncio.gather(request, return_exceptions=True)
-                yield Failed(run_id, "incompatible", LIMITS_NOT_APPLIED)
+                # ACP can emit an unsolicited call even with a verified policy and no advertised
+                # tools. The model already received the request. Never resend it automatically.
+                yield Failed(run_id, "other", TOOL_BLOCKED, retry_blocked=True)
                 return
             try:
                 reply = request.result()
@@ -1519,8 +1545,9 @@ class OpenCodeEngine:
             raise _Refused(Failed(run_id, "incompatible", message)) from error
 
     async def _updates(self, run_id: str, session_id: str, connection: AcpConnection,
-                       request: asyncio.Task[dict[str, Any]]) -> AsyncIterator[AgentEvent | None]:
-        """Events of one prompt; ``None`` = OpenCode started a tool that is not SKAZ's."""
+                       request: asyncio.Task[dict[str, Any]],
+                       granted: frozenset[str]) -> AsyncIterator[AgentEvent | None]:
+        """None signals a call outside this turn's MCP grant, including every call on a Study job."""
         names: dict[str, str] = {}
         announced: set[str] = set()
         async for method, params in _until(connection, request):
@@ -1536,13 +1563,14 @@ class OpenCodeEngine:
             if kind not in ("tool_call", "tool_call_update"):
                 continue
             call_id = str(update.get("toolCallId") or "")
-            if call_id not in names:
+            if call_id not in names or update.get("name"):
                 raw_name = str(update.get("name") or update.get("title") or "")
-                if not raw_name.startswith(TOOL_PREFIX) or len(raw_name) == len(TOOL_PREFIX):
+                name = _granted_tool(raw_name, granted)
+                if not call_id or name is None or (call_id in names and names[call_id] != name):
                     refused("opencode", "tool")
                     yield None
                     return
-                names[call_id] = raw_name[len(TOOL_PREFIX):]
+                names[call_id] = name
             raw = update.get("rawInput")
             status = update.get("status")
             finished = kind == "tool_call_update" and status in ("completed", "failed")

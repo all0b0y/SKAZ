@@ -120,7 +120,8 @@ test('failed reader retries a moved import, reveals the original, replaces or re
   await expect(intake).toBeHidden();
   await remove.click();
   await expect(removal).toContainText('Remove «' + title + '»?');
-  await expect(removal).toContainText('0 wiki pages removed');
+  await expect(removal).toContainText('0 Wiki pages removed · 0 updated · 0 user notes kept');
+  await expect(removal).toContainText('0 claims removed · 0 connections removed');
   await removal.getByRole('button', {name:'Cancel'}).click();
   await expect(removal).toBeHidden();
   expect(await read()).toMatchObject({id, title, status:'failed', can_retry:true});

@@ -6,7 +6,7 @@ import json
 import sqlite3
 from contextlib import suppress
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..api.chats import to_input
 from ..api.schemas_chats import KbMessageInput, KbOpenContext, KbSend
@@ -20,7 +20,16 @@ from ..me.experience import delivered
 from ..study.bb_choice import confirm_choice, pending_choice
 from .bb_bindings import BbBindingConflict, BbChatBindings
 from .bb_me import BbMeEdits
-from .bb_models import BbCheckDispatch, BbComplete, BbCompose, BbThread, BbTurnInputs
+from .bb_models import (
+    BbCheckDispatch,
+    BbComplete,
+    BbCompose,
+    BbSavedInput,
+    BbSourceInput,
+    BbThread,
+    BbTurnInputs,
+)
+from .bb_sources import source_revision
 
 # Earlier receipts always contain a SHA-256 value. An unrendered turn must not pass as an empty one.
 _DEFERRED = "deferred"
@@ -33,7 +42,9 @@ class TurnFile(BaseModel):
 
 
 class TurnInputs(BaseModel):
-    inputs: dict[str, KbMessageInput]
+    withheld: list[str] = Field(default_factory=list, exclude_if=lambda values: not values)
+    changed: list[str] = Field(default_factory=list, exclude_if=lambda values: not values)
+    inputs: dict[str, BbSavedInput]
     contexts: dict[str, KbOpenContext]
     study_ids: dict[str, list[str]]
     files: dict[str, list[TurnFile]]
@@ -44,13 +55,20 @@ def _digest(profile: str | None) -> str:
 
 
 def remember_input(bindings: BbChatBindings, turn: BbCompose, profile: str | None,
-                   epoch: str | None) -> None:
+                   epoch: str | None, *, expected_revision: str | None = None) -> None:
     if not turn.request_id or turn.plan_change:
         return
-    submitted = KbMessageInput.model_validate(turn.input.model_dump()).model_dump_json()
+    submitted = BbSavedInput.model_validate(turn.input.model_dump()).model_dump_json(
+        exclude={name for name in ("reader_anchor", "sources_revision") if getattr(turn.input, name) is None},
+    )
     context = turn.input.context.model_dump_json()
     with bindings.kb.db.write() as connection:
         revision = bindings.resolve(connection, turn).grant_revision
+        if expected_revision is not None and revision != expected_revision:
+            raise BbBindingConflict("BB_SCOPE_CHANGED")
+        if (turn.input.sources_revision
+                and turn.input.sources_revision != source_revision(connection, turn.input)):
+            raise BbBindingConflict("BB_SOURCES_CHANGED")
         saved = connection.execute(
             "INSERT INTO bb_chat_turn_inputs "
             "(chat_id, request_id, user_input, open_context, profile_hash, scope_revision, composed_at, "
@@ -82,15 +100,40 @@ def cancel_input(bindings: BbChatBindings, request: BbCheckDispatch) -> bool:
         ).rowcount)
 
 
+def _publication_problem(conn: sqlite3.Connection, row: sqlite3.Row, revision: str) -> str | None:
+    if row["profile_hash"] == _CANCELLED:
+        return "BB_RECEIPT_CANCELLED"
+    if row["scope_revision"] != revision:
+        return "BB_SCOPE_CHANGED"
+    if row["user_input"] and '"sources_revision"' in row["user_input"]:
+        saved = BbSavedInput.model_validate_json(row["user_input"])
+        if saved.sources_revision and saved.sources_revision != source_revision(conn, saved):
+            return "BB_SOURCES_CHANGED"
+    return None
+
+
 def turn_inputs(bindings: BbChatBindings, request: BbTurnInputs) -> TurnInputs:
     params = request.chat_id, json.dumps(request.request_ids)
     with bindings.kb.db.read() as connection:
         resolved = bindings.resolve(connection, request, allow_archived=True)
         rows = connection.execute(
-            "SELECT request_id, user_input, open_context FROM bb_chat_turn_inputs "
-            "WHERE chat_id = ? AND request_id IN (SELECT value FROM json_each(?)) AND profile_hash != ?",
-            (*params, _CANCELLED),
+            "SELECT request_id, user_input, open_context, scope_revision, profile_hash, answer_id "
+            "FROM bb_chat_turn_inputs WHERE chat_id = ? AND request_id IN (SELECT value FROM json_each(?))",
+            params,
         ).fetchall()
+        stale = {
+            row["request_id"].lower() for row in rows if row["scope_revision"] != resolved.grant_revision
+        }
+        blocked = {
+            row["request_id"].lower() for row in rows if row["answer_id"] is None
+            and _publication_problem(connection, row, resolved.grant_revision)
+        }
+        withheld = [key for key in request.request_ids if key.lower() in blocked]
+        if request.check_only:
+            present = {row["request_id"].lower() for row in rows}
+            withheld.extend(key for key in request.request_ids if key.lower() not in present)
+            return TurnInputs(withheld=withheld, inputs={}, contexts={}, files={}, study_ids={})
+        rows = [row for row in rows if row["profile_hash"] != _CANCELLED]
         blocks = connection.execute(
             "SELECT id, message_id FROM study_blocks WHERE chat_id = ? AND message_id COLLATE NOCASE "
             "IN (SELECT value FROM json_each(?)) ORDER BY created_at",
@@ -126,9 +169,11 @@ def turn_inputs(bindings: BbChatBindings, request: BbTurnInputs) -> TurnInputs:
             if visible_block(bindings.kb, resolved, store.block(block["id"])):
                 ids.setdefault(block["message_id"].lower(), []).append(block["id"])
     return TurnInputs(
+        withheld=withheld,
+        changed=[k for k in request.request_ids if k.lower() in stale],
         files={key: files[key.lower()] for key in matches if key.lower() in files},
         study_ids={key: ids[key.lower()] for key in matches if key.lower() in ids},
-        inputs={key: KbMessageInput.model_validate_json(row["user_input"]) for key, row in matches.items()},
+        inputs={key: BbSavedInput.model_validate_json(row["user_input"]) for key, row in matches.items()},
         contexts={key: KbOpenContext.model_validate_json(row["open_context"])
                   for key, row in matches.items()},
     )
@@ -147,10 +192,9 @@ def guard_dispatch(connection: sqlite3.Connection, bindings: BbChatBindings, cha
         if not start or payload_hash not in (None, _digest(None)):
             raise BbBindingConflict("BB_ME_CHANGED")
         return
-    if row["profile_hash"] == _CANCELLED:
-        raise BbBindingConflict("BB_RECEIPT_CANCELLED")
-    if row["scope_revision"] != scope_revision:
-        raise BbBindingConflict("BB_SCOPE_CHANGED")
+    problem = _publication_problem(connection, row, scope_revision)
+    if problem:
+        raise BbBindingConflict(problem)
     if row["profile_hash"] == _DEFERRED:
         if start or payload_hash is not None:
             raise BbBindingConflict("BB_ME_CHANGED")
@@ -186,7 +230,7 @@ def check_dispatch(bindings: BbChatBindings, request: BbCheckDispatch,
 
 
 def _saved_input(row: sqlite3.Row) -> KbSend:
-    return KbSend.model_validate_json(row["user_input"]).model_copy(update={
+    return BbSourceInput.model_validate_json(row["user_input"]).model_copy(update={
         "context": KbOpenContext.model_validate_json(row["open_context"]),
     })
 
@@ -224,7 +268,7 @@ def _question(row: sqlite3.Row) -> Message:
 def complete_turn(bindings: BbChatBindings, request: BbComplete) -> None:
     """Only Electron's confirmed final answer can teach Me. Do not retain another copy of the answer."""
     with bindings.kb.db.write() as connection:
-        bindings.resolve(connection, request)
+        bound = bindings.resolve(connection, request)
         row = connection.execute(
             "SELECT * FROM bb_chat_turn_inputs WHERE chat_id = ? AND request_id = ?",
             (request.chat_id, request.request_id),
@@ -233,6 +277,9 @@ def complete_turn(bindings: BbChatBindings, request: BbComplete) -> None:
             raise BbBindingConflict("BB_UNKNOWN_RECEIPT")
         if row["answer_id"] == request.answer_id:
             return
+        problem = _publication_problem(connection, row, bound.grant_revision)
+        if problem:
+            raise BbBindingConflict(problem)
         if row["answer_id"] is not None or connection.execute(
             "SELECT 1 FROM bb_chat_turn_inputs WHERE chat_id = ? AND answer_id = ?",
             (request.chat_id, request.answer_id),

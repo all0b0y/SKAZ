@@ -36,7 +36,8 @@ export function locationLabel(c: KbCitation) {
 }
 
 export function sameLocation(a: KbCitation | undefined, b: KbCitation) {
-  return a?.material_id === b.material_id && position(a) === position(b)
+  return a?.material_id === b.material_id && position(a) === position(b) &&
+    a.quote_status === b.quote_status && a.claim_status === b.claim_status
 }
 
 export function citedLocations(group: CitationGroup) {

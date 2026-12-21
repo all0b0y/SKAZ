@@ -196,16 +196,17 @@ class FreshnessStore:
         select = "SELECT m.id,m.title,m.kind,m.created_at,p.* " + scope
         known = select + "p.year IS NOT NULL "
         params = values
-        # A partial date matches only when its entire possible range is in the window.
+        # Match publication_in_window: explicit periods overlap, a partial
+        # single date must be precise enough to fit inside the query window.
+        start = "coalesce(p.publication_date,printf('%04d-%02d-01',p.year,coalesce(p.month,1)))"
+        end = ("coalesce(p.publication_date,CASE WHEN p.month<12 THEN "
+               "date(printf('%04d-%02d-01',p.year,p.month+1),'-1 day') "
+               "ELSE printf('%04d-12-31',coalesce(p.year_end,p.year)) END)")
         if query.dates.from_date:
-            known += "AND coalesce(p.publication_date,printf('%04d-%02d-01',p.year,coalesce(p.month,1)))>=? "
+            known += f"AND CASE WHEN p.year_end>p.year THEN {end} ELSE {start} END>=? "
             params += (query.dates.from_date.isoformat(),)
         if query.dates.to_date:
-            known += (
-                "AND coalesce(p.publication_date,CASE WHEN p.month<12 THEN "
-                "date(printf('%04d-%02d-01',p.year,p.month+1),'-1 day') "
-                "ELSE printf('%04d-12-31',coalesce(p.year_end,p.year)) END)<=? "
-            )
+            known += f"AND CASE WHEN p.year_end>p.year THEN {start} ELSE {end} END<=? "
             params += (query.dates.to_date.isoformat(),)
         known += ("ORDER BY p.year DESC,p.month DESC,p.publication_date DESC,m.created_at DESC,m.id DESC "
                   "LIMIT ? OFFSET ?")

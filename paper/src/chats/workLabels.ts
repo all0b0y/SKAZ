@@ -5,6 +5,13 @@ export function ru() {
 }
 
 const translated = new Map<string,string>([
+  ['No matches','Совпадений нет'],['No text in this range','В этом диапазоне нет текста'],
+  ['Source unavailable','Источник недоступен'],['Access check unavailable','Не удалось проверить доступ'],
+  ['Incomplete search','Поиск завершён частично'],['Search timed out','Время поиска истекло'],
+  ['Library unavailable','Библиотека недоступна'],['Search result unavailable','Результат поиска недоступен'],
+  ['Requested materials','Запрос списка материалов'],['Requested a source passage','Запрос фрагмента источника'],
+  ['Requested material text','Запрос текста материала'],['Requested recent speech','Запрос недавних записей'],
+  ['No transcript available','Нет доступной расшифровки'],
   ['Searching the web outside SKAZ','Ищу в интернете вне SKAZ'],['Searched the web outside SKAZ','Поиск в интернете вне SKAZ'],
   ['Reading a web page outside SKAZ','Читаю страницу вне SKAZ'],['Read a web page outside SKAZ','Чтение страницы вне SKAZ'],
   ['Running a command','Выполняю команду'],['Ran a command','Команда выполнена'],['Running a step','Выполняю действие'],
@@ -41,6 +48,12 @@ export function countMaterials(count:number) {
   if (!ru()) {return count + (count===1?' material':' materials')}
   const form=new Intl.PluralRules('ru').select(count)
   return count + (form==='one'?' материал':form==='few'?' материала':' материалов')
+}
+
+export function countSources(count:number) {
+  if (!ru()) {return count + (count===1?' source':' sources')}
+  const form=new Intl.PluralRules('ru').select(count)
+  return count + (form==='one'?' источник':form==='few'?' источника':' источников')
 }
 
 const states = new Map<string,string>([

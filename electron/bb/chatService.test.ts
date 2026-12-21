@@ -8,6 +8,8 @@ import { planMessage } from '../../frontend/src/api/bbPlan';
 import type { BbChatBinding, BbChatBindings } from './chatBindings';
 import { openBbChatOutbox } from './chatOutbox';
 import { BbChatError, createBbChatService } from './chatService';
+import { readReceipt, receiptReference } from './chatReceipts';
+import { bbChatContent } from './content';
 import { setChatTimingSink } from './chatWatch';
 import type { BbChatSdk, ChatSdkPrompt, ChatSdkQueueItem, ChatSdkThread } from './chatSdk';
 
@@ -460,7 +462,7 @@ describe('BB plan steering', () => {
     expect(send).toHaveBeenCalledWith({
       threadId: thread.id, permissionMode: 'accept-edits', mode: 'steer',
       input: [{ type: 'text', text: change.input.text },
-        { type: 'text', visibility: 'agent-only', text: `SKAZ transport receipt ${change.requestId}` }],
+        receiptReference(change.requestId)],
     });
     expect(trace).toEqual(['grant']);
     expect(receipts).toEqual([request.requestId, change.requestId]);
@@ -495,7 +497,7 @@ describe('BB plan steering', () => {
     expect(update).toHaveBeenCalledWith(expect.objectContaining({
       queuedMessageId: held.id, sendAt: null, input: [
         { type: 'text', text: change.input.text },
-        { type: 'text', text: `SKAZ transport receipt ${change.requestId}`, visibility: 'agent-only' },
+        receiptReference(change.requestId),
       ],
     }));
     expect(receipts).toEqual([request.requestId]);
@@ -1150,6 +1152,92 @@ it('PR-01 shows an exact bounded preview, creates one empty linked session and f
   expect(again).toMatchObject({ kind: 'error', code: 'BB_CHAT_BUSY' });
 });
 
+it.each(['independent','ordinary','reformulated','edited','invalid'] as const)(
+  'B07 B24 controls optional history on release and Send now for a linked session (%s)',async mode=>{
+    const {dispatch,request,threads,root,bindings,reply,prompt,all}=conversationFixture();
+    root.title='Previous guess: 9944';
+    prompt.text='I expect 9944.';
+    reply.text='The prior estimate is 9944.';
+    const preview=await dispatch({op:'previewContinuation',chatId:root.chat_id});
+    if (preview.kind!=='continuation') {throw new Error('No approved history');}
+    expect(preview.text).toContain('9944');
+    const linked=await dispatch({op:'continueWith',chatId:root.chat_id,requestId:randomUUID(),
+      version:preview.version,includeHistory:true,providerId:'acp-opencode'});
+    if (linked.kind!=='forked') {throw new Error('No linked session');}
+    const child=all.get(linked.chatId);
+    if (!child) {throw new Error('Missing record');}
+    if (mode==='edited') {reply.text='The prior estimate is 9944. Edited later.';}
+    const timeline=vi.spyOn(threads,'timeline');
+    const release=vi.spyOn(threads.queuedMessages,'update');
+    const sent={...request.input,text: mode==='ordinary' ? 'Continue with the same folder.' : 'Estimate independently.'};
+    const evidence='SKAZ local evidence v1 '+(mode==='invalid'?'{' : JSON.stringify({
+      read:2,matched:2,failed:false,partial:false,verified:true,
+      independent:mode==='independent'||mode==='edited'?true:undefined,
+    }));
+    bindings.compose=async()=>({text:'Survey with two sources.',evidence,
+      question:mode==='reformulated'?'Analyze both sources.':undefined});
+    bindings.recompose=async()=>({input:sent,context:{}});
+    threads.queuedMessages.send=async()=>({delivery:'queued'});
+    expect(await dispatch({...request,chatId:linked.chatId,providerId:'acp-opencode',input:sent})).toMatchObject({kind:'sent'});
+    expect(await dispatch({op:'queueSend',chatId:linked.chatId,queuedId:'row'})).toMatchObject({kind:'done'});
+    expect(release).toHaveBeenCalledTimes(2);
+    for (const [packet] of release.mock.calls) {
+      expect(packet.threadId).toBe(child.thread_id);
+      expect(readReceipt(packet.input)).toBe(request.requestId);
+      expect(packet.input.map(item=>item.text).join(' ').includes('9944')).toBe(mode==='ordinary');
+      expect(packet.input[0]?.text).toBe(mode==='reformulated'?'Analyze both sources.':sent.text);
+    }
+    expect(timeline.mock.calls.some(([args])=>args.threadId===root.thread_id)).toBe(mode==='ordinary');
+  },
+);
+
+it.each(['lost-marker','lost-question'] as const)(
+  'B24 refuses to downgrade a prepared research request at Send now (%s)',async mode=>{
+    const {dispatch,request,threads,thread,bindings}=setup();
+    thread.providerId='acp-opencode';
+    const evidence='SKAZ local evidence v1 {"independent":true}';
+    bindings.compose=async()=>({text:'Frozen observations.',question:'Estimate by region.',evidence});
+    const input={...request.input,text:'I assume 485. Estimate by region.'};
+    const first=await dispatch({...request,input,providerId:'acp-opencode'});
+    if (first.kind!=='sent') {throw new Error('No question');}
+    const update=vi.spyOn(threads.queuedMessages,'update');
+    const send=vi.spyOn(threads.queuedMessages,'send').mockResolvedValue({delivery:'sent'});
+    bindings.recompose=async()=>({input,context:{}});
+    bindings.compose=async()=>mode==='lost-marker'?{text:'',question:'Estimate by region.'}:{text:'',evidence};
+    expect(await dispatch({op:'queueSend',chatId:first.chatId,queuedId:'row'}))
+      .toMatchObject({kind:'error',code:'BB_QUEUE_ITEM_UNAVAILABLE'});
+    expect(update).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    bindings.compose=async()=>({text:'Rechecked observations.',question:'Estimate by region.',evidence});
+    expect(await dispatch({op:'queueSend',chatId:first.chatId,queuedId:'row'}))
+      .toMatchObject({kind:'done',delivery:'sent'});
+    expect(update.mock.calls[0]?.[0].input.map(item=>item.text).join(' ')).not.toContain('485');
+    expect(send).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(['idle','active'] as const)('B07 does not replay the previous answer in the SKAZ packet of a warm %s thread',async status=>{
+  const {dispatch,request,threads,thread,root,bindings,reply,prompt}=conversationFixture();
+  root.provider_id='acp-opencode';
+  thread.providerId='acp-opencode';
+  thread.status=status;
+  thread.title=root.title='Previous guess: 850';
+  prompt.text='Could 850 be correct?';
+  reply.text='Yes, 850.';
+  const timeline=vi.spyOn(threads,'timeline');
+  const release=vi.spyOn(threads.queuedMessages,'update');
+  const retire=vi.fn();
+  bindings.retireGrant=retire;
+  bindings.compose=async()=>({text:'Evidence from source documents',evidence:'SKAZ local evidence v1 {"independent":true}'});
+  expect(await dispatch({...request,chatId:root.chat_id,providerId:'acp-opencode'})).toMatchObject({kind:'sent'});
+  const packet=release.mock.calls[0]?.[0];
+  expect(packet?.threadId).toBe(thread.id);
+  expect(packet?.input.map(item=>item.text).join(' ')).not.toContain('850');
+  expect(timeline).not.toHaveBeenCalled();
+  expect(threads.spawn).not.toHaveBeenCalled();
+  expect(retire).not.toHaveBeenCalled();
+});
+
 it('PR-01 rechecks activity, authorizations and the actual content version before creating a new native session', async () => {
   const { dispatch, thread, threads, reply } = conversationFixture();
   const preview = await dispatch({ op: 'previewContinuation', chatId: 'root' });
@@ -1393,7 +1481,7 @@ it('CH-07 stages only a reference while a turn is active and rechecks manual sen
   expect(first.delivery).toBe('queued');
   expect(receipts).toEqual([]);
   expect(bindings.releaseProfile).not.toHaveBeenCalled();
-  expect(JSON.stringify(updates.mock.calls[0])).toContain('SKAZ deferred profile ' + request.requestId);
+  expect(updates.mock.calls[0]?.[0].input.at(-1)?.text).toBe('SKAZ deferred profile');
   expect(JSON.stringify(updates.mock.calls[0])).not.toContain('current profile');
   const send = () => dispatch({ op: 'queueSend', chatId: first.chatId, queuedId: 'row' });
   bindings.checkDispatch = async () => { throw new BbChatError('BB_ME_CHANGED', 'Memory changed.'); };
@@ -1420,7 +1508,7 @@ it('CH-07 uses the current profile at Send now and keeps the original SKAZ recei
   expect(await dispatch({op:'queueSend',chatId:first.chatId,queuedId:'row'})).toEqual({kind:'done',delivery:'queued'});
   expect(bindings.checkDispatch).toHaveBeenCalledWith(expect.objectContaining({chat_id:first.chatId}), request.requestId);
   expect(JSON.stringify(release.mock.calls)).toContain('current profile');
-  expect(JSON.stringify(release.mock.calls)).toContain('SKAZ transport receipt ' + request.requestId);
+  expect(readReceipt(release.mock.calls[0]?.[0].input)).toBe(request.requestId);
 });
 
 it('PR-01 blocks pending product decisions outside the native SDK and revokes the previous grant exactly once', async () => {
@@ -1468,12 +1556,15 @@ it.each([true,false])('L01 splits two accepted inputs inside one turn and preser
   expect(bindings.completed).toHaveBeenCalledWith(expect.anything(),'receipt2',expect.any(String),'new answer');
 });
 
-it('L03 preserves a stop before the delayed acceptance and never confirms a late final as successful', async () => {
+it.each([false,true])('L03 preserves a stop before the delayed acceptance and never confirms a late final as successful (evidence %s)', async evidence => {
   const {dispatch,thread,threads,bindings} = conversationFixture();
   const threadId = thread.id;
   const scope = {kind:'turn',turnId:'first'};
+  const input = evidence ? [receiptReference('receipt1'),{type:'text',visibility:'agent-only',
+    text:'SKAZ local evidence v1 {"matched":1,"read":1,"verified":true,"partial":false,"failed":false}'}]
+    : [{type:'text',visibility:'agent-only',text:'SKAZ transport receipt original'}];
   const rows = [
-    {threadId,seq:1,type:'client/turn/requested',data:{requestId:'native',input:[{type:'text',visibility:'agent-only',text:'SKAZ transport receipt original'}]}},
+    {threadId,seq:1,type:'client/turn/requested',data:{requestId:'native',input}},
     {threadId,seq:2,type:'system/thread/interrupted',data:{reason:'manual-stop'}},
     {threadId,seq:3,type:'turn/input/accepted',scope,data:{clientRequestId:'native'}},
     {threadId,seq:4,type:'turn/started',scope,data:{}},
@@ -1483,6 +1574,10 @@ it('L03 preserves a stop before the delayed acceptance and never confirms a late
   bindings.completed = vi.fn();
   const result = await dispatch({op:'snapshot',chatId:'root'});
   expect(result).toMatchObject({kind:'snapshot',chat:{messages:[{role:'user'},{role:'assistant',state:'interrupted'}]}});
+  if (evidence && result.kind === 'snapshot') {
+    expect(result.chat.messages[1]?.bbAssistant).toMatchObject({withheld:true,fragments:[]});
+    expect(result.chat.messages[1]?.bbAssistant?.withheldReason).toBeUndefined();
+  }
   expect(bindings.completed).not.toHaveBeenCalled();
   threads.events.list = async () => {throw new Error('temporary transport failure');};
   expect(await dispatch({op:'snapshot',chatId:'root'})).toMatchObject({
@@ -1519,6 +1614,37 @@ it('CH-32 R02 retains original attachment metadata for both chat and export and 
     expect(JSON.stringify(reply)).not.toContain('another.png');
   }
 });
+
+it.each(['revoked','ledger-error','missing-record'] as const)(
+  'B27 withholds a paged late answer without its original question (%s)',async problem=>{
+    const {dispatch,snapshotForContent,bindings,threads,thread,events,reply}=conversationFixture();
+    const last = 8000;
+    reply.text='Private result 873835';
+    threads.timeline=async()=>({maxSeq:last,timelinePage:{olderCursor:null},rows:[
+      {...reply,sourceSeqStart:last-2,sourceSeqEnd:last-1},
+    ]});
+    const lifecycle=events.map(event=>event.type==='turn/completed'?{...event,seq:last}:event);
+    threads.events.list=async({afterSeq,beforeSeq,types,threadId})=>{
+      if (problem==='ledger-error') {throw new Error('temporary unavailable');}
+      return threadId===thread.id ? lifecycle.filter(row=>row.seq>(afterSeq??0)&&row.seq<(beforeSeq??last+1)
+        &&types.some(type=>type===row.type)).reverse():[];
+    };
+    bindings.inputs=vi.fn(async()=>({inputs:{},withheld:problem==='revoked'?['receipt1']:[]}));
+    for (const read of [dispatch,snapshotForContent]) {
+      const page=await read({op:'snapshot',chatId:'root'});
+      expect(JSON.stringify(page)).not.toContain('873835');
+      if (problem==='ledger-error' && read===snapshotForContent) {
+        // Export also requires the independent final-state check. With no
+        // lifecycle available it refuses to generate a document at all.
+        expect(page.kind).toBe('error');
+        continue;
+      }
+      expect(page).toMatchObject({kind:'snapshot',chat:{messages:[{state:'interrupted',parts:[],
+        bbAssistant:{withheld:true,fragments:[]}}]}});
+    }
+    if (problem!=='ledger-error') {expect(bindings.inputs).toHaveBeenCalledWith(expect.anything(),['receipt1']);}
+  },
+);
 
 it('R04 keeps an annotation outside fragment boundaries and its plan when adjacent history pages overlap',async () => {
   const {dispatch} = conversationFixture();
@@ -1563,4 +1689,171 @@ it('CH-07 never manually releases a row that lacks a verifiable profile receipt'
   threads.queuedMessages.send = vi.fn().mockResolvedValue({delivery:'sent'});
   expect(await dispatch({op:'queueSend',chatId:first.chatId,queuedId:'row'})).toMatchObject({kind:'error',code:'BB_QUEUE_ITEM_UNAVAILABLE'});
   expect(threads.queuedMessages.send).not.toHaveBeenCalled();
+});
+
+it('keeps the receipt outside provider text and sends only the independent research question', async () => {
+  const {dispatch, request, bindings, threads} = setup();
+  const release = vi.spyOn(threads.queuedMessages, 'update');
+  bindings.compose = async () => ({text:'verified context',question:'Neutral task'});
+  expect(await dispatch(request)).toMatchObject({kind:'sent'});
+  const input = release.mock.calls[0]?.[0].input ?? [];
+  expect(input[0]?.text).toBe('Neutral task');
+  expect(input.map(block=>block.text).join(' ')).not.toContain(request.requestId);
+  expect(input.map(block=>block.text)).toContain('verified context');
+  expect(readReceipt(input)).toBe(request.requestId);
+  expect(readReceipt([...input,receiptReference(randomUUID())])).toBeUndefined();
+  expect(readReceipt([{...receiptReference(request.requestId),visibility:undefined}])).toBeUndefined();
+});
+
+it('restores the original question from a durable receipt in the queue and after reconnecting',async()=>{
+  const {dispatch,bindings,prompt,thread,events,threads,reconnect,setQueue,request}=conversationFixture();
+  const id='receipt1';
+  const note='SKAZ local evidence v1 '+JSON.stringify({matched:3,read:2,verified:true,partial:true,failed:false});
+  const content:Array<ChatSdkPrompt>=[{type:'text',text:'Independent comparison'},receiptReference(id),
+    {type:'text',text:note,visibility:'agent-only'}];
+  prompt.text='Independent comparison';
+  const original={...request.input,text:'Is the claimed value 3100?'};
+  bindings.inputs=async()=>({inputs:{[id]:original}});
+  setQueue({id:'pending',threadId:thread.id,updatedAt:4,createdAt:4,sendAt:null,content});
+  expect(await dispatch({op:'queue',chatId:'root'})).toMatchObject({items:[{text:original.text}]});
+  threads.events.list=async({types})=>events.filter(e=>types.some(type=>type===e.type)).map(e=>e.seq===1?
+    {...e,data:{requestId:'native',input:content}}:e).reverse();
+  reconnect();
+  const page=await dispatch({op:'snapshot',chatId:'root'});
+  expect(page).toMatchObject({chat:{messages:[{input:original,parts:[{text:original.text}]},
+    {bbAssistant:{bbLocalEvidence:{matched:3,read:2},requestId:id}}]}});
+  expect(JSON.stringify(page)).not.toContain('Independent comparison');
+  expect(JSON.stringify(page)).not.toContain(note);
+});
+
+const sourceSegment=(n:number)=>'⟦m:mat-'+n+':seg-1⟧';
+
+it.each(['changed','hidden','deleted','support','failed','switched','race','allowed','legacy','ordinary'] as const)(
+  'B27 B29 rechecks aggregate inputs separately from displayed links before history, save and export (%s)',async mode=>{
+    const {dispatch,snapshotForContent,root,threads,bindings,request,reply,events,switchLibrary,reconnect}=conversationFixture();
+    const aggregate={verified:true,statistic:'mean',value:'420',unit:'USD',cutoff:'390',take:2,
+      missing:0,objects:120,refs:[sourceSegment(1),sourceSegment(2)],ru:true,limits:[],ambiguous:false,
+      sources:mode==='legacy'?undefined:Array.from({length:101},(_,i)=>sourceSegment(i+1))};
+    const note={type:'text',visibility:'agent-only',text:'SKAZ local evidence v1 '+JSON.stringify({
+      aggregate:mode==='ordinary'?undefined:aggregate,read:101,matched:101,partial:false,verified:true,failed:false})};
+    threads.events.list=async({types})=>events.filter(e=>types.some(t=>t===e.type)).map(e=>e.seq===1?
+      {...e,data:{requestId:'native',input:[receiptReference('receipt1'),note]}}:e).reverse();
+    const allowed=mode==='allowed'||mode==='legacy';
+    const ordinary=mode==='ordinary';
+    let restored=false;
+    let revoked=mode==='changed'||ordinary;
+    bindings.completed=vi.fn().mockResolvedValue(undefined);
+    bindings.inputs=async()=>({inputs:{receipt1:request.input},
+      changed:!restored&&revoked?['receipt1']:[]});
+    const calls:Array<Array<number>>=[];
+    bindings.resolveSources=async(_binding,refs)=>{
+      expect(_binding.chat_id).toBe(root.chat_id);
+      const indices=refs.map(r=>Number(r.material_id.slice(4)));
+      calls.push(indices);
+      if (!restored&&mode==='switched') {switchLibrary();}
+      if (!restored&&mode==='race'&&indices.includes(101)) {revoked=true;}
+      if (!restored&&mode==='failed'&&indices.includes(101)) {throw new Error('Temporary error');}
+      return refs.filter(r=>restored||!((mode==='hidden'&&r.material_id==='mat-1')||
+        (mode==='support'&&r.material_id==='mat-101'))).map(r=>({...r,
+        available:restored||mode!=='deleted'||r.material_id!=='mat-2',
+        material_title:'Title '+r.material_id,start_ms:null,end_ms:null,page:null}));
+    };
+    reply.text=ordinary?'Ordinary response':'Средняя цена — 999 USD.';
+    const page=await dispatch({op:'snapshot',chatId:'root'});
+    if (mode==='switched') {
+      expect(page.kind).toBe('error');
+      expect(bindings.completed).not.toHaveBeenCalled();
+      return;
+    }
+    if (page.kind!=='snapshot') {throw new Error('Missing snapshot');}
+    const answer=page.chat.messages[1];
+    if (!answer) {throw new Error('Missing answer');}
+    if (allowed) {
+      expect(JSON.stringify(answer)).toContain('420 USD');
+      expect(answer.parts.filter(p=>p.type==='cite').map(p=>p.citation.material_id)).toEqual(['mat-1','mat-2']);
+      expect(calls.map(batch=>batch.length)).toEqual(mode==='legacy'?[2]:[100,1]);
+    } else if (ordinary) {
+      expect(answer.parts).toEqual([{type:'text',text:reply.text}]);
+      expect(calls).toEqual([]);
+    } else {
+      expect(answer).toMatchObject({state:'interrupted',parts:[],bbAssistant:{withheld:true,withheldReason:'sources',fragments:[]}});
+      expect(bindings.completed).not.toHaveBeenCalled();
+    }
+    expect(JSON.stringify(page)).not.toContain('999 USD');
+    const session={libraryId:'lib',hostId:'host',projectId:'project'};
+    const projected:Array<unknown>=[];
+    const backend=vi.fn().mockImplementation(async(method:string,path:string,body:unknown)=>{
+      if (method==='GET') {return root;}
+      projected.push(body);
+      return path.endsWith('/export')?{file_name:'test.txt',format:'text',content:'ok'}:{id:'saved'};
+    });
+    for (const op of ['export','saveAnswer','saveChat'] as const) {
+      const result=await bbChatContent({op,chatId:'root',messageId:answer.id,format:'text'},
+        snapshotForContent,{request:backend},{getSession:()=>session});
+      if (op==='saveAnswer'&&!allowed&&!ordinary) {expect(result.kind).toBe('error');}
+    }
+    expect(JSON.stringify(projected)).not.toContain('999 USD');
+    expect(JSON.stringify(projected).includes('420 USD')).toBe(allowed);
+    expect(JSON.stringify(projected).includes('Ordinary response')).toBe(ordinary);
+    expect(JSON.stringify(projected).includes('⟦m:mat-1:1⟧')).toBe(allowed);
+    expect(JSON.stringify(projected)).not.toContain('mat-101');
+    if (allowed || ordinary) {expect(projected).toHaveLength(3);}
+    if (!ordinary) {
+      restored=true;
+      reconnect();
+      const again=await dispatch({op:'snapshot',chatId:'root'});
+      expect(JSON.stringify(again)).toContain('420 USD');
+      expect(JSON.stringify(again)).not.toContain('999 USD');
+    }
+  },
+);
+
+it.each(['valid','page-only','missing','unavailable','offline'] as const)(
+  'B29 requires an exact wiki block even if only its header is a dependency (%s)',async mode=>{
+    const {dispatch,snapshotForContent,threads,bindings,request,reply,events}=conversationFixture();
+    const token='⟦p:pg-table#c-row⟧';
+    const header='⟦p:pg-table#c-header⟧';
+    const aggregate={verified:true,statistic:'mean',value:'520',unit:'USD',cutoff:'300',take:2,
+      missing:0,objects:20,refs:[token],sources:[header,token],ru:true,limits:[],ambiguous:false};
+    const note={type:'text',visibility:'agent-only',text:'SKAZ local evidence v1 '+JSON.stringify({aggregate})};
+    threads.events.list=async({types})=>events.filter(e=>types.some(t=>t===e.type)).map(e=>e.seq===1?
+      {...e,data:{requestId:'native',input:[receiptReference('receipt1'),note]}}:e).reverse();
+    bindings.inputs=async()=>({inputs:{receipt1:request.input}});
+    reply.text='Средняя цена — 999 USD.';
+    if (mode!=='offline') {
+      bindings.resolveAnswerParts=async(_binding,answers)=>answers.map(({id,text})=>{
+        if (!text.includes(token)) {return {id,savedPageId:null,parts:[{type:'text',text}]};}
+        expect(text).toContain(header);
+        const page={id:'pg-table',title:'Tariffs',kind:'note' as const};
+        return {id,savedPageId:null,parts:[
+          {type:'page',page,block_id:'c-row',available:true},
+          {type:'page',page,block_id:mode==='page-only'?null:mode==='missing'?'c-wrong':'c-header',
+            available:mode!=='unavailable'},
+        ]};
+      });
+    }
+    for (const read of [dispatch,snapshotForContent]) {
+      const page=await read({op:'snapshot',chatId:'root'});
+      if (page.kind!=='snapshot') {throw new Error('Missing page');}
+      const result=page.chat.messages[1];
+      expect(JSON.stringify(result)).not.toContain('999 USD');
+      if (mode==='valid') {
+        expect(JSON.stringify(result)).toContain('520 USD');
+        expect(result?.parts.filter(p=>p.type==='page')).toMatchObject([{block_id:'c-row'}]);
+      } else {expect(result).toMatchObject({state:'interrupted',parts:[],bbAssistant:{withheld:true}});}
+    }
+  },
+);
+
+it.each(['revoked','late'] as const)('does not publish a background answer across %s revocation',async mode=>{
+  const {dispatch,bindings,reply,request,reconnect}=conversationFixture();
+  bindings.inputs=async()=>({inputs:{receipt1:request.input},withheld:mode==='revoked'?['receipt1']:[]});
+  bindings.completed=vi.fn().mockRejectedValue(new BbChatError('BB_SCOPE_CHANGED','Changed'));
+  reply.text='Private result 3323, deep chart details';
+  reconnect();
+  const response=await dispatch({op:'snapshot',chatId:'root'});
+  expect(response).toMatchObject({kind:'snapshot',chat:{messages:[{input:request.input},
+    {state:'interrupted',parts:[],bbAssistant:{withheldReason:'sources',fragments:[]}}]}});
+  expect(JSON.stringify(response)).not.toContain('3323');
+  expect(bindings.completed).toHaveBeenCalledTimes(mode==='revoked'?0:1);
 });

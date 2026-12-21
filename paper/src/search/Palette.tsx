@@ -5,7 +5,8 @@ import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbStudyOverview } from '../types';
 import { open, template } from '../reference/search';
 
-function Results({onClose}:{onClose:()=>void}) {
+type PaletteProps={onClose:()=>void; initialQuery?:string};
+function Results({onClose,initialQuery}:PaletteProps) {
   const box=useRef<HTMLDivElement>(null);
   const [indicator,showIndicator]=useState<Element|null>(null);
   useLayoutEffect(()=>{
@@ -15,7 +16,7 @@ function Results({onClose}:{onClose:()=>void}) {
     node.innerHTML=template;
     const top=node.querySelector('.ps-top');
     return open(node,{
-      go, close:onClose,
+      go, close:onClose, initialQuery,
       pending:visible=>showIndicator(visible?top:null),
       measure:ms=>mark('P31',ms),
       record:()=>window.dispatchEvent(new Event('paper:record')),
@@ -27,15 +28,15 @@ function Results({onClose}:{onClose:()=>void}) {
         return result;
       },
     });
-  },[onClose]);
+  },[onClose,initialQuery]);
   return <>
     <div ref={box} style={{display:'contents'}}/>
     {indicator && createPortal(<span role="status" aria-label="Searching the library"><AnimalLoader size="inline"/></span>,indicator)}
   </>;
 }
 
-export default function Palette({onClose}:{onClose:()=>void}) {
+export default function Palette({onClose,initialQuery}:PaletteProps) {
   return <Dialog title="Search or ask" className="dlg-palette" onClose={onClose} custom>
-    <Results onClose={onClose}/>
+    <Results onClose={onClose} initialQuery={initialQuery}/>
   </Dialog>;
 }

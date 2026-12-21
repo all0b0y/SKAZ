@@ -315,7 +315,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       if (!item || !active) {return}
       setDraft(old => {
         if (old.tokens.some(t => t.item.type === item.type && t.item.id === item.id)) {return old}
-        const next = place(old,item,0,0)
+        const next = place(old,p.readerAnchor && item.type === 'material' ? {...item,readerAnchor:p.readerAnchor} : item,0,0)
         caret.current = next.text.length
         return next
       })
@@ -356,18 +356,20 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     const combined = includePlan && message && !busy
     if (combined) {request.input = {...input,text:plan.message+'\n\n'+input.text}}
     if (request.input.text.length > 100_000) {return toast('Use up to 100,000 characters including plan changes.')}
-    const id = value.retry && JSON.stringify(value.retry.payload) === JSON.stringify(request) ? value.retry.id : crypto.randomUUID()
-    const sent = {...value,retry:{id,payload:request}}
+    let sent = value
     const advance = !quick && message
     inflight.current = true
     wait(true)
     close()
     try {
-      if (advance && hasSources && (!preview.data || preview.problem)) {
-        const data = await preview.check()
+      if (advance && hasSources) {
+        const data = preview.data && !preview.problem ? preview.data : await preview.check()
         if (!data || store.read().current !== value || !field.current?.isConnected) {return}
-        if (previewProblem(input,data) || data.sources.some(row => row.state === 'partial')) {return}
+        if (previewProblem(input,data)) {return}
+        if (data.revision) {request.input = {...request.input,sources_revision:data.revision}}
       }
+      const id = value.retry && JSON.stringify(value.retry.payload) === JSON.stringify(request) ? value.retry.id : crypto.randomUUID()
+      sent = {...value,retry:{id,payload:request}}
       if (advance) {
         const recording = store.start(sent)
         if (recording) {await recording}
@@ -642,5 +644,5 @@ export default memo(function Composer(props: Props) {
   const { p } = useRoute()
   const {store,ready,warning} = useDraft(props.chat?.id ?? 'new')
   if (!ready) {return <div className="cmp" role="status"><AnimalLoader size="inline"/> Opening draft…</div>}
-  return <Editor store={store} warning={warning} key={props.chat?.id ?? JSON.stringify([p.m,p.f,p.p,p.d,p.prompt])} {...props}/>
+  return <Editor store={store} warning={warning} key={props.chat?.id ?? JSON.stringify([p.m,p.f,p.p,p.d,p.prompt,p.readerAnchor])} {...props}/>
 })

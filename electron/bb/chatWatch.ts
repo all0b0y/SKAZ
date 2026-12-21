@@ -5,8 +5,9 @@ import type { BbChatBinding } from './chatBindings';
 import type { PaperChatChange, PaperChatListener } from '../paperContract';
 import { recordChatUsage } from './chatUsage';
 import type { ChatUsageSink } from './chatUsage';
-import { record } from './capabilityValues';
+import { count, record } from './capabilityValues';
 import { bbActivity } from './activity';
+import { readEvidence, readReceipt } from './chatReceipts';
 import { createLiveAssistantText, createLivePackets, LIVE_TEXT_EVENTS } from './chatLiveText';
 
 type TimingSink = (items: Array<{ metric: string; ms: number }>) => void;
@@ -18,6 +19,7 @@ const suffix = { codex: 'codex', 'acp-hermes-agent': 'hermes', 'acp-opencode': '
 type Provider = keyof typeof suffix;
 
 type Stages = {
+  window?: { remaining: number; model: string | null; provider: Provider };
   released?: { at: number; actionAt: number; contextMs: number; afterIdleStop: boolean };
   stop?: number;
 };
@@ -83,8 +85,13 @@ function eventClock(value: unknown, threadId: string) {
   return { type: value.type, at: value.createdAt, turn: value.scope.turnId };
 }
 
+export function availableTokens(client: ChatOwner, threadId: string, provider: Provider, model?: string | null) {
+  const info = clocks.get(client)?.get(threadId)?.window;
+  return info && info.provider === provider && info.model === (model ?? null) ? info.remaining : undefined;
+}
+
 /** Add numeric clocks after the normal BB fragment validator has accepted an event. */
-export function createTimedAssistantText(client: ChatOwner, threadId: string, providerId: Provider) {
+export function createTimedAssistantText(client: ChatOwner, threadId: string, providerId: Provider, model: string | null = null) {
   const text = createLiveAssistantText(threadId);
   let measured: { turn: string; startedAt: number; actionAt: number; contextMs: number; dispatchedAt: number } | undefined;
   const subscribedAt = Date.now();
@@ -94,6 +101,16 @@ export function createTimedAssistantText(client: ChatOwner, threadId: string, pr
     const cursor = text.cursor;
     const changed = text.accept(event);
     if (text.cursor === cursor) {return changed;}
+    const row = record(event);
+    const data = record(row?.data);
+    if (row?.type === 'thread/contextWindowUsage/updated' && !row.parentToolCallId && !data?.parentToolCallId) {
+      const usage = record(data?.contextWindowUsage);
+      const capacity = count(usage?.modelContextWindow);
+      const used = count(usage?.usedTokens);
+      if (capacity !== null && capacity > 0 && capacity <= 100_000_000 && used !== null && used >= 0) {
+        stages(client, threadId).window = { remaining: Math.max(0, capacity - used), model, provider: providerId };
+      }
+    }
     if (usageSink && event && typeof event === 'object' && 'createdAt' in event
       && typeof event.createdAt === 'number' && event.createdAt >= subscribedAt) {
       try { recordChatUsage(event, provider, usageSink); } catch { /* Diagnostic failures never interrupt the stream. */ }
@@ -195,6 +212,44 @@ function eventMetadata(value: unknown) {
   };
 }
 
+/** Resolve by the native clientRequestId. A fragment from a steered or aggregate turn
+ * must go through the full authorized projection before it can be published. */
+async function streamReceipt(owner: WatchSession['client'], threadId: string, turnId: string,
+  cursor: number, signal: AbortSignal): Promise<string | undefined> {
+  let beforeSeq = cursor + 1;
+  const ids = new Set<string>();
+  let started = false;
+  for (let page = 0; page < 12; page++) {
+    const rows = await owner.threads.events.list({ threadId, order:'desc', beforeSeq, limit:100, signal,
+      types:['client/turn/requested','turn/input/accepted','turn/started','system/thread/interrupted'] });
+    if (!array(rows)) {return;}
+    for (const raw of rows) {
+      const item = record(raw);
+      const data = record(item?.data);
+      if (item?.threadId !== threadId || item.parentToolCallId || data?.parentToolCallId) {continue;}
+      if (item.type === 'system/thread/interrupted' && data?.reason === 'manual-stop') {return;}
+      if (item.type === 'client/turn/requested') {
+        if (typeof data?.requestId !== 'string' || !ids.has(data.requestId)) {continue;}
+        // In descending order a request newer than the turn's start is a
+        // steering input. Buffered text may still include the previous answer.
+        if (!started) {return;}
+        const metadata = readEvidence(data.input);
+        if (metadata?.includes('"aggregate"')) {return;}
+        return readReceipt(data.input);
+      }
+      const scope = record(item.scope);
+      if (scope?.kind !== 'turn' || scope.turnId !== turnId) {continue;}
+      if (item.type === 'turn/started') {started = true;}
+      const native = data?.clientRequestId ?? data?.requestId;
+      if (typeof native === 'string') {ids.add(native);}
+      if (ids.size > 1) {return;}
+    }
+    const end = count(record(rows.at(-1))?.seq);
+    if (rows.length < 100 || end === null || end >= beforeSeq) {break;}
+    beforeSeq = end;
+  }
+}
+
 /** One foreground native conversation. Normal updates re-read the authorized snapshot. */
 export function createBbChatWatch(bootstrap: { getSession(): WatchSession | undefined; onSessionChanged?(listener: () => void): () => void }, backend: BbBackend,
   invalidate: PaperChatListener) {
@@ -261,8 +316,9 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
       else { timer ??= setTimeout(flush, delay); }
     };
     const controller = new AbortController();
+    let stream: { turn: string; receipt?: string } | undefined;
     const packets = createLivePackets();
-    const text = createTimedAssistantText(session.client, threadId, row.provider_id);
+    const text = createTimedAssistantText(session.client, threadId, row.provider_id, row.model);
     let pulling = false;
     let queued = false;
     const pull = async () => {
@@ -290,11 +346,31 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
             afterSeq: cursor, order: 'asc', limit: 100, signal: controller.signal });
           if (!current() || !array(rows)) { return; }
           let changed = false;
-          for (const event of rows) { changed = text.accept(event) || changed; }
+          for (const event of rows) {
+            if (record(event)?.type === 'turn/input/accepted') {stream = undefined;}
+            changed = text.accept(event) || changed;
+          }
           const update = text.snapshot();
           if (changed && update) {
-            packets(update, packet => invalidate(id, packet));
-            text.published();
+            let permitted = true;
+            if (row.scope_revision) {
+              if (stream?.turn !== update.turnId) {
+                stream = {turn:update.turnId,
+                  receipt:await streamReceipt(session.client,threadId,update.turnId,text.cursor ?? cursor,controller.signal)};
+              }
+              if (!current()) {return;}
+              const receipt = stream.receipt;
+              const verified = receipt && await backend.request<{inputs:object; withheld?:Array<string>}>('POST',
+                '/kb/internal/bb/turn-inputs', {chat_id:id,thread_id:threadId,host_id:row.host_id,
+                  project_id:row.project_id,provider_id:row.provider_id,request_ids:[receipt],check_only:true},
+                controller.signal);
+              if (!current()) {return;}
+              permitted = !!verified && !!verified.inputs && !verified.withheld?.length;
+            }
+            if (permitted) {
+              packets(update, packet => invalidate(id, packet));
+              text.published();
+            } else {notify(new Set(['state']));}
           }
           // A completed turn is always reconciled through the normal snapshot.
           if (changed && !update) { notify(new Set(['state'])); }

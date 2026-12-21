@@ -9,10 +9,7 @@ import json
 import math
 import os
 import re
-import shutil
 import subprocess
-import sys
-import tempfile
 import threading
 from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -24,13 +21,15 @@ from typing import TYPE_CHECKING, cast
 from lxml import etree  # type: ignore[import-untyped]
 from PIL import Image
 
-from . import drawing
+from . import drawing, local_ocr, structures
 from .fragments import Paragraph
 from .guard import clean_invisible
 from .pdf import PdfExtraction, PdfRejected, extract_pdf, open_pdf, pdf_raster_inputs
 
 if TYPE_CHECKING:
     import pypdfium2 as pdfium  # type: ignore[import-untyped]
+
+    from .slide_notes import ChartSource
 
 CARD_NAME = "material.html"
 MAX_CARD_BYTES = 64 * 1024 * 1024
@@ -45,13 +44,16 @@ class VisualPage:
     width: float
     height: float
     lines: list[tuple[Box, str]] = field(default_factory=list)
+    words: list[tuple[Box, str]] = field(default_factory=list)
     figures: list[tuple[Box, bytes]] = field(default_factory=list)
     chart_boxes: list[Box] = field(default_factory=list)
     charts: dict[Box, drawing.KbChartData] = field(default_factory=dict)
+    structures: list[structures.Structure] = field(default_factory=list)
     scan: bool = False
     whole: bool = False
     blocked: bool = False
     raster: bytes | None = None
+    recognition: local_ocr.Reading | None = None
 
 
 def _union(boxes: Sequence[Box]) -> Box:
@@ -86,6 +88,33 @@ def _bitmap(page: pdfium.PdfPage) -> Image.Image:
         return cast(Image.Image, bitmap.to_pil()).convert("RGB")
     finally:
         bitmap.close()
+
+
+def _native_words(textpage: pdfium.PdfTextPage, height: float) -> list[drawing.Label]:
+    """Get exact word boxes while PDFium is locked. Skip ambiguous UCS-2 offsets."""
+    try:
+        count = textpage.count_chars()
+        if count <= 0 or count > 16_000:
+            return []
+        text = textpage.get_text_range(index=0, count=count)
+        if len(text) != count:
+            # A broken font can skip an individual code point. Do not shift all
+            # subsequent character boxes left or discard the rest of the page.
+            parts = [textpage.get_text_range(index=i, count=1) for i in range(count)]
+            text = "".join(c if len(c) == 1 else " " for c in parts)
+        text = text.replace("\x00", " ").replace("�", " ")
+        words = []
+        for match in re.finditer(r"\S+", text):
+            bounds = []
+            for index in range(match.start(), match.end()):
+                x0, y0, x1, y1 = textpage.get_charbox(index)
+                if not all(math.isfinite(v) for v in (x0, y0, x1, y1)):
+                    return []
+                bounds.append((x0, height - y1, x1, height - y0))
+            words.append((_union(bounds), match[0]))
+        return words
+    except (UnicodeError, ValueError, IndexError, RuntimeError):
+        return []
 
 
 def _render_page(
@@ -134,9 +163,8 @@ def _render_page(
             else:
                 complex_page = True
         image_area = sum((b[2] - b[0]) * (b[3] - b[1]) for b in images)
-        result.scan = (
-            (len(images) == 1 and image_area > 0.70 * width * height)
-            or (bool(images) and not result.lines and image_area >= 0.50 * width * height)
+        result.scan = (len(images) == 1 and image_area > 0.70 * width * height) or (
+            bool(images) and not result.lines and image_area >= 0.50 * width * height
         )
         # Pairs of wide, aligned horizontal rules mark booktabs/grid tables; route them
         # through the visual layout detector so tables stay whole and typed as "table".
@@ -161,11 +189,23 @@ def _render_page(
             for path in paths:
                 touching = [entry for entry in clusters if _near(path, entry[0], 15)]
                 clusters = [entry for entry in clusters if entry not in touching]
-                clusters.append((
-                    _union([path, *(entry[0] for entry in touching)]),
-                    1 + sum(entry[1] for entry in touching),
-                ))
+                clusters.append(
+                    (
+                        _union([path, *(entry[0] for entry in touching)]),
+                        1 + sum(entry[1] for entry in touching),
+                    )
+                )
+        if not rotated and result.lines:
+            result.words = _native_words(textpage, height)
+        if not rotated and vertices < 24000 and not result.scan:
+            result.structures = structures.detect(strokes, result.lines, width, height)
         regions = [(box, True) for box in images]
+        for item in result.structures:
+            result.chart_boxes.append(item.box)
+            regions.append((item.box, False))
+        for core, path_count in clusters.copy():
+            if any(_inside(core, item.box) or _inside(item.box, core) for item in result.structures):
+                clusters.remove((core, path_count))
         for core, path_count in clusters:
             cw, ch = core[2] - core[0], core[3] - core[1]
             # Thin decorative rules, underlines, and LaTeX footnote lines are text layout.
@@ -174,6 +214,19 @@ def _render_page(
             # Full-page borders or background rectangles frame prose rather than figures.
             if cw > 0.92 * width and ch > 0.92 * height and path_count <= 4:
                 continue
+            if path_count <= 3 and not any(_CAPTION.match(t) and _near(b, core, 40) for b, t in result.lines):
+                # Keep arbitrary illustrations and plots, but do not replace a
+                # heading or paragraph with an isolated rectangular backdrop.
+                enclosed = [b for b in paths if _inside(b, core)]
+                filled = [
+                    s
+                    for s in strokes
+                    if len(s) == 5 and s[0] == s[-1] and all(_near((x, y, x, y), core, 0.1) for x, y in s)
+                ]
+                if len(filled) == len(enclosed) and (
+                    path_count == 1 or any(_inside(b, core) for b, _ in result.lines)
+                ):
+                    continue
             if path_count <= 3:
                 inside_lines = [(b, t) for b, t in result.lines if _inside(b, core)]
                 if (
@@ -189,7 +242,8 @@ def _render_page(
                 ):
                     continue
             near = [
-                box for box, text in result.lines
+                box
+                for box, text in result.lines
                 if not _CAPTION.match(text) and len(text) <= 40 and _near(box, core, 12)
             ]
             region = _union([core, *near])
@@ -255,7 +309,8 @@ def _visual_pages(
     reader = open_pdf(data)
     pages: list[VisualPage] = []
     recognized: dict[int, str | None] = {}
-    pending_ocr: tuple[int, Future[str | None]] | None = None
+    budget = local_ocr.Budget()
+    pending_ocr: tuple[int, Future[tuple[str | None, local_ocr.Reading | None]]] | None = None
     scan_pages: set[int] | None = None
     unique: dict[bytes, bytes] = {}
     encoded_bytes = 0
@@ -277,8 +332,10 @@ def _visual_pages(
                 # Once extraction finishes its worker can recognize a scan while the next page
                 # renders. Keep at most one pending bitmap, using the original verified pixels.
                 if pending_ocr is not None:
-                    recognized[pending_ocr[0]] = pending_ocr[1].result()
-                pending_ocr = number, work.submit(_ocr, rendered)
+                    recognized[pending_ocr[0]], pages[pending_ocr[0] - 1].recognition = pending_ocr[
+                        1
+                    ].result()
+                pending_ocr = number, work.submit(_read_scan, rendered, budget)
         del rendered
         # The portable card embeds identical figures once. Match that accounting here, and
         # release repeated bytes as each page is assembled (common with logos and slide masters).
@@ -298,7 +355,7 @@ def _visual_pages(
             raise PdfRejected("The illustrated material exceeds the local import size limit.")
         pages.append(page)
     if pending_ocr is not None:
-        recognized[pending_ocr[0]] = pending_ocr[1].result()
+        recognized[pending_ocr[0]], pages[pending_ocr[0] - 1].recognition = pending_ocr[1].result()
     return pages, recognized
 
 
@@ -319,6 +376,23 @@ function run(argv) {
     if (!candidates.count) continue;
     const first = candidates.firstObject;
     const text = ObjC.unwrap(first.string);
+    if (argv[1] === 'boxes') {
+      try {
+        const boxes = [];
+        const pattern = /\\S+/g;
+        let match;
+        while ((match = pattern.exec(text)) !== null) {
+          const range = $.NSMakeRange(match.index, match[0].length);
+          const b = first.boundingBoxForRangeError(range, Ref()).boundingBox;
+          boxes.push(JSON.stringify([match[0], b.origin.x, 1-b.origin.y-b.size.height,
+            b.size.width, b.size.height, first.confidence, i]));
+        }
+        if (boxes.length) {
+          out.push(...boxes);
+          continue;
+        }
+      } catch (e) { /* older Vision versions supply only the line */ }
+    }
     const box = found.objectAtIndex(i).boundingBox;
     out.push(argv[1] === 'boxes'
       ? JSON.stringify([text, box.origin.x, 1-box.origin.y-box.size.height,
@@ -354,39 +428,34 @@ _WINDOWS_OCR_PS = (
     "if ($lang) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang) } }\n"
     "if ($null -eq $engine) { exit 2 }\n"
     "$res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])\n"
+    "$n = 0\n"
     "foreach ($line in $res.Lines) {\n"
-    "  $w = $line.Words\n"
-    "  if (-not $w -or $w.Count -eq 0) { continue }\n"
-    "  $x0 = ($w | ForEach-Object { $_.BoundingRect.X } | Measure-Object -Minimum).Minimum\n"
-    "  $y0 = ($w | ForEach-Object { $_.BoundingRect.Y } | Measure-Object -Minimum).Minimum\n"
-    "  $x1 = ($w | ForEach-Object { $_.BoundingRect.X + $_.BoundingRect.Width } | "
-    "Measure-Object -Maximum).Maximum\n"
-    "  $y1 = ($w | ForEach-Object { $_.BoundingRect.Y + $_.BoundingRect.Height } | "
-    "Measure-Object -Maximum).Maximum\n"
-    "  [pscustomobject]@{text=$line.Text;x=$x0;y=$y0;w=($x1-$x0);h=($y1-$y0)} | ConvertTo-Json -Compress\n"
+    "  $n += 1\n"
+    "  foreach ($word in $line.Words) {\n"
+    "    $b = $word.BoundingRect\n"
+    "    [pscustomobject]@{text=$word.Text;x=$b.X;y=$b.Y;w=$b.Width;h=$b.Height;line=$n} "
+    "| ConvertTo-Json -Compress\n"
+    "  }\n"
     "}\n"
 )
 
 
-def _is_uniform_image(image: Image.Image) -> bool:
-    extrema = image.convert("RGB").getextrema()
-    return all(isinstance(pair, tuple) and pair[0] == pair[1] for pair in extrema)
-
-
-def _windows_ocr_lines(path: Path) -> list[tuple[str, float, float, float, float]] | None:
+def _windows_ocr_lines(
+    path: Path, timeout: float = local_ocr.PAGE_SECONDS
+) -> list[local_ocr.WindowsWord] | None:
     encoded = base64.b64encode(_WINDOWS_OCR_PS.encode("utf-16le")).decode("ascii")
     env = {**os.environ, "SKAZ_OCR_PATH": str(path)}
     try:
         job = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
             capture_output=True,
-            timeout=30,
+            timeout=timeout,
             check=True,
             env=env,
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    lines: list[tuple[str, float, float, float, float]] = []
+    lines: list[local_ocr.WindowsWord] = []
     for raw_line in job.stdout.decode("utf-8", "replace").splitlines():
         raw_line = raw_line.strip()
         if not raw_line:
@@ -395,39 +464,33 @@ def _windows_ocr_lines(path: Path) -> list[tuple[str, float, float, float, float
             entry = json.loads(raw_line)
             text = str(entry["text"]).strip()
             if text:
-                lines.append((
-                    text, float(entry["x"]), float(entry["y"]), float(entry["w"]), float(entry["h"]),
-                ))
+                lines.append(
+                    (
+                        text,
+                        float(entry["x"]),
+                        float(entry["y"]),
+                        float(entry["w"]),
+                        float(entry["h"]),
+                        int(entry["line"]),
+                    )
+                )
         except (ValueError, KeyError, TypeError):
             continue
     return lines
 
 
+def _read_scan(image: Image.Image, budget: local_ocr.Budget) -> tuple[str | None, local_ocr.Reading | None]:
+    token = local_ocr.current_budget.set(budget)
+    budget.last = None
+    try:
+        return _ocr(image), budget.last
+    finally:
+        local_ocr.current_budget.reset(token)
+
+
 def _ocr(image: Image.Image) -> str | None:
-    binary = shutil.which("tesseract")
-    if not binary and sys.platform not in ("darwin", "win32"):
-        return None
-    if not binary and sys.platform == "win32" and _is_uniform_image(image):
-        return None
-    with tempfile.TemporaryDirectory(prefix="skaz-ocr-") as tmp:
-        path = Path(tmp) / "scan.png"
-        image.save(path, "PNG")
-        commands: list[list[str]] = []
-        if sys.platform == "darwin":
-            commands.append(["/usr/bin/osascript", "-l", "JavaScript", "-e", _VISION, str(path)])
-        if binary:
-            commands.append([binary, str(path), "stdout", "-l", "rus+eng", "--psm", "3"])
-        for command in commands:
-            try:
-                job = subprocess.run(command, capture_output=True, timeout=30, check=True)
-                return job.stdout.decode("utf-8", "replace").strip()
-            except (OSError, subprocess.SubprocessError):
-                continue
-        if sys.platform == "win32":
-            win_lines = _windows_ocr_lines(path)
-            if win_lines is not None:
-                return "\n".join(text for text, *_ in win_lines).strip()
-        return None
+    reading = local_ocr.read(image, _VISION, _windows_ocr_lines)
+    return reading.text if reading.words or reading.issue == "blank" else None
 
 
 def _key(text: str) -> str:
@@ -453,10 +516,11 @@ class CardBlock:
     box: Box
     markup: str
     paragraph: Paragraph | None = None
+    sort_y: float | None = None
 
 
 def _in_reading_order(blocks: list[CardBlock], width: float) -> list[CardBlock]:
-    ordered = sorted(blocks, key=lambda v: (v.box[1], v.box[0]))
+    ordered = sorted(blocks, key=lambda v: (v.box[1] if v.sort_y is None else v.sort_y, v.box[0]))
     # A spanning heading, figure or footer breaks the two-column reading band.
     middle = width / 2
     result: list[CardBlock] = []
@@ -484,9 +548,7 @@ def _in_reading_order(blocks: list[CardBlock], width: float) -> list[CardBlock]:
     return result
 
 
-def _match_paragraph_boxes(
-    text: str, lines: Sequence[tuple[Box, str]], start: int
-) -> tuple[list[Box], int]:
+def _match_paragraph_boxes(text: str, lines: Sequence[tuple[Box, str]], start: int) -> tuple[list[Box], int]:
     """Match one guarded paragraph sequentially to PDF drawing lines without corrupting `start`."""
     key = _key(text)
     if not key:
@@ -534,11 +596,107 @@ def _match_paragraph_boxes(
     return [], start
 
 
-def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
+def _ordered_rows(
+    page: VisualPage,
+    source: list[Paragraph],
+    number: int,
+) -> dict[int, tuple[Box, float | None]]:
+    """Reorder only existing words. Never reintroduce hidden, blocked or filtered PDF text."""
+    if page.blocked:
+        page.structures.clear()
+        return {}
+
+    def key(text: str) -> str:
+        return _key(text.replace("�", ""))
+
+    source_text = "".join(key(p.text) for p in source)
+    drawing_text = "".join(key(t) for _, t in page.lines)
+    if not source_text or source_text != drawing_text:
+        page.structures.clear()
+        return {}
+    # Distinguish repeated rows by the actual paragraph they generated.
+    result: dict[int, tuple[Box, float | None]] = {}
+    for item in page.structures:
+        if not item.rows:
+            continue
+        # Replace the complete set of source paragraphs occupied by the labels.
+        # Leave unrelated words (including legends and axis ticks) in their own rows.
+        members = set(item.labels)
+        positions = [i for i, line in enumerate(page.lines) if line in members]
+        if len(positions) != len(members):
+            continue
+        start = sum(len(key(t)) for _, t in page.lines[: positions[0]])
+        end = sum(len(key(t)) for _, t in page.lines[: positions[-1] + 1])
+        offset = 0
+        hits = []
+        for idx, p in enumerate(source):
+            size = len(key(p.text))
+            if offset < end and offset + size > start:
+                hits.append((idx, offset, offset + size))
+            offset += size
+        if not hits:
+            continue
+        rows: list[drawing.Label] = []
+        offset = 0
+        for box, text in page.lines:
+            next_offset = offset + len(key(text))
+            if hits[0][1] <= offset and next_offset <= hits[-1][2] and (box, text) not in members:
+                rows.append((box, text))
+            offset = next_offset
+        rows.extend(item.rows)
+        original = "".join(key(s.text) for s in source[hits[0][0] : hits[-1][0] + 1])
+        if sorted(original) != sorted("".join(key(t) for _, t in rows)):
+            continue
+        replacements = []
+        for box, text in rows:
+            paragraph = Paragraph(text, page=number)
+            # All categories share one baseline. Sort bars left to right, not tallest first.
+            baseline = item.box[3] if item.chart and (box, text) in item.rows else None
+            result[id(paragraph)] = (box, baseline)
+            replacements.append(paragraph)
+        source[hits[0][0] : hits[-1][0] + 1] = replacements
+        if item.chart and not page.whole:
+            page.charts[item.box] = item.chart
+    return result
+
+
+def _confirm_series(page: VisualPage, sources: list[ChartSource]) -> None:
+    """Trust a source series only if every category and plotted value agrees with the page."""
+    for item in page.structures:
+        if not item.chart:
+            continue
+        points = item.chart.series[0].points
+        candidates = [
+            series for series in sources if [_key(c) for c, _ in series] == [_key(str(pt.x)) for pt in points]
+        ]
+        if not candidates:
+            continue
+        if len(candidates) != 1 or any(pt.y != v for pt, (_, v) in zip(points, candidates[0], strict=True)):
+            # Never teach the index a pair that the embedded data contradicts.
+            item.chart = None
+            item.rows = item.labels
+            page.charts.pop(item.box, None)
+            continue
+        item.chart.check.source_verified = True
+
+
+def build_card(
+    data: bytes,
+    fallback: str,
+    *,
+    chart_sources: dict[int, list[ChartSource]] | None = None,
+    presentation: bool = False,
+) -> tuple[PdfExtraction, bytes]:
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="skaz-pdf-text") as work:
         text_task = work.submit(extract_pdf, data)
         pages, recognized = _visual_pages(data, text_task, work)
         extraction = text_task.result()
+    # The converter may copy its random temporary filename into /Title.
+    # Drop that exact placeholder before creating either the card or catalog row.
+    if presentation and re.fullmatch(
+        r"SKAZ-[0-9a-f]{32}(?:\.(?:key|pptx|pdf))?", extraction.title or "", re.I,
+    ):
+        extraction = replace(extraction, title=None)
     title = escape(extraction.title or fallback)
     output = [
         f'<!doctype html><html><head><meta charset="utf-8"><title>{title}</title>'
@@ -550,32 +708,72 @@ def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
     ]
     assets: dict[str, bytes] = {}
     paragraphs: list[Paragraph] = []
+    issues: dict[str, str] = {}
+    engines: dict[str, str] = {}
     by_page: dict[int, list[Paragraph]] = {}
     for paragraph in extraction.paragraphs:
         if paragraph.page is not None:
             by_page.setdefault(paragraph.page, []).append(paragraph)
     for number, page in enumerate(pages, 1):
         source = by_page.get(number, [])
+        if chart_sources and number in chart_sources:
+            _confirm_series(page, chart_sources[number])
+        attributes = ""
+        if page.words and not page.blocked:
+            page_words = "".join(t for _, t in page.words)
+            guarded = "".join("".join(p.text.split()) for p in source)
+            if page_words == guarded.replace("�", ""):
+                native = [(_box(b), t) for b, t in page.words]
+                attributes += f' data-native="{escape(json.dumps(native, ensure_ascii=False))}"'
+        rows = _ordered_rows(page, source, number)
+        if page.recognition:
+            engines[str(number)] = page.recognition.engine
+            if issue := page.recognition.issue:
+                issues[str(number)] = issue
+            attributes += f' data-engine="{page.recognition.engine}"'
+            if page.recognition.words:
+                boxes = [
+                    (w.text, w.box, w.confidence, w.line)
+                    for w in page.recognition.words
+                    if clean_invisible(w.text, page=number).text == w.text
+                ]
+                attributes += f' data-words="{escape(json.dumps(boxes, ensure_ascii=False))}"'
+        if page.structures:
+            raw = json.dumps(
+                [s.model_dump(exclude={"labels", "rows"}) for s in page.structures], ensure_ascii=False
+            )
+            attributes += f' data-structures="{escape(raw)}"'
         output.append(
             f'<section data-page="{number}" data-width="{page.width}" data-height="{page.height}"'
-            f' data-blocked="{int(page.blocked)}"><h2>Page {number}</h2>'
+            f' data-blocked="{int(page.blocked)}"{attributes}><h2>Page {number}</h2>'
         )
         blocks: list[CardBlock] = []
         chart_boxes = () if page.whole else tuple(page.charts)
         line_index = 0
         for index, p in enumerate(source):
             # Match guarded paragraphs to drawing positions. Geometry never introduces new text.
+            if id(p) in rows:
+                pos, baseline = rows[id(p)]
+                blocks.append(
+                    CardBlock(
+                        pos,
+                        f'<p data-text="1" data-box="{_box(pos)}">{escape(p.text)}</p>',
+                        p,
+                        sort_y=baseline,
+                    )
+                )
+                continue
             matched, line_index = _match_paragraph_boxes(p.text, page.lines, line_index)
             if matched and all(any(_inside(b, c) for c in chart_boxes) for b in matched):
                 continue
             pos = _union(matched) if matched else (20, 20 + index * 14, page.width - 20, 33 + index * 14)
             tag = "h3" if p.role == "heading" else "p"
-            hint = '' if matched else ' data-flow="1"'
+            hint = "" if matched else ' data-flow="1"'
             markup = f'<{tag} data-text="1" data-box="{_box(pos)}"{hint}>{escape(p.text)}</{tag}>'
             blocks.append(CardBlock(pos, markup, p))
         for pos, image in page.figures:
             asset = hashlib.sha256(image).hexdigest()
-            attributes = ' data-vector="1"' if pos in page.chart_boxes and not page.whole else ''
+            attributes = ' data-vector="1"' if pos in page.chart_boxes and not page.whole else ""
             if chart := page.charts.get(pos):
                 attributes += f' data-overlay="{drawing.OVERLAY_VERSION}"'
                 attributes += f' data-chart="{escape(chart.model_dump_json())}"'
@@ -637,8 +835,26 @@ def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
                 remaining -= len(visual_markup)
     card = b"".join((base, *visuals, end))
     return replace(
-        extraction, paragraphs=paragraphs, failure=None if paragraphs else extraction.failure
+        extraction,
+        paragraphs=paragraphs,
+        ocr_issues=issues,
+        ocr_engines=engines,
+        failure=None if paragraphs else (_failure(issues) if issues else extraction.failure),
     ), card
+
+
+def _failure(issues: dict[str, str]) -> str:
+    if "language" in issues.values():
+        return "Local OCR could not load a required language. Install the language data and retry."
+    if "timeout" in issues.values():
+        return "Local text recognition timed out. Retry individual pages."
+    if set(issues.values()) == {"blank"}:
+        return "The scanned pages are blank."
+    if "low_confidence" in issues.values():
+        return "Text recognition was uncertain. Check the original page and retry."
+    if "corrupt" in issues.values():
+        return "Local text recognition failed. Check the page and OCR installation."
+    return "Local text recognition is unavailable on this computer."
 
 
 def _asset_markup(asset_id: str, image: bytes) -> str:
@@ -689,7 +905,7 @@ def render_card_section(page: etree._Element, number: int) -> bytes:
             raise PdfRejected(
                 f"Page {number} has no stored full-page image. Attach the page as an image to use it."
             )
-        with Image.open(io.BytesIO(base64.b64decode(href[len(prefix):], validate=True))) as image:
+        with Image.open(io.BytesIO(base64.b64decode(href[len(prefix) :], validate=True))) as image:
             if image.format != "WEBP" or max(image.size) > MAX_PAGE_EDGE + 1:
                 raise ValueError("Invalid page image")
             out = io.BytesIO()

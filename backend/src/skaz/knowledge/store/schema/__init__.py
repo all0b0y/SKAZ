@@ -41,6 +41,7 @@ from . import (
     lookup,
     maintenance,
     material_activity,
+    material_changes,
     paper_reading,
     paper_wiki,
     repeats,
@@ -106,6 +107,7 @@ MODULES: tuple[SchemaModule, ...] = (
     citation_removals,
     card_diagrams,
     bb_record_owners,
+    material_changes,
 )
 
 _VERSIONS_SQL = """
@@ -129,12 +131,18 @@ def apply_schemas(connection: sqlite3.Connection, modules: Sequence[SchemaModule
     current = applied_versions(connection)
     for module in modules:
         stored = current.get(module.NAME)
-        # A first v1 install could commit its table before committing the version row.
-        if (stored is None and module is card_diagrams
-                and connection.execute("PRAGMA foreign_key_list(card_diagrams)").fetchone() is not None):
-            stored = 1
+        # A first v1 or v2 install could commit its table before the version row.
+        if stored is None and module is card_diagrams:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(card_diagrams)")}
+            if columns and "variant" not in columns:
+                fk = connection.execute("PRAGMA foreign_key_list(card_diagrams)").fetchone()
+                stored = 1 if fk else 2
         if stored is None:
             connection.executescript(module.SQL)
+            if module is material_changes and connection.execute(
+                "PRAGMA foreign_key_list(publication_local_review)"
+            ).fetchone():
+                material_changes._detach_review(connection)
             if module is lookup:
                 lookup.backfill(connection)
         elif stored > module.VERSION:

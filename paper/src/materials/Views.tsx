@@ -1,18 +1,19 @@
 import { isElement } from '../shared/dom';
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { HTMLAttributes, MutableRefObject } from 'react';
-import { Icon, addMaterial, get, go, report, toast, useLook } from '../core';
+import { Icon, get, go, report, send, toast, useLook } from '../core';
 import type { useFinder } from '../core';
-import { Publication } from '../explore/Publication';
+import { PublicationPopover } from '../explore/Publication';
+import { publicationDay } from '../explore/publicationDate';
 import { Picker } from './Controls';
-import { modify } from './actions';
+import { changed, modifyOne } from './actions';
 import { STUDY_KIND, WIKI_KIND } from '../reference/core';
-import { addTile, coverHTML, materialRow, paneHTML, tilt } from './reference';
-import { added, catalog, kindOf, present, sizeOf, stageLabel, usePages } from './catalog';
+import { coverHTML, materialRow, paneHTML, tilt } from './reference';
+import { catalogDate, catalog, kindOf, present, sizeOf, stageLabel, usePages } from './catalog';
 import type { Material, Page } from './catalog';
 
 function Status({item}: {item: Material}) {
-  if (item.status === 'ready') {return null;}
+  if (!item.issue && item.status === 'ready') {return null;}
   const tone = item.status === 'processing' ? 'accent' : item.status === 'failed' ? 'danger' : 'warn';
   const label = item.status === 'processing' ? 'Reading' + (item.progress === null ? '' : ' · ' + item.progress + '%') : stageLabel(item);
   return <span className="mst" data-tone={tone}><i aria-hidden="true"/>{label}</span>;
@@ -39,18 +40,18 @@ export const Row = memo(function Row({item, finder, picked, shelf}: RowProps) {
   const m = present(item);
   const props = {...events, 'aria-selected': picked, 'data-id': id, draggable: true};
   if (shelf) {return <div className="m50s__it" role="listitem" data-id={id} aria-selected={picked}
-    onDoubleClick={events.onDoubleClick}
     style={{contentVisibility: 'auto', containIntrinsicSize: 'auto 246px', overflowClipMargin: '24px'}}>
-    <button type="button" className="m50s__b" data-act="m50-pick" {...props} aria-label={item.title}
-      dangerouslySetInnerHTML={{__html: coverHTML(m)}}/>
+    <button type="button" className="m50s__b" data-act="m50-pick" {...props} aria-label={item.title}>
+    <span style={{display:'contents'}} dangerouslySetInnerHTML={{__html: coverHTML(m)}}/>
     <span className="m50s__t">{item.title}</span>
     <span className="m50s__m">{item.status === 'ready' ? item.by?.split(',')[0] || item.source : <Status item={item}/>}</span>
+    </button>
   </div>;}
-  return <tr className="row mt-row" data-row-act="m50" {...props} aria-label={'Open ' + item.title}
+  return <tr className="row mt-row" data-row-act="m50" {...props} aria-label={item.title}
     dangerouslySetInnerHTML={{__html: materialRow(m)}}/>;
 });
 
-export function Shelf({children, folderId}: {children: React.ReactNode; folderId?: string}) {
+export function Shelf({children}: {children: React.ReactNode}) {
   const full = useLook().motion === 'full';
   return <div className="m50-shelf"><div className="m50s" role="list"
     onPointerMove={full ? tilt : undefined}
@@ -61,8 +62,6 @@ export function Shelf({children, folderId}: {children: React.ReactNode; folderId
       if (cover && !(isElement(e.relatedTarget) && button?.contains(e.relatedTarget))) {cover.style.transform = '';}
     }}>
     {children}
-    <div className="m50s__it m50s__add"><button type="button" className="m50s__b" data-act="add-material" aria-label="Add material" onClick={() => addMaterial(folderId)}
-      dangerouslySetInnerHTML={{__html: addTile}}/></div>
   </div></div>;
 }
 
@@ -79,6 +78,18 @@ function refRow(r: Reference) {
 export function Inspector({item, onOpen}: {item: Material; onOpen: () => void}) {
   const {items, footer, loading, failed} = usePages<Reference>('materials:paper:refs:' + item.id,
     after => get<Page<Reference>>(catalog + '/' + encodeURIComponent(item.id) + '/refs', {after_id: after?.id, limit: 32}), 'Loading references…');
+  const [anchor,setAnchor]=useState<HTMLElement>();
+  const [retrying,setRetrying]=useState(false);
+  async function retryWiki() {
+    if (retrying) {return;}
+    setRetrying(true);
+    try {
+      await send('POST','/kb/materials/'+encodeURIComponent(item.id)+'/ingest');
+      changed();
+      toast('Updating Wiki · '+item.title);
+    } catch (error) {report(error);}
+    finally {setRetrying(false);}
+  }
   const pages = items.filter(row => !study(row));
   const decks = items.filter(study);
   return <div className="m50p__in" data-id={item.id}>
@@ -88,16 +99,22 @@ export function Inspector({item, onOpen}: {item: Material; onOpen: () => void}) 
       if (act === 'mt-open') {onOpen();}
       if (act === 'm50-ask') {go('chats', {m: item.id, title: item.title});}
       if (act === 'm50-cards') {go('study', {m: item.id});}
-    }} dangerouslySetInnerHTML={{__html: paneHTML({...present(item), id: item.id, step: item.step ? stageLabel(item) : ''})}}/>
+    }} dangerouslySetInnerHTML={{__html: paneHTML({...present(item), id: item.id})}}/>
+    {(item.issue==='paused' || item.issue==='interrupted' || item.issue==='ingest_failed') &&
+      <button type="button" className="btn line sm mt-retry" disabled={retrying}
+        onClick={()=>void retryWiki()}>{item.issue==='paused' ? 'Resume Wiki' : 'Retry Wiki'}</button>}
     <dl className="m50p__dl">
       <div><dt>Kind</dt><dd>{kindOf(item)[1]} · {sizeOf(item)}</dd></div>
       <div><dt>Source</dt><dd style={{overflowWrap: 'anywhere'}}>{item.source || '—'}</dd></div>
-      <div><dt>Published</dt><dd><Publication materialId={item.id} year={item.year} title={item.title} createdAt={item.created_at}/></dd></div>
-      <div><dt>Reading</dt><dd>{item.read === null ? 'Not opened' : <>
-        <span className="m50p__bar"><i style={{width: item.read + '%'}}/></span>{item.read}%</>}</dd></div>
-      <div><dt>Added</dt><dd>{added(item.created_at)}</dd></div>
+      <div><dt>Published</dt><dd>
+        <button type="button" className="d" aria-haspopup="dialog" aria-expanded={!!anchor}
+          onClick={event=>setAnchor(anchor?undefined:event.currentTarget)}>{catalogDate(item)||'Set date'}</button>
+        {anchor && <PublicationPopover materialId={item.id} title={item.title} createdAt={item.created_at}
+          anchor={anchor} onClose={()=>setAnchor(undefined)}/>}
+      </dd></div>
+      <div><dt>Added</dt><dd>{publicationDay(item.created_at)}</dd></div>
       <div><dt>Folder</dt><dd><Picker label="Folder" selected={item.folder_id} caption={item.folder_name}
-        onPick={(id, name) => void modify([item.id], {folder_id: id}).then(() => toast(`Moved to «${name}»`)).catch(report)}/></dd></div>
+        onPick={(id, name) => void modifyOne(item, {folder_id: id}).then(() => toast(`Moved to «${name}»`)).catch(report)}/></dd></div>
     </dl>
     <h3 className="m50p__h">In the wiki</h3>
     {pages.length ? <div className="m50p__refs">{pages.map(refRow)}</div>

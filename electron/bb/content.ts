@@ -25,6 +25,7 @@ function exportPart(part: KbMessage['parts'][number]) {
   if (part.type === 'text') { return part.text; }
   if (part.type === 'answer_block') { return part.markdown ?? ''; }
   if (part.type === 'cite') { return `⟦m:${part.citation.material_id}:${part.citation.seg}⟧`; }
+  if (part.type === 'page' && part.available!==false && part.block_id) {return `⟦p:${part.page.id}#${part.block_id}⟧`;}
   if (part.type === 'web_cite') { return `⟦w:${part.id}⟧`; }
   return '';
 }

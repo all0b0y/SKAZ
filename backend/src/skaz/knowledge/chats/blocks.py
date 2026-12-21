@@ -167,7 +167,7 @@ class BlockChecker:
                 return None
             fragment = self.resolver.reader.fragment(cite.material_id, cite.seg)
             timed = fragment is not None and fragment.start_ms is not None
-            return MaterialSource(cite.material_id, cite.seg, cite.quote), timed
+            return MaterialSource(cite.material_id, cite.seg, cite.quote, cite.quote_status), timed
         if isinstance(token, PageToken):
             page = self.resolver.page(token)
             return (PageSource(page.page_id, page.block_id, page.title, page.kind), False) if page else None

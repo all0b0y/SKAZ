@@ -2,6 +2,25 @@ import { describe, expect, it } from 'vitest';
 import { isAllowedExternalUrl, validateBridgeRequest } from '../../../electron/ipcPolicy';
 
 describe('Electron IPC policy', () => {
+  it('permits bounded redraw actions and requires the server to resolve all source data', () => {
+    const prefix = '/kb/materials/doc_1/figures/fig-2-3';
+    const path = prefix + '/regions/1/diagram';
+    const body = { choice: { engine: 'opencode', model: 'my-model', effort: null }, operation:'abc123-456789', orientation:'90xy', retry:false };
+    expect(validateBridgeRequest({ method:'POST', path, body })).toBeNull();
+    expect(validateBridgeRequest({ method:'POST', path, body:{...body, png:'data:bytes'} })).toMatch(/body/);
+    expect(validateBridgeRequest({ method:'POST', path, body:{...body, orientation:'45'} })).toMatch(/body/);
+    expect(validateBridgeRequest({ method:'POST', path, body:{...body, choice:{...body.choice, page_text:'other'}} })).toMatch(/body/);
+    expect(validateBridgeRequest({ method:'DELETE', path: prefix + '/requests/' + body.operation })).toBeNull();
+    expect(validateBridgeRequest({ method:'DELETE', path: prefix + '/diagrams/-1/' + 'a'.repeat(64) })).toBeNull();
+    expect(validateBridgeRequest({ method:'POST', path: prefix + '/regions/2/read' })).toBeNull();
+    expect(validateBridgeRequest({ method:'POST', path:'/kb/materials/doc_1/annotations/batch' })).toBeNull();
+    expect(validateBridgeRequest({ method:'GET', path:'/kb/settings/redraw' })).toBeNull();
+    expect(validateBridgeRequest({ method:'GET', path:'/kb/settings/redraw/models/opencode' })).toBeNull();
+    expect(validateBridgeRequest({ method:'GET', path:'/kb/settings/redraw/models/other' })).not.toBeNull();
+    expect(validateBridgeRequest({ method:'PUT', path:'/kb/settings/redraw/models/codex' })).not.toBeNull();
+    expect(validateBridgeRequest({ method:'PUT', path:'/kb/settings/redraw', body:body.choice })).toBeNull();
+  });
+
   it('restricts account management to the six settings operations', () => {
     for (const [method, path] of [
       ['GET', '/kb/accounts'], ['POST', '/kb/accounts'], ['PATCH', '/kb/accounts/a-1'],

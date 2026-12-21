@@ -76,7 +76,7 @@ class EngineLimited(Exception):
         self.message = f"{label}: usage limit reached."
         if restart_material:
             self.message += (" Continue starts this material over. To keep finished parts, choose a wiki "
-                             "model in Settings → Models.")
+                             "model in Settings → Defaults.")
         super().__init__(self.message)
 
 

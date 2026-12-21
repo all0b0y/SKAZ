@@ -1,12 +1,14 @@
 """Backend-authenticated control plane used by Electron main only."""
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from typing import Annotated, ParamSpec, TypeVar, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
+from ..agents.context_parts import ContextKind
 from ..api.deps import kb_call
 from ..api.schemas import KbCitation
 from ..api.schemas_chats import KbSavedAnalysis
@@ -42,6 +44,7 @@ from .bb_models import (
     Identifier,
 )
 from .bb_plan import PLANNERS
+from .bb_research import prepare
 from .bb_runtime import BbChatMcp, _wall_time_ms
 from .bb_tool_grants import ToolAction, tool_grants
 from .bb_turns import TurnInputs, check_dispatch, complete_turn, remember_input, turn_inputs
@@ -186,19 +189,33 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
         review=app.kb_bb_wiki_fixes.existing_note if request.plan_change else app.kb_bb_wiki_fixes.note,
         sources=app.kb_sources,
     )
+    study = await _control(prepare, runtime.bindings, request)
+    evidence = None
+    source_chars: Counter[ContextKind] = Counter()
+    original_size = len(notes)
+    if study is not None:
+        extra, evidence = await study.render(source_chars=source_chars)
+        if extra:
+            notes = "\n\n".join((notes, extra))
     deferred = request.defer_profile and bool(request.request_id) and not request.plan_change
     me, epoch = (await _control(app.kb_bb_me.profile, request.chat_id, request.input)
                  if app.kb_bb_me is not None and not request.plan_change and not deferred else (None, None))
-    await _control(remember_input, runtime.bindings, request, me, epoch)
+    await _control(remember_input, runtime.bindings, request, me, epoch,
+                   expected_revision=study.revision if study else None)
     # An edit steers the same request. Keep the selected wiki sources and the user's own words.
     if not request.plan_change:
         _clear_chat_refs(app_request, request.chat_id, keep_request_id=request.request_id)
     # The delivery check stays the last thing the agent reads, after every per-turn note.
     text = notes if deferred else "\n\n".join(part for part in (notes, me, BB_REPLY_CHECK) if part)
     if request.request_id:
-        counts["skills"] += len(text) - len(notes)
+        # Measure the composed prompt once. The separate activity receipt is metadata,
+        # and instructions (including a no-match notice) are not source excerpts.
+        counts.update(source_chars)
+        counts["skills"] += len(text) - original_size - source_chars.total()
         await _control(runtime.prepare_context, request.chat_id, request.request_id, counts)
-    return {"text": text}
+    question = study.question() if study else None
+    return {"text": text, **({"question": question} if question else {}),
+            **({"evidence": evidence} if evidence else {})}
 
 
 @router.post("/turn-inputs")

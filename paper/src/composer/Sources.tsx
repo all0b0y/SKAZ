@@ -14,7 +14,9 @@ export function buildInput(content:Content, selection?:KbTextSelection) {
   const references = items.filter(x => x.type !== 'folder' && !x.attachment && !x.block)
   const files = items.filter(x => x.attachment)
   const {pin} = content
-  const input:KbMessageInput = {
+  const anchor = content.tokens.find(({item}) => item.type === 'material' && item.readerAnchor)?.item.readerAnchor
+  const input:BbPreviewRequest['input'] = {
+    ...(anchor && {reader_anchor:anchor}),
     text:content.text.trim() || content.refs.filter(x => !x.attachment).map(fieldRef).join(' '),
     mentions:references.map(asMention), attachments:files.map(x => x.id),
     quotes:pin && !selection ? [{source:'chat',id:pin.chatId,message_id:pin.messageId,text:pin.text}] : [],
@@ -31,6 +33,7 @@ export function previewProblem(input:KbMessageInput, result:BbSourcePreview) {
   const seen = new Set<string>()
   for (const row of result.sources) {
     if (!Number.isInteger(row.index) || row.index < 0 || !(row.index < expected[row.kind])) {return 'The selection changed. Try sending again.'}
+    if (seen.has(row.kind+row.index)) {return 'The selection changed. Try sending again.'}
     seen.add(row.kind+row.index)
   }
   if (seen.size !== expected.attachment+expected.mention+expected.quote) {return 'Some sources could not be checked. Try sending again.'}
@@ -91,11 +94,32 @@ export function useSourcePreview(request:BbPreviewRequest | undefined, scope:str
 
 export function sourceWarning(parts:ReturnType<typeof buildInput>, preview:ReturnType<typeof useSourcePreview>) {
   if (parts.limit) {return parts.limit}
-  const affected = preview.data?.sources.filter(row => row.state === 'unavailable' || row.state === 'omitted') ?? []
-  const names = affected.map(row => row.kind === 'mention' ? parts.references[row.index]?.title :
-    row.kind === 'attachment' ? parts.files[row.index]?.title : 'Pinned quote').filter(Boolean)
-  if (names.length) {return names.join(', ') + ' — unavailable or over the limit. Remove the item or adjust the focus.'}
-  if (preview.problem) {return preview.problem}
-  if (preview.data?.sources.some(row => row.state === 'partial')) {return 'Only part of the selected content fits. Send to use the available text.'}
-  return ''
+  const reasons = new Map(Object.entries({
+    BB_SOURCE_NO_TEXT:'No readable text is available.',
+    BB_REGION_UNAVAILABLE:'The selected image is unavailable. Reopen it in the reader.',
+    BB_REGION_NO_TEXT:'The selected area has no text. Choose a text selection instead.',
+    BB_PAGE_NO_TEXT:'There is no readable text on the selected page. Choose a page with text.',
+    BB_PAGE_MISSING:'The selected page does not exist.',
+    BB_MOMENT_NO_TEXT:'There is no transcript for the selected interval.',
+    BB_READER_CHANGED:'The selection has changed. Select it again in the reader.',
+    BB_CONTEXT_LIMIT:'This item does not fit. Shorten the selection or remove an attachment.',
+    BB_SELECTION_LIMIT:'The selected excerpt does not fit. Select a shorter passage.',
+    BB_FULL_TEXT_REQUIRED:'The complete text will not fit. Choose fewer documents or a smaller range.',
+  }))
+  const notices = (preview.data?.sources ?? []).flatMap(row => {
+    if (row.state === 'included') {return []}
+    const name = row.kind === 'mention' ? parts.references[row.index]?.title :
+      row.kind === 'attachment' ? parts.files[row.index]?.title : 'Pinned quote'
+    if (!name) {return []}
+    if (row.state === 'partial') {
+      const where = row.from_seg ? ' Continue at segment ' + row.from_seg +
+        (row.start_char ? ', character ' + (row.start_char+1) : '') + '.' : ''
+      return [name + ' — only part fits.' + where]
+    }
+    return [name + ' — ' + (reasons.get(row.reason ?? '') ?? 'Unavailable. Remove the item or adjust the focus.')]
+  })
+  if (preview.problem && (!notices.length || !preview.data?.sources.some(s => s.state==='unavailable' || s.state==='omitted'))) {
+    notices.push(preview.problem)
+  }
+  return [...new Set(notices)].join(' ')
 }

@@ -314,13 +314,27 @@ async def update_recognition_settings(
 
 
 @graph_router.post("/kb/materials/{material_id}/recognition-check", status_code=202)
-async def check_recognition_again(material_id: str, request: Request, wiki: WikiDep) -> KbJob:
+async def check_recognition_again(
+    material_id: str, request: Request, wiki: WikiDep, page: int | None = Query(None, ge=1),
+) -> KbJob:
     """Read still-unrecognised scans locally or check a recording for transcription errors."""
     try:
         record = await kb_call(wiki.kb.material_repo.get, material_id)
         if record is not None and is_stored_card(record):
-            return job_view(await read_scans(wiki, get_sources(request), record))
+            return job_view(await read_scans(wiki, get_sources(request), record, page=page))
+        if page is not None:
+            raise HTTPException(status_code=422, detail="Only stored documents have scanned pages.")
         return job_view(await wiki.check_recognition_again(material_id))
+    except KnowledgeError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+
+
+@graph_router.post("/kb/materials/{material_id}/recognition-check/{job_id}/cancel")
+async def stop_scan(material_id: str, job_id: str, wiki: WikiDep) -> KbJob:
+    """Stop a local OCR pass before it starts appending fragments."""
+    try:
+        await wiki.jobs.stop_scan(material_id, job_id)
+        return job_view(await kb_call(wiki.ingest.job, job_id))
     except KnowledgeError as error:
         raise HTTPException(status_code=error.status_code, detail=error.message) from error
 

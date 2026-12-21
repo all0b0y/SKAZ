@@ -46,6 +46,7 @@ async def test_publication_is_consistent_in_attachment_results_and_read(ready: K
         out = payload(await tools.call(name, args, CTX))
         assert out[section][0]["freshness"] == {
             "published": "2019", "source_updated": "2020-09", "version": "v2",
+            "publication_origin": "metadata",
         }
     for name, params in (("skaz_get_fragment", {"seg": 1}), ("skaz_read_material", {})):
         material = payload(await tools.call(name, {"material_id": mid, **params}, CTX))["material"]
@@ -132,3 +133,55 @@ async def test_late_page_cannot_reach_another_answer(ready: KnowledgeService) ->
     result = await tools.call(WEB_READ_TOOL, {"url": "https://example.org/article"}, CTX)
     assert result.is_error and "private words" not in result.text
     assert not tools.research.acquire(CTX.run_id).pages
+
+
+async def test_publication_period_qualification_reaches_the_quote_log(ready: KnowledgeService) -> None:
+    from skaz.knowledge.library.library import INBOX_ID
+    from skaz.knowledge.sources.service import SourceService
+
+    text = "First. Publication date: 2018–2020."
+    mid = SourceService(ready).add_text(text, INBOX_ID, "Review").material_id
+    tools = ToolRegistry(ready)
+    for name, args, section in (
+        ("skaz_search", {"query": "First"}, "fragments"),
+        ("skaz_grep", {"pattern": "First"}, "fragments"),
+        ("skaz_list_materials", {}, "materials"),
+    ):
+        out = payload(await tools.call(name, args, CTX))
+        facts = out[section][0]["freshness"]
+        assert facts["published"] == "2018" and facts["published_end"] == "2020"
+        assert facts["publication_origin"] == "text" and facts["publication_confidence"] == "estimate only"
+    request = {"material_id": mid, "topic": "Edition", "claim": "first", "check_quote": text}
+    read = payload(await tools.call("skaz_read_material", request, CTX))
+    assert read["material"]["freshness"]["publication_confidence"] == "estimate only"
+    status = payload(await tools.call(STATUS, {}, CTX))
+    topic = next(item for item in status["topics"] if item["topic"] == "Edition")
+    check = topic["quote_checks"][0]
+    assert check["published"] == "2018" and check["published_end"] == "2020"
+    assert check["publication_confidence"] == "estimate only"
+    assert not topic["freshness"]["newer_unopened"]
+
+
+def test_small_search_budget_keeps_each_distinct_period_before_repeat_rows(ready: KnowledgeService) -> None:
+    from unittest.mock import patch
+
+    from skaz.knowledge.agents import tools
+    from skaz.knowledge.library.library import INBOX_ID
+    from skaz.knowledge.sources.service import SourceService
+
+    src = SourceService(ready)
+    ids = [src.add_text(f"Publication date: 2018–2020. Edition {i}", INBOX_ID, f"Edition {i}").material_id
+           for i in range(2)]
+    items = [{"material_id": mid, "seg": pos} for pos, mid in enumerate([ids[0], ids[0], ids[1]], start=1)]
+    result: dict[str, Any] = {"materials": [], "fragments": items, "next_cursor": "continue"}
+    name = "skaz_search"
+    budget = tools.size(tools.render(name, result)) + 330
+    with patch.object(tools, "DEFAULT_MAX_OUTPUT_BYTES", 512 + budget):
+        output = tools._dated_hits(ready, name, result)
+    assert output["next_cursor"] == "continue" and len(output["fragments"]) == 3
+    assert output["freshness_incomplete"] is True
+    assert tools.size(tools.render(name, output)) <= budget
+    assert "freshness" not in output["fragments"][1]
+    for ix in [0, 2]:
+        dates = output["fragments"][ix]["freshness"]
+        assert dates["published_end"] == "2020" and dates["publication_confidence"] == "estimate only"

@@ -353,18 +353,59 @@ def _json_ld_dates(node: Any) -> list[str]:
     return found
 
 
+_DECLARATION = re.compile(
+    r"(?<!\w)(?:(?:дата\s+)?(?:публикаци[ия]|издания|выпуска)|"
+    r"опубликован[аоы]?|издан[аоы]?|выпущен[аоы]?|год\s+издания|"
+    r"publication(?:\s+date)?|date\s+of\s+publication|published|date\s+published|issued|released)"
+    r"\b[\s:—-]*(?:(?:в|от|on|in)\s+)?"
+    r"(?P<date>\d{1,2}\.\d{1,2}\.\d{4}|\d{4}[-/]\d{1,2}[-/]\d{1,2}|"
+    r"\d{4}[-/]\d{1,2}|\d{4})(?:\s*[-–—]\s*(?P<end>\d{4}))?"
+    r"(?=T\d{1,2}:\d{2}\b|(?![\w/-]|\.\d))"
+    r"(?!\s*(?:(?:экземпляр\w*|копи[йяие]\w*|единиц\w*|руб\w*|copies|units|usd|eur|rub)\b|[₽$€]))",
+    re.IGNORECASE,
+)
+_EDITION = re.compile(
+    r"\b(?:(?:report|article|book|publication|paper|edition|document)\s+"
+    r"(?:first\s+)?(?:appeared|came\s+out)\s+in|"
+    # A report of findings is only a publication hint. Require a complete
+    # year phrase so that e.g. "results appeared in 2019 records" is a count.
+    r"(?:(?:these|those|the|our|research|study|trial)\s+(?:results|findings)\s+"
+    r"(?:first\s+)?(?:appeared|came\s+out)\s+in|"
+    r"результаты\s+(?:исследования|работы|анализа)\s+(?:впервые\s+)?(?:появились|вышли)\s+в)"
+    r"(?=\s+\d{4}(?:\s+(?:году|г\.))?\s*(?:$|[.,!?;](?!\d)))|"
+    r"(?:доклад|отч[её]т|статья|книга|издание|монография)\s+(?:впервые\s+)?"
+    r"(?:выш(?:ел|ла|ло)|появил(?:ся|ась|ось))\s+в)\s+(\d{4})\b"
+    r"(?:[., —;]+(?:(?:a\s+)?(?:revision|new\s+edition|reprint)\s+(?:followed\s+)?in|"
+    r"(?:новое\s+издание|переиздание|новая\s+редакция)\s*[—-]?\s*в)\s+(\d{4})\b)?",
+    re.IGNORECASE,
+)
+
+
 def _text_years(fragments: Sequence[str]) -> KbPublicationDate:
-    """A local hint, not a declaration. Exclude years inside identifiers and web links."""
+    """Only date-bearing declarations can describe publication. Events and quantities do not."""
     text = " ".join(fragment[:4096] for fragment in fragments[:5])
     text = re.sub(r"https?://\S+|\b10\.\d{4,9}/\S+|\barxiv:\s*\S+", "", text, flags=re.I)
     latest = date.today().year
-    years = [int(year) for year in re.findall(r"(?<![\w./])(?:1[5-9]\d\d|20\d\d)\b(?!\.\d)", text)
-             if int(year) <= latest]
-    if not years:
-        return UNKNOWN_PUBLICATION
-    first, last = min(years), max(years)
-    return KbPublicationDate(year=first, year_end=last if first != last else None, date=None,
-                             precision="year", origin="text", guess=True, evidence_url=None)
+    for match in _DECLARATION.finditer(text):
+        raw, end = match["date"], match["end"]
+        if "." in raw:
+            day, month, year = raw.split(".")
+            raw = f"{year}-{month}-{day}"
+        parsed = parse_partial_date(raw, origin="text")
+        if not parsed or not parsed.year or not 1500 <= parsed.year <= latest:
+            continue
+        if end:
+            if parsed.precision != "year" or not parsed.year <= int(end) <= latest:
+                continue
+            return parsed.model_copy(update={"year_end": int(end), "guess": True})
+        return parsed
+    if hint := _EDITION.search(text):
+        first = int(hint[1])
+        last = int(hint[2]) if hint[2] else None
+        if 1500 <= first <= (last or first) <= latest:
+            return KbPublicationDate(year=first, year_end=last, date=None, precision="year", origin="text",
+                                     guess=True, evidence_url=None)
+    return UNKNOWN_PUBLICATION
 
 
 def extract_local_publication(
@@ -393,11 +434,17 @@ def extract_local_publication(
 
     if published := _page_publication(record, library_root, evidence_url):
         return published
-    for key, raw in file_date_fields(origin.get("dc:date"), origin.get("CreationDate")).items():
+    dc_date = file_date_fields(origin.get("dc:date"), None).get("dc:date")
+    if dc := parse_partial_date(dc_date, origin="file"):
+        return dc
+    text = _text_years(fragments_text)
+    if text.year is not None:
+        return text
+    for key, raw in file_date_fields(None, origin.get("CreationDate")).items():
         parsed = parse_partial_date(raw, origin="file")
         if parsed:
             return parsed.model_copy(update={"guess": key == "CreationDate"})
-    return _text_years(fragments_text)
+    return text
 
 
 def _page_publication(
@@ -470,6 +517,11 @@ def publication_in_window(pub: KbPublicationDate, window: KbDateWindow) -> bool:
     if bounds is None:
         return False
     low_date, high_date = bounds
+    if pub.year_end and pub.year_end != pub.year:
+        # Explicit publication periods overlap. A lone imprecise year still
+        # cannot certify a day or month inside a narrower research window.
+        return ((window.from_date is None or high_date >= window.from_date)
+                and (window.to_date is None or low_date <= window.to_date))
     if window.from_date is not None and low_date < window.from_date:
         return False
     return not (window.to_date is not None and high_date > window.to_date)

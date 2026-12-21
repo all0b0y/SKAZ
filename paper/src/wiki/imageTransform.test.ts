@@ -125,11 +125,14 @@ describe('persistence store', () => {
     for (let i = 0; i < 510; i++) {
       setImageTransform(`m:figure:${i}`, { rotate: 90, flipX: false, flipY: false });
     }
-    const stored = JSON.parse(localStorage.getItem(IMAGE_TRANSFORMS_STORAGE_KEY) || '{}') as Record<string, unknown>;
-    expect(Object.keys(stored).length).toBe(500);
-    expect(stored['m:figure:0']).toBeUndefined();
-    expect(stored['m:figure:9']).toBeUndefined();
-    expect(stored['m:figure:10']).toBeDefined();
-    expect(stored['m:figure:509']).toBeDefined();
+    const stored: unknown = JSON.parse(localStorage.getItem(IMAGE_TRANSFORMS_STORAGE_KEY) || '{}');
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
+      throw new Error('Expected a stored orientation map');
+    }
+    expect(Object.keys(stored)).toHaveLength(500);
+    expect(stored).not.toHaveProperty('m:figure:0');
+    expect(stored).not.toHaveProperty('m:figure:9');
+    expect(stored).toHaveProperty('m:figure:10', { r: 90 });
+    expect(stored).toHaveProperty('m:figure:509', { r: 90 });
   });
 });

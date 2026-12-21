@@ -25,8 +25,9 @@ async function captureCopy(app: ElectronApplication) {
 async function select(passages: Locator, start = 0, end?: number) {
   await passages.first().scrollIntoViewIfNeeded();
   await passages.evaluateAll((elements, offsets) => {
-    const first = elements[0]?.firstChild;
-    const last = elements.at(-1)?.firstChild;
+    const first = elements[0] && document.createTreeWalker(elements[0],NodeFilter.SHOW_TEXT).nextNode();
+    const final = elements.at(-1);
+    const last = final && document.createTreeWalker(final,NodeFilter.SHOW_TEXT).nextNode();
     if (!first || !last) {throw new Error('Missing passage');}
     const range = document.createRange();
     range.setStart(first, offsets.start);
@@ -113,18 +114,23 @@ test('formatted text offers Copy and Ask without creating a partial highlight', 
   const block = page.locator('.r50p__txt .kb-md');
   await expect(block.locator('.paper-math')).toBeVisible();
   const choose = () => select(block, 0, 'Distance result'.length);
-  await select(page.locator('.r50p__txt [data-fragment], .r50p__txt .kb-md'), 0, 'Distance result'.length);
+  await select(page.locator('.r50p__txt [data-fragment]'), 0, 'Distance result'.length);
   const menu = page.locator('.r50-sel');
   await expect(menu.locator('button')).toHaveCount(2);
+  await expect(menu.getByRole('button',{name:'Ask'})).toBeVisible();
+  await expect(menu.getByText('Keep')).toHaveCount(0);
   await menu.getByLabel('Copy').click();
   await expect.poll(copied).toMatch(/^Plain introduction\.\s+Distance result · p\. 1$/);
   await choose();
   await expect(menu.locator('button')).toHaveCount(2);
+  await expect(menu.getByRole('button',{name:'Ask'})).toBeVisible();
+  await expect(menu.getByText('Keep')).toHaveCount(0);
   await menu.getByLabel('Copy').click();
   await expect.poll(copied).toBe('Distance result · p. 1');
   await expect(page.locator('.r50p__ann')).toHaveCount(0);
   await choose();
   await menu.getByText('Ask').click();
   await expect(page.locator('.kb-main')).toContainText('Geometry');
-  await expect(page.locator('textarea.cmp__field')).toHaveValue(/«Distance result»/);
+  await expect(page.locator('.m50-tok[data-type=material]')).toHaveText('@Geometry');
+  await expect(page.getByRole('textbox',{name:'Message',exact:true})).toHaveValue(/«p\. 1\nDistance result»/);
 });

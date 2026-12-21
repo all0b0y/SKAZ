@@ -29,6 +29,24 @@ describe('Paper selection and tool removal', () => {
     expect(validateBridgeRequest({method:'PUT', path:path + '/extra'})).not.toBeNull();
   });
 
+  it('bounds the group preview and confirmation to an exact route and revision', () => {
+    const base = '/kb/paper/materials/delete-';
+    const ids = Array.from({length:5000}, (_,i)=>'mat-'+i+'x'.repeat(120));
+    const revision = 'd'.repeat(64);
+    for (const op of ['preview','confirm']) {
+      const path=base+op;
+      const body=op==='preview'?{ids}:{ids,revision};
+      expect(validateBridgeRequest({method:'POST',path,body})).toBeNull();
+      expect(validateBridgeRequest({method:'GET',path,body})).not.toBeNull();
+      expect(validateBridgeRequest({method:'POST',path:path+'/extra',body})).not.toBeNull();
+      expect(validateBridgeRequest({method:'POST',path,body:{...body,ids:[...ids,'too-many']}})).not.toBeNull();
+      expect(validateBridgeRequest({method:'POST',path,body:{...body,ids:['']}})).not.toBeNull();
+    }
+    expect(validateBridgeRequest({method:'POST',path:base+'confirm',body:{ids}})).not.toBeNull();
+    expect(validateBridgeRequest({method:'POST',path:base+'preview',body:{ids,revision}})).not.toBeNull();
+    expect(validateBridgeRequest({method:'POST',path:'/kb/paper/materials/duplicate',body:{ids}})).not.toBeNull();
+  });
+
   it('only reads the compact selection list', () => {
     expect(validateBridgeRequest({method:'GET', path:selection})).toBeNull();
     for (const method of ['POST', 'PATCH', 'PUT', 'DELETE']) {

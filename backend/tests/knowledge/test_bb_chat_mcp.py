@@ -229,6 +229,7 @@ async def test_citations_resolve_only_current_bound_sources_and_rules(
         "material_id": include, "seg": 1, "available": True, "material_title": "Visible",
         "start_ms": 0, "end_ms": 1000, "page": None, "quote": None, "index": None,
         "deleted_at": None, "year": None, "site": None, "by": None,
+        "quote_status": "missing", "claim_status": "unverified",
         "created_at": runtime.kb.material_repo.get(include).created_at,
     }]
     hits = [*refs, {"material_id": include}, {"material_id": exclude}, {"material_id": include, "seg": 99}]

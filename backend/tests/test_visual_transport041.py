@@ -191,6 +191,26 @@ class TestCapabilityDetection:
         assert blocked_by_acp.supported is False
         assert blocked_by_acp.reason_code == "adapter_no_image_transport"
 
+    def test_opencode_v2_capabilities_list_preserves_image_support(self) -> None:
+        probe = parse_acp_transport_probe(
+            "opencode", {"agentCapabilities": {"promptCapabilities": {"image": True}}},
+        )
+        for inputs in (["text"], ["pdf", "image", "text"], ["audio", "image", "text", "video"]):
+            option = parse_opencode_model_visual({
+                "id": "example", "providerID": "openai",
+                "capabilities": {"input": inputs, "output": ["text", "image"]},
+            })
+            assert option.input_modalities == tuple(inputs)
+            allowed = "image" in inputs
+            assert option.supports_image is allowed
+            decision = evaluate_visual_capability("opencode", "openai/example", probe, option)
+            assert decision.supported is allowed
+        explicit = parse_opencode_model_visual({
+            "id": "example", "providerID": "test", "supportsImage": False,
+            "capabilities": {"input": ["image", "text"]},
+        })
+        assert explicit.supports_image is False
+
     def test_opencode_capabilities_from_probe_shapes(self) -> None:
         probe = parse_acp_transport_probe(
             "opencode",

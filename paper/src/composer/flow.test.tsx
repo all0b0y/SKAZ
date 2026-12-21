@@ -3,7 +3,7 @@ import type {ReactNode} from 'react'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import type {Draft} from '../chats/model'
 import type {BbChatRequest, BbChatResponse, BbChatSnapshot} from '../types'
-import {send, toast} from '../core'
+import {invalidate, send, toast} from '../core'
 import {draftStore, dropDraft} from './drafts'
 import {Mentions} from './Mentions'
 import {refItem,useSuggestions} from './references'
@@ -248,6 +248,19 @@ it('CH-60/62 cycles the focus modes and reports the effective web policy in Agen
   await act(async () => {fireEvent.keyDown(document.activeElement!,{key:'ArrowDown'})})
   expect(screen.getByRole('radio',{name:/Library/})).toBe(document.activeElement)
 })
+it('refreshes the open thread when the scope is committed without closing the editor',async()=>{
+  const changed=vi.fn()
+  window.addEventListener('paper:scope:test-flow',changed)
+  try {
+    open()
+    type('Keep the draft')
+    click('Library')
+    await act(async()=>{fireEvent.click(screen.getByRole('radio',{name:/Agent/}))})
+    expect(changed).toHaveBeenCalledOnce()
+    expect(invalidate).toHaveBeenCalledWith('chats:thread:test-flow')
+    expect(field().value).toBe('Keep the draft')
+  } finally {window.removeEventListener('paper:scope:test-flow',changed)}
+})
 it('CH-15 labels disabled agents separately from sign-in failures', () => {
   const disabled = status[1]!
   disabled.enabled=false
@@ -417,4 +430,16 @@ it('PR-01 does not start another session while an answer is still running', asyn
   click('Stop answer')
   expect(stop).toHaveBeenCalledOnce()
   expect(apiChat).not.toHaveBeenCalled()
+})
+
+it('sends an early Enter once after preview even when sources are partial and keeps its version',async()=>{
+  const sendDraft=sender()
+  apiChat.mockResolvedValue({kind:'sources',revision:'e'.repeat(64),sources:[
+    {kind:'attachment',index:0,state:'partial',from_seg:2,start_char:30}],requires_visual:false,can_text_only:false})
+  open(sendDraft)
+  act(()=>{window.dispatchEvent(new CustomEvent('paper:attach',{detail:{chatId:chat.id,items:[{id:'doc',title:'Lab'}]}}))})
+  type('Summarise it')
+  await act(async()=>{submit()})
+  expect(sendDraft).toHaveBeenCalledOnce()
+  expect(sendDraft.mock.calls[0]?.[0].input.sources_revision).toBe('e'.repeat(64))
 })

@@ -22,6 +22,7 @@ from .errors import LibraryConflict, LibraryUnavailable, NotFound
 from .index import indexer
 from .index.scanner import ManifestVerification, ScannedMaterial, ScanStopped, read_page, scan_library
 from .index.search import SearchResults, search
+from .library.changes import FileChange, recover_changes
 from .library.fsio import os_error_reason
 from .library.layout import read_marker, resolve_library_root
 from .library.library import Library, MaterialFiles
@@ -237,6 +238,7 @@ class KnowledgeService:
             if not self._inside_sandbox(root):
                 raise LibraryUnavailable(SANDBOX_REASON)
             library = Library.open(root, library_id)
+            recover_changes(library, self.db)
         except LibraryUnavailable as error:
             self._publish(None, error.message)
             return True  # the scan reports the same, or finds the folder back
@@ -320,6 +322,7 @@ class KnowledgeService:
             if not self._inside_sandbox(root):
                 raise LibraryUnavailable(SANDBOX_REASON)
             library = Library.open(root, library_id)
+            recover_changes(library, self.db)
             library.ensure_inbox()
             self._move_study(library)  # before the scan: it reads the pages where they are now
             before = self.material_repo.list_all() if self._indexed_library_id == library_id else []
@@ -345,6 +348,9 @@ class KnowledgeService:
             self._publish(None, os_error_reason(error, root))
             return
         self._publish(library, None)
+        from .freshness.intake import backfill_local
+
+        backfill_local(self, stop=self._closing)
         self._note_unreadable(tuple(result.unreadable))
         for listener in list(self.after_scan):
             listener()
@@ -458,19 +464,45 @@ class KnowledgeService:
                                entry.created_at)
         return self._folder_record(entry.id)
 
-    def rename_folder(self, folder_id: str, name: str) -> FolderRecord:
+    def rename_folder(self, folder_id: str, name: str, expected_name: str | None = None) -> FolderRecord:
         with self.writing():
             library = self.require()
-            entry = library.rename_folder(folder_id, name)
-            indexer.put_folder(self.db, entry.id, entry.name, library.relative(entry.path), entry.system,
-                               entry.created_at)
+            old = library.folder(folder_id)
+            if expected_name is not None and old.name != expected_name:
+                raise LibraryConflict("This folder has changed. Refresh the list and try again.")
+            change = FileChange(library, self.db)
+            with change.protect():
+                entry = library.rename_folder(folder_id, name, before=change.before_move)
+                if not change.prepared:
+                    return self._folder_record(entry.id)
+                with change.transaction():
+                    with self.db.write() as conn:
+                        conn.execute("""INSERT OR IGNORE INTO material_relinks
+                            SELECT ?, m.id, p.page_id, substr(m.source_file,1,length(m.source_file)-3),1
+                            FROM materials m JOIN page_sources p ON p.material_id=m.id
+                            WHERE m.folder_id=?""", (library.library_id, folder_id))
+                    indexer.put_folder(self.db, entry.id, entry.name, library.relative(entry.path),
+                                       entry.system, entry.created_at)
+            from .wiki.move import retry_links
+            retry_links(self)
         return self._folder_record(entry.id)
 
-    def delete_folder(self, folder_id: str) -> None:
+    def delete_folder(self, folder_id: str, expected_name: str | None = None) -> None:
         with self.writing():
             library = self.require()
-            library.delete_folder(folder_id)
-            indexer.delete_folder(self.db, folder_id)
+            if expected_name is not None and library.folder(folder_id).name != expected_name:
+                raise LibraryConflict("This folder has changed. Refresh the list and try again.")
+            change = FileChange(library, self.db)
+
+            def stage(path: Path) -> Path:
+                target = change.remove(path)
+                change.prepare()
+                return target
+
+            with change.protect():
+                library.delete_folder(folder_id, stage=stage)
+                with change.transaction():
+                    indexer.delete_folder(self.db, folder_id)
 
     # -- materials ----------------------------------------------------------
 
@@ -491,13 +523,15 @@ class KnowledgeService:
             self._index_material(library, files)
         return files
 
-    def append_fragments(self, material_id: str, fragments: Sequence[FragmentInput]) -> list[Fragment]:
+    def append_fragments(
+        self, material_id: str, fragments: Sequence[FragmentInput], *, origin: Origin | None = None,
+    ) -> list[Fragment]:
         """Live recording growth: new ``seg`` ids after the existing ones, indexed immediately."""
         with self.writing():
             library = self.require()
             record = self.material_repo.get(material_id)
             hint = record.rel_dir if record else None
-            added = library.append_fragments(material_id, fragments, hint=hint)
+            added = library.append_fragments(material_id, fragments, hint=hint, origin=origin)
             self._index_material(library, library.read_material(material_id, hint=hint))
         return added
 

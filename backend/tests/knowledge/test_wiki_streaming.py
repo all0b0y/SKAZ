@@ -173,7 +173,7 @@ async def test_after_the_model_repeated_itself_another_model_continues_from_the_
     failed = await _ingest(world, kb_client)
     assert failed["state"] == "failed"
     assert "starts this material over" not in failed["error"]
-    assert "Retry or another model in Settings → Models continues from them" in failed["error"]
+    assert "Retry or another model in Settings → Defaults continues from them" in failed["error"]
     chosen = await kb_client.put("/kb/settings/wiki",
                                  json={"wiki_model": "other-model", "wiki_effort": "low"})
     assert chosen.status_code == 200, chosen.text

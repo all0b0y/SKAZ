@@ -14,6 +14,7 @@ from typing import Any
 
 from ..agents.mcp_access import tool_name
 from ..agents.prompting import UNTRUSTED_HEADER
+from ..answer_blocks.part import QuoteStatus
 from ..errors import KnowledgeError
 from ..ingest.checks import MIN_QUOTE_CHARS, clean_text
 from ..ingest.protocols import IdentityTextLayer, TextLayer
@@ -27,6 +28,17 @@ from .parsing import CiteToken, PageToken, WebCiteToken, parse_token, strip_toke
 MAX_SIDE_CHARS = 1_000
 MAX_INFERENCE_CHARS = 2_000
 MAX_SIDES = 8
+
+
+def quote_status(quote: str | None, text: str) -> QuoteStatus:
+    """Check presence before minimum length. A fabricated short number is still a mismatch."""
+    if not quote or not quote.strip():
+        return "missing"
+    if not quote_in_fragment(quote, text):
+        return "mismatch"
+    if len(normalize_text(quote)) < MIN_QUOTE_CHARS:
+        return "short"
+    return "matched"
 
 
 class MaterialReader:

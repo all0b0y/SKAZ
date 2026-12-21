@@ -64,6 +64,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     folders.router,
     materials.router,
     reader.router,
+    reader.settings_router,
     wiki.router,
     search.router,
     notifications.router,

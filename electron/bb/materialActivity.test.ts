@@ -1,13 +1,33 @@
 import type { KbStudyPart } from '../../frontend/src/api/kb/types.gen';
 import { expect, it, vi } from 'vitest';
 import { projectChatRows } from './chatTimeline';
-import { projectMaterialActivity } from './materialActivity';
+import { localEvidence, projectMaterialActivity } from './materialActivity';
 import toolLabels from './toolLabels.json';
 
 const shown = (name: string, body: unknown) => ({ status: 'completed', tool: 'skaz:' + name,
     result: { content: [{ type: 'text', text: JSON.stringify(body) }], isError: false } });
 const routed = (tool: string, input: unknown) => ({ tool: 'skaz.' + tool, status: 'completed', input });
 const threadId = 'thread';
+const evidence = { matched:4, read:3, verified:true, failed:false, partial:false };
+const evidencePart = (value: unknown) => ({
+  type:'text', visibility:'agent-only', text:'SKAZ local evidence v1 ' + JSON.stringify(value),
+});
+
+it('projects only safe counters from the distinct agent-only evidence block', () => {
+  const part = evidencePart({...evidence, aggregate:{private:'do not publish'}});
+  expect(localEvidence([{type:'text', text:part.text}, part])).toEqual(evidence);
+  expect(localEvidence([evidencePart({...evidence, independent:true})])).toEqual(evidence);
+  expect(localEvidence([evidencePart({...evidence, independent:'private'})])).toBeUndefined();
+  expect(localEvidence([{...part, visibility:undefined}])).toBeUndefined();
+  expect(localEvidence([{...part, type:'user'}])).toBeUndefined();
+  expect(localEvidence([{...part, text:'material ' + part.text}])).toBeUndefined();
+  expect(localEvidence([part, part])).toBeUndefined();
+  expect(localEvidence([{...part, text:part.text.slice(0,-1)}])).toBeUndefined();
+  for (const invalid of [{matched:-1}, {matched:0.2}, {matched:Number.MAX_SAFE_INTEGER+1},
+    {read:'1'}, {failed:0}, {partial:undefined}, {verified:'yes'}, {private:'abc'}, {aggregate:[]}]) {
+    expect(localEvidence([evidencePart({...evidence, ...invalid})])).toBeUndefined();
+  }
+});
 function testNote(total: number): KbStudyPart {
   return {type:'study', id:'st-0123456789ab',kind:'test',title:'Entropy',total,engine:null,origin:'agent',
     mode:'all',place:'chat',position:0,side:'question',cards:[],questions:[],held_back:0,chat_id:'chat',message_id:'message',
@@ -284,6 +304,62 @@ it('projects verified material counts from direct and routed native calls withou
     { name: 'skaz_neighbors', label: 'Explored linked pages' }, { status: 'error' },
   ]);
   expect(JSON.stringify(messages)).not.toMatch(/PRIVATE|hidden|mat-[ab]|wiki/u);
+});
+
+it('distinguishes a finished empty search or range from restricted, partial and Wiki results', async () => {
+  const blank = {materials:[], pages:[], blocks:[], fragments:[], has_more:false};
+  const material = {id:'mat-test'};
+  const events = [
+    event(1, result('skaz_grep', blank)),
+    event(2, result('skaz_read_material',{material, fragments:[], has_more:false})),
+    event(3, result('skaz_read_material',{material, fragments:[{seg:1,text:'PRIVATE'}]})),
+    event(4, result('skaz_grep', {...blank, blocks:[{page_id:'PRIVATE'}]})),
+    event(5, result('skaz_search', {...blank, incomplete:true})),
+    event(6, result('skaz_search', {...blank, materials:[material]})),
+    event(7, result('skaz_grep', {...blank, timed_out:true})),
+    event(8, result('skaz_search', {...blank, has_more:true})),
+    event(9, result('skaz_search', {...blank, materials:[{id:'bad!'}]})),
+    event(10, result('skaz_read_material',{material, fragments:[], excluded_segs:[1], has_more:false})),
+  ].reverse();
+  const messages = await projectChatRows(events.map(e => work(e.seq)).reverse(), options);
+  await projectMaterialActivity({events:{list:async () => events}}, threadId, events.length, messages, async () => []);
+  expect(messages[0]?.parts).toMatchObject([
+    {label:'No matches'}, {label:'No text in this range'}, {label:'Source unavailable'},
+    {label:'Searched the library'}, {label:'Incomplete search'}, {label:'Source unavailable'},
+    {label:'Search timed out', status:'error'}, {label:'Incomplete search'},
+    {label:'Search result unavailable'}, {label:'Source unavailable'},
+  ]);
+  expect(JSON.stringify(messages)).not.toMatch(/found_materials|read_materials|PRIVATE|mat-test/u);
+});
+
+it('does not reattach study references or reference counts to withheld or interrupted empty replies', async () => {
+  const one = await sameTurnReply('first',2,true);
+  const two = await sameTurnReply('second',6);
+  one.bbInputUnavailable = true;
+  two.state = 'interrupted';
+  two.parts = [];
+  const study = vi.fn(async () => [testNote(3)]);
+  const list = vi.fn(async () => []);
+  await projectMaterialActivity({events:{list}},threadId,6,[one,two],async () => [],study,
+    new Map([[one.id,['st-0123456789ab']],[two.id,['st-0123456789ab']]]));
+  expect(study).not.toHaveBeenCalled();
+  expect(list).not.toHaveBeenCalled();
+  expect(two.parts).toEqual([]);
+});
+
+it('does not claim successful reading for missing results or empty speech, and drops an inaccessible query', async () => {
+  const messages = await projectChatRows([work(1), work(2), work(3),
+    {...work(4),toolName:'skaz_search',toolArgs:{query:'PRIVATE'}}], options);
+  const events = [event(1,result('skaz_recent_speech',{fragments:[],has_more:false})),
+    event(2,{tool:'execute',result:{metadata:{toolCalls:[routed('skaz_read_material',{})]}}}),
+    event(3,{tool:'skaz_grep',result:{content:[]}}),
+    event(4,result('skaz_search',{materials:[{id:'hidden'}]}))];
+  await projectMaterialActivity({events:{list:async()=>events}},threadId,4,messages,async()=>[]);
+  expect(messages[0]?.parts).toMatchObject([
+    {label:'No transcript available'},{label:'Requested material text'},
+    {label:'Searched the library'},{label:'Source unavailable'},
+  ]);
+  expect(JSON.stringify(messages)).not.toMatch(/found_materials|read_materials|PRIVATE/u);
 });
 
 it('ignores other scopes, nested calls, malformed results and missing or failed SDK calls', async () => {

@@ -30,23 +30,31 @@ describe('backend environment (L3)', () => {
     expect(off).not.toHaveProperty('OPENAI_API_KEY');
   });
 
+  it('retains the explicit local OCR data directory without widening the environment prefix', async () => {
+    const { backendEnvironment } = await import('./backend');
+    const dirs = { TESSDATA_PREFIX: '/opt/local/tessdata', TESSDATA_PRIVATE: 'private' };
+    for (const packaged of [true, false]) {
+      expect(backendEnvironment(dirs, packaged)).toEqual({ TESSDATA_PREFIX: dirs.TESSDATA_PREFIX });
+    }
+  });
+
   it('on win32 preserves Windows system vars case-insensitively without leaking secrets or changing darwin', async () => {
     const { backendEnvironment } = await import('./backend');
     const winSource = {
-      Path: 'C:\\Windows\\System32',
-      SystemRoot: 'C:\\Windows',
-      APPDATA: 'C:\\Users\\me\\AppData\\Roaming',
-      USERPROFILE: 'C:\\Users\\me',
+      Path: String.raw`C:\Windows\System32`,
+      SystemRoot: String.raw`C:\Windows`,
+      APPDATA: String.raw`C:\Users\me\AppData\Roaming`,
+      USERPROFILE: String.raw`C:\Users\me`,
       OPENAI_API_KEY: 'sk-from-shell',
       GITHUB_TOKEN: 'ghp_x',
       SKAZ_BROWSER_BRIDGE: 'untrusted',
     };
     const winEnv = backendEnvironment(winSource, true, 'win32');
     expect(winEnv).toEqual({
-      Path: 'C:\\Windows\\System32',
-      SystemRoot: 'C:\\Windows',
-      APPDATA: 'C:\\Users\\me\\AppData\\Roaming',
-      USERPROFILE: 'C:\\Users\\me',
+      Path: String.raw`C:\Windows\System32`,
+      SystemRoot: String.raw`C:\Windows`,
+      APPDATA: String.raw`C:\Users\me\AppData\Roaming`,
+      USERPROFILE: String.raw`C:\Users\me`,
     });
     const darwinEnv = backendEnvironment(winSource, true, 'darwin');
     expect(darwinEnv).toEqual({});

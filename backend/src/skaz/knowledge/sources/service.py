@@ -26,6 +26,7 @@ import stat
 import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Literal, cast
 from uuid import uuid4
@@ -324,7 +325,14 @@ class SourceService:
             if category in ("pdf", "presentation", "text"):
                 duplicate = find_duplicate(self.kb, digest=validated.sha256, size=validated.size_bytes)
                 existing = self._existing(duplicate) if duplicate is not None else None
-                if existing is not None and not (category == "pdf" and existing.status == "failed"):
+                refresh = False
+                if existing is not None and category in ("pdf", "presentation"):
+                    from . import card_upgrade
+
+                    current = self.kb.material_repo.get(existing.material_id)
+                    refresh = card_upgrade.eligible(current, validated.sha256)
+                if (existing is not None and not refresh
+                        and (category != "pdf" or existing.status != "failed")):
                     return existing
                 data = read_bounded_bytes(
                     validated.resolved_path,
@@ -332,23 +340,32 @@ class SourceService:
                 )
                 if len(data) != validated.size_bytes or hashlib.sha256(data).hexdigest() != validated.sha256:
                     raise SourceRejected(FILE_CHANGED_MESSAGE)
-                if existing is not None:
+                if existing is not None and not refresh:
                     pages = self._duplicate_pdf_pages(existing.material_id, data)
                     return replace(existing, saved_pdf_page_count=pages)
                 origin = Origin.model_validate(
                     {
                         "type": "file",
                         "file_name": validated.selection.display_name,
+                        "size_bytes": validated.size_bytes,
                         "sha256": validated.sha256,
                     }
                 )
                 if category in ("pdf", "presentation"):
                     notes: list[str | None] = []
+                    charts = None
                     if category == "presentation":
                         from .presentation import presentation_pdf
+                        from .slide_notes import pptx_charts
 
-                        data = presentation_pdf(data, validated.classification.extension, notes)
-                    prepared = prepare_pdf(
+                        extension = validated.classification.extension
+                        deck = data
+                        data = presentation_pdf(deck, extension, notes)
+                        if extension == ".pptx":
+                            charts = pptx_charts(deck)
+                        del deck
+                    parse = partial(prepare_pdf, chart_sources=charts) if charts else prepare_pdf
+                    prepared = parse(
                         data,
                         origin=origin,
                         fallback=sanitize_title(Path(validated.selection.display_name).stem) or "Document",
@@ -361,6 +378,9 @@ class SourceService:
                     )
                     if notes:
                         prepared = replace(prepared, extra={**prepared.extra, "speaker_notes": notes})
+                    if existing is not None and refresh:
+                        card_upgrade.upgrade(self, existing.material_id, validated.sha256, prepared)
+                        return existing
                 else:
                     prepared = prepare_text_file(data, validated.selection.display_name, origin=origin)
                     if prepared.failure:
@@ -388,12 +408,34 @@ class SourceService:
     @staticmethod
     def _recognize_image(prepared: Prepared) -> Prepared:
         """Explicit local file import only. Keep the verified WebP even if OCR is unavailable."""
+        from . import local_ocr
         from .document_card import recognize_image
 
         assert prepared.original is not None and prepared.original.data is not None
-        text = recognize_image(prepared.original.data)
-        if text is None:
+        budget = local_ocr.Budget()
+        token = local_ocr.current_budget.set(budget)
+        try:
+            text = recognize_image(prepared.original.data)
+        finally:
+            local_ocr.current_budget.reset(token)
+        if reading := budget.last:
+            prepared = replace(prepared, origin=prepared.origin.model_copy(update={
+                "extraction_version": 2,
+                "ocr_engines": {"1": reading.engine},
+                "ocr_issues": {"1": reading.issue} if reading.issue else {},
+            }))
+        if not text:
             return prepared
+        if reading and reading.words and not reading.issue:
+            from .regions import as_regions
+
+            payload = as_regions(reading, None).model_dump_json()
+            refresh = {"1": content_hash(payload.encode())}
+            prepared = replace(
+                prepared,
+                extra={**prepared.extra, "ocr_boxes": {"1": payload}},
+                origin=prepared.origin.model_copy(update={"ocr_refresh": refresh}),
+            )
         # Apply the same hidden-character checks and paragraph splitting as pasted text.
         # _publish also runs the instruction detector before releasing the ready event.
         transcript = prepare_text(text, origin=prepared.origin)
@@ -944,7 +986,12 @@ class SourceService:
             return "text", ""
         if files.manifest.kind != "image" and intake.original != CARD_NAME:
             return "text", ""
-        path = self.visual._authorized_service_file(files, intake.original)
+        from .card_window import revision_name
+
+        name = intake.original
+        if name == CARD_NAME and files.manifest.origin:
+            name = revision_name(files.manifest.origin.model_extra or {})
+        path = self.visual._authorized_service_file(files, name)
         data = read_bounded_bytes(path, max_bytes=MAX_CARD_BYTES)
         metadata = files.manifest.origin.model_extra if files.manifest.origin else None
         expected = (metadata or {}).get("stored_sha256") or (metadata or {}).get("sha256")

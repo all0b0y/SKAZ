@@ -66,7 +66,7 @@ function normalizeQuarter(value: unknown): QuarterTurn | undefined {
 export function rotateTransform(t: ImageTransform, delta: 90 | -90): ImageTransform {
   // With an odd number of flips (det = -1), reverse the angle delta so rotation matches screen direction.
   const step = t.flipX === t.flipY ? delta : -delta;
-  const rotate = (((t.rotate + step) % 360) + 360) % 360 as QuarterTurn;
+  const rotate = normalizeQuarter((t.rotate + step + 360) % 360) ?? t.rotate;
   return normalizeTransform({ rotate, flipX: t.flipX, flipY: t.flipY });
 }
 
@@ -97,14 +97,7 @@ export function svgCropTransform(
   height: number,
   rect: KbClipRect,
   t?: ImageTransform,
-): {
-  transformed: boolean;
-  viewBox: string;
-  width: number;
-  height: number;
-  crop: { x: number; y: number; w: number; h: number };
-  groupTransform: string | undefined;
-} {
+) {
   const rx = rect.x * width;
   const ry = rect.y * height;
   const rw = rect.w * width;
@@ -220,16 +213,16 @@ function hydrate(raw: string | null): Map<string, ImageTransform> {
       return next;
     }
     for (const [key, value] of Object.entries(parsed)) {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      const entry: unknown = value;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) || !('r' in entry)) {
         continue;
       }
-      const entry = value as Record<string, unknown>;
       const rotate = normalizeQuarter(entry.r);
       if (rotate === undefined) {
         continue;
       }
-      const flipX = entry.x === 1 || entry.x === true;
-      const flipY = entry.y === 1 || entry.y === true;
+      const flipX = 'x' in entry && (entry.x === 1 || entry.x === true);
+      const flipY = 'y' in entry && (entry.y === 1 || entry.y === true);
       const item = normalizeTransform({ rotate, flipX, flipY });
       if (!isDefaultTransform(item)) {
         next.set(key, Object.freeze(item));

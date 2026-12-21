@@ -35,7 +35,9 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from ..answer_blocks import canvas
 from ..answer_blocks import registry as answer_blocks
-from ..index.search import SnippetPart, search
+from ..index.recovery import alternatives
+from ..index.search import FragmentHit, SearchResults, SnippetPart, search
+from ..index.source_queries import ranking_version
 from ..library.layout import STUDY_KINDS
 from ..markdown.page import PAGE_KINDS
 from ..markdown.source import MATERIAL_KINDS, MaterialKind
@@ -86,7 +88,8 @@ class _Args(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-_Id = Field(min_length=1, max_length=120)
+# Binding IDs and transport UUIDs are never material IDs. Query and pattern remain literal user text.
+_MaterialId = Annotated[str, StringConstraints(min_length=5, max_length=120, pattern=r"^mat-[A-Za-z0-9_-]+$")]
 _FolderRef = Field(default=None, min_length=1, max_length=300,
                    description="Folder id or exact folder name (see skaz_list_folders).")
 
@@ -152,9 +155,11 @@ class SearchArgs(_TopicArgs):
     query: str = Field(min_length=1, max_length=300,
                        description="Short keywords (2-5 distinctive words; all significant "
                        "words must match).")
-    material_id: str | None = Field(default=None, max_length=120, min_length=1,
+    material_id: _MaterialId | None = Field(default=None,
                                     description="Limit search to one material id (from "
                                     "context or skaz_list_materials).")
+    recover: bool = Field(default=True, description="Try labeled spelling or equivalent terms only on "
+                          "an empty result. Disable for a literal-only query.")
     kinds: list[SearchKind] | None = Field(
         default=None, max_length=12,
         description="Filter by material kinds (fragments) or wiki page kinds.",
@@ -165,7 +170,7 @@ class SearchArgs(_TopicArgs):
         description="titles = scout distinct sources cheaply; snippets = compact hits; full = "
         "grouped results.",
     )
-    exclude_material_ids: list[Annotated[str, _Id]] = Field(
+    exclude_material_ids: list[_MaterialId] = Field(
         default_factory=list, max_length=3000, description="Skip already-checked material ids.")
     cursor: str | None = Field(default=None, min_length=1, max_length=96,
                                description="Pass next_cursor from the previous call to paginate.")
@@ -184,11 +189,11 @@ class GrepArgs(_TopicArgs):
     )
     case_sensitive: bool = False
     normalize: bool = Field(default=False, description="Ignore Russian stress marks and fold ё to е.")
-    material_id: str | None = Field(default=None, min_length=1, max_length=120,
+    material_id: _MaterialId | None = Field(default=None,
                                     description="Limit grep to one material id.")
     folder: str | None = _FolderRef
     kinds: list[SearchKind] | None = Field(default=None, max_length=12)
-    exclude_material_ids: list[Annotated[str, _Id]] = Field(default_factory=list, max_length=3000)
+    exclude_material_ids: list[_MaterialId] = Field(default_factory=list, max_length=3000)
     limit: int = Field(default=8, ge=1, le=30)
     cursor: str | None = Field(default=None, min_length=1, max_length=200,
                                description="Pass next_cursor from the previous grep to continue.")
@@ -202,8 +207,17 @@ class NeighborsArgs(_Args):
     limit: int = Field(default=20, ge=1, le=50)
 
 
-class ReadMaterialArgs(_PassageArgs):
-    material_id: str = Field(min_length=1, max_length=120,
+class _SegmentArgs(_PassageArgs):
+    cursor: str | None = Field(default=None, min_length=1, max_length=96,
+                               description="Use next_cursor with unchanged selection to continue a "
+                               "long segment or window. Keep page and time restrictions.")
+    start_char: int = Field(default=0, ge=0, le=MAX_DB_INT,
+                            description="Zero-based Unicode character offset within the requested seg. "
+                            "For a continuation prefer cursor.")
+
+
+class ReadMaterialArgs(_SegmentArgs):
+    material_id: _MaterialId = Field(
                              description="Material id from context, skaz_search, or "
                              "skaz_list_materials. Never invent.")
     from_seg: int | None = Field(default=None, ge=1,
@@ -214,11 +228,16 @@ class ReadMaterialArgs(_PassageArgs):
                                   description="Center timestamp in ms (audio/video/recordings only).")
     window_ms: int = Field(default=120_000, ge=1_000, le=1_800_000,
                            description="Window width in ms around around_ms.")
+    page: int | None = Field(default=None, ge=1, le=MAX_DB_INT, description="Only segments on this page.")
 
     @model_validator(mode="after")
     def _one_selection(self) -> ReadMaterialArgs:
         if self.around_ms is not None and (self.from_seg is not None or self.to_seg is not None):
             raise ValueError("Use either around_ms or from_seg/to_seg, not both.")
+        if self.page is not None and self.around_ms is not None:
+            raise ValueError("Choose a page or time range, not both.")
+        if self.start_char and self.from_seg is None:
+            raise ValueError("Use from_seg to identify the segment for start_char.")
         if self.from_seg is not None and self.to_seg is not None and self.to_seg < self.from_seg:
             raise ValueError("to_seg must not be before from_seg.")
         return self
@@ -238,13 +257,13 @@ class ListFoldersArgs(_Args):
 
 
 class RecentSpeechArgs(_PassageArgs):
-    material_id: str | None = Field(default=None, min_length=1, max_length=120,
+    material_id: _MaterialId | None = Field(default=None,
                                     description="Chat recording or latest allowed recording.")
     minutes: int = Field(ge=1, le=120, description="How many of the last minutes to return.")
 
 
-class GetFragmentArgs(_PassageArgs):
-    material_id: str = _Id
+class GetFragmentArgs(_SegmentArgs):
+    material_id: _MaterialId
     seg: int = Field(ge=1, description="Fragment number (the N in seg-N).")
 
 
@@ -415,9 +434,20 @@ def _fit(tool: str, payload: dict[str, Any], key: str, items: Sequence[dict[str,
 
 
 def _cut_text(item: dict[str, Any], budget: int) -> dict[str, Any]:
-    overhead = size(json.dumps({**item, "text": ""}, ensure_ascii=False)) + 64
-    text = str(item["text"]).encode("utf-8")[: max(0, budget - overhead)].decode("utf-8", errors="ignore")
-    return {**item, "text": text + _TRUNCATED, "text_truncated": True}
+    # Reserve the marker and metadata, then count serialized bytes including JSON escaping.
+    text = str(item["text"])
+    head = {**item, "text": _TRUNCATED, "text_truncated": True}
+    available = budget - size(json.dumps(head, ensure_ascii=False)) - 8
+    low, high = 0, min(len(text), max(0, available))
+    while low < high:
+        mid = (low + high + 1) // 2
+        if size(json.dumps(text[:mid], ensure_ascii=False)) - 2 <= available:
+            low = mid
+        else:
+            high = mid - 1
+    if not low:
+        raise ToolInputError("Insufficient space for the requested passage.")
+    return {**head, "text": text[:low] + _TRUNCATED}
 
 
 def _clip(text: str, chars: int) -> str:
@@ -469,7 +499,7 @@ def _folder(kb: KnowledgeService, reference: str | None) -> FolderRecord | None:
 
 
 def _material(kb: KnowledgeService, material_id: str) -> MaterialRecord:
-    record = kb.material_repo.get(material_id)
+    record = kb.material_repo.get(material_id) if _allowed(material_id) else None
     if record is None:
         raise ToolInputError("Material not found. Use skaz_list_materials or skaz_search to find its id.")
     return record
@@ -520,6 +550,7 @@ class _Hidden:
     def __init__(self, kb: KnowledgeService) -> None:
         self.kb = kb
         self._known: dict[str, frozenset[int] | None] = {}
+        self.unreadable = False
 
     def __call__(self, material_id: str, seg: int) -> bool:
         if material_id not in self._known:
@@ -527,6 +558,7 @@ class _Hidden:
                 self._known[material_id] = excluded_segs(self.kb, material_id)
             except ExclusionsUnreadable:
                 self._known[material_id] = None
+                self.unreadable = True
         hidden = self._known[material_id]
         return hidden is None or seg in hidden
 
@@ -637,8 +669,8 @@ def _search_offsets(key: str, cursor: str | None) -> dict[str, int]:
     if cursor is None:
         return dict.fromkeys(_SEARCH_SECTIONS, 0)
     parts = cursor.split(".")[:-1]
-    if len(parts) == len(_SEARCH_SECTIONS) and all(s.isascii() and s.isdigit() and len(s) <= 5
-                                                   for s in parts):
+    if (cursor.isascii() and len(parts) == len(_SEARCH_SECTIONS)
+            and all(s.isdigit() and len(s) <= 5 for s in parts)):
         offsets = dict(zip(_SEARCH_SECTIONS, map(int, parts), strict=True))
         if all(value <= _MAX_SEARCH_OFFSET for value in offsets.values()) and hmac.compare_digest(
             _search_cursor(key, offsets), cursor,
@@ -648,7 +680,7 @@ def _search_offsets(key: str, cursor: str | None) -> dict[str, int]:
 
 
 def _search_page(args: SearchArgs, key: str, offsets: dict[str, int],
-                 sections: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+                 sections: dict[str, list[dict[str, Any]]], route: str) -> dict[str, Any]:
     """Share the byte budget round-robin. Only advance each stream by rows actually returned."""
     selected: dict[str, list[dict[str, Any]]] = {k: [] for k in sections}
     payload: dict[str, Any] = {"query": args.query, **selected}
@@ -682,7 +714,8 @@ def _search_page(args: SearchArgs, key: str, offsets: dict[str, int],
     if more and not count:
         raise ToolInputError("One search hit exceeds the output size limit. Try format=titles.")
     following = {k: offsets[k] + len(rows) for k, rows in selected.items()}
-    payload.update(has_more=more, next_cursor=_search_cursor(key, following) if more else None)
+    cursor = route + "." + _search_cursor(key + route, following) if more else None
+    payload.update(has_more=more, next_cursor=cursor)
     return payload
 
 
@@ -691,21 +724,47 @@ def _dated_hits(kb: KnowledgeService, name: str, result: dict[str, Any]) -> dict
     rows = [(m["id"], m) for m in result["materials"]]
     rows.extend((r["material_id"], r) for r in result.get("fragments", []))
     facts = source_metadata(kb, (mid for mid, _ in rows))
-    changed = []
+    first: dict[str, dict[str, Any]] = {}
+    repeated: list[dict[str, Any]] = []
     for mid, row in rows:
         info = facts.get(mid, {})
-        dates = {key: info[key] for key in ("published", "source_updated", "version") if key in info}
+        dates = {key: info[key] for key in ("published", "published_end", "publication_origin",
+                                            "publication_confidence", "source_updated", "version")
+                 if key in info}
         if dates:
             row["freshness"] = dates
-            changed.append(row)
-    if changed and size(render(name, result)) > DEFAULT_MAX_OUTPUT_BYTES - 512:
-        for row in changed:
-            row.pop("freshness")
+            if mid in first:
+                repeated.append(row)
+            else:
+                first[mid] = row
+    budget = DEFAULT_MAX_OUTPUT_BYTES - 512
+    if first and (excess := size(render(name, result)) - budget) > 0:
+        # Preserve one qualified date per distinct source before spending any
+        # space on repeat snippets. Never remove a period end or a qualifier alone.
+        excess += len(',"freshness_incomplete":true')
+        for row in reversed([*first.values(), *repeated]):
+            value = row.pop("freshness")
+            encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+            excess -= len(',"freshness":') + size(encoded)
+            if excess <= 0:
+                result["freshness_incomplete"] = True
+                break
     return result
 
 
 def _search(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
+    if args.material_id is not None:
+        _material(kb, args.material_id)
     return _dated_hits(kb, "skaz_search", _search_hits(kb, args))
+
+
+def scoped_search(kb: KnowledgeService, args: SearchArgs, scope: SourceFilter | None) -> dict[str, Any]:
+    """Run an approved local query in the same restricted view as a tool invocation."""
+    token = SOURCE_FILTER.set(scope)
+    try:
+        return _search(kb, args)
+    finally:
+        SOURCE_FILTER.reset(token)
 
 
 def _search_hits(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
@@ -717,25 +776,62 @@ def _search_hits(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
     if scope:
         excluded.update(scope.excluded)
     # The cursor carries positions, never permissions. Re-evaluate access on every request.
-    key = json.dumps([args.model_dump(exclude={"cursor", "limit", "topic"}), folder,
+    ranking = ranking_version()
+    key = json.dumps([ranking, args.model_dump(exclude={"cursor", "limit", "topic"}), folder,
                       sorted(only) if only is not None else None, sorted(excluded)])
-    offsets = _search_offsets(key, args.cursor)
+    previous, _, position = (args.cursor or "").partition(".")
+    offsets = _search_offsets(key + previous, position if args.cursor else None)
     grouped = args.format == "titles"
     # For grouped titles, merging two distinct prefixes of N rows gives at least the first
     # N unique sources (or all remaining sources). No skipped snippets need to be loaded.
     take = args.limit + 1 + (max(offsets.values()) if grouped else 0)
     hidden = _Hidden(kb)
-    results = search(kb.db, args.query, limit=take, kinds=args.kinds, material=args.material_id,
-                     folder=folder, hidden=hidden, evidence=True, only=only, excluded=excluded,
-                     fragment_offset=offsets["fragments"], block_offset=offsets["blocks"],
-                     page_offset=0 if grouped else offsets["pages"], titles_only=grouped)
-    if results.degraded:
-        raise ToolInputError("The search index could not be read. Try again; this was not an empty search.")
 
-    # Segment numbers start at 1. A zero probe only checks for an unreadable exclusions list.
-    labels = agent_titles(kb.db, args.query, limit=take if grouped else take + offsets["materials"],
-                          only=only, excluded=excluded, folder=folder, kinds=args.kinds,
-                          material=args.material_id, visible=lambda mid: not hidden(mid, 0))
+    def lookup(query: str, method: str = "") -> tuple[SearchResults, list[dict[str, str]], str]:
+        # Do not apply a continuation to another spelling, or to a newly exact match.
+        route = hmac.new(_SEARCH_CURSOR_KEY, f"{method}:{query}".encode(), hashlib.sha256).hexdigest()[:16]
+        changed = previous and previous != route
+        results = search(kb.db, query, limit=take, kinds=args.kinds, material=args.material_id,
+                         folder=folder, hidden=hidden, evidence=True, only=only, excluded=excluded,
+                         ranking=ranking,
+                         fragment_offset=0 if changed else offsets["fragments"],
+                         block_offset=0 if changed else offsets["blocks"],
+                         page_offset=0 if grouped or changed else offsets["pages"], titles_only=grouped)
+        if results.degraded:
+            raise ToolInputError(
+                "The search index could not be read. Try again; this was not an empty search."
+            )
+        labels = agent_titles(kb.db, query, limit=take if grouped else take + offsets["materials"],
+                              only=only, excluded=excluded, folder=folder, kinds=args.kinds,
+                              material=args.material_id, visible=lambda mid: not hidden(mid, 0))
+        if changed and (labels or results.fragments or results.pages or results.blocks):
+            raise ToolInputError("Search strategy changed. Restart without cursor.")
+        return results, labels, route
+
+    results, labels, route = lookup(args.query)
+    method = ""
+    if args.recover and not (labels or results.fragments or results.pages or results.blocks):
+        for candidate, alternative in alternatives(kb.db, args.query, only=only, excluded=excluded,
+                                                   folder=folder, kinds=args.kinds, material=args.material_id,
+                                                   hidden=hidden):
+            results, labels, route = lookup(alternative, candidate)
+            if labels or results.fragments or results.pages or results.blocks:
+                method = candidate
+                break
+    if previous and previous != route:
+        raise ToolInputError("Search strategy changed. Restart without cursor.")
+
+    def project(sections: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+        if method:
+            for section in sections.values():
+                for row in section:
+                    row.update(match_method=method, matched_query=results.query)
+        page = _search_page(args, key, offsets, sections, route)
+        if hidden.unreadable:
+            # Report an incomplete lookup without exposing a restricted id or title.
+            page["incomplete"] = True
+        return page
+
     materials: list[dict[str, Any]] = list(labels)
     pages: list[dict[str, Any]] = [
         {"id": hit.id, "title": hit.title, "kind": hit.kind, "matched_alias": hit.matched_alias}
@@ -750,18 +846,16 @@ def _search_hits(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
         for block in results.blocks:
             by_page.setdefault(block.page_id, {"id": block.page_id, "title": block.page_title,
                                                "kind": block.page_kind})
-        return _search_page(args, key, offsets, {
+        return project({
             "materials": list(by_material.values())[offsets["materials"]:], "fragments": [],
             "pages": list(by_page.values())[offsets["pages"]:], "blocks": [],
         })
     full = args.format == "full"
     fragments = [
-        {"ref": f"{hit.material_id}:seg-{hit.seg}", "material_id": hit.material_id,
-         "material_title": hit.material_title, "seg": hit.seg,
+        {**_excerpt(hit), "material_id": hit.material_id, "material_title": hit.material_title,
          **({"material_kind": hit.material_kind} if full else {}),
-         **({"time": format_timestamp(hit.start_ms)} if hit.start_ms is not None else {}),
-         **({"page": hit.page} if hit.page is not None else {}),
-         "snippet": _highlight(hit.snippet)}
+         **({"matched_title": True} if hit.matched_title else {}),
+         **({"adjacent": _excerpt(hit.adjacent)} if hit.adjacent else {})}
         for hit in results.fragments
     ]
     blocks = [
@@ -770,10 +864,19 @@ def _search_hits(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
          "snippet": _highlight(hit.snippet)}
         for hit in results.blocks
     ]
-    return _search_page(args, key, offsets, {
+    return project({
         "materials": materials[offsets["materials"]:], "fragments": fragments, "pages": pages,
         "blocks": blocks,
     })
+
+
+def _excerpt(hit: FragmentHit) -> dict[str, Any]:
+    snippet = _highlight(hit.snippet)
+    return {"ref": f"{hit.material_id}:seg-{hit.seg}", "seg": hit.seg,
+            **({"time": format_timestamp(hit.start_ms)} if hit.start_ms is not None else {}),
+            **({"page": hit.page} if hit.page is not None else {}),
+            "snippet": snippet if len(snippet) <= 1024 else snippet[:1024] + "…",
+            **({"text_truncated": True} if len(snippet) > 1024 else {})}
 
 
 def _material_head(record: MaterialRecord, folders: Mapping[str, str]) -> dict[str, Any]:
@@ -789,6 +892,56 @@ def _head(kb: KnowledgeService, record: MaterialRecord) -> dict[str, Any]:
     return head
 
 
+_RESTART = "Passage cursor, source text or scope changed. Read the selection again without cursor."
+_PAGE_RESERVE = 384  # continuation, character offsets and the last-read notice, on top of _fit's 256
+
+
+def _passage_cursor(args: _SegmentArgs, row: FragmentRecord, offset: int, excluded: frozenset[int]) -> str:
+    scope = SOURCE_FILTER.get()
+    only = scope.only if scope else None
+    selection = args.model_dump(exclude={"cursor", "topic", "check_quote", "claim"})
+    data = [selection, sorted(only) if only is not None else None,
+            sorted(scope.excluded) if scope else [], sorted(excluded), row.seg, row.page,
+            row.start_ms, row.end_ms, offset]
+    mac = hmac.new(_SEARCH_CURSOR_KEY, json.dumps(data).encode(), hashlib.sha256)
+    if row.seg not in excluded:
+        mac.update(row.text.encode())
+    return f"{row.seg}.{offset}.{mac.hexdigest()[:32]}"
+
+
+def _resume(kb: KnowledgeService, args: ReadMaterialArgs | GetFragmentArgs,
+            excluded: frozenset[int]) -> tuple[FragmentRecord | None, int]:
+    if args.cursor is None:
+        return None, args.start_char
+    fields = args.cursor.split(".")
+    if len(fields) != 3 or not all(f.isascii() and f.isdigit() and len(f) <= 19 for f in fields[:2]):
+        raise ToolInputError(_RESTART)
+    seg, offset = map(int, fields[:2])
+    if not 1 <= seg <= MAX_DB_INT or not args.cursor.isascii():
+        raise ToolInputError(_RESTART)
+    found = kb.material_repo.window(args.material_id, seg, seg, limit=1)
+    if not found or not hmac.compare_digest(args.cursor, _passage_cursor(args, found[0], offset, excluded)):
+        raise ToolInputError(_RESTART)
+    return found[0], offset
+
+
+def _piece(row: FragmentRecord, offset: int) -> dict[str, Any]:
+    item = _fragment(row)
+    if offset:
+        if offset >= len(row.text):
+            raise ToolInputError("start_char is outside the requested segment.")
+        item.update(text=row.text[offset:], start_char=offset, end_char=len(row.text))
+    return item
+
+
+def _piece_boundary(item: dict[str, Any], offset: int) -> int | None:
+    if not item.get("text_truncated"):
+        return None
+    end = offset + len(item["text"]) - len(_TRUNCATED)
+    item.update(start_char=offset, end_char=end)
+    return end
+
+
 def _read_material(kb: KnowledgeService, args: ReadMaterialArgs) -> dict[str, Any]:
     record = _material(kb, args.material_id)
     excluded = _excluded(kb, record.id)
@@ -799,10 +952,15 @@ def _read_material(kb: KnowledgeService, args: ReadMaterialArgs) -> dict[str, An
         start = max(0, args.around_ms - args.window_ms // 2)
         end = args.around_ms + args.window_ms // 2
         clock = (min(MAX_DB_INT, start), min(MAX_DB_INT, end))
+    resume, offset = _resume(kb, args, excluded)
     batch = 128
-    rows = kb.material_repo.window(record.id, min(args.from_seg or 1, MAX_DB_INT),
-                                   min(args.to_seg or MAX_DB_INT, MAX_DB_INT), limit=batch + 1, clock=clock)
-    more = rows[batch].seg if len(rows) > batch else None
+    low = resume.seg if resume and not clock else min(args.from_seg or 1, MAX_DB_INT)
+    time_key = (resume.start_ms, resume.seg) if resume and resume.start_ms is not None else None
+    rows = kb.material_repo.window(record.id, low, min(args.to_seg or MAX_DB_INT, MAX_DB_INT),
+                                   limit=batch + 1, clock=clock, page=args.page, resume_at=time_key)
+    if resume and (not rows or rows[0] != resume):
+        raise ToolInputError(_RESTART)
+    next_row = rows[batch] if len(rows) > batch else None
     selected = rows[:batch]
     left_out = sorted(f.seg for f in selected if f.seg in excluded)
     selected = [f for f in selected if f.seg not in excluded]
@@ -810,12 +968,22 @@ def _read_material(kb: KnowledgeService, args: ReadMaterialArgs) -> dict[str, An
     if left_out:
         payload["excluded_segs"] = left_out
         payload["excluded_note"] = EXCLUDED_NOTE.format(segs=", ".join(map(str, left_out)))
-    chosen, cut = _fit("skaz_read_material", payload, "fragments", [_fragment(f) for f in selected],
-                       MATERIAL_READ_MAX_OUTPUT_BYTES)
+    if offset and (not selected or (selected[0].seg != low and resume is None)):
+        raise ToolInputError("The requested segment is not available in this selection.")
+    items = [_piece(f, offset if i == 0 else 0) for i, f in enumerate(selected)]
+    chosen, cut = _fit("skaz_read_material", payload, "fragments", items,
+                       MATERIAL_READ_MAX_OUTPUT_BYTES - _PAGE_RESERVE)
     payload["fragments"] = chosen
-    payload["has_more"] = cut or more is not None
-    if payload["has_more"]:
-        payload["next_from_seg"] = selected[len(chosen)].seg if cut else more
+    end_char = _piece_boundary(chosen[0], offset) if chosen else None
+    if end_char is not None:
+        next_row = selected[0]
+    elif cut:
+        next_row = selected[len(chosen)]
+    payload["has_more"] = next_row is not None
+    if next_row:
+        payload["next_cursor"] = _passage_cursor(args, next_row, end_char or 0, excluded)
+        if end_char is None and clock is None:
+            payload["next_from_seg"] = next_row.seg
     if not selected:
         payload["note"] = "No fragments in this range."
     return payload
@@ -901,14 +1069,21 @@ def _get_fragment(kb: KnowledgeService, args: GetFragmentArgs) -> dict[str, Any]
     if not found:
         raise ToolInputError("Fragment not found in this material.")
     fragment = found[0]
+    resume, offset = _resume(kb, args, excluded)
+    if resume and resume != fragment:
+        raise ToolInputError(_RESTART)
     payload: dict[str, Any] = {
         "material": _head(kb, record),
         "previous_seg": kb.material_repo.adjacent(record.id, fragment.ordinal, excluded, previous=True),
         "next_seg": kb.material_repo.adjacent(record.id, fragment.ordinal, excluded, previous=False),
     }
-    chosen, _ = _fit("skaz_get_fragment", payload, "fragment", [_fragment(fragment)],
-                     DEFAULT_MAX_OUTPUT_BYTES)
+    chosen, _ = _fit("skaz_get_fragment", payload, "fragment", [_piece(fragment, offset)],
+                     DEFAULT_MAX_OUTPUT_BYTES - _PAGE_RESERVE)
     payload["fragment"] = chosen[0]
+    end_char = _piece_boundary(chosen[0], offset)
+    payload["has_more"] = end_char is not None
+    if end_char is not None:
+        payload["next_cursor"] = _passage_cursor(args, fragment, end_char, excluded)
     return payload
 
 
@@ -983,6 +1158,8 @@ def _answer_blocks(_kb: KnowledgeService, args: AnswerBlocksArgs) -> dict[str, A
 def _grep(kb: KnowledgeService, args: GrepArgs) -> dict[str, Any]:
     from .library_navigation import grep
 
+    if args.material_id is not None:
+        _material(kb, args.material_id)
     return _dated_hits(kb, "skaz_grep", grep(kb, args))
 
 
@@ -1049,7 +1226,7 @@ TOOLS: tuple[SkazTool, ...] = (
         "Read a sequential window of fragments from one material (transcript, PDF, article) "
         "with seg, time, speaker, page. "
         "Use AFTER skaz_search to read context around hits, or when summarizing a known range "
-        "(pass from_seg/to_seg or around_ms). "
+        "(pass page, from_seg/to_seg or around_ms). Use next_cursor to continue within the same selection. "
         "Do NOT call unbounded to search a long material — run skaz_search(material_id=...) first. "
         "For one exact seg, use skaz_get_fragment instead.",
         ReadMaterialArgs, _read_material, max_output_bytes=MATERIAL_READ_MAX_OUTPUT_BYTES,
@@ -1080,7 +1257,7 @@ TOOLS: tuple[SkazTool, ...] = (
         "skaz_get_fragment",
         "Fetch one exact fragment by material_id + seg (with previous_seg/next_seg). "
         "Use when you already have a seg number (e.g. from a citation or snippet) and need "
-        "its verbatim text. "
+        "its verbatim text. Use next_cursor for the rest of a split segment. "
         "Do NOT call in a loop for consecutive fragments — use skaz_read_material(from_seg, to_seg).",
         GetFragmentArgs, _get_fragment,
     ),
@@ -1311,5 +1488,7 @@ def _describe(error: ValidationError) -> str:
     for item in error.errors()[:3]:
         location = ".".join(str(piece) for piece in item.get("loc", ()))
         message = str(item.get("msg", "invalid value")).removeprefix("Value error, ")
+        if location == "material_id" and item["type"] == "string_pattern_mismatch":
+            message = "Material not found. Use the material ID from a search result."
         parts.append(f"{location}: {message}" if location else message)
     return "Invalid arguments: " + "; ".join(parts)

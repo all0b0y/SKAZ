@@ -120,6 +120,10 @@ def parse_opencode_model_visual(raw_model: Mapping[str, Any]) -> ModelVisualMeta
         inp = caps.get("input") if isinstance(caps, Mapping) else None
         if isinstance(inp, Mapping):
             modalities = tuple(str(k).lower() for k, v in inp.items() if v is True)
+        else:
+            # OpenCode 2.x model.list declares inputs as ["text", "image", ...].
+            # Do not infer this from output modalities, attachments, or the model's name.
+            modalities = _modalities_tuple(inp)
 
     supports = _explicit_image_flag(raw_model)
     if supports is None and modalities:

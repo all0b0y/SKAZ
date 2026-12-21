@@ -30,6 +30,7 @@ from ..agents.engine import (
     Failed,
     RunResult,
     TextDelta,
+    background_effort,
     collect,
 )
 from ..agents.registry import EngineUnavailable
@@ -307,6 +308,10 @@ async def run_wiki_turn(engine: AgentEngine, turn: AgentTurn, on_text: OnText | 
     if scope is not None and engine.id == scope.profile.engine:
         turn = replace(turn, model=turn.model if turn.model is not None else scope.profile.model,
                        effort=turn.effort if turn.effort is not None else scope.profile.effort)
+    # Previously queued jobs may still carry ACP's literal "default".
+    level = background_effort(engine.id, turn.effort)
+    if level != turn.effort:
+        turn = replace(turn, effort=level)
     if scope is not None and engine.id == scope.profile.engine and turn.model is not None:
         key = (engine.id, turn.model, turn.effort)
         if key not in scope.checked_models:
@@ -318,10 +323,10 @@ async def run_wiki_turn(engine: AgentEngine, turn: AgentTurn, on_text: OnText | 
             chosen = next((model for model in models if model.id == turn.model), None)
             if chosen is None:
                 raise EngineUnavailable(engine.id, "The selected wiki model isn’t available. "
-                                        "Choose another in Settings → Models.", "check")
+                                        "Choose another in Settings → Defaults → Wiki model.", "check")
             if turn.effort is not None and turn.effort not in chosen.efforts:
                 raise EngineUnavailable(engine.id, "The wiki model doesn’t support this reasoning. "
-                                        "Choose a supported level in Settings → Models.", "check")
+                                        "Choose a level in Settings → Defaults → Wiki model.", "check")
             scope.checked_models.add(key)
     schema: Mapping[str, Any] = turn.response_schema or {}
     stage = str(schema.get("title", "wiki"))[:128]

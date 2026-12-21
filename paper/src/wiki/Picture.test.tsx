@@ -35,8 +35,8 @@ vi.mock('../core', () => ({
   },
 }));
 vi.mock('./Reader', () => ({ ask: vi.fn() }));
-vi.mock('./data', () => ({
-  elementOf: (t: EventTarget | null) => (t instanceof Element ? t : null),
+vi.mock(import('./data'), async importOriginal => ({
+  ...await importOriginal(),
   materialPath: (id: string) => '/kb/materials/' + id,
   copy: vi.fn(),
   time: () => '0:00',
@@ -70,7 +70,7 @@ const imageMaterial: KbMaterial = {
   created_at: '2026-01-01',
   fragment_count: 0,
   wiki_state: 'not_in_wiki',
-  origin: { file_name: 'scan.png' } as KbMaterial['origin'],
+  origin: { type: 'file', url: null, file_name: 'scan.png' },
   fragments: [],
   correction_counts: { applied: 0, doubtful: 0 },
   translation: null,
@@ -91,25 +91,26 @@ afterEach(() => {
   localStorage.clear();
 });
 
+const photoWrapper = () => screen.getByAltText('Scan photo').parentElement;
+
 it('persists rotate and flip orientation for standalone images across remounts', () => {
   const { unmount } = render(
     <Picture material={imageMaterial} seg={undefined} back={vi.fn()} progress={vi.fn()} />,
   );
-  const wrapper = () => screen.getByAltText('Scan photo').parentElement;
-  expect(wrapper()?.style.transform).toBe('');
+  expect(photoWrapper()?.style.transform).toBe('');
 
   fireEvent.click(screen.getByLabelText('Rotate right'));
   fireEvent.click(screen.getByLabelText('Flip horizontal'));
   expect(screen.getByLabelText('Rotate right').getAttribute('data-tip-pos')).toBe('below');
-  expect(wrapper()?.style.transform).toBe('scale(-1, 1) rotate(90deg)');
+  expect(photoWrapper()?.style.transform).toBe('scale(-1, 1) rotate(90deg)');
 
   unmount();
   render(<Picture material={imageMaterial} seg={undefined} back={vi.fn()} progress={vi.fn()} />);
-  expect(wrapper()?.style.transform).toBe('scale(-1, 1) rotate(90deg)');
+  expect(photoWrapper()?.style.transform).toBe('scale(-1, 1) rotate(90deg)');
   expect(screen.getByLabelText('Flip horizontal').getAttribute('aria-pressed')).toBe('true');
 
   fireEvent.click(screen.getByLabelText('Reset orientation'));
-  expect(wrapper()?.style.transform).toBe('');
+  expect(photoWrapper()?.style.transform).toBe('');
   expect(localStorage.getItem('paper.imageTransforms')).toBeNull();
 });
 
@@ -118,16 +119,17 @@ it('persists orientation per slide across slide switching and remounts', () => {
   const { container, unmount } = render(
     <Picture material={slideMaterial} seg={undefined} back={vi.fn()} progress={vi.fn()} />,
   );
-  const stage = () => container.querySelector('.m52s__stage') as HTMLElement | null;
+  const stage = () => container.querySelector<HTMLElement>('.m52s__stage');
   expect(screen.getByLabelText('Rotate right').getAttribute('data-tip-pos')).toBe('below');
   fireEvent.click(screen.getByLabelText('Rotate right'));
   expect(stage()?.dataset.turned).toBe('true');
   expect(stage()?.style.transform).toBe('rotate(90deg)');
 
   // Thumbnail for slide 1 mirrors the transform live while slide 2 stays untouched.
-  const thumbs = container.querySelectorAll('.m52s__mini img');
-  expect((thumbs[0] as HTMLElement).style.transform).toBe('rotate(90deg)');
-  expect((thumbs[1] as HTMLElement).style.transform).toBe('');
+  const thumbs = container.querySelectorAll<HTMLImageElement>('.m52s__mini img');
+  expect(thumbs).toHaveLength(2);
+  expect(thumbs[0]?.style.transform).toBe('rotate(90deg)');
+  expect(thumbs[1]?.style.transform).toBe('');
 
   // Switching to slide 2 shows default orientation; switching back keeps slide 1 rotated.
   fireEvent.click(screen.getByLabelText('Slide 2: Slide Two'));
@@ -141,7 +143,7 @@ it('persists orientation per slide across slide switching and remounts', () => {
   const remounted = render(
     <Picture material={slideMaterial} seg={undefined} back={vi.fn()} progress={vi.fn()} />,
   );
-  const restored = remounted.container.querySelector('.m52s__stage') as HTMLElement | null;
+  const restored = remounted.container.querySelector<HTMLElement>('.m52s__stage');
   expect(restored?.dataset.turned).toBe('true');
   expect(restored?.style.transform).toBe('rotate(90deg)');
 });

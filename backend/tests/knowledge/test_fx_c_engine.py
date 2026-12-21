@@ -200,7 +200,7 @@ async def test_default_model_pause_honestly_explains_restart_and_how_to_keep_par
     try:
         error = ingest.job(jobs[0].id).error or ""
         assert "Continue starts this material over" in error
-        assert "choose a wiki model in Settings → Models" in error
+        assert "choose a wiki model in Settings → Defaults" in error
         assert "finished work is kept" not in error
     finally:
         await ingest.close()

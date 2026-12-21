@@ -1,47 +1,83 @@
-import { useCallback, useEffect, useRef } from 'react';
-import { addMaterial, api, invalidate, report, send, toast } from '../core';
-import type { KbMaterial, KbMaterialUpdate } from '../types';
+import { useCallback, useEffect, useState } from 'react';
+import { addMaterial, api, get, invalidate, report, send, toast, useData } from '../core';
+import type { KbMaterial } from '../types';
 
-export type Named = {id: string; title: string};
+export type Named = {id: string; title: string; folder_id?: string};
 export type Removal = {items: Array<Named>; done: () => void};
 
-export function changed() {
-  invalidate('materials');
+export function changed(settledPreview?:string) {
+  // A confirmed deletion will immediately subscribe to just the skipped IDs.
+  // Do not start a second forecast for the previous selection on the same tick.
+  invalidate('materials',undefined,settledPreview);
   invalidate('folders');
   invalidate('wiki');
   invalidate('notifications');
 }
 
-// Track the furthest point, even when a reader jumps back before closing.
-// Only one write after scrolling settles or on unmount.
+type Reading = {high:number; latest:number; saved?:number; inflight:boolean; tries:number; timer:number};
+const pending = new Map<string, Reading>();
+window.addEventListener('paper:library-changed',()=>{
+  for (const row of pending.values()) {clearTimeout(row.timer);}
+  pending.clear();
+});
+
+// One serial writer per active document. An old retry cannot overwrite a newer position.
+function savePosition(id:string, row:Reading) {
+  if (row.inflight || pending.get(id)!==row) {return;}
+  clearTimeout(row.timer);
+  const position=row.latest;
+  const percent=row.high;
+  row.inflight=true;
+  void send<{percent:number; position:number}>('PUT', '/kb/paper/materials/'+encodeURIComponent(id)+'/progress',
+    {percent, position}).then(() => {
+    row.saved=position;
+    row.tries=0;
+    invalidate('materials:paper:info:'+id);
+  }).catch((error:unknown)=>{
+    if (++row.tries===1) {report(error);}
+  }).finally(()=>{
+    row.inflight=false;
+    if (pending.get(id)!==row) {return;}
+    if (row.saved===row.latest && row.high===percent || row.tries>=3) {
+      pending.delete(id);
+      return;
+    }
+    row.timer=window.setTimeout(()=>savePosition(id,row),row.tries ? 1000*row.tries : 0);
+  });
+}
+
+export function useMaterialPosition(id?:string):number|null|undefined {
+  const {data,error}=useData(id ? 'materials:paper:info:'+id : null, () =>
+    get<{items:Array<{position?:number|null}>}>('/kb/paper/materials',{id,limit:1}));
+  // A later background write must not scroll a reader that is already open.
+  const [initial,setInitial]=useState<{id?:string;value?:number|null}>({});
+  if (initial.id!==id || initial.value===undefined && (data || error)) {
+    const value=id ? pending.get(id)?.latest ?? (data || error ? data?.items[0]?.position ?? null : undefined) : null;
+    setInitial({id,value});
+    return value;
+  }
+  return initial.value;
+}
+
 export function useMaterialProgress(id?: string) {
-  const state = useRef({high: 0, saved: 0, timer: 0, flush: () => {}});
-  useEffect(() => {
+  useEffect(()=>{
     if (!id) {return;}
-    const target = '/kb/materials/' + encodeURIComponent(id);
-    const session = {high: 0, saved: 0, timer: 0, flush() {
-      if (session.high <= session.saved) {return;}
-      const percent = session.high;
-      session.saved = percent;
-      void send('PUT', '/kb/paper/materials/' + encodeURIComponent(id) + '/progress', {percent})
-        .then(() => invalidate('materials:paper:')).catch(report);
-    }};
-    state.current = session;
-    void send('POST', target + '/opened').then(() => invalidate('materials:paper:list:')).catch(report);
-    return () => {
-      clearTimeout(session.timer);
-      session.flush();
+    void send('POST','/kb/materials/'+encodeURIComponent(id)+'/opened').catch(report);
+    return ()=>{
+      const row=pending.get(id);
+      if (row) {savePosition(id,row);}
     };
-  }, [id]);
-  return useCallback((percent: number) => {
+  },[id]);
+  return useCallback((percent:number)=>{
     if (!id || !Number.isFinite(percent)) {return;}
-    const session = state.current;
-    const next = Math.min(100, Math.round(percent));
-    if (next <= session.high) {return;}
-    session.high = next;
-    clearTimeout(session.timer);
-    session.timer = window.setTimeout(session.flush, 1000);
-  }, [id]);
+    const position=Math.max(0,Math.min(100,Math.round(percent)));
+    const row=pending.get(id) ?? {high:0,latest:position,tries:0,inflight:false,timer:0};
+    row.latest=position;
+    row.high=Math.max(row.high,position);
+    pending.set(id,row);
+    clearTimeout(row.timer);
+    row.timer=window.setTimeout(()=>savePosition(id,row),1000);
+  },[id]);
 }
 
 export function openSource(m: KbMaterial) {
@@ -82,22 +118,27 @@ export function removeMaterial(m: KbMaterial, onClose: () => void) {
   requestRemoval([{id: m.id, title: m.title}], onClose);
 }
 
-// Requests are sequential to keep memory bounded even for a full-page selection.
-// Report partial failures without retrying already successful destructive actions.
-export async function modify(ids: Array<string>, update?: KbMaterialUpdate) {
-  let failed = 0;
-  let reason = '';
-  for (const id of ids) {
+export type Outcome = {item: Named; error?: string; warnings?: Array<string>};
+export type Change = {title:string} | {folder_id:string};
+export async function modify(items: Array<Named>, change: Change) {
+  const outcomes: Array<Outcome>=[];
+  for (const item of items) {
     try {
-      const base = update ? '/kb/paper/materials/' : '/kb/materials/';
-      await send(update ? 'PATCH' : 'DELETE', base + encodeURIComponent(id), update);
+      const result=await send<{warnings?:Array<string>}>('PATCH','/kb/paper/materials/'+encodeURIComponent(item.id),
+        {...change,expected_title:item.title,expected_folder_id:item.folder_id});
+      outcomes.push({item, warnings: result?.warnings});
     } catch (error) {
-      failed++;
-      reason ||= error instanceof Error ? error.message : 'Couldn’t change this material.';
+      outcomes.push({item,error:error instanceof Error && error.message || 'Couldn’t change this material.'});
     }
   }
   changed();
-  if (failed) {throw new Error((ids.length > 1 ? `${failed} of ${ids.length} failed. ` : '') + reason);}
+  return outcomes;
+}
+
+export async function modifyOne(item:Named, change:Change) {
+  const [result]=await modify([item],change);
+  if (result?.error) {throw new Error('«'+item.title+'» · '+result.error);}
+  if (result?.warnings?.length) {report(result.warnings.join(' · '));}
 }
 
 export function copyTitles(items: Array<Named>) {

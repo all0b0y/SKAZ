@@ -228,6 +228,8 @@ async def test_no_redirect_or_fallback_and_budget_respected(catalog: CatalogChat
 async def test_registered_chat_and_bb_share_the_same_approval_and_gateway(
     client: httpx.AsyncClient, kb_client: httpx.AsyncClient, kb_app: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from .test_bb_turn_receipts import _compose, _dispatch
+
     runtime = kb_app.state.runtime
     assert runtime.kb_tools.get(SCIENCE_TOOL) is not None
     fields = _tuple()
@@ -244,6 +246,12 @@ async def test_registered_chat_and_bb_share_the_same_approval_and_gateway(
     async with httpx.AsyncClient(transport=httpx.MockTransport(bases.handle)) as http:
         monkeypatch.setattr(runtime.kb_science.transport, "http", http)
         call = {"name": SCIENCE_TOOL, "arguments": {"query": "retrieval"}}
+        # An active BB connection by itself no longer grants an unbound search.
+        closed = (await _mcp(client, grant, fields["thread_id"], "tools/call", call)).json()["result"]
+        assert closed["isError"] and "RESEARCH_INACTIVE" in closed["content"][0]["text"]
+        assert bases.hosts() == []
+        assert (await _compose(client, fields, "research", "Why does retrieval work?")).is_success
+        assert (await _dispatch(client, fields, activation.json(), "research")).is_success
         answer = await _mcp(client, grant, fields["thread_id"], "tools/call", call)
     result = answer.json()["result"]
     assert not result["isError"] and ABS in result["content"][0]["text"]

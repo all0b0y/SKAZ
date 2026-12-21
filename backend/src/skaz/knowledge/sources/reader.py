@@ -1,6 +1,8 @@
 """Reader records travel with the material and survive an index rebuild."""
 
-from collections.abc import Iterator
+import hashlib
+import json
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Literal, TypeVar
 
@@ -10,12 +12,26 @@ from ..errors import KnowledgeError, LibraryUnavailable, NotFound
 from ..ids import new_id, utc_now_ms
 from ..library.fsio import dump_json, read_json, write_atomic
 from ..service import KnowledgeService
-from ..store.records import FragmentRecord
+from ..store.records import FragmentRecord, MaterialRecord
 from .material_info import read_intake, unreadable_pages
 
 
 class ReaderInvalid(KnowledgeError):
     status_code = 422
+
+
+def reader_version(record: MaterialRecord, fragments: Sequence[FragmentRecord]) -> str:
+    """Stable across moves and index rebuilds, sensitive to edits and changed coordinates."""
+    origin = record.origin or {}
+    digest = hashlib.sha256(str(origin.get("sha256") or "").encode())
+    versions = {k: origin[k] for k in ("stored_sha256", "extraction_version", "card_revision", "ocr_refresh")
+                if origin.get(k)}
+    if versions:
+        digest.update(json.dumps(versions, sort_keys=True, separators=(",", ":")).encode())
+    for row in fragments:
+        digest.update(json.dumps([row.id, row.page, row.start_ms, row.end_ms, row.text],
+                                 ensure_ascii=False, separators=(",", ":")).encode())
+    return digest.hexdigest()
 
 
 class ReaderRecord(BaseModel):
@@ -137,6 +153,13 @@ class KbAnnotationCreate(BaseModel):
     comment: str | None = None
 
 
+class KbAnnotationBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: str = Field(pattern=r"^[a-zA-Z0-9_-]{12,80}$")
+    version: str = Field(pattern=r"^[0-9a-f]{64}$")
+    parts: list[KbAnnotationCreate] = Field(min_length=1, max_length=2048)
+
+
 class KbAnnotation(ReaderRecord):
     anchor: KbAnchor
     style: Style
@@ -193,6 +216,34 @@ def annotate(kb: KnowledgeService, material_id: str, data: KbAnnotationCreate) -
                             updated_at=now, **data.model_dump())
         rows.append(mark)
         return mark
+
+
+def annotate_batch(kb: KnowledgeService, material_id: str, data: KbAnnotationBatch) -> KbAnnotations:
+    """One selection, one validated file replacement. A lost HTTP reply can safely be retried."""
+    with records(kb, material_id, "annotations.json", KbAnnotation) as rows:
+        record = kb.material_repo.get(material_id)
+        fragments = kb.material_repo.fragments(material_id)
+        if not record or reader_version(record, fragments) != data.version:
+            raise ReaderInvalid("The material changed. Reopen it before highlighting.")
+        for part in data.parts:
+            _anchor(fragments, part.anchor, reattach=False)
+        prefix = "ann-" + hashlib.sha256(data.operation.encode()).hexdigest()[:32] + "-"
+        previous = [row for row in rows if row.id.startswith(prefix)]
+        if previous:
+            if len(previous) != len(data.parts) or any(
+                KbAnnotationCreate.model_validate(row, from_attributes=True) != part
+                for row, part in zip(previous, data.parts, strict=True)
+            ):
+                raise ReaderInvalid("This selection has changed. Select the text again.")
+            return KbAnnotations(annotations=previous)
+        now = utc_now_ms()
+        created = [
+            KbAnnotation(id=f"{prefix}{index}", material_id=material_id,
+                         created_at=now, updated_at=now, **part.model_dump())
+            for index, part in enumerate(data.parts)
+        ]
+        rows.extend(created)
+        return KbAnnotations(annotations=created)
 
 
 def edit_annotation(kb: KnowledgeService, material_id: str, annotation_id: str,

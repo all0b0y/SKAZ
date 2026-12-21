@@ -49,6 +49,10 @@ test('23 PDF citations keep one number while the answer grows across messages', 
   await expect(sum).toHaveAttribute('aria-expanded', 'false')
   await expect(list).not.toBeVisible()
   await expect(inline).toHaveCount(23)
+  await expect(inline).toHaveText(Array.from({length:23},(_,i)=>'1p. ' + pages[i%pages.length]))
+  for (let i=0;i<23;i++) {
+    await expect(inline.nth(i)).toHaveAccessibleName('Source 1, p. ' + pages[i%pages.length])
+  }
   expect(await inline.evaluateAll(nodes => [...new Set(nodes.map(n => n.getAttribute('data-src')))])).toEqual(['1'])
   await expect(inline.first()).toHaveAccessibleName('Source 1, p. 73')
   await sum.click()
@@ -95,7 +99,7 @@ test('23 PDF citations keep one number while the answer grows across messages', 
   await expect(answer.getByRole('button', { name: 'Source 3, 12:40' })).toHaveCount(1)
   await expect(answer.getByRole('button', { name: 'Source 1, p. 73' })).toHaveCount(4)
   await expect(inline.last()).toHaveText('4')
-  await expect(answer.locator('.kb-cite.is-own')).toHaveText('own')
+  await expect(answer.locator('.kb-cite.is-own')).toHaveText('General knowledge')
   await expect(answer.getByRole('button', { name: 'Reading list' }).locator('svg')).toBeVisible()
 
   second.parts.push({
@@ -108,7 +112,7 @@ test('23 PDF citations keep one number while the answer grows across messages', 
   chat.cursor++
   await publish(app, snapshot)
   await expect(answer.locator('td .kb-cite[data-material]')).toHaveAccessibleName('Source 1, p. 14')
-  await expect(answer.locator('td .kb-cite.is-own')).toHaveText('own')
+  await expect(answer.locator('td .kb-cite.is-own')).toHaveText('General knowledge')
   await expect(sum).toHaveText('4 sources')
   await rows.first().getByText('p. 73', { exact: true }).click()
   await expect(page.locator('.kb-app')).toHaveAttribute('data-aside', 'open')

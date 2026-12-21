@@ -162,3 +162,11 @@ it('opens the selected passage’s wiki paragraph even with a material earlier i
       cite: { kind: 'wiki', id: 'pg-fact', seg: 'c-fact' } }),
   }))
 })
+
+it('shows a changed quote status even for repeated references to the same location', () => {
+  const {body}=show([text('Reading '),{type:'cite',citation:{...citation,quote_status:'matched',claim_status:'unverified'}},
+    {type:'cite',citation:{...citation,quote:null,quote_status:'mismatch',claim_status:'unverified'}}])
+  expect(body.querySelectorAll('button.kb-cite')).toHaveLength(2)
+  expect(body.textContent).toContain('Quote mismatch')
+  expect(body.querySelector('button.kb-cite')?.getAttribute('title')).toContain('claim has not been verified')
+})

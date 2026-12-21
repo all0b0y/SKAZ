@@ -666,6 +666,8 @@ class PdfExtraction:
     failure: str | None = None
     scan_pages: tuple[int, ...] = ()
     file_dates: dict[str, str] = field(default_factory=dict)
+    ocr_issues: dict[str, str] = field(default_factory=dict)
+    ocr_engines: dict[str, str] = field(default_factory=dict)
 
 
 _HYPHENATED = re.compile(r"(\w)-$")

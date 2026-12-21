@@ -11,17 +11,14 @@ they were planned, and any failure puts everything back.
 
 from __future__ import annotations
 
-import os
-import shutil
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from uuid import uuid4
 
 from ..errors import KnowledgeError, NotFound
 from ..ids import utc_now
 from ..index.scanner import read_page
-from ..library.fsio import fsync_dir, write_atomic
-from ..library.layout import STAGING_PATH
+from ..library.changes import FileChange
+from ..library.fsio import fsync_dir, rename_exclusive, write_atomic
 from ..library.library import Library
 from ..markdown.page import PageDocument, PageFormatError, parse_page, render_page
 from ..service import KnowledgeService
@@ -75,6 +72,11 @@ class DeletePlan:
     connections_removed: int = 0
     #: The material folder is already gone (removed outside SKAZ, QA C21): only the wiki is cleaned.
     folder_gone: bool = False
+    additional: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def directories(self) -> dict[str, str]:
+        return {self.material_id: self.rel_dir, **self.additional}
 
     @property
     def claims_removed(self) -> int:
@@ -125,8 +127,7 @@ def _plan_page(
     kb: KnowledgeService,
     library: Library,
     page_id: str,
-    material_id: str,
-    rel_dir: str,
+    directories: dict[str, str],
     gone_links: frozenset[str] = frozenset(),
 ) -> PagePlan | None:
     record = kb.page_repo.get(page_id)
@@ -137,18 +138,27 @@ def _plan_page(
         read_page(library, path)  # an edit made outside SKAZ makes that block the user's first
         original = path.read_bytes()
         document = parse_page(original.decode("utf-8"))
-    except (OSError, PageFormatError, UnicodeDecodeError):
-        return None
-    updated, retraction = retract_material(document, material_id, rel_dir)
-    extra = _explanations_of(kb, page_id, set(retraction.removed))
-    if extra:
-        updated, retraction = retract_material(document, material_id, rel_dir, also=extra)
+    except (OSError, PageFormatError, UnicodeDecodeError) as exc:
+        raise PageChanging("A linked wiki page is unavailable. Restore it and try again.") from exc
+    if document.meta.skaz_id != page_id:
+        raise PageChanging("A different wiki page is now at this location. Rescan the library.")
+    updated = document
+    removed: set[str] = set()
+    kept: set[str] = set()
+    for material_id, rel_dir in directories.items():
+        current, retraction = retract_material(updated, material_id, rel_dir)
+        extra = _explanations_of(kb, page_id, set(retraction.removed)) if retraction.removed else set()
+        if extra:
+            current, retraction = retract_material(updated, material_id, rel_dir, also=extra)
+        removed.update(retraction.removed)
+        kept.update(retraction.kept)
+        updated = current
     # Links to the pages that go with the material (its Notes, concepts left without a source).
     updated, _unlinked = strip_links(updated, gone_links)
     if updated.meta.kind == "concept":
-        updated = refresh_concept_nav(kb, updated, exclude={material_id})
+        updated = refresh_concept_nav(kb, updated, exclude=directories)
     else:
-        sources = tuple(source for source in updated.meta.sources if source != material_id)
+        sources = tuple(source for source in updated.meta.sources if source not in directories)
         updated = replace(updated, meta=replace(updated.meta, sources=sources))
         if not sources:
             updated = _without_agent_nav(updated)
@@ -158,7 +168,7 @@ def _plan_page(
     if text is not None and text.encode("utf-8") == original:
         return None
     ref = PageRefView(record.id, record.kind, record.title)
-    return PagePlan(ref, path, original, text, retraction.removed, retraction.kept, kept_user)
+    return PagePlan(ref, path, original, text, sorted(removed), sorted(kept - removed), kept_user)
 
 
 def _without_agent_nav(document: PageDocument) -> PageDocument:
@@ -179,15 +189,17 @@ def plan_delete(kb: KnowledgeService, graph: GraphIndex, material_id: str) -> De
 
 def plan_cleanup(
     kb: KnowledgeService, graph: GraphIndex, material_id: str, title: str, rel_dir: str, *,
-    folder_gone: bool = False,
+    folder_gone: bool = False, additional: dict[str, str] | None = None,
 ) -> DeletePlan:
     """The delete plan by id, title and folder — also for a material whose folder is already gone."""
     library = kb.require()
     plan = DeletePlan(material_id, title, rel_dir, folder_gone=folder_gone)
-    affected = _affected_pages(kb, material_id)
+    plan.additional = additional or {}
+    directories = plan.directories
+    affected = sorted({pid for mid in directories for pid in _affected_pages(kb, mid)})
     first: dict[str, PagePlan] = {}
     for page_id in affected:
-        page = _plan_page(kb, library, page_id, material_id, rel_dir)
+        page = _plan_page(kb, library, page_id, directories)
         if page is not None:
             first[page_id] = page
     gone_pages = {page_id for page_id, page in first.items() if page.text is None}
@@ -198,18 +210,20 @@ def plan_cleanup(
         for rel in (getattr(kb.page_repo.get(page_id), "rel_path", None) for page_id in gone_pages)
         if rel
     )
-    linking = {edge.source for edge in graph.edges() if edge.target in gone_pages} - gone_pages
+    edges = graph.edges()
+    linking = {edge.source for edge in edges if edge.target in gone_pages} - gone_pages
     for page_id in sorted(set(affected) | linking):
-        if page_id in gone_pages:
-            plan.pages.append(first[page_id])
+        if page_id in gone_pages or not gone_links:
+            if page_id in first:
+                plan.pages.append(first[page_id])
             continue
-        page = _plan_page(kb, library, page_id, material_id, rel_dir, gone_links)
+        page = _plan_page(kb, library, page_id, directories, gone_links)
         if page is not None:
             plan.pages.append(page)
     gone_blocks = {(page.ref.id, block) for page in plan.pages for block in page.removed}
     plan.connections_removed = sum(
         1
-        for edge in graph.edges()
+        for edge in edges
         if edge.source in gone_pages
         or edge.target in gone_pages
         or (edge.page_id, edge.block_id) in gone_blocks
@@ -226,52 +240,50 @@ def execute_delete(kb: KnowledgeService, plan: DeletePlan) -> None:
             raise PageChanging("The material's folder is back in the library. Nothing was cleaned up.")
     elif not directory.is_dir():
         raise NotFound("The material's folder is missing. Rescan the library.")
-    area = library.root / STAGING_PATH / f"delete-{uuid4().hex}"
-    area.mkdir(parents=True)
-    moved: list[tuple[Path, Path]] = []
-    rewritten: list[PagePlan] = []
-    try:
+    change = FileChange(library, kb.db)
+    with change.protect():
+        moves: list[tuple[Path, Path]] = []
         if not plan.folder_gone:
-            aside = area / "material"
-            os.rename(directory, aside)
-            moved.append((directory, aside))
-            fsync_dir(directory.parent)
-        for number, page in enumerate(plan.pages):
+            for mid, rel in plan.directories.items():
+                directory = library.root / rel
+                if not directory.is_dir() or library.locate_material(mid, hint=rel) != directory:
+                    raise NotFound("The material moved. Rescan the library.")
+                moves.append((directory, change.remove(directory)))
+        for page in plan.pages:
             if page.text is None:
-                if page.path.read_bytes() != page.original:
-                    raise PageChanging(
-                        f"“{page.ref.title}” changed while the material was being deleted. "
-                        "Nothing was deleted; retry."
-                    )
-                target = area / f"page-{number}.md"
-                os.rename(page.path, target)
-                moved.append((page.path, target))
+                moves.append((page.path, change.remove(page.path)))
             else:
-                if not library.rewrite_page(page.path, page.original, page.text):
-                    raise PageChanging(
-                        f"“{page.ref.title}” changed while the material was being deleted. "
-                        "Nothing was deleted; retry."
-                    )
-                rewritten.append(page)
-    except BaseException:
-        for page in rewritten:
-            write_atomic(page.path, page.original)
-        for origin, aside in reversed(moved):
-            os.rename(aside, origin)
-        shutil.rmtree(area, ignore_errors=True)
-        raise
-    shutil.rmtree(area, ignore_errors=True)
-    forget_material(kb.db, plan.material_id, library_id=library.library_id)
+                change.rewrite(page.path, page.original, page.text.encode("utf-8"))
+        change.prepare()
+        with change.transaction():
+            for source, target in moves:
+                rename_exclusive(source, target)
+                fsync_dir(source.parent)
+            fsync_dir(change.area)
+            for page in plan.pages:
+                if page.text is None:
+                    if not any(target.read_bytes() == page.original
+                               for path, target in moves if path == page.path):
+                        raise PageChanging("A wiki page changed during deletion. Refresh the preview.")
+                elif not library.rewrite_page(page.path, page.original, page.text):
+                    raise PageChanging("A wiki page changed during deletion. Refresh the preview.")
+            _remove_from_index(kb, library, plan)
+
+
+def _remove_from_index(kb: KnowledgeService, library: Library, plan: DeletePlan) -> None:
+    for mid in plan.directories:
+        forget_material(kb.db, mid, library_id=library.library_id)
     for page in plan.pages:
         if page.text is None:
             forget_page(kb.db, page.ref.id)
         else:
             reindex(kb, library, page.path)
     with kb.db.write() as connection:
-        connection.execute(
-            "DELETE FROM wiki_discrepancies WHERE block_a LIKE ? OR block_b LIKE ?",
-            (f"c-{plan.material_id.removeprefix('mat-')}-%",) * 2,
-        )
+        for mid in plan.directories:
+            connection.execute(
+                "DELETE FROM wiki_discrepancies WHERE block_a LIKE ? OR block_b LIKE ?",
+                (f"c-{mid.removeprefix('mat-')}-%",) * 2,
+            )
         # C1-a: concept pages left with fewer statements wait for the next connection run (after any
         # ingest, the background run or "Find connections"); their old checks no longer match anyway.
         now = utc_now()

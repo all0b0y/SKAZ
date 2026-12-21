@@ -379,7 +379,7 @@ class Runtime:
             self.kb_web.store, self.kb_search_rules, self.kb_chats.run_ref, cache_dir=cache,
         )
         self.kb_bb_web_reader = WebPageReader(
-            self.kb_web.store, self.kb_search_rules, self.kb_bb_mcp.product_ref, cache_dir=cache,
+            self.kb_web.store, self.kb_search_rules, self.kb_bb_mcp.turn_ref, cache_dir=cache,
         )
         self.kb_browser: BrowserTools | None = None
         self.kb_bb_browser: BrowserTools | None = None
@@ -481,6 +481,7 @@ class Runtime:
         if self._close_started:
             return
         self._close_started = True
+        self.kb_settings_health.close()
         if self.kb_browser is not None:
             self.kb_browser.close()
         if self.kb_bb_browser is not None:

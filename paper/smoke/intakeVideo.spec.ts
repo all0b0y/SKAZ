@@ -65,8 +65,8 @@ for (const choice of choices) {
   test('embedded video intake with offline samples — ' + choice.name, async ({page, app}) => {
     const requests = await offlineIntake(app);
     await page.locator('[data-rail=materials]').click();
-    await expect(page.getByText('No materials found')).toBeVisible();
-    await page.locator('.sd-head').getByLabel('Add material').click();
+    await expect(page.getByText('Your library is empty')).toBeVisible();
+    await page.getByLabel('Add material',{exact:true}).click();
     const dialog = page.getByRole('dialog', {name: 'Add material'});
     const input = dialog.getByLabel('Link or any text');
     await input.fill(address);

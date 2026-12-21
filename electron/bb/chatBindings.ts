@@ -27,6 +27,7 @@ export interface BbChatBinding extends BbChatTuple {
   discuss_finding?: KbDiscussFinding | null;
   recording_material_id?: string | null;
 }
+export type PreparedInput = string | {text:string; question?:string; evidence?:string} | null;
 export interface BbChatBindings {
   find(chatId: string): Promise<BbChatBinding | null>;
   adoption?(chatId: string): Promise<{ title: string; scope: BbChatScope; provider_id?: BbChatProvider;
@@ -45,7 +46,7 @@ export interface BbChatBindings {
     provider_id?: BbChatProvider }): Promise<void>;
   preview?(request: BbPreviewRequest): Promise<BbSourcePreview>;
   inputs?(binding: BbChatBinding, requestIds: Array<string>): Promise<{
-    inputs: Record<string, KbMessageInput>; study_ids?: Record<string, Array<string>>;
+    inputs: Record<string, KbMessageInput>; withheld?: Array<string>; changed?: Array<string>; study_ids?: Record<string, Array<string>>;
     files?: Record<string, Array<{id: string; name: string}>>;
   }>;
   recompose?(binding: BbChatBinding, requestId: string): Promise<{ input: KbMessageInput; context: KbOpenContext } | null>;
@@ -60,5 +61,5 @@ export interface BbChatBindings {
   studyParts?(binding: BbChatBinding, studyIds: Array<string>, titles?: Array<string>): Promise<Array<KbStudyPart>>;
   legacySnapshot?(chatId: string): Promise<KbChat | null>;
   /** Returns scoped SKAZ context as data for the provider. */
-  compose?(binding: BbChatBinding, request: BbChatSend): Promise<string | null>;
+  compose?(binding: BbChatBinding, request: BbChatSend): Promise<PreparedInput>;
 }

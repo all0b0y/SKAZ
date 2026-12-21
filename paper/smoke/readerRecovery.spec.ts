@@ -4,8 +4,8 @@ import { environment, python, root } from './desktop';
 import { expect, test as base } from './fixture';
 import type { KbJob } from '../src/types';
 
-// Use the same image-only fixture as backend/tests/knowledge/test_read_scans.py.
-// Blank pixels give a genuine local failure, even when Vision is installed.
+// A uniform blank page gets an explicit diagnosis. Two grey panels are
+// non-blank, yet have no glyphs for a local OCR engine to recover.
 // The old page-only presentation exercises the same fallback without allocating
 // a 64 MiB preview or invoking an Office converter.
 const seed = String.raw`
@@ -28,9 +28,11 @@ try:
     if kb.require().root.resolve() != docs / "SKAZ":
         raise ValueError("Unexpected library directory.")
     source = SourceService(kb)
-    scan = b"q 612 0 0 792 0 0 cm /Im1 Do Q\n"
+    blank = b"q 612 0 0 792 0 0 cm /Im1 Do Q\n"
+    scan = blank + b"q 0.2 g 0 0 306 792 re f Q\n"
     for title, pages in [
-        ("Offline empty scan", [scan]),
+        ("Offline empty scan", [blank]),
+        ("Offline unreadable scan", [scan]),
         ("Offline mixed pages", [line("The first passage is searchable.", 716), scan, scan]),
     ]:
         path = docs / (title + ".pdf")
@@ -67,7 +69,11 @@ test('reader offers local recognition explicitly and keeps existing text after a
   await expect(info).toContainText('material.html');
   await page.keyboard.press('Escape');
   await expect(info).toBeHidden();
-  const read = page.getByRole('button', { name:'Read the text on these pages' });
+  const read = page.getByRole('button', { name:'Read text', exact:true });
+  await expect(page.locator('.rdr-failed')).toContainText('The scanned pages are blank.');
+  await expect(read).toHaveCount(0);
+  await page.getByRole('button', {name:'All materials', exact:true}).click();
+  await open('Offline unreadable scan');
   await expect(read).toBeEnabled();
   await expect(page.locator('.rdr-failed [data-gap]')).toContainText('Page 1');
   await page.getByRole('button', {name:'All materials', exact:true}).click();
@@ -75,10 +81,16 @@ test('reader offers local recognition explicitly and keeps existing text after a
   const gap = page.locator('.r50p__sheet [data-gap]');
   await expect(gap).toContainText('Pages 2–3');
   await expect(gap.locator('.rdr-gap__pg')).toHaveCount(2);
+  const pages = gap.getByLabel('Pages to read');
+  await expect(pages).toHaveValue('0');
+  await pages.selectOption('3');
+  await expect(gap).toContainText('Page 3 · Incomplete text');
+  await pages.selectOption('0');
+  await expect(gap).toContainText('Pages 2–3 · Incomplete text');
   await expect(page.locator('[data-fragment]').first()).toContainText('The first passage is searchable.');
   expect(await jobs()).toHaveLength(0);
   await read.click();
-  await expect(gap.getByRole('alert')).toContainText(/No readable text|local text recognition/, { timeout:45_000 });
+  await expect(gap.getByRole('alert')).toContainText(/No readable text|local text recognition|Text recognition was uncertain|Local OCR could not load/i, { timeout:45_000 });
   await expect(read).toBeEnabled();
   const submitted = await jobs();
   expect(submitted).toHaveLength(1);

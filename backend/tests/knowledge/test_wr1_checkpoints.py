@@ -19,7 +19,7 @@ from skaz.knowledge.index.scanner import ScanResult
 from skaz.knowledge.ingest.checkpoints import Checkpoints
 from skaz.knowledge.service import KnowledgeService
 from skaz.knowledge.store.database import KnowledgeDatabase
-from skaz.knowledge.store.schema import MODULES, wiki_execution
+from skaz.knowledge.store.schema import MODULES, apply_schemas, material_changes, wiki_execution
 from skaz.knowledge.wiki.pages_io import forget_material
 from tests.knowledge.ingest_support import add_material
 
@@ -200,3 +200,30 @@ def test_no_service_table_cascades_from_a_table_the_scan_rebuilds() -> None:
     finally:
         db.close()
     assert offending == []
+
+
+def test_pending_date_checks_survive_rebuild_and_interrupted_v2_upgrade(ready: KnowledgeService) -> None:
+    kept = add_material(ready, "Учебник", "Первый раздел")
+    missing = add_material(ready, "Сборник", "Второй раздел")
+    with ready.db.write() as conn:
+        conn.executescript("""
+            DROP TABLE publication_local_review;
+            CREATE TABLE publication_local_review (
+                id TEXT PRIMARY KEY REFERENCES materials(id) ON DELETE CASCADE
+            ) WITHOUT ROWID;
+            UPDATE schema_versions SET version=2 WHERE name='material_changes';
+        """)
+        conn.execute("INSERT INTO publication_local_review VALUES (?)", (kept,))
+        apply_schemas(conn)
+        assert not conn.execute("PRAGMA foreign_key_list(publication_local_review)").fetchall()
+        # Recover a checkpoint lost under the old cascade, then simulate losing the version write.
+        assert {row[0] for row in conn.execute("SELECT id FROM publication_local_review")} == {kept, missing}
+        conn.execute("UPDATE schema_versions SET version=2 WHERE name=?", (material_changes.NAME,))
+        apply_schemas(conn)
+        conn.execute("DELETE FROM materials WHERE id=?", (missing,))
+        assert conn.execute("SELECT count(*) FROM publication_local_review").fetchone()[0] == 2
+        indexer._prune_checkpoints(conn)
+        assert [row[0] for row in conn.execute("SELECT id FROM publication_local_review")] == [kept]
+    indexer.clear_index(ready.db)
+    with ready.db.read() as conn:
+        assert not conn.execute("SELECT id FROM publication_local_review").fetchall()

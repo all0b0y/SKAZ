@@ -90,12 +90,14 @@ test('Finder keyboard navigation, nonadjacent selection, both Copy buttons and f
   await move.getByRole('button', {name:'Move', exact:true}).click();
   const folder = page.locator('[data-act=mt-folder]').filter({hasText:'Sector 8'});
   await expect(folder.locator('.n')).toHaveText('2');
+  await expect(move.locator('.mt-outcomes li')).toHaveCount(2);
+  await move.getByRole('button',{name:'Done'}).click();
   await folder.click();
   await expect(rows.locator('.mt-name')).toHaveText(['Birches', 'Wetlands']);
   await folder.press('F2');
   await page.getByRole('textbox', {name:'Rename folder'}).fill('North bank');
   await page.keyboard.press('Enter');
-  await expect(page.locator('.pg-title')).toHaveText('North bank');
+  await expect(page.locator('.mt-heading h2')).toContainText('North bank');
 
   await page.getByRole('button', {name:'Shelf', exact:true}).click();
   const covers = page.locator('[data-act=m50-pick]');
@@ -163,23 +165,23 @@ catalogTest('processing overflow, populated status and kind filters and duplicat
   await expect(rows).toHaveCount(13);
   await expect(rows.locator('.mst')).toHaveText(Array.from({length:13}, () => 'Reading'));
   const status = page.locator('[data-act=mt-status]');
-  await status.filter({hasText:'Needs a look'}).click();
+  await status.filter({hasText:'Wiki failed'}).click();
   await expect(names).toHaveText(['Tide tables']);
-  await expect(rows.locator('.mst')).toHaveText('Needs a look');
-  await status.filter({hasText:'Failed'}).click();
+  await expect(rows.locator('.mst')).toHaveText('Wiki failed');
+  await status.filter({hasText:'Import failed'}).click();
   await expect(names).toHaveText(['Damaged report']);
-  await expect(rows.locator('.mst')).toHaveText('Couldn’t read');
+  await expect(rows.locator('.mst')).toHaveText('Import failed');
   await page.locator('[data-act=mt-folder][data-id=all]').click();
   await expect(rows).toHaveCount(17);
   for (const [kind, title] of [['PDF','Damaged report'], ['Books','Field handbook'],
-    ['Talks','Field presentation'], ['Web','Tide tables']] as const) {
+    ['Presentations','Field presentation'], ['Web','Tide tables']] as const) {
     await page.getByRole('button', {name:'Kind', exact:true}).click();
     await page.getByRole('option', {name:kind, exact:true}).click();
     await expect(names).toHaveText([title]);
   }
 
   // The fragment differs, but the local URL key is identical. Never press Add.
-  await page.locator('.sd-head').getByLabel('Add material').click();
+  await page.getByLabel('Add material',{exact:true}).click();
   const dialog = page.getByRole('dialog', {name:'Add material'});
   const field = dialog.getByLabel('Link or any text');
   await field.fill('https://example.invalid/tides#hours');

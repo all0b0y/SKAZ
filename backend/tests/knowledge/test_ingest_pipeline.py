@@ -635,7 +635,7 @@ async def test_engine_failure_is_reported_with_its_reason(ready: KnowledgeServic
     assert record.state == "paused"
     assert record.error == (
         "Codex: usage limit reached. Continue starts this material over. "
-        "To keep finished parts, choose a wiki model in Settings → Models.")
+        "To keep finished parts, choose a wiki model in Settings → Defaults.")
     assert record.error_code == "ENGINE_LIMIT" and not record.can_retry
     await ingest.close()
 

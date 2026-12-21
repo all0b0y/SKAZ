@@ -42,6 +42,11 @@ HERMES_FALLBACK_POLICY_UNAVAILABLE: FailureCode = "HERMES_FALLBACK_POLICY_UNAVAI
 Role = Literal["user", "assistant"]
 
 
+def background_effort(engine: str | None, effort: str | None) -> str | None:
+    """OpenCode ACP's default selection omits the variant in a background turn."""
+    return None if engine == "opencode" and effort == "default" else effort
+
+
 @dataclass(frozen=True)
 class EngineStatus:
     engine: EngineId

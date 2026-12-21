@@ -128,6 +128,7 @@ class VisualSourceCandidate:
     permission_reason: str | None = None
     explicit_pages: tuple[int, ...] = ()
     has_selected_pdf_text: bool | None = None
+    missing_page: bool = False
 
 
 @dataclass(frozen=True)
@@ -224,6 +225,7 @@ def derive_visual_intent(
 
         allowed = scope is None or scope.allows(material_id)
         selected_text: bool | None = None
+        missing_page = False
         if source_kind == 'pdf' and explicit_pages:
             from ..knowledge.sources.guard.visibility import ExclusionsUnreadable, read_excluded
 
@@ -236,18 +238,21 @@ def derive_visual_intent(
                     hidden = None
                 if hidden is not None:
                     has_text = record.fragment_count > len(hidden)
+                    from ..knowledge.sources.material_info import read_intake
+
+                    total = read_intake(kb.require().root / record.rel_dir).get("pages")
                     with kb.db.read() as conn:
-                        for number in explicit_pages:
-                            if not 0 < number < 2**63:
-                                continue
-                            rows = conn.execute(
+                        if not isinstance(total, int) or total <= 0:
+                            total = conn.execute(
+                                "SELECT MAX(page) FROM fragments WHERE material_id=?", (record.id,),
+                            ).fetchone()[0] or 0
+                        missing_page = any(not 0 < n <= total for n in explicit_pages)
+                        selected_text = not missing_page and all(
+                            any(r[0] not in hidden for r in conn.execute(
                                 "SELECT seg FROM fragments WHERE material_id=? AND page=? "
-                                "AND trim(text) != ''",
-                                (record.id, number),
-                            )
-                            if any(r[0] not in hidden for r in rows):
-                                selected_text = True
-                                break
+                                "AND trim(text) != ''", (record.id, number),
+                            )) for number in explicit_pages
+                        )
         else:
             has_text = bool(_visible_fragments(sources, material_id)) if allowed else False
         include = False
@@ -281,6 +286,7 @@ def derive_visual_intent(
                 permission_reason=scope.refusal(material_id) if (scope is not None and not allowed) else None,
                 explicit_pages=explicit_pages,
                 has_selected_pdf_text=selected_text,
+                missing_page=missing_page,
             )
         )
 
@@ -291,7 +297,8 @@ def derive_visual_intent(
         requires_visual=True,
         candidates=tuple(candidates),
         has_text_for_all_sources=not missing_attachment and all(
-            item.permitted and item.has_source_text for item in candidates
+            item.permitted and item.has_source_text and item.has_selected_pdf_text is not False
+            for item in candidates
         ),
         primary_locator=candidates[0].locator,
     )

@@ -123,8 +123,9 @@ export function publishData(key:string, data:unknown) {
   entry.expires=Date.now()+30_000;
   notify(entry,{data,loading:false,error:null});
 }
-export function invalidate(prefix: string, source?: 'watch') {
+export function invalidate(prefix: string, source?: 'watch', exceptKey?: string) {
   for (const [key, entry] of cache) {
+    if (key===exceptKey) {continue;}
     if (source === 'watch' ? key !== prefix : !key.startsWith(prefix)) {continue;}
     if (entry.listeners.size) {refresh(entry, source);}
     else {evict(key, entry);}

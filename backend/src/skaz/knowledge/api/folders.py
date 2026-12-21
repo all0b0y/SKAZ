@@ -49,11 +49,17 @@ async def create_folder(body: KbFolderCreate, kb: KbDep) -> KbFolder:
 
 
 @router.patch("/{folder_id}")
-async def rename_folder(folder_id: str, body: KbFolderRename, kb: KbDep) -> KbFolder:
-    return folder_view(await kb_call(kb.rename_folder, folder_id, body.name))
+async def rename_folder(
+    folder_id: str, body: KbFolderRename, kb: KbDep,
+    expected_name: Annotated[str | None, Query(max_length=255, include_in_schema=False)] = None,
+) -> KbFolder:
+    return folder_view(await kb_call(kb.rename_folder, folder_id, body.name, expected_name))
 
 
 @router.delete("/{folder_id}", status_code=204, response_class=Response)
-async def delete_folder(folder_id: str, kb: KbDep) -> Response:
-    await kb_call(kb.delete_folder, folder_id)
+async def delete_folder(
+    folder_id: str, kb: KbDep,
+    expected_name: Annotated[str | None, Query(max_length=255, include_in_schema=False)] = None,
+) -> Response:
+    await kb_call(kb.delete_folder, folder_id, expected_name)
     return Response(status_code=204)

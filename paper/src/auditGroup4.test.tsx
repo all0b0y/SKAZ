@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
-import type { KbMaterial, KbPage } from './types';
-import { get, useData } from './core';
+import type { KbFigures, KbMaterial, KbPage } from './types';
+import { useData } from './core';
 import Article from './wiki/Article';
 import WikiPage from './wiki/WikiPage';
 import Intake from './materials/Intake';
@@ -65,14 +65,12 @@ vi.mock('./materials/catalog', () => ({
   useDelayed: (v: string) => v,
   useFolders: () => ({ items: [], footer: null, loading: false }),
 }));
-vi.mock('./materials/ingestion', () => ({
+vi.mock(import('./materials/ingestion'), async importOriginal => ({
+  ...(await importOriginal()),
   duplicate: vi.fn(async () => undefined),
   embeddedChoices: vi.fn(async () => new Map()),
-  fromText: vi.fn((text: string) => [{ key: 't-1', name: 'Note', kind: 'text', keep: text, text }]),
   importItems: vi.fn(async () => undefined),
-  inputs: vi.fn((batch: Array<unknown>) => batch),
-  isLinks: () => false,
-  native: vi.fn(() => ({ chooseMaterialFiles: vi.fn(async () => []), droppedMaterialFiles: vi.fn(async () => []) })),
+  native: vi.fn(),
 }));
 vi.mock('./wiki/r053.js', () => ({
   PAPER_TOOLS: [],
@@ -97,7 +95,7 @@ it('attaches data-fragment on table/math blocks and scrolls to initial seg only 
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1; });
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
 
-  let figData: unknown = undefined;
+  let figData: KbFigures | undefined = undefined;
   vi.mocked(useData).mockImplementation((key: string | null) => {
     if (key?.startsWith('materials:figures:')) {return { data: figData, error: null, loading: false, reload: vi.fn() };}
     return { data: undefined, error: null, loading: false, reload: vi.fn() };
@@ -128,18 +126,24 @@ it('attaches data-fragment on table/math blocks and scrolls to initial seg only 
   const initialCalls = scrollIntoView.mock.calls.length;
   expect(initialCalls).toBe(1);
 
-  figData = { figures: [{ id: 'fig-1', page: 1, caption: 'Fig', rect: { x: 0, y: 0, w: 1, h: 1 } }] };
+  figData = { figures: [{
+    id: 'fig-1', page: 1, caption: 'Fig', rect: { x: 0, y: 0, w: 1, h: 1 },
+    source: 'raster', regions: [], data: null,
+  }] };
   rerender(<Article material={material} seg="frag-tbl" back={vi.fn()} progress={vi.fn()} />);
   expect(scrollIntoView).toHaveBeenCalledTimes(initialCalls);
 });
 
-it('gives WikiPage lead paragraph a data-block attribute and avoids duplicating a fixed first block', () => {
-  const page = (id: string, blockId: string): KbPage => ({
+function page(id: string, blockId: string): KbPage {
+  return {
     id, title: 'Concept', kind: 'concept', original: null, aliases: [], folders: [],
     updated_at: '2026-01-01T00:00:00Z', language: 'en', folder_names: [], is_analysis_source_forbidden: false,
     sources: [], related: [], mentioned_in: [],
     blocks: [{ id: blockId, kind: 'from_source', owner: 'agent', text: 'Lead claim.', hash: 'h1', citations: [], section: null, marked: false }],
-  });
+  };
+}
+
+it('gives WikiPage lead paragraph a data-block attribute and avoids duplicating a fixed first block', () => {
   const contextWithFix = {
     by: 'agent', disputed: [], chats: [], sources: [],
     fixes: [{ id: 'fx-1', block_id: 'b-lead', chat_id: 'c-1', message_id: 'm-1', title: 'Chat', replacement: 'Updated.', reason: 'Newer' }],
@@ -162,36 +166,44 @@ it('gives WikiPage lead paragraph a data-block attribute and avoids duplicating 
 });
 
 it('blocks Intake Add until wiki settings load or error is resolved and offers Retry on settings error', async () => {
-  vi.mocked(get);
   vi.mocked(native).mockReturnValue({
-    chooseMaterialFiles: vi.fn(async () => [{ key: 'f1', name: 'paper.pdf', kind: 'pdf', size: 100 }]),
-    droppedMaterialFiles: vi.fn(async () => []),
-  } as unknown as ReturnType<typeof native>);
+    async chooseMaterialFiles() {
+      return { accepted: [{
+        selectionId: 'f1', path: '/fixtures/paper.pdf', name: 'paper.pdf', size: 100,
+        ext: 'pdf', formatId: 'pdf', category: 'pdf', route: 'document',
+        mimeType: 'application/pdf', source: 'picker', nativePreviewable: false,
+      }], rejected: [] };
+    },
+    droppedMaterialFiles: vi.fn(),
+    validateClipboardImage: vi.fn(),
+    importSelection: vi.fn(),
+    imagePreview: vi.fn(),
+  });
   const reload = vi.fn();
-  let state: { data: unknown; error: Error | null; loading: boolean; reload: () => void } = {
-    data: undefined, error: null, loading: true, reload,
-  };
+  let error: Error | null = null;
   vi.mocked(useData).mockImplementation((key: string | null) =>
-    key === 'settings:wiki:intake' ? state : { data: undefined, error: null, loading: false, reload: vi.fn() });
+    key === 'settings:wiki:intake'
+      ? { data: undefined, error, loading: !error, reload }
+      : { data: undefined, error: null, loading: false, reload: vi.fn() });
 
   const { rerender } = render(<Intake onClose={vi.fn()} />);
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Choose files…' }));
   });
   await waitFor(() => expect(screen.getByText('Add to wiki after reading')).toBeTruthy());
-  expect((screen.getByRole('button', { name: 'Add 1' }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole('switch', { name: 'Add to wiki after reading' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add 1' }).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('switch', { name: 'Add to wiki after reading' }).disabled).toBe(true);
 
-  state = { data: undefined, error: new Error('Settings load failed'), loading: false, reload };
+  error = new Error('Settings load failed');
   rerender(<Intake onClose={vi.fn()} />);
   expect(screen.getByRole('alert').textContent).toContain('Settings load failed');
-  expect((screen.getByRole('button', { name: 'Add 1' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add 1' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(reload).toHaveBeenCalledOnce();
 
   // Explicit user toggle unblocks without falling back silently.
   fireEvent.click(screen.getByRole('switch', { name: 'Add to wiki after reading' }));
-  expect((screen.getByRole('button', { name: 'Add 1' }) as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add 1' }).disabled).toBe(false);
 });
 
 it('shows Retry in delete-preview errors for RemovalDialog and DeletePages', () => {

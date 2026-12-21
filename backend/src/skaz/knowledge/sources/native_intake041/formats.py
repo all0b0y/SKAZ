@@ -145,7 +145,7 @@ def classify_extension(path_or_name: str | Path) -> FileClassification:
     kind = f"{suffix} files" if suffix else "files without an extension"
     raise SourceRejected(
         f"SKAZ can't read {kind}. It adds PDF, Markdown (.md), text (.txt), DOCX, "
-        "images (JPEG, PNG, WebP, HEIC), and audio or video files."
+        "slides (PPTX, KEY), images (JPEG, PNG, WebP, HEIC), and audio or video files."
     )
 
 

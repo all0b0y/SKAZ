@@ -68,13 +68,20 @@ test('failed link keeps the note staged for explicit Add without enabling Wiki',
     if (!updated.ok) {throw new Error(updated.detail);}
   });
   await page.locator('[data-rail=materials]').click();
-  await expect(page.getByText('No materials found')).toBeVisible();
+  await expect(page.getByText('Your library is empty')).toBeVisible();
   await page.keyboard.press('Control+i');
   const dialog = page.getByRole('dialog', {name: 'Add material'});
   const wiki = dialog.getByRole('switch', {name: 'Add to wiki after reading'});
   await stage(page, 'Field observation');
   await expect(wiki).toBeChecked();
   await stage(page, rejected);
+  const batch=dialog.getByRole('checkbox',{name:'Add to wiki after reading'});
+  await expect(batch).toHaveAttribute('aria-checked','mixed');
+  await expect(dialog.getByRole('checkbox',{name:'Add Field observation to Wiki'})).toBeChecked();
+  await expect(dialog.getByRole('checkbox',{name:/Add example.invalid/})).not.toBeChecked();
+  await batch.click();
+  await expect(wiki).toBeChecked();
+  await wiki.click();
   await expect(wiki).not.toBeChecked();
   expect(await calls()).toEqual([]);
   await dialog.getByRole('button', {name: 'Add 2', exact: true}).click();
@@ -99,7 +106,7 @@ for (const action of ['Cancel', 'Escape']) {
   test(action + ' during a link check stops later checks and imports', async ({app, page}) => {
     const calls = await offlineChecks(app);
     await page.locator('[data-rail=materials]').click();
-    await expect(page.getByText('No materials found')).toBeVisible();
+    await expect(page.getByText('Your library is empty')).toBeVisible();
     await page.keyboard.press('Control+i');
     const dialog = page.getByRole('dialog', {name: 'Add material'});
     await stage(page, held + ' ' + next);

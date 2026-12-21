@@ -1,16 +1,17 @@
 import { AnimalLoader } from '../shared/AnimalLoader';
 import { isPageHidden } from '../shared/visibility';
 import { isElement } from '../shared/dom';
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { Icon, Popover, SelectionBar, Side, addMaterial, get, go, invalidate, report, toast, useData, useFinder, useRoute } from '../core';
 import type { KbFolder } from '../types';
-import { copyTitles, modify, requestRemoval } from './actions';
+import { label, quantity } from './labels';
+import { copyTitles, modifyOne, requestRemoval } from './actions';
 import type { Named } from './actions';
-import { added, catalog, collectMaterials, kindOf, stageLabel, useDelayed, useFolder, useFolders, usePages } from './catalog';
-import type { Material, Page, Stats } from './catalog';
-import { emptyPaneHTML, KINDS as kinds, SORTS as sorts, statuses } from './reference';
-import { HalftoneSymbol, Halftone } from './Halftone';
+import { catalog, collectMaterials, kindOf, stageLabel, useDelayed, useFolder, useFolders, usePages } from './catalog';
+import type { Counts, Material, Page, Stats } from './catalog';
+import { KINDS as kinds, SORTS as sorts, statuses } from './reference';
+import { HalftoneSymbol } from './Halftone';
 import { EditDialog, Picker } from './Controls';
 import type { Edit } from './Controls';
 import { Inspector, Row, Shelf } from './Views';
@@ -19,15 +20,17 @@ import { YearFilter } from '../shared/YearFilter';
 import type { Years } from '../shared/YearFilter';
 import './materials.css';
 
+const Palette = lazy(() => import('../search/Palette'));
 const Reader = lazy(() => import('../wiki/Reader'));
 type Menu = {anchor: HTMLElement; id?: string; folder?: KbFolder; folderMenu: boolean};
 type Change = (edits: Record<string, string | undefined>) => void;
 const queryKey = 'materials:paper:list:';
 const dragType = 'application/x-skaz-materials';
 
-function Processing({total}: {total: number}) {
-  const {data, reload, error} = useData('materials:paper:busy',
-    () => get<Page<Material>>(catalog, {status: 'processing', limit: 12}));
+type Scope={q?:string; folder_id?:string; kind:string; year_from?:number; year_to?:number; include_unknown?:boolean};
+function Processing({total,scope,showAll}: {total: number; scope:Scope; showAll:()=>void}) {
+  const {data, reload, error} = useData('materials:paper:busy:'+JSON.stringify(scope),
+    () => get<Page<Material>>(catalog, {...scope,status: 'processing', limit: 12}));
   const previous = useRef<Array<string>>();
   useEffect(() => {
     if (!data || error) {return;}
@@ -39,67 +42,67 @@ function Processing({total}: {total: number}) {
       invalidate(queryKey);
       invalidate('wiki');
     }
-    if (!data.items.length) {return;}
+  },[data,error,total]);
+  useEffect(()=>{
+    if (!error && !data?.items.length) {return;}
     let timer = 0;
     function schedule() {
       clearTimeout(timer);
-      if (!isPageHidden()) {timer = window.setTimeout(reload, 3500);}
+      if (!isPageHidden()) {timer = window.setTimeout(reload, error ? 7000 : 3500);}
     }
     schedule();
     document.addEventListener('paper-visibility', schedule);
     return () => { clearTimeout(timer); document.removeEventListener('paper-visibility', schedule); };
   }, [data, error, reload, total]);
-  if (!data?.items.length) {return null;}
+  if (!error && !data?.items.length) {return null;}
   return <section className="m50b" aria-label="SKAZ is reading"><h3 className="m50b__h"><AnimalLoader size="inline"/> SKAZ is reading</h3>
-    <ul className="m50b__l">{data.items.map(item => <li className="m50b__o" key={item.id} data-id={item.id}>
+    {error && <p role="alert">Couldn’t check progress. <button type="button" className="lnk" onClick={reload}>Retry</button></p>}
+    <ul className="m50b__l">{data?.items.map(item => <li className="m50b__o" key={item.id} data-id={item.id}>
       <span className="m50b__k"><Icon name={kindOf(item)[0]}/></span>
       <span className="t"><b>{item.title}</b><small>{stageLabel(item)}</small></span>
       <span className="m50b__bar"><i style={{width: (item.progress ?? 0) + '%'}}/></span>
       <span className="tnum m50b__p">{item.progress === null ? '—' : item.progress + '%'}</span>
     </li>)}</ul>
-    {data.more && <button type="button" className="lnk" onClick={() => go('materials', {st: 'processing'})}>Processing · {total}</button>}
+    {data?.more && <button type="button" className="lnk" onClick={showAll}>Processing · {data.total??total}</button>}
   </section>;
 }
 
 type BrowserProps = {q: string; folder?: KbFolder; stats?: Stats; setMenu: (menu: Menu | null) => void; menu: Menu | null;
-  edit: (action: Edit) => void; update: Change; drag: (items: Array<string>) => void};
+  edit: (action: Edit) => void; update: Change; drag: (items: Array<Named>) => void; onCounts:(counts?:Counts)=>void};
 
-function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserProps) {
+function Browser({q, folder, stats, update, menu, setMenu, edit, drag, onCounts}: BrowserProps) {
   const {p} = useRoute();
   const [date, showDate] = useState<{anchor:HTMLElement; id:string}>();
-  const [years, setYears] = useState(new Map<string,number|null>());
+  const [palette,setPalette]=useState(false);
+  const closeSearch=useCallback(()=>setPalette(false),[]);
   const from = Number(p.year_from), to = Number(p.year_to);
   const range = Number.isInteger(from) && Number.isInteger(to) && from > 0 && from <= to && to <= 9999
     ? {from,to} : undefined;
   const include = p.include_unknown !== 'false';
-  const constrained = !!range || !!q;
-  // Replacing the first page here would detach all subsequent pages.
-  useEffect(() => {
-    let changed = false;
+  useEffect(()=>{
     function updateDate({detail}:WindowEventMap['paper:publication']) {
-      const {materialId,publication} = detail;
-      if (!materialId) {return;}
-      if (constrained) {invalidate(queryKey);}
-      else {changed = true;}
-      setYears(previous => new Map(previous).set(materialId,publication.year));
+      if (!detail.materialId) {return;}
+      invalidate(queryKey);
+      invalidate('materials:paper:focus:'+detail.materialId);
     }
     window.addEventListener('paper:publication',updateDate);
-    return () => {
-      window.removeEventListener('paper:publication',updateDate);
-      if (changed) {invalidate(queryKey); invalidate('materials:paper:focus:');}
-    };
-  },[constrained]);
-  const dated = (item:Material) => years.has(item.id) ? {...item,year:years.get(item.id) ?? null} : item;
+    return ()=>window.removeEventListener('paper:publication',updateDate);
+  },[]);
   const kind = kinds.find(([id]) => id === p.mk) ?? kinds[0];
   const sort = sorts.find(([id]) => id === p.ms) ?? sorts[0];
   const shelf = p.mv === 'shelf';
-  const query = {q: q || undefined, folder_id: p.f, status: statuses.find(([id]) => id === p.st)?.[0],
-    kind: kind[0], sort: sort[0], limit: 40,
-    year_from:range?.from, year_to:range?.to, include_unknown:range ? include : undefined};
+  const scope = {q:q||undefined,folder_id:p.f,kind:kind[0],year_from:range?.from,
+    year_to:range?.to,include_unknown:range ? include : undefined};
+  const query = {...scope,status:statuses.find(([id])=>id===p.st)?.[0],sort:sort[0],limit:40};
+  const filtered = !!(range || q || query.status || kind[0]!=='all');
+  const processing = !p.f && !filtered ? stats?.processing : undefined;
   const key = queryKey + JSON.stringify(query);
   const load = (after?: Material, limit = query.limit) =>
     get<Page<Material>>(catalog, {...query, limit, after_key: after?.key, after_id: after?.id});
   const {items, root, hasMore, footer, failed, loading} = usePages<Material>(key, load, 'Loading materials…');
+  useLayoutEffect(()=>{onCounts(root?.counts);},[root,onCounts]);
+  const busyCount=root?.counts?.processing ?? (root?.counts ? 0 : processing ?? 0);
+  const count=root?.total ?? (!hasMore && root ? items.length : undefined);
   // Folder totals come from the public index. A search, kind or status narrows
   // the set, so use the count from the very same query as its first page.
   const folderYears = {folder_id:p.f,year_from:range?.from,year_to:range?.to};
@@ -114,6 +117,18 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
   const {data: focused} = useData(focus && !index.has(focus) && picked === focus ? 'materials:paper:focus:' + focus : null,
     () => get<Page<Material>>(catalog, {id: focus, limit: 1}));
   const selected = picked && (index.get(picked) ?? (focus === picked && focused?.items[0]));
+  const last=useRef<{id:string;index:number}>();
+  useLayoutEffect(()=>{
+    if (!picked) {last.current=undefined;return;}
+    const position=ids.indexOf(picked);
+    if (position>=0) {last.current={id:picked,index:position};return;}
+    if (last.current?.id!==picked || failed || loading || !root) {return;}
+    const neighbor=ids[Math.min(last.current.index,ids.length-1)];
+    setPicked(neighbor);
+    last.current=undefined;
+    toast('This material is no longer in the current list.');
+    if (neighbor) {document.querySelector<HTMLElement>('.mt50w [data-row="'+CSS.escape(neighbor)+'"]')?.focus({preventScroll:true});}
+  },[picked,ids,failed,loading,root]);
   function withMaterials(keys: Array<string>, apply: (rows: Array<Named>) => void) {
     const rows: Array<Named> = [];
     for (const id of keys) {
@@ -134,12 +149,20 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
     requestRemoval(materials, () => { finder.clear(); setPicked(undefined); }));
   const copy = (keys: Array<string>) => withMaterials(keys, copyTitles);
   const finder: ReturnType<typeof useFinder<Named>> = useFinder<Named>({
-    all: {scope: root, load: hasMore ? signal => collectMaterials(items, signal, load) : undefined},
+    previewId:picked, onSelect:()=>setPicked(undefined), all: {scope: root, retainVisible:true, load: hasMore ? signal => collectMaterials(items, signal, load) : undefined},
     ids, onOpen: setPicked, onDoubleClick: open, onPreview: setPicked, onRename: rename, onMove: move, onDelete: remove,
     onContext: (id, e) => setMenu({anchor: e.currentTarget, id, folderMenu: false}), onCopy: copy,
   });
   const chosen = [...finder.selected];
-  function changeYears(next?:Years, withUnknown = true) {
+  function clear() {finder.clear();setPicked(undefined);setMenu(null);}
+  useEffect(()=>{
+    function escape(event: KeyboardEvent) {
+      if (event.key==='Escape' && !event.defaultPrevented && !document.querySelector('.pop,.scrim,.paper-rename')) {setPicked(undefined);}
+    }
+    document.addEventListener('keydown',escape);
+    return ()=>document.removeEventListener('keydown',escape);
+  },[]);
+  function changeYears(next?:Years, withUnknown = include) {
     finder.clear();
     setPicked(undefined);
     showDate(undefined);
@@ -153,6 +176,7 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
     eventRef.current = id => {
       const row = finder.row(id);
       return {...row, onKeyDown(e) {
+        if (e.defaultPrevented || e.currentTarget!==e.target && isElement(e.target) && e.target.closest('button,input,a')) {return;}
         const mod = e.metaKey || e.ctrlKey;
         if (mod && (e.code === 'KeyO' || e.key === 'ArrowDown' || e.key === 'Enter')) {
           e.preventDefault();
@@ -174,7 +198,7 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
   }
   const visible = !chosen.length && selected;
   const editing = date && index.get(date.id);
-  const rows = items.map(item => <Row key={item.id} item={dated(item)} finder={eventRef} shelf={shelf}
+  const rows = items.map(item => <Row key={item.id} item={item} finder={eventRef} shelf={shelf}
     picked={chosen.length ? finder.selected.has(item.id) : picked === item.id}/>);
   return <>
     <div className="mt50w" data-view={shelf ? 'shelf' : 'list'} data-pane={visible ? '1' : ''}
@@ -189,7 +213,7 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
         const id = e.target.closest<HTMLElement>('[data-row]')?.dataset.row;
         if (!id) {return;}
         const items = finder.selected.has(id) ? chosen : [id];
-        drag(items);
+        withMaterials(items,drag);
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData(dragType, String(items.length));
       }} onDragEnd={() => drag([])}>
@@ -201,11 +225,15 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
       }}>
         <div className="pg-in m50pg">
           {(shelf || visible) && <HalftoneSymbol cover/>}
-          <header className="pg-head"><h1 className="pg-title">{folder?.name || 'All materials'}</h1>
-            {stats && <div className="pg-meta">{stats.total} {stats.total === 1 ? 'material' : 'materials'} · {stats.ready} ready{stats.updated &&
-              <> · updated {added(stats.updated) === 'Today' ? 'today' : added(stats.updated)}</>}</div>}
+          <header className="mt-heading">
+            <h2>{label('Materials','Материалы')}{folder && <> <Icon name="chevron-right"/> {folder.name}</>}</h2>
+            {count!==undefined && <span className="pg-meta">{quantity(count,'material')}</span>}
+            <button type="button" className="btn fill sm" data-act="add-material" aria-label={label('Add material','Добавить материал')} onClick={()=>addMaterial(p.f)}>
+              <Icon name="plus"/>{label('Add material','Добавить материал')}
+            </button>
           </header>
-          {!!stats?.processing && <Processing total={stats.processing}/>}
+          {!!busyCount && (!query.status || query.status==='processing') && <Processing total={busyCount} scope={scope}
+            showAll={()=>update({st:'processing',focus:undefined,sel:undefined})}/>}
           <div className="m50t">
             <YearFilter value={range} change={changeYears}/>
             <Picker label="Kind" selected={kind[0]} caption={kind[1]}
@@ -226,27 +254,33 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
             <button type="button" className="lnk" onClick={counts.reload}>Try again</button></p>}
           <div id="mt-table" hidden={shelf} onClick={event=>{
             if (!isElement(event.target)) {return;}
-            const anchor = event.target.closest<HTMLButtonElement>('.mt-sub button.d');
+            const anchor = event.target.closest<HTMLButtonElement>('.mt-date button.d');
             const id = anchor?.closest<HTMLElement>('tr[data-id]')?.dataset.id;
             if (anchor && id) {showDate(date?.anchor === anchor ? undefined : {anchor,id});}
           }}>
             {!shelf && !!items.length && <div className="mt-table-wrap"><table className="tbl mt-table">
-              <thead><tr><th>Material</th><th>Size</th><th>Reading</th><th className="num">Wiki</th><th>Added</th></tr></thead>
+              <thead><tr><th>{label('Material','Материал')}</th><th>{label('Size','Размер')}</th>
+                <th>{label('Date','Дата')}</th><th className="num">{label('Wiki','Вики')}</th></tr></thead>
               <tbody>{rows}</tbody>
             </table></div>}
           </div>
-          {shelf && !loading && <Shelf folderId={p.f}>{rows}</Shelf>}
-          {!items.length && !failed && !loading && (kind[0] === 'all'
-            ? <div className="empty"><HalftoneSymbol/><div className="empty__art" data-fx="halftone" aria-hidden="true"><Halftone/></div>
-              <h3>No materials found</h3><p>Try another search or choose a different folder or status.</p></div>
-            : <p className="m50-none">No {kind[1]} here. <button type="button" className="lnk" onClick={() => update({mk: undefined})}>Show all kinds</button></p>)}
+          {shelf && !loading && <Shelf>{rows}</Shelf>}
+          {!items.length && !failed && !loading && <div className="empty">
+            <h3>{filtered?'No materials found':p.f?'This folder is empty':'Your library is empty'}</h3>
+            {filtered ? <>
+              <button type="button" className="lnk" onClick={()=>update({q:undefined,mk:undefined,st:undefined,
+                year_from:undefined,year_to:undefined,include_unknown:undefined,focus:undefined,sel:undefined})}>{label('Clear filters','Сбросить фильтры')}</button>
+              {q && <button type="button" className="lnk" onClick={()=>setPalette(true)}>{label('Search text in all materials','Искать в тексте всех материалов')}</button>}
+            </> : <p>Use Add material or drop files here.</p>}
+          </div>}
           {footer}
         </div>
       </div>
       <aside key={visible ? visible.id : ''} className="m50p" aria-label="Selected material" aria-live="polite">
-        {visible ? <Inspector item={dated(visible)} onOpen={() => open(visible.id)}/> : stats && <div className="m50p__empty" dangerouslySetInnerHTML={{__html: emptyPaneHTML(stats)}}/>}
+        {visible && <Inspector item={visible} onOpen={() => open(visible.id)}/>}
       </aside>
     </div>
+    {palette && <Suspense fallback={<AnimalLoader size="panel"/>}><Palette initialQuery={q} onClose={closeSearch}/></Suspense>}
     {date && editing && !shelf && <PublicationPopover anchor={date.anchor} materialId={editing.id}
       title={editing.title} createdAt={editing.created_at} onClose={()=>showDate(undefined)}/>}
     {menu && menuId && !menu.folderMenu && <Popover anchor={menu.anchor} role="menu" onClose={() => setMenu(null)}>
@@ -256,7 +290,7 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
       <button type="button" className="mi" onClick={() => action(() => move(chosen))}>Move to folder…</button>
       <button type="button" className="mi danger" onClick={() => action(() => remove(chosen))}>Remove…</button>
     </Popover>}
-    <SelectionBar count={chosen.length} onClose={finder.clear}>
+    <SelectionBar count={chosen.length} onClose={clear}>
       {singleId && <button type="button" className="btn ghost sm" onClick={() => rename(singleId)}>Rename</button>}
       <button type="button" className="btn ghost sm" onClick={() => move(chosen)}>Move</button>
       <button type="button" className="btn ghost sm" onClick={() => copy(chosen)}>Copy</button>
@@ -276,7 +310,8 @@ export default function Materials() {
   const stats = useData('materials:paper:stats', () => get<Stats>(catalog + '/stats'));
   const [menu, setMenu] = useState<Menu | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
-  const drag = useRef<Array<string>>([]);
+  const drag = useRef<Array<Named>>([]);
+  const [counts,setCounts]=useState<Counts>();
   useEffect(() => {
     function keyboard(e: KeyboardEvent) {
       if (!e.defaultPrevented && (e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'KeyN'
@@ -288,7 +323,10 @@ export default function Materials() {
     window.addEventListener('keydown', keyboard);
     return () => window.removeEventListener('keydown', keyboard);
   }, []);
-  const update: Change = edits => go('materials', {...p, q: query || undefined, ...edits});
+  const update: Change = edits => {
+    if ('q' in edits) {setSearch({source:edits.q,value:edits.q??''});}
+    go('materials', {...p, q: query || undefined, ...edits});
+  };
   function showFolder(e: MouseEvent<HTMLElement>, row?: KbFolder) {
     e.preventDefault();
     e.stopPropagation();
@@ -303,20 +341,19 @@ export default function Materials() {
   }
   return <>
     <Side>
-      <div className="sd-head"><h2>Materials</h2>
-        <button type="button" className="ib" data-act="add-material" data-tip="Add material" data-tip-pos="below" aria-label="Add material" onClick={() => addMaterial(p.f)}>
-          <Icon name="plus"/>
-        </button>
-      </div>
-      <label className="field sd-search"><Icon name="search"/><input type="search" placeholder="Search materials"
-        aria-label="Search materials" maxLength={255} value={query} onChange={e => {
+      {p.m && <div className="sd-head"><button type="button" className="btn line sm" data-act="add-material"
+        onClick={()=>addMaterial(p.f)}><Icon name="plus"/>{label('Add material','Добавить материал')}</button></div>}
+      <label className="field sd-search"><Icon name="search"/><input type="search" placeholder={label('Title, author or source','Название, автор или источник')}
+        aria-label={label('Search materials','Поиск материалов')} maxLength={255} value={query} onChange={e => {
           setSearch({source: p.q, value: e.target.value});
           if (p.m) {navigate({q: e.target.value});}
         }}/></label>
-      <div className="sd-list" aria-busy={folders.loading} onContextMenu={e => showFolder(e)}>
-        <div className="sd-group" onContextMenu={e => showFolder(e)}>Folders</div>
+      <div className="sd-list" aria-busy={folders.loading}>
+        <div className="sd-group mt-folders" onContextMenu={e => showFolder(e)}>Folders
+          <button type="button" className="ib sm" aria-label="New folder" onClick={()=>editFolder({op:'create'})}><Icon name="folder-plus"/></button>
+        </div>
         <button type="button" className="sd-row" data-act="mt-folder" data-id="all" aria-current={!p.f ? 'true' : undefined}
-          onClick={() => navigate({f: undefined, st: undefined})}><Icon name="library"/><span className="t">All</span><span className="n">{stats.data?.total}</span></button>
+          onClick={() => navigate({f: undefined,st:undefined})}><Icon name="library"/><span className="t">All</span><span className="n">{stats.data?.total}</span></button>
         {folders.items.map(row => <button type="button" key={row.id} className="sd-row" data-act="mt-folder" data-id={row.id}
           aria-current={p.f === row.id ? 'true' : undefined} onClick={() => navigate({f: row.id})}
           onContextMenu={e => showFolder(e, row)} onKeyDown={e => {
@@ -337,22 +374,27 @@ export default function Materials() {
           onDrop={e => {
             if (!drag.current.length || !e.dataTransfer.types.includes(dragType)) {return;}
             e.preventDefault();
-            void modify(drag.current, {folder_id: row.id}).then(() => toast(`Moved to «${row.name}»`)).catch(report);
+            const [first]=drag.current;
+            if (first && drag.current.length===1) {
+              void modifyOne(first,{folder_id:row.id}).then(()=>toast('Moved to «'+row.name+'»')).catch(report);
+            } else {
+              setEdit({op:'move',materials:drag.current,destination:{id:row.id,title:row.name}});
+            }
             drag.current = [];
           }}>
           <Icon name="folder-open"/><span className="t">{row.name}</span><span className="n">{row.material_count}</span>
         </button>)}
         {!folders.loading && folders.footer}
         <div className="sd-group">Status</div>
-        {statuses.map(([id, label, icon]) => <button type="button" key={id} className="sd-row" data-act="mt-status" data-id={id}
+        {statuses.filter(([id])=>!counts || !!counts[id] || p.st===id || id==='processing' || id==='failed').map(([id, label, icon]) => <button type="button" key={id} className="sd-row" data-act="mt-status" data-id={id}
           aria-current={p.st === id ? 'true' : undefined} onClick={() => navigate({st: p.st === id ? undefined : id})}>
-          <Icon name={icon}/><span className="t">{label}</span><span className="n">{stats.data?.[id]}</span>
+          <Icon name={icon}/><span className="t">{label}</span><span className="n">{p.m ? null : counts ? counts[id]??0 : undefined}</span>
         </button>)}
       </div>
     </Side>
     {p.m ? <Suspense fallback={<AnimalLoader size="page" label="Loading material…"/>}><Reader key={p.m} kind="material" id={p.m} seg={p.seg} onClose={() => navigate({})}/></Suspense>
       : <Browser key={JSON.stringify([q,p.f,p.st,p.mk,p.ms,p.focus,p.sel])} q={q} stats={stats.data}
-        folder={folder} menu={menu} setMenu={setMenu} drag={rows => {drag.current = rows;}} update={update} edit={setEdit}/>}
+        folder={folder} onCounts={setCounts} menu={menu} setMenu={setMenu} drag={rows => {drag.current = rows;}} update={update} edit={setEdit}/>}
     {menu?.folderMenu && <Popover anchor={menu.anchor} role="menu" onClose={() => setMenu(null)}>
       <button type="button" className="mi" onClick={() => editFolder({op: 'create'})}>New folder</button>
       {menu.folder && !menu.folder.system && <>

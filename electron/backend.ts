@@ -47,7 +47,7 @@ const NETWORK_ENV = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http
   'all_proxy', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE'];
 /** Settings the backend reads on purpose (model caches, media tools, builds). */
 const BACKEND_ENV = ['HF_HOME', 'HF_HUB_CACHE', 'SKAZ_MODEL_CACHE', 'SKAZ_ALLOW_MODEL_DOWNLOAD', 'SKAZ_MEDIA_TOOLS_DIR',
-  'SKAZ_BUILD'];
+  'SKAZ_BUILD', 'TESSDATA_PREFIX'];
 /** Development only: uv's own settings, a virtualenv, and SKAZ_* switches of smoke and dev runs. */
 const DEV_PREFIXES = ['UV_', 'XDG_', 'SKAZ_'];
 const DEV_ENV = ['VIRTUAL_ENV'];

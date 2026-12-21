@@ -293,7 +293,7 @@ async function validateDiskSelectionDraft(
     const kind = ext ? `.${ext} files` : 'files without an extension';
     return reject(
       displayName,
-      `SKAZ can't read ${kind}. It adds PDF, DOCX, Markdown (.md), text (.txt), images (JPEG, PNG, WebP, HEIC), and audio or video files.`,
+      `SKAZ can't read ${kind}. Supported files: ${[...(allowedExts ?? MATERIAL_EXTENSIONS)].join(', ')}.`,
     );
   }
 

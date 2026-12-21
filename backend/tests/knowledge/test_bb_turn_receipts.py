@@ -457,8 +457,9 @@ async def test_preview_and_compose_share_exact_budget(client: httpx.AsyncClient,
     preview = await _control(client, "preview", {"chat_id": fields["chat_id"], "input": data})
     assert preview.is_success
     sources = preview.json()["sources"]
-    assert [s["state"] for s in sources].count("partial") == 1
-    assert sources[19]["state"] == "omitted" and sources[-1]["state"] == "included"
+    assert all(s["state"] == "partial" and s["useful_chars"] > 0 for s in sources[:-1])
+    assert sum(s["packet_chars"] + 2 for s in sources[:-1]) <= 48_000
+    assert sources[-1]["state"] == "included"
     result = await _control(client, "compose", {**fields, "input": data})
     assert result.is_success
     text = result.json()["text"]

@@ -32,7 +32,7 @@ from pypdf import PageObject
 from pypdf.errors import PyPdfError
 
 from ..markdown.source import FragmentRole
-from .pdf_glyphs import judge, shift_text
+from .pdf_glyphs import judge, reads_like_language, shift_text, unmapped
 
 SAME_LINE_EM = 0.45
 # Ignore tiny positioning adjustments. Large jumps (including columns) always separate words.
@@ -209,6 +209,16 @@ def repair(runs: list[Run]) -> PageRuns:
     decoded = 0
     for font_runs in by_font.values():
         joined = " ".join(run.text for run in font_runs)
+        # A mapped font may have a single .notdef character. Re-decoding every
+        # neighbouring glyph because of one unmapped null destroys valid words.
+        if ("\x00" in joined and not unmapped(font_runs[0].font)
+                and joined.count("\x00") <= max(1, len(joined) // 20)
+                and reads_like_language(joined.replace("\x00", ""))):
+            for run in font_runs:
+                if "\x00" in run.text:
+                    run.text = run.text.replace("\x00", "�")
+                    unreadable.append("�")
+            continue
         verdict = judge(joined, font_runs[0].font)
         if verdict.action == "decoded":
             for run in font_runs:

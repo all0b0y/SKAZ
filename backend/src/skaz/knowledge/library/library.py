@@ -14,7 +14,7 @@ import json
 import os
 import shutil
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from time import time_ns
@@ -77,6 +77,8 @@ from .layout import (
     read_marker,
 )
 from .names import icloud_skips, numbered_name, validate_name
+
+BeforeMove = Callable[[Path, Path, str, str, bytes], None]
 
 INBOX_ID = "fld-inbox"
 INBOX_NAME = "Inbox"
@@ -357,7 +359,7 @@ class Library:
         with self._lock:
             return self._make_folder(clean, new_id("fld"), system=False)
 
-    def rename_folder(self, folder_id: str, name: str) -> FolderEntry:
+    def rename_folder(self, folder_id: str, name: str, *, before: BeforeMove | None = None) -> FolderEntry:
         if folder_id == INBOX_ID:
             raise ProtectedItem("Inbox can't be renamed.")
         clean = validate_name(name, reserved=_RESERVED_FOLDER_NAMES, directory=True)
@@ -367,6 +369,8 @@ class Library:
                 return entry
             self._assert_free(self.materials_dir, clean, allow=entry.path.name)
             target = self.materials_dir / clean
+            if before is not None:
+                before(entry.path, target, "", "", b"")
             if name_key(clean) == name_key(entry.name):
                 os.rename(entry.path, target)  # same entry, only case/normalisation changes
                 fsync_dir(self.materials_dir)
@@ -374,13 +378,19 @@ class Library:
                 self._publish(entry.path, target)
             return FolderEntry(entry.id, clean, entry.system, entry.created_at, target)
 
-    def delete_folder(self, folder_id: str) -> None:
+    def delete_folder(self, folder_id: str, *, stage: Callable[[Path], Path] | None = None) -> None:
         if folder_id == INBOX_ID:
             raise ProtectedItem("Inbox can't be deleted.")
         with self._lock:
             entry = self.folder(folder_id)
             if [name for name in visible_entries(entry.path) if name != SERVICE_DIR]:
                 raise FolderNotEmpty()
+            if stage is not None:
+                target = stage(entry.path)
+                rename_exclusive(entry.path, target)
+                fsync_dir(self.materials_dir)
+                fsync_dir(target.parent)
+                return
             area = self.root / STAGING_PATH
             area.mkdir(parents=True, exist_ok=True)
             doomed = area / f"delete-{uuid4().hex}"
@@ -518,7 +528,7 @@ class Library:
         return self.load_material(directory, folder_id)
 
     def append_fragments(self, material_id: str, fragments: Sequence[FragmentInput], *,
-                         hint: str | None = None,
+                         hint: str | None = None, origin: Origin | None = None,
                          manifest_extra: Mapping[str, Any] | None = None) -> list[Fragment]:
         """Add fragments after the existing ones; existing ``seg`` ids never change.
 
@@ -552,6 +562,7 @@ class Library:
                 write_atomic(source, text)
                 new_size = len(text)
             updated = manifest.model_copy(update={
+                "origin": origin if origin is not None else manifest.origin,
                 "fragments": [*manifest.fragments, *(FragmentMeta.of(item) for item in added)],
                 "folder": folder_id,
             })
@@ -568,7 +579,7 @@ class Library:
             write_atomic(directory / MATERIAL_MANIFEST, dump_json(updated.model_dump()))
 
     def move_material(self, material_id: str, *, title: str | None = None, folder_id: str | None = None,
-                      hint: str | None = None) -> MaterialFiles:
+                      hint: str | None = None, before: BeforeMove | None = None) -> MaterialFiles:
         """Rename and/or move a material (W2): directory, source file and manifest, or nothing at all.
 
         A name the user typed that is taken in the target folder is refused
@@ -596,6 +607,21 @@ class Library:
             elif not same_entry:
                 self._assert_free(folder.path, clean)
             source = self.source_file(directory, manifest)
+            # A library can contain user files alongside its source. Never
+            # start a move that would collide inside the moved directory.
+            candidate = directory / f"{clean}.md"
+            if candidate.name != source.name and (
+                candidate.is_symlink() or (candidate.exists() and (
+                    name_key(candidate.name) != name_key(source.name) or not source.samefile(candidate)
+                ))
+            ):
+                raise NameTaken()
+            if same_entry and target.exists() and not directory.samefile(target):
+                raise NameTaken()
+            updated = manifest.model_copy(update={"title": clean, "folder": folder.id})
+            payload = dump_json_rows(updated.model_dump())
+            if before is not None:
+                before(directory, target, source.name, f"{clean}.md", payload)
             if same_entry:
                 os.rename(directory, target)  # only case/normalisation changes
             else:
@@ -611,9 +637,13 @@ class Library:
                     else:
                         rename_exclusive(moved_source, new_source)
                     renamed = True
-                updated = manifest.model_copy(update={"title": clean, "folder": folder.id})
-                write_atomic(target / MATERIAL_MANIFEST, dump_json_rows(updated.model_dump()))
+                write_atomic(target / MATERIAL_MANIFEST, payload)
+                fsync_dir(target)
             except BaseException:
+                if before is not None:
+                    # The caller's recovery record also contains the previous
+                    # manifest. An atomic write can fail after replacing it.
+                    raise
                 if renamed:
                     os.rename(new_source, moved_source)
                 os.rename(target, directory)

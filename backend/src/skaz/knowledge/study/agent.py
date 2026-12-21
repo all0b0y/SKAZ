@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
-from ..agents.engine import EngineId, ModelOption
+from ..agents.engine import EngineId, ModelOption, background_effort
 from ..agents.last_choice import LastChoice
 from ..agents.registry import DEFAULT_ENGINE, DEFAULT_ENGINE_KEY, ENGINE_IDS
 
@@ -31,6 +31,9 @@ class StudyAgent:
     engine: EngineId
     model: str | None = None
     effort: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "effort", background_effort(self.engine, self.effort))
 
 
 def _text(value: object) -> str | None:

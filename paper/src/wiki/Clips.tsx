@@ -4,7 +4,7 @@ import { KIND_LABEL, areaButtons, redrawButton, textInside } from './r053.js';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent, ReactNode } from 'react';
 import { get, Icon, invalidate, Popover, report, send, toast, useData } from '../core';
-import type { KbClip, KbClipCreate, KbClipRect, KbClips, KbMaterial, KbRetainedAnswerFrame } from '../types';
+import type { KbClip, KbClipCreate, KbFigure, KbClipRect, KbClips, KbMaterial, KbRetainedAnswerFrame } from '../types';
 import {
   cssImageTransform,
   isDefaultTransform,
@@ -12,7 +12,7 @@ import {
   transformRect,
   untransformPoint,
 } from './imageTransform';
-import type { ImageTransform, QuarterTurn } from './imageTransform';
+import type { ImageTransform } from './imageTransform';
 import { copy, materialPath, time } from './data';
 import { ask } from './Reader';
 
@@ -21,7 +21,7 @@ export const percent = (n: number) => `${n * 100}%`;
 export const rectStyle = (rect: KbClipRect): CSSProperties => ({
   left: percent(rect.x), top: percent(rect.y), width: percent(rect.w), height: percent(rect.h),
 });
-export function useClips(id: string) {
+export function useClips(id: string, version?:string | null) {
   const path = materialPath(id) + '/clips';
   const key = 'materials:clips:' + id;
   const { data, error, loading } = useData(key, () => get<KbClips>(path));
@@ -30,7 +30,7 @@ export function useClips(id: string) {
     if (pending.current) {return false;}
     pending.current = true;
     try {
-      const saved = await send<KbClip>('POST', path, clip);
+      const saved = await send<KbClip>('POST', path, {...clip,version:clip.version ?? version});
       invalidate(key);
       toast(KIND_LABEL[saved.target.kind] + ' saved to this material', 'ok', {
         icon:'bookmark-plus', label:'Undo', onClick: async () => {
@@ -41,7 +41,7 @@ export function useClips(id: string) {
       return true;
     } catch (error_) { report(error_); return false; }
     finally { pending.current = false; }
-  }, [path, key]);
+  }, [path, key, version]);
   const remove = useCallback(async (clip: string) => {
     const url = '/kb/paper/materials/' + encodeURIComponent(id) + '/clips/' + encodeURIComponent(clip);
     try {
@@ -74,7 +74,27 @@ function caption(t: KbClip['target']) {
   }
 }
 
-export function ClipCards({ clips, show, thumbnail, empty }: {
+function askAboutClip(material:KbMaterial,clip:KbClip,figure?:KbFigure) {
+  const target = clip.target;
+  const orientation = clip.orientation ?? undefined;
+  const text = clip.text?.slice(0,6000);
+  switch (target.kind) {
+    case 'moment':
+      ask(material, [caption(target),text].filter(Boolean).join('\n'),target);
+      break;
+    case 'area':
+      ask(material,text,{kind:'area',rect:target.rect,page:target.page ?? undefined,slide:target.slide ?? undefined,orientation});
+      break;
+    case 'slide':
+      ask(material,text,{...target,orientation});
+      break;
+    case 'figure':
+      ask(material,figure?.caption || undefined,{...target,page:figure?.page,rect:figure?.rect,orientation});
+  }
+}
+
+export function ClipCards({ clips, show, thumbnail, empty, material, figures }: {
+  material?:KbMaterial; figures?:Array<KbFigure>;
   clips: Clips; show: (clip: KbClip) => void; thumbnail?: (clip: KbClip) => ReactNode; empty: string;
 }) {
   const [limit, setLimit] = useState(30);
@@ -92,15 +112,22 @@ export function ClipCards({ clips, show, thumbnail, empty }: {
       : clips.loading ? <AnimalLoader size="panel" label="Loading fragments…"/>
       : !clips.rows.length && <p className="r50-none m52-empty">{empty}</p>}
     {clips.rows.slice(0, limit).map(clip => {
-      const kind = clip.target.kind;
+      const target = clip.target;
+      const kind = target.kind;
+      const figure = target.kind === 'figure' ? figures?.find(f=>f.id === target.figure_id) : undefined;
+      const stale = !!(material?.version && clip.version && material.version !== clip.version)
+        || (kind === 'figure' && !!figures && !figure);
       return <article className="m52-fr" key={clip.id} data-k={kind}>
-        <button type="button" className="m52-fr__pic" aria-label="Show it" onClick={() => show(clip)}>
-          {clip.still_frame_id ? <Still clip={clip} /> : thumbnail?.(clip) ?? <span className="m52-fr__q">«{clip.text || clip.title}»</span>}
+        <button type="button" className="m52-fr__pic" aria-label="Show it" disabled={stale} onClick={() => show(clip)}>
+          {clip.still_frame_id ? <Still clip={clip} /> : (!stale ? thumbnail?.(clip) : undefined) ?? <span className="m52-fr__q">«{clip.text || clip.title}»</span>}
           {kind === 'moment' && <span className="m52-fr__play"><Icon name="play" /></span>}
         </button>
         <header><span className="k">{KIND_LABEL[kind]}</span>
           <span className="tnum">{caption(clip.target)}</span>
+          {material && !stale && <button type="button" className="r50-ib sm" aria-label="Ask about fragment"
+            onClick={()=>askAboutClip(material,clip,figure)}><Icon name="message-circle"/></button>}
           <button type="button" className="r50-ib sm" aria-label="Delete" onClick={() => void clips.remove(clip.id)}><Icon name="trash-2" /></button></header>
+        {stale && <p className="t-meta">The source changed. The original location can no longer be confirmed.</p>}
         <b>{clip.title}</b>{clip.text && (kind !== 'moment' || clip.still_frame_id) && <p>{clip.text}</p>}{clip.note && <p className="m52-fr__n">{clip.note}</p>}
       </article>;
     })}
@@ -158,8 +185,9 @@ export function Area({ material, clips, page = null, slide = null, rotation = 0,
   const box = useRef<HTMLDivElement>(null);
   const clear = () => { setRect(undefined); setAnchor(undefined); };
   const inspect = rect && anchor ? redraw?.(rect) : undefined;
+  const angle = ((rotation % 360) + 360) % 360;
   const activeTransform: ImageTransform = {
-    rotate: (((rotation % 360) + 360) % 360) as QuarterTurn,
+    rotate: angle === 90 || angle === 180 || angle === 270 ? angle : 0,
     flipX,
     flipY,
   };
@@ -183,7 +211,7 @@ export function Area({ material, clips, page = null, slide = null, rotation = 0,
       return;
     }
     const title = content().trim().slice(0, 100) || (page ? 'Area · p. ' + page : slide ? 'Area · Slide ' + slide : material.title.slice(0, 100));
-    if (await clips.add({ target: { kind: 'area', page, slide, rect }, title })) {clear();}
+    if (await clips.add({ target: { kind: 'area', page, slide, rect }, title, orientation:activeTransform, version:material.version })) {clear();}
   }
   return <div style={{ position:'absolute', inset:0, touchAction:'none', userSelect:'none', cursor:'crosshair', zIndex:5 }}
     onPointerDown={e => {
@@ -212,14 +240,11 @@ export function Area({ material, clips, page = null, slide = null, rotation = 0,
           case undefined: break;
           case 'f52-data': clear(); inspect?.(); break;
           case 'm52-am-save': void save(); break;
-          case 'm52-am-ask': ask(material,[content(),titleForLocation(page,slide)].filter(Boolean).join(' · ')); break;
+          case 'm52-am-ask': ask(material,content(),{kind:'area',page:page ?? undefined,slide:slide ?? undefined,rect,orientation:activeTransform}); break;
           case 'm52-am-copy': void copy(content()); break;
           case 'm52-am-x': clear(); break;
         }
       }} />
     </Popover>}
   </div>;
-}
-function titleForLocation(page: number | null, slide: number | null) {
-  return page ? 'p. ' + page : slide ? 'Slide ' + slide : '';
 }

@@ -1,6 +1,7 @@
 """Build an authorized BB turn from the same structured chat input as legacy SKAZ."""
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -27,6 +28,7 @@ from ..study.service import StudyService
 from .bb_bindings import BbBindingConflict, BbChatBindings
 from .bb_models import BbCompose, BbPreview, BindingScope
 from .bb_projection import project_answer
+from .bb_sources import prepare_windows, source_revision
 
 
 def _allowed(scope: SourceScope | None, item_id: str) -> bool:
@@ -62,11 +64,16 @@ class SourceStatus:
     index: int
     state: str
     reason: str | None = None
+    from_seg: int | None = None
+    start_char: int | None = None
+    useful_chars: int | None = None
+    packet_chars: int | None = None
 
 
 @dataclass
 class Preview:
     sources: list[SourceStatus] = field(default_factory=list)
+    revision: str | None = None
     requires_visual: bool = False
     can_text_only: bool = False
 
@@ -159,7 +166,7 @@ def _target(bindings: BbChatBindings, request: BbCompose | BbPreview, chats: Cha
         rules = (request.search_rules.initial(bindings.rules.global_rules()) if request.search_rules
                  else bindings.rules.defaults())
         scope = request.scope
-        active = bindings.sources(scope, "", rules)
+        active = bindings.sources(scope, "", bindings.rules.for_preview(rules))
         recording_id = scope.material_id if scope.kind == "session" else None
         if scope.kind == "material":
             source = bindings.kb.material_repo.get(scope.material_id)
@@ -244,25 +251,81 @@ def _assemble(
     report = _Report()
     given = _checked_input(to_input(request.input), reader, scope, study, chat.id, request,
                            own, lookup, report)
-    visual = derive_visual_intent(kb, sources or SourceService(kb), given, scope)
+    sources = sources or SourceService(kb)
+    visual = derive_visual_intent(kb, sources, given, scope)
     report.result.requires_visual = visual.requires_visual
     report.result.can_text_only = visual.has_text_for_all_sources
     counts: Counter[ContextKind] = Counter()
-    text = ContextBuilder(kb, reader, study).request(
-        chat, given, lookup, scope, include_user_text=False, counts=counts, report=report.sent,
-        finding_owner=bindings.finding_owner(chat.id) if target.kind == "finding" else None,
+    builder = ContextBuilder(kb, reader, study)
+    # One token per UTF-8 byte is a conservative bound for the explicit text.
+    # Reserve space for the reply, tools and the other context before fitting windows.
+    free = request.available_tokens if request.available_tokens is not None else 128_000
+    byte_limit = max(0, free - 16_384 - len(given.text.encode()))
+    windows = prepare_windows(builder, given, visual, request.input.reader_anchor, byte_limit, sources)
+    if request.input.reader_anchor:
+        from .bb_sources import parse_anchor
+
+        anchor = parse_anchor(request.input.reader_anchor, set(windows))
+        if anchor and anchor.kind in ("area", "figure"):
+            report.result.requires_visual = True
+            report.result.can_text_only = bool(windows[anchor.material_id].section) and all(
+                c.permitted and c.has_source_text and c.has_selected_pdf_text is not False
+                for c in visual.candidates if c.material_id != anchor.material_id
+            )
+    mandatory = re.search(
+        r"\b(?:целиком|полностью|без пропусков|все (?:строки|записи|страницы|фрагменты)|"
+        r"кажд(?:ую|ый) (?:строку|запись|фрагмент)|in full|entire|every (?:row|record|page)|"
+        r"all (?:rows|records|pages)|read all)\b", given.text, re.IGNORECASE,
     )
+    for kind, ids in (
+        ("mention", [r.id if r.type == "material" else "" for r in given.mentions]),
+        ("attachment", list(given.attachments)),
+        ("quote", [q.id if q.source == "material" else "" for q in given.quotes]),
+    ):
+        for index, key in enumerate(ids):
+            if key not in windows:
+                continue
+            window = windows[key]
+            item = report.valid[kind][index]
+            item.state, item.reason = window.state, window.error
+            if kind == "quote" and window.section:
+                item.state = "included"
+                continue
+            if item.state == "partial":
+                item.reason = "BB_CONTEXT_LIMIT"
+                if mandatory:
+                    item.state, item.reason = "omitted", "BB_FULL_TEXT_REQUIRED"
+            item.from_seg, item.start_char = window.from_seg, window.start_char
+            item.useful_chars = window.useful
+            item.packet_chars = len(window.section)
+            if item.state == "unavailable":
+                report.result.can_text_only = False
+    text = builder.request(
+        chat, given, lookup, scope, include_user_text=False, counts=counts, report=report.sent,
+        windows=windows, finding_owner=bindings.finding_owner(chat.id) if target.kind == "finding" else None,
+    )
+    blocked = next((item for item in report.result.sources
+                    if item.state in ("unavailable", "omitted")), None)
+    if not blocked:
+        with kb.db.read() as connection:
+            report.result.revision = source_revision(connection, request.input)
     if isinstance(request, BbPreview):
         return "", counts, report.result
-    for source in report.result.sources:
-        if source.state == "unavailable":
-            raise BbBindingConflict(source.reason or "BB_SOURCE_UNAVAILABLE")
+    if blocked:
+        raise BbBindingConflict(blocked.reason or "BB_SOURCE_UNAVAILABLE")
+    if request.input.sources_revision and request.input.sources_revision != report.result.revision:
+        raise BbBindingConflict("BB_SOURCES_CHANGED")
+    # Older clients do not send a preview version. Still protect their queued receipts.
+    request.input.sources_revision = report.result.revision
+    for window in windows.values():
+        if window.error:
+            raise BbBindingConflict(window.error)
     if not given.text.strip() and not given.attachments:
         raise BbBindingConflict("BB_EMPTY_MESSAGE")
-    if given.text_only and not visual.has_text_for_all_sources:
+    if given.text_only and not report.result.can_text_only:
         raise BbBindingConflict("BB_VISUAL_TEXT_UNAVAILABLE")
-    if visual.requires_visual and not given.text_only:
-        code = "BB_VISUAL_UNAVAILABLE" if visual.has_text_for_all_sources else "BB_VISUAL_TEXT_UNAVAILABLE"
+    if report.result.requires_visual and not given.text_only:
+        code = "BB_VISUAL_UNAVAILABLE" if report.result.can_text_only else "BB_VISUAL_TEXT_UNAVAILABLE"
         raise BbBindingConflict(code)
     rules = bindings.rules
     group = ""

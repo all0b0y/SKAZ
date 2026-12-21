@@ -3,6 +3,13 @@
 
 export type KbJsonValue = string | number | boolean | null | Array<KbJsonValue> | { [key: string]: KbJsonValue };
 
+export interface DiagramRequest {
+  choice: RedrawChoice;
+  orientation?: string;
+  retry?: boolean;
+  operation: string;
+}
+
 export interface KbAbout {
   version: string;
   build: string;
@@ -276,6 +283,12 @@ export interface KbAnnotation {
   color: "blue" | "green" | "violet" | "rose" | "grey";
   comment: string | null;
   updated_at: string;
+}
+
+export interface KbAnnotationBatch {
+  operation: string;
+  version: string;
+  parts: Array<KbAnnotationCreate>;
 }
 
 export interface KbAnnotationCreate {
@@ -866,6 +879,7 @@ export interface KbChartBlock {
 }
 
 export interface KbChartCheck {
+  source_verified?: boolean;
   passed: boolean;
   max_offset: number;
   unit: "pt" | "px";
@@ -885,6 +899,8 @@ export interface KbChartPoint {
   y: number;
   how: "drawing" | "printed" | "measured";
   error: number | null;
+  label_box?: Array<unknown> | null;
+  value_box?: Array<unknown> | null;
 }
 
 export interface KbChat {
@@ -1070,6 +1086,9 @@ export interface KbCitation {
   end_ms: number | null;
   page: number | null;
   quote?: string | null;
+  quote_status?: "matched" | "short" | "mismatch" | "missing" | "unavailable" | null;
+  claim_status?: "unverified" | "supported" | "contradicted" | null;
+  lookup_index?: number | null;
   index?: number | null;
   deleted_at?: string | null;
   created_at?: string | null;
@@ -1092,6 +1111,8 @@ export interface KbClip {
   id: string;
   material_id: string;
   created_at: string;
+  orientation?: KbClipOrientation | null;
+  version?: string | null;
   target: KbClipMoment | KbClipArea | KbClipSlide | KbClipFigure;
   title: string;
   note: string | null;
@@ -1107,6 +1128,8 @@ export interface KbClipArea {
 }
 
 export interface KbClipCreate {
+  orientation?: KbClipOrientation | null;
+  version?: string | null;
   target: KbClipMoment | KbClipArea | KbClipSlide | KbClipFigure;
   title: string;
   note?: string | null;
@@ -1122,6 +1145,12 @@ export interface KbClipMoment {
   kind: "moment";
   start_ms: number;
   end_ms: number;
+}
+
+export interface KbClipOrientation {
+  rotate: 0 | 90 | 180 | 270;
+  flipX: boolean;
+  flipY: boolean;
 }
 
 export interface KbClipPatch {
@@ -1522,6 +1551,7 @@ export interface KbFavoriteModel {
 }
 
 export interface KbFigure {
+  diagram_candidate?: boolean;
   id: string;
   page: number;
   rect: KbClipRect;
@@ -1530,13 +1560,19 @@ export interface KbFigure {
   regions: Array<KbPageRegion>;
   data: KbChartData | null;
   diagram?: KbFigureDiagram | null;
+  diagrams?: Array<KbFigureDiagram>;
   after_seg?: number | null;
   hidden_segs?: Array<number>;
 }
 
 export interface KbFigureDiagram {
   mermaid: string | null;
-  agent: "Codex";
+  agent: string;
+  model?: string | null;
+  effort?: string | null;
+  orientation?: string;
+  edges_verified?: boolean;
+  variant?: string;
   matched: number;
   total: number;
   reason: string | null;
@@ -2279,6 +2315,7 @@ export interface KbMaterial {
   fragment_count: number;
   wiki_state: "not_in_wiki" | "queued" | "processing" | "in_wiki" | "failed" | "paused";
   folder_name: string;
+  version?: string | null;
   origin: KbOrigin | null;
   fragments: Array<KbFragment>;
   correction_counts: KbCorrectionCounts;
@@ -2623,6 +2660,9 @@ export interface KbOrigin {
   height?: number | null;
   sha256?: string | null;
   display_format?: "document" | null;
+  extraction_version?: number | null;
+  ocr_issues?: Record<string, string> | null;
+  ocr_engines?: Record<string, string> | null;
 }
 
 /** A concept page that already said some of the material (each repeat links to its page). */
@@ -2706,10 +2746,13 @@ export interface KbPageRef {
 }
 
 export interface KbPageRegion {
+  cells?: Array<KbTableCell>;
+  diagram_candidate?: boolean;
   kind: "chart" | "table" | "picture" | "text";
   rect: KbClipRect;
   label: string | null;
   diagram?: KbFigureDiagram | null;
+  diagrams?: Array<KbFigureDiagram>;
 }
 
 export interface KbPageRegionBlock {
@@ -3812,6 +3855,15 @@ export interface KbSubjectRef {
   seg: number | null;
 }
 
+export interface KbTableCell {
+  row: number;
+  column: number;
+  heading: string;
+  unit: string | null;
+  text: string;
+  rect: KbClipRect;
+}
+
 /** V4 disclosure marker when the user explicitly sent with text only. */
 export interface KbTextOnlyPart {
   type: "text_only";
@@ -3824,6 +3876,8 @@ export interface KbTextPart {
 }
 
 export interface KbTextRegion {
+  engine?: "pdf" | "vision" | "tesseract" | "windows" | null;
+  line?: number | null;
   text: string;
   rect: KbClipRect;
   page: number | null;
@@ -3831,7 +3885,8 @@ export interface KbTextRegion {
 }
 
 export interface KbTextRegions {
-  engine: "pdf" | "vision" | "tesseract";
+  engine: "pdf" | "vision" | "tesseract" | "windows";
+  issue?: string | null;
   regions: Array<KbTextRegion>;
 }
 
@@ -4145,6 +4200,17 @@ export interface KbWikiUsage {
   message_characters: number;
   output_characters: number;
   duration_ms: number;
+}
+
+export interface RedrawChoice {
+  engine: "codex" | "opencode" | "hermes";
+  model: string;
+  effort?: string | null;
+}
+
+export interface RedrawSettings {
+  choice: RedrawChoice | null;
+  reason: string | null;
 }
 
 /** Every /kb route: path and query parameters, JSON body and JSON response. */
@@ -5311,6 +5377,13 @@ export interface KbEndpoints {
     response: KbAnnotation;
     status: 201;
   };
+  "POST /kb/materials/{material_id}/annotations/batch": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: KbAnnotationBatch;
+    response: KbAnnotations;
+    status: 201;
+  };
   "PATCH /kb/materials/{material_id}/annotations/{annotation_id}": {
     path: { material_id: string; annotation_id: string };
     query: Record<string, never>;
@@ -5419,8 +5492,15 @@ export interface KbEndpoints {
   "POST /kb/materials/{material_id}/figures/{figure_id}/diagram": {
     path: { material_id: string; figure_id: string };
     query: Record<string, never>;
-    body: never;
+    body: DiagramRequest;
     response: KbFigureDiagram;
+    status: 200;
+  };
+  "DELETE /kb/materials/{material_id}/figures/{figure_id}/diagrams/{region}/{variant}": {
+    path: { material_id: string; figure_id: string; region: number; variant: string };
+    query: Record<string, never>;
+    body: never;
+    response: boolean;
     status: 200;
   };
   "POST /kb/materials/{material_id}/figures/{figure_id}/read": {
@@ -5433,8 +5513,22 @@ export interface KbEndpoints {
   "POST /kb/materials/{material_id}/figures/{figure_id}/regions/{region}/diagram": {
     path: { material_id: string; figure_id: string; region: number };
     query: Record<string, never>;
-    body: never;
+    body: DiagramRequest;
     response: KbFigureDiagram;
+    status: 200;
+  };
+  "POST /kb/materials/{material_id}/figures/{figure_id}/regions/{region}/read": {
+    path: { material_id: string; figure_id: string; region: number };
+    query: Record<string, never>;
+    body: never;
+    response: KbFigure;
+    status: 200;
+  };
+  "DELETE /kb/materials/{material_id}/figures/{figure_id}/requests/{operation}": {
+    path: { material_id: string; figure_id: string; operation: string };
+    query: Record<string, never>;
+    body: never;
+    response: boolean;
     status: 200;
   };
   "PUT /kb/materials/{material_id}/file": {
@@ -5565,10 +5659,17 @@ export interface KbEndpoints {
   };
   "POST /kb/materials/{material_id}/recognition-check": {
     path: { material_id: string };
-    query: Record<string, never>;
+    query: { page?: number | null };
     body: never;
     response: KbJob;
     status: 202;
+  };
+  "POST /kb/materials/{material_id}/recognition-check/{job_id}/cancel": {
+    path: { material_id: string; job_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbJob;
+    status: 200;
   };
   "GET /kb/materials/{material_id}/repeats": {
     path: { material_id: string };
@@ -5607,7 +5708,7 @@ export interface KbEndpoints {
   };
   "GET /kb/materials/{material_id}/text-regions": {
     path: { material_id: string };
-    query: { page?: number };
+    query: { page?: number; words?: boolean };
     body: never;
     response: KbTextRegions;
     status: 200;
@@ -5974,6 +6075,27 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: KbRecognitionSettingsUpdate;
     response: KbRecognitionSettings;
+    status: 200;
+  };
+  "GET /kb/settings/redraw": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: RedrawSettings;
+    status: 200;
+  };
+  "PUT /kb/settings/redraw": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: RedrawChoice;
+    response: RedrawSettings;
+    status: 200;
+  };
+  "GET /kb/settings/redraw/models/{engine}": {
+    path: { engine: "codex" | "opencode" | "hermes" };
+    query: Record<string, never>;
+    body: never;
+    response: Record<string, Array<string>>;
     status: 200;
   };
   "GET /kb/settings/science": {

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 # documents in a chat, or treat a link probe or a refreshed database row as fact checking.
 _SELECT = """
 SELECT m.id, m.origin, m.created_at,
-       p.year, p.month, p.precision, p.publication_date, p.origin AS publication_origin,
+       p.year, p.year_end, p.guess, p.month, p.precision, p.publication_date, p.origin AS publication_origin,
        l.url, l.checked_at, l.outcome
 FROM materials m JOIN material_access a ON a.id = m.id
 LEFT JOIN material_publications p ON p.material_id = m.id
@@ -81,7 +81,11 @@ def _facts(row: sqlite3.Row) -> dict[str, str]:
     if published := _indexed_date(row):
         result["published"] = published
         result["publication_origin"] = row["publication_origin"]
-    else:
+        if row["year_end"] is not None:
+            result["published_end"] = str(row["year_end"])
+        if row["guess"]:
+            result["publication_confidence"] = "estimate only"
+    elif row["publication_origin"] is None:
         for key in ("publication_date", "published_at", "published"):
             if published := partial_iso_date(info.get(key)):
                 result["published"] = published
