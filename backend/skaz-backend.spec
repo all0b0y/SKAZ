@@ -21,6 +21,8 @@ hiddenimports = [
     *collect_submodules("uvicorn"),
     # Native observer implementation depends on the target operating system.
     *collect_submodules("watchdog.observers"),
+    # Its compiled part imports pydantic_monty._binary and others itself, out of the analyser's sight.
+    *collect_submodules("pydantic_monty"),
     "websockets",
     "websockets.legacy",
     "websockets.asyncio",

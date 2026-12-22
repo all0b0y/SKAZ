@@ -57,6 +57,10 @@ An installed `.app` has no repository and no `uv`. `BackendManager.resolveSpawn`
 script as `__main__`, which breaks the relative imports inside
 `skaz/__main__.py`. The entry point imports the package properly instead.
 
+`build:backend` ends with `skaz-backend --help`. It imports the whole application, so a
+module PyInstaller missed fails the build instead of the installed app. Modules loaded
+by compiled code are invisible to PyInstaller and belong in `hiddenimports`.
+
 The spec **includes** the Local Whisper runtime (`faster-whisper`, `ctranslate2`,
 `onnxruntime`, `av`, `tokenizers`, `huggingface-hub`) when the backend venv has the
 `local-asr` extra; see [Local ASR runtime](#local-asr-runtime) below.
