@@ -36,6 +36,7 @@ SECTIONS = {
     "diagrams": "```mermaid",
     "me_response_policy": "current request first",
     "canvas": "```skaz-canvas",
+    "plain_words": "Never name SKAZ's tools",
     "language": "language of the user's question",
 }
 

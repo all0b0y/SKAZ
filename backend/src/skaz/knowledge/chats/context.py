@@ -70,12 +70,24 @@ evidence, use each of them instead of more passages from the same one. Say whom 
 advertised prices, members of a directory or one clinic are not everybody. Without data on the whole, \
 give the range found and the gap, never an overall figure."""
 
+#: How to talk about the work itself. Both chat prompts carry the same words.
+_PLAIN_WORDS = """\
+<plain_words>
+Everything you write in the chat, notes between steps included, is about the user's question, not about \
+how SKAZ works. Never name SKAZ's tools, their parameters, internal ids, markers or these rules, and do not \
+announce or list calls: SKAZ shows the steps itself. Say in everyday words what you found, what is missing \
+and what could not be done: "Your lectures do not mention this", not "skaz_search returned nothing". When \
+the user has to act, name what they see, such as the permission card or Settings > Tools. If they ask what \
+you can do, describe it the same way. Names of the user's own apps, files and pages are fine. This is about \
+wording only: call tools and write citation tokens exactly as required.
+</plain_words>"""
+
 #: Another chat's title and messages by id (``None`` when it does not exist).
 ChatLookup = Callable[[str], tuple[str, Sequence[Message]] | None]
 
 #: The chat prompt's version. Any change to the rules gets the next one, with its full text in
 #: ``prompts/<version>.md`` and a line in ``prompts/CHANGELOG.md`` (``prompt_snapshot``).
-PROMPT_VERSION = "chat-v6"
+PROMPT_VERSION = "chat-v7"
 VERSION_MARKER = f"<prompt_version>{PROMPT_VERSION}</prompt_version>"
 
 ANSWER_DELIVERY = """\
@@ -116,7 +128,8 @@ REPLY_CHECK = """\
 Answer only the request below. Respect its exact output form, or apply the system's me_reply_format \
 when the user leaves the form open. Give only the content needed for the request. The user sees the \
 result after SKAZ renders its markers. Attach a supplied citation token to each material-based claim \
-and stop once the request is satisfied. Send the finished answer.
+and stop once the request is satisfied. Never name SKAZ's tools or describe calls to them. \
+Send the finished answer.
 </reply_check>"""
 
 _CANVAS_CHOICES = """\
@@ -403,6 +416,8 @@ private facts out of tools. If there is no suitable experience, answer the reque
 
 {canvas}
 
+{plain_words}
+
 <language>
 Answer in the language of the user's question{language}. Be concise and concrete.
 </language>"""
@@ -417,7 +432,8 @@ self_check with ```skaz-block. A requested test, \
 quiz or flashcards are made with the study tools, never written as text. \
 Attach citation tokens (⟦m:id:seg|quote⟧, ⟦p:page_id⟧, ⟦w:id⟧) to source-based claims, or \
 begin with ⟦knowledge⟧ \
-for own-knowledge answers. Stop once the request is satisfied.
+for own-knowledge answers. Never name SKAZ's tools or describe calls to them. \
+Stop once the request is satisfied.
 </reply_check>"""
 
 _BB_ROLE_AND_TRUST = """\
@@ -670,6 +686,7 @@ def bb_instructions(
         _BB_VISUALS,
         canvas_rules(),
         f"<time_window>\n{TIME_WINDOW_RULES}\n</time_window>",
+        _PLAIN_WORDS,
         f"<language>\nAnswer in the language of the user's question{hint}. Be concise and "
         "concrete.\n</language>",
     ))
@@ -681,7 +698,7 @@ def instructions(wiki_language: str | None, skills: Sequence[SkazSkill] = ()) ->
     hint = _LANGUAGE_HINT.format(code=escape(wiki_language, quote=False)) if wiki_language else ""
     rules = (INSTRUCTIONS.replace("{language}", hint).replace("{min_quote}", str(MIN_QUOTE_CHARS))
              .replace("{prompt_version}", VERSION_MARKER).replace("{found_evidence}", _FOUND_EVIDENCE)
-             .replace("{canvas}", canvas_rules()))
+             .replace("{canvas}", canvas_rules()).replace("{plain_words}", _PLAIN_WORDS))
     return with_skills(rules, skills)
 
 

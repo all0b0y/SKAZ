@@ -5,6 +5,14 @@ Every change to the chat rules (`chats/context.py`: `bb_instructions` and `instr
 starts with `<prompt_version>…</prompt_version>` from chat-v2 on. `test_chat_prompt_versions.py` fails
 when the text changes without a new version.
 
+## chat-v7 — 2026-12-22
+
+- The agent talks about the user's question, not about how SKAZ works. It never names SKAZ's tools, their
+  parameters, internal ids or prompt rules and does not announce calls, in notes between steps either.
+  What was found, missing or failed is said in everyday words.
+- Both prompts carry this as `<plain_words>`. The reminder sent with each message repeats it in one line, so
+  chats started with an earlier version follow it too.
+
 ## chat-v6 — 2026-12-22
 
 - Search queries name the subject and what is measured, never the value, date or cause the agent expects.

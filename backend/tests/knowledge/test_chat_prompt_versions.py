@@ -5,7 +5,14 @@ import re
 from pathlib import Path
 
 from skaz.knowledge.chats import context
-from skaz.knowledge.chats.context import PROMPT_VERSION, VERSION_MARKER, bb_instructions, instructions
+from skaz.knowledge.chats.context import (
+    BB_REPLY_CHECK,
+    PROMPT_VERSION,
+    REPLY_CHECK,
+    VERSION_MARKER,
+    bb_instructions,
+    instructions,
+)
 
 PROMPTS = Path(context.__file__).parent / "prompts"
 
@@ -37,3 +44,12 @@ def test_both_prompts_forbid_searching_for_an_expected_answer() -> None:
         assert "Look things up before estimating." in rules
         assert "One sufficient source is enough." in rules
         assert "{found_evidence}" not in rules
+
+
+def test_the_agent_never_talks_about_its_tools() -> None:
+    for rules in (bb_instructions(None), instructions(None)):
+        assert rules.count("<plain_words>") == 1 and "{plain_words}" not in rules
+        assert "Never name SKAZ's tools, their parameters, internal ids" in rules
+    # The reminder goes with every message, so it also reaches chats that keep an older version.
+    for reminder in (BB_REPLY_CHECK, REPLY_CHECK):
+        assert "Never name SKAZ's tools or describe calls to them" in reminder
