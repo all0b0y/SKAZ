@@ -1,5 +1,6 @@
 import type { Page } from 'playwright';
 import { studyTest as test, expect } from './fixture';
+import { showMap, showPapers } from './navigate';
 import { CHANNELS } from '../../electron/channels';
 import type { BridgeRequest, KbFindings } from '../src/types';
 
@@ -21,6 +22,7 @@ test('origin filters, chart, selection, dismissal and restore', async ({ page })
   await side.getByText('From chats', { exact: true }).click();
   await expect(page.locator('.x-row')).toContainText('Spring flowers');
   await side.getByText('Your search', { exact: true }).click();
+  await showMap(page);
   // Clamp original years before 1880, or use the added date on a sparse axis.
   const point = page.locator('.x54-c circle.find');
   await expect(point.locator('title')).toHaveText('Observing Blue light · 1859');
@@ -34,6 +36,7 @@ test('origin filters, chart, selection, dismissal and restore', async ({ page })
   await expect(page.locator('.x-row.is-open [data-act=x-external]')).toContainText('doi.org');
   await page.locator('.x-row__main').first().click();
   await expect(page.locator('.x-row.is-open')).toHaveCount(0);
+  await showPapers(page);
   await side.getByText('All', { exact: true }).click();
   await page.keyboard.press('j');
   await page.keyboard.press('j');
@@ -55,8 +58,17 @@ test('typed and suggested searches and imports respect science consent', async (
   await box.press('Enter');
   await expect(page.getByRole('dialog')).toContainText('Search for a new subject');
   await page.getByText('Cancel', { exact: true }).click();
+  // A finished search opens as a thread with its own papers. Repeating it asks for consent again.
   await page.locator('[data-act=x-run]').first().click();
+  await expect(page.locator('.x-goal')).toHaveText('Blue light');
+  await expect(page.locator('.x-row')).toHaveCount(1);
+  await expect(page.locator('.x-row')).toContainText('Observing Blue light');
+  await expect(box).toHaveValue('Search for a new subject');
+  await page.locator('[data-act=x-again]').click();
+  await expect(page.getByRole('dialog')).toContainText('Blue light');
   await page.getByRole('dialog').getByText('Cancel').click();
+  await page.locator('.tb-crumb').getByRole('button', {name:'Explore'}).click();
+  await expect(page.locator('.x-row')).toHaveCount(3);
   await page.locator('.x-try__b').first().click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -76,8 +88,10 @@ test('Finder actions, keyboard chart selection and chat attribution', async ({pa
   const actions = page.getByRole('toolbar', {name:'Selection actions'});
   await expect(actions).toContainText('2 selected');
   await actions.getByLabel('Clear selection').click();
+  await showMap(page);
   await page.locator('.x54-c circle.find').first().press('Enter');
   await expect(page.locator('.x-row.is-open')).toHaveCount(1);
+  await showPapers(page);
   await page.locator('.x-grp[data-g=chat] .x-a').click();
   await expect(page.locator('[data-rail=chats]')).toHaveAttribute('aria-current','page');
 });

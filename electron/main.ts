@@ -375,7 +375,8 @@ function createWindow(): void {
     ...(process.platform === 'darwin' && { vibrancy: 'sidebar' as const, visualEffectState: 'active' as const }),
     ...(process.platform === 'win32' && { backgroundMaterial: 'acrylic' as const }),
     show: false,
-    ...(process.platform === 'darwin' && { titleBarStyle: 'hiddenInset' as const }),
+    // The window buttons sit on the sidebar card, in the same place when it is folded to icons.
+    ...(process.platform === 'darwin' && { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 22 } }),
     webPreferences: {
       preload: PRELOAD,
       contextIsolation: true,

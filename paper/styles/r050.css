@@ -23,7 +23,6 @@
   transition: transform 140ms var(--s50), width 140ms var(--s50), height 140ms var(--s50), opacity 140ms; }
 .fx50-hl[data-on] { opacity: 1; }
 .set-list > .fx50-hl { border-radius: 0; background: color-mix(in srgb, var(--kb-hover) 70%, transparent); }
-.sd-list:has(> .fx50-hl[data-on]) .sd-row:hover:not([aria-current]) { background: transparent; }
 .pk-col:has(> .fx50-hl[data-on]) .pk-row:hover { background: transparent; }
 .dd50 { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px 0 11px; border: 1px solid var(--kb-line-strong); border-radius: 8px;
   background: var(--kb-bg); color: var(--kb-text); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; max-width: 280px;

@@ -66,7 +66,7 @@ for (const choice of choices) {
     const requests = await offlineIntake(app);
     await page.locator('[data-rail=materials]').click();
     await expect(page.getByText('Your library is empty')).toBeVisible();
-    await page.getByLabel('Add material',{exact:true}).click();
+    await page.getByRole('button',{name:'Add material',exact:true}).click();
     const dialog = page.getByRole('dialog', {name: 'Add material'});
     const input = dialog.getByLabel('Link or any text');
     await input.fill(address);

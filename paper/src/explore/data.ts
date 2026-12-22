@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { get, go, invalidate, report, send, toast, useData } from '../core';
 import type { KbContinue, KbFinding, KbFindings, KbFunnelRun, KbSearch } from '../types';
 
@@ -7,8 +7,9 @@ export const running = ({state}: Pick<KbSearch,'state'>) => state === 'running' 
 export function reason(item: KbFinding): Group {
   return item.origin.kind === 'wiki_gap' ? 'wiki' : item.origin.kind;
 }
-async function load(cursor?:string) {
-  const page = await get<KbFindings>('/kb/explore/findings', {cursor, limit:36});
+type Load = (cursor?:string) => Promise<KbFindings>;
+const loadFrom = (run_id?:string):Load => async cursor => {
+  const page = await get<KbFindings>('/kb/explore/findings', {cursor, limit:36, run_id});
   // The endpoint also returns dismissed works and papers already added. A page
   // of those is valid, an empty page in a continuation is not.
   if ((cursor || page.next_cursor) && (!page.groups.some(group => group.findings.length)
@@ -16,18 +17,22 @@ async function load(cursor?:string) {
     throw new Error('Could not load all findings. Try again.');
   }
   return page;
-}
+};
 function collect(page?: KbFindings) {
   return page?.groups.flatMap(group => group.findings).filter(item => item.state !== 'dismissed' && !item.material_id) ?? [];
 }
 
 export type DecisionChoice = NonNullable<KbContinue['decision_choice']>;
 export type Recent = Pick<KbSearch,'id'|'query'|'state'|'checkpoint_id'|'checkpoint_revision'>;
+/** What a paused search continues from. */
+export const resumable = ({id, query, state, checkpoint}: KbFunnelRun): Recent => ({
+  id, query, state, checkpoint_id:checkpoint?.id ?? null, checkpoint_revision:checkpoint?.revision ?? null,
+});
 type RecentPage = {items:Array<Recent>; next_id:string | null};
 const recent = (after_id?:string) => get<RecentPage>('/kb/paper/explore/searches', {after_id, limit:36});
 
 type Prefix<Page,Item> = {first:Page; items:Array<Item>; cursor: string | null; depth:number};
-function usePages<Page, Item extends {id:string}>(key:string, read:(cursor?:string)=>Promise<Page>,
+function usePages<Page, Item extends {id:string}>(key:string | null, read:(cursor?:string)=>Promise<Page>,
     rows:(page:Page)=>Array<Item>, after:(page:Page)=>string|null) {
   // Refresh a search atomically at its current depth. Never publish just the
   // first page in the middle of a longer list.
@@ -81,8 +86,10 @@ const afterResults = (page:KbFindings) => page.next_cursor;
 const afterSearches = (page:RecentPage) => page.next_id;
 const searchRows = (page:RecentPage) => page.items;
 
-export function useFindings() {
-  const page = usePages('explore:results', load, collect, afterResults);
+/** Papers waiting for a decision: all of them, or those of one search. Off keeps the hook without a request. */
+export function useFindings(run?:string, off = false) {
+  const load = useMemo(() => loadFrom(run),[run]);
+  const page = usePages(off ? null : 'explore:results' + (run ? ':' + run : ''), load, collect, afterResults);
   const [totals, setTotals] = useState<{first:KbFindings; counts:KbFindings['origin_counts']}>();
   const revision = useRef(0);
   const counts = totals?.first === page.data ? totals?.counts ?? page.data?.origin_counts : page.data?.origin_counts;
@@ -92,7 +99,7 @@ export function useFindings() {
     // A work may also occur in unloaded groups. Only ask for totals, leaving
     // mounted rows, pagination and selection untouched.
     const request = ++revision.current;
-    void get<KbFindings>('/kb/explore/findings',{limit:1}).then(result => {
+    void get<KbFindings>('/kb/explore/findings',{limit:1, run_id:run}).then(result => {
       if (request === revision.current) {setTotals({first,counts:result.origin_counts});}
     },report);
   }
@@ -130,22 +137,37 @@ export function useFindings() {
   return {...page, counts, all, recount};
 }
 
-export function useSearch(chat?: Recent) {
+/** Why a search stopped before its end, in words that say what helps. */
+export function stopHint(reason: KbFunnelRun['stop_reason']) {
+  switch (reason) {
+    case 'decision_model_required': case 'agent_required': return 'Choose a model to check these papers.';
+    case 'needs_check': return 'Papers are ready to check.';
+    case 'openalex_daily_limit': return 'Daily search limit reached. Try again tomorrow.';
+    case 'provider_unavailable': return 'Search service unavailable. Try again later.';
+    case 'budget': return 'Search budget reached.';
+    default: return '';
+  }
+}
+
+/** `watched` is a search shown on the page that the list of recent ones may not hold. */
+export function useSearch(watched?: Pick<KbSearch,'id'|'query'|'state'>) {
   const searches = usePages('explore:recent', recent, searchRows, afterSearches);
   const [job, set] = useState<KbFunnelRun>();
   const [beginning, start] = useState('');
-  const active = job && running(job) ? job : chat && running(chat) ? chat : searches.items.find(running);
+  const active = job && running(job) ? job : watched && running(watched) ? watched : searches.items.find(running);
   const [failed, fail] = useState<string>();
   const locked = useRef(false);
-  const chatRun = useRef<string>();
+  // A check that was continued here shows its own choice of model.
+  const resumed = useRef<string>();
   function update(next: KbFunnelRun) {
     set(next);
     if (!running(next)) {
       invalidate('explore:results');
       invalidate('explore:recent');
       invalidate('explore:checks:');
-      const fromChat = chatRun.current && chatRun.current === next.id;
-      if (fromChat) {
+      invalidate('explore:run:');
+      const continued = resumed.current && resumed.current === next.id;
+      if (continued) {
         invalidate('decisions');
         invalidate('settings:privacy');
       }
@@ -153,13 +175,8 @@ export function useSearch(chat?: Recent) {
       if (next.state === 'paused' || next.state === 'error') {
         const models = next.stop_reason === 'decision_model_required' || next.stop_reason === 'agent_required';
         const status = next.state === 'paused' ? 'Search paused' : 'Search failed';
-        const hint = models ? 'Choose a model to check these papers.' :
-          next.stop_reason === 'needs_check' ? 'Papers are ready to check.' :
-          next.stop_reason === 'openalex_daily_limit' ? 'Daily search limit reached. Try again tomorrow.' :
-          next.stop_reason === 'provider_unavailable' ? 'Search service unavailable. Try again later.' :
-          next.stop_reason === 'budget' ? 'Search budget reached.' :
-          '';
-        toast(hint ? status + ' · ' + hint : status, 'error', models && !(fromChat && next.stop_reason === 'decision_model_required') ? {label:'Settings', onClick:() => go('settings', {tab:'models', row:'decisions'})} : undefined);
+        const hint = stopHint(next.stop_reason);
+        if (next.stop_reason !== 'user_pause') {toast(hint ? status + ' · ' + hint : status, 'error', models && !(continued && next.stop_reason === 'decision_model_required') ? {label:'Settings', onClick:() => go('settings', {tab:'models', row:'decisions'})} : undefined);}
       }
     }
   }
@@ -174,27 +191,29 @@ export function useSearch(chat?: Recent) {
     return () => { live = false; clearTimeout(id); };
   }, [active, failed, job]);
 
-  async function run(query: string, pageId?: string, recentId?:string | Recent, choice?:DecisionChoice) {
+  async function run(query: string, pageId?: string, resume?:Recent, choice?:DecisionChoice) {
     if (locked.current || !query) {return;}
     locked.current = true;
     fail(undefined);
     start(query);
     try {
-      const resume = typeof recentId === 'object' ? recentId : undefined;
       if (resume && (resume.state !== 'paused' || !resume.checkpoint_id || resume.checkpoint_revision === null)) {
         throw new Error('This search changed. Check the latest results.');
       }
-      const match = resume ?? searches.items.find(search => search.id === recentId && search.query === query &&
-        search.state === 'paused' && search.checkpoint_id && typeof search.checkpoint_revision === 'number');
-      chatRun.current = resume?.id;
-      const next = match ? await send<KbFunnelRun>('POST', '/kb/explore/runs/' + match.id + '/continue',
-        {checkpoint_id:match.checkpoint_id, revision:match.checkpoint_revision, ...(choice && {decision_choice:choice})}) :
+      resumed.current = resume?.id;
+      const next = resume ? await send<KbFunnelRun>('POST', '/kb/explore/runs/' + resume.id + '/continue',
+        {checkpoint_id:resume.checkpoint_id, revision:resume.checkpoint_revision, ...(choice && {decision_choice:choice})}) :
         await send<KbFunnelRun>('POST', '/kb/explore/runs',
           {query, channels:['search'], origin:pageId ? {kind:'wiki_gap', page_id:pageId} : undefined});
       update(next);
-      if (running(next)) {searches.reload();}
-    } catch (error) { invalidate('explore:checks:'); report(error); }
+      if (running(next)) {invalidate('explore:recent');}
+      return next;
+    } catch (error) { invalidate('explore:checks:'); invalidate('explore:run:'); report(error); }
     finally { start(''); locked.current = false; }
   }
-  return { searches:searches.items, history:searches, run, checking:active?.id, pending:beginning || (active && active.id !== failed ? active.query : ''), job };
+  async function pause(id:string) {
+    try { update(await send<KbFunnelRun>('POST', '/kb/explore/runs/' + id + '/pause')); }
+    catch (error) { invalidate('explore:run:'); report(error); }
+  }
+  return { pause, searches:searches.items, history:searches, run, checking:active?.id, pending:beginning || (active && active.id !== failed ? active.query : ''), job };
 }

@@ -9,6 +9,7 @@ import { isPageHidden } from '../shared/visibility';
    the cursor leaves a fading trail of cells (Fancy Components «Pixel Trail»); hold the cursor still and a butterfly
    lands next to it. Settings → Appearance → Animals or «Animals» in the corner choose species, size and how many. */
 import { SPECIES, GLOW, SIZES, COUNTS } from './species.js';
+import { drawPond } from './pond.js';
 
 const TAU = Math.PI * 2;
 const CELL = 10, M = 128, FR = 8;   // r054: 12 → 10, the number of cells per animal stays
@@ -498,6 +499,7 @@ const own = (c) => !c.temp && c.k !== 'word';
 
 export function dropDrawings() { masters.clear(); fixedLines.clear(); for (const k of Object.keys(glows)) {delete glows[k];} }
 
+const wet = (k) => k === 'koi' || k === 'jelly';
 export function mount(hm, cfg, calm, signal) {
     const stage = $('.h8-zoo', hm), center = $('.hm-center', hm);
     if (!stage || !center) {return null;}
@@ -505,10 +507,20 @@ export function mount(hm, cfg, calm, signal) {
     const R = seeded((performance.now() * 1000) >>> 0 || 49);
     const between = ([a, b]) => a + R() * (b - a);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    let w = 1, h = 1, zone = { l: 0, t: 0, r: 0, b: 0 }, accent = '#000';
+    let w = 1, h = 1, zone = { l: 0, t: 0, r: 0, b: 0 }, accent = '#000', tint = {};
     const ptr = { x: -1e4, y: -1e4, on: false, restX: 0, restY: 0, restT: 0 };
     const pool = [], parts = [], ripples = [], queue = [];
     const stats = { frames: 0, draws: 0, skipped: 0 };
+    /* r057 · the pond: koi and jellyfish live below `shore`, everyone else above it. No room for water → the open sheet, as before. */
+    let shore = Infinity;
+    const reachOf = (c) => {
+      const m = c.size * CELL * 0.5;
+      if (shore === Infinity) {return [m * 0.4, h - m * 0.4];}
+      if (wet(c.k)) {return [Math.min(shore + m * 0.62, h - 20), Math.max(h - m * 0.3, shore + m * 0.62)];}
+      if (c.k === 'dragonfly') {return [Math.max(m * 0.4, shore - 210), shore - m * 0.32];}
+      if (c.k === 'crane') {return [m * 0.35, Math.max(m * 0.5, shore * 0.42)];}
+      return [m * 0.4, shore - m * 0.5];
+    };
     const sizeOf = (k, jit) => SIZES[cfg.size] * SPECIES[k].span * jit;
     const on = (el, event, handler, options) => el.addEventListener(event, handler, { ...options, signal });
 
@@ -527,9 +539,10 @@ export function mount(hm, cfg, calm, signal) {
     };
     const free = (c) => {   // best of many candidates: outside the question, as far as possible from the others
       const m = c.size * CELL * 0.5, mz = m * 0.45;
-      let best = -1, at = { x: w / 2, y: 30 };
+      const [lo, hi] = reachOf(c);
+      let best = -1, at = { x: wet(c.k) && shore < Infinity ? R() * w : w / 2, y: (lo + hi) / 2 };
       for (let t = 0; t < 48; t += 1) {
-        const x = m * 0.5 + R() * (w - m), y = m * 0.4 + R() * (h - m * 0.8);
+        const x = m * 0.5 + R() * (w - m), y = lo + R() * Math.max(1, hi - lo);
         if (x > zone.l - mz && x < zone.r + mz && y > zone.t - mz && y < zone.b + mz) {continue;}
         let d = 1e9;
         for (const o of pool) {if (o !== c && !o.leave) { const q = o.goal || o; d = Math.min(d, Math.hypot(q.x - x, (q.y - y) * 1.3)); }}
@@ -543,7 +556,7 @@ export function mount(hm, cfg, calm, signal) {
         jit, size: sizeOf(k, jit), enter: !!edge, leave: false, burst: 0, perch: null, perched: false, goal: null, cv: null, ctx: null, n: 0, key: '', last: [] };
       const at = free(c);
       if (edge) {   // from the edge nearest to the place it is going to
-        const m = c.size * CELL * 0.7, l = at.x, r = w - at.x, t = at.y, b = h - at.y, d = Math.min(l, r, t, b);
+        const m = c.size * CELL * 0.7, l = at.x, r = w - at.x, t = shore < Infinity && wet(k) ? Infinity : at.y, b = shore < Infinity && !wet(k) ? Infinity : h - at.y, d = Math.min(l, r, t, b);
         c.x = d === l ? -m : d === r ? w + m : at.x; c.y = d === t ? -m : d === b ? h + m : at.y;
         c.goal = { ...at, until: 0 };
         const a = Math.atan2(at.y - c.y, at.x - c.x); c.vx = Math.cos(a) * sp.speed * 2; c.vy = Math.sin(a) * sp.speed * 2; c.h = a;
@@ -559,10 +572,13 @@ export function mount(hm, cfg, calm, signal) {
       const a = stage.getBoundingClientRect(), b = center.getBoundingClientRect();
       zone = { l: b.left - a.left - 30, t: b.top - a.top - 26, r: b.right - a.left + 30, b: b.bottom - a.top + 22 };
       for (const c of pool) {c.key = '';}
+      const level = Math.round(Math.max(h * 0.73, zone.b + 26) / CELL) * CELL;   // r057
+      shore = cfg.pond && h - level >= 100 ? level : Infinity;
+      water(performance.now(), true);
     };
     const paint = () => {
-      const col = colours(stage, { bg: 'var(--kb-bg)', accent: 'var(--kb-accent)' }), [r, g, b] = rgbOf(col.bg);
-      accent = col.accent;
+      const col = colours(stage, { bg: 'var(--kb-bg)', accent: 'var(--kb-accent)', water: 'var(--kb-pond)', reed: 'var(--kb-reed)', moon: 'var(--kb-moon)' }), [r, g, b] = rgbOf(col.bg);
+      accent = col.accent; tint = col;
       night = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5;
     };
     const inZone = (x, y, pad = 0) => x > zone.l - pad && x < zone.r + pad && y > zone.t - pad && y < zone.b + pad;
@@ -641,8 +657,9 @@ export function mount(hm, cfg, calm, signal) {
       const now = t * 1000;
       if (ptr.on && now - ptr.restT > 1000 && now - acted < QUIET && !inZone(ptr.x, ptr.y, 10) && !pool.some((c) => c.perch)) {
         let best = null, bd = 900;
+        const fed = ptr.y > shore;   // r057: over the water a koi comes up instead of a butterfly
         for (const c of pool) {
-          if (!SPECIES[c.k].perch || c.leave || c.burst) {continue;}
+          if ((fed ? c.k !== 'koi' : !SPECIES[c.k].perch) || c.leave || c.burst) {continue;}
           const d = Math.hypot(c.x - ptr.x, c.y - ptr.y);
           if (d < bd) { bd = d; best = c; }
         }
@@ -666,7 +683,7 @@ export function mount(hm, cfg, calm, signal) {
         const rr = c.size * CELL;
         let vmax = sp.speed * 4, ax, ay;
         if (c.leave) {   // off over the nearest edge, unhurried
-          const l = c.x, r = w - c.x, u = c.y, d = h - c.y, m = Math.min(l, r, u, d), v = Math.max(70, sp.speed * 2.6);
+          const l = c.x, r = w - c.x, u = shore < Infinity && wet(c.k) ? Infinity : c.y, d = shore < Infinity && !wet(c.k) ? Infinity : h - c.y, m = Math.min(l, r, u, d), v = Math.max(70, sp.speed * 2.6);
           const tx = m === l ? -v : m === r ? v : c.vx * 0.6, ty = m === u ? -v : m === d ? v : c.vy * 0.6;
           ax = (tx - c.vx) * 1.5; ay = (ty - c.vy) * 1.5; vmax = v * 1.3; c.hurry = Math.max(c.hurry, 0.2);
         } else {
@@ -676,8 +693,13 @@ export function mount(hm, cfg, calm, signal) {
             const dx = c.goal.x - c.x, dy = c.goal.y - c.y, d = Math.hypot(dx, dy);
             if (d < rr * 0.5 || (c.goal.until && now > c.goal.until)) {c.goal = null;}
             else { const v = Math.min(sp.speed * 4.5, 60 + d * 0.9); ax = ((dx / d) * v - c.vx) * 2.4; ay = ((dy / d) * v - c.vy) * 2.4; vmax = v * 1.2; c.goal.until = c.goal.until || now + 6000; }
-          } else if (c.k === 'jelly') {ay += (-sp.speed * 0.6 - c.vy) * 0.8;}
+          } else if (c.k === 'jelly') {ay += ((shore < Infinity ? Math.sin(t * 0.32 + c.seed) * sp.speed * 0.9 : -sp.speed * 0.6) - c.vy) * 0.8;}
           if (c.x > 0 && c.y > 0 && c.x < w && c.y < h) {c.enter = false;}
+        }
+        if (!c.leave && shore < Infinity) {   // r057: the surface is a soft wall from both sides
+          const [lo, hi] = reachOf(c);
+          if (c.y < lo) {ay += Math.min(260, (lo - c.y) * 4); if (c.vy < 0) {ay -= c.vy * 2;}}
+          else if (c.y > hi) {ay -= Math.min(260, (c.y - hi) * 4); if (c.vy > 0) {ay -= c.vy * 2;}}
         }
         if (!c.enter && !c.leave) {
           const ex = clamp(c.x, zone.l, zone.r), ey = clamp(c.y, zone.t, zone.b);
@@ -791,7 +813,7 @@ export function mount(hm, cfg, calm, signal) {
         for (let j = j0; j <= j1; j += 1) {
           for (let i = i0; i <= i1; i += 1) {
             const cx = i * CELL + CELL / 2, cy = j * CELL + CELL / 2, d = Math.hypot(cx - rp.x, cy - rp.y) - rad;
-            if (d < -e2 || d > e2) {continue;}
+            if (d < -e2 || d > e2 || (cy > shore) !== (rp.y > shore)) {continue;}   // r057: a ring stays on its side of the surface
             ctx.globalAlpha = 0.24 * fade * Math.exp((-d * d * 2) / (band * band)) * veil(cx, cy, 0.3);
             ctx.fillRect(i * CELL + 1, j * CELL + 1, CELL - 2, CELL - 2);
           }
@@ -803,6 +825,18 @@ export function mount(hm, cfg, calm, signal) {
         ctx.fillStyle = p.s; ctx.fillRect(p.x - sz / 2, p.y - sz / 2, sz, sz);
       }
     };
+
+    /* r057 · the water itself: one canvas under the animals, redrawn about seven times a second and only while somebody
+       is on the sheet. When they leave, its last frame stays and the loop is off. */
+    let pond = null, pondAt = 0;
+    function water(now, force) {
+      if (shore === Infinity) { if (pond) { pond.remove(); pond.width = 0; pond = null; } return; }
+      if (!force && now - pondAt < 140) {return;}
+      pondAt = now;
+      if (!pond) { pond = document.createElement('canvas'); pond.className = 'h8-pond'; stage.prepend(pond); }
+      if (pond.width !== Math.round(w) || pond.height !== Math.round(h)) { pond.width = Math.round(w); pond.height = Math.round(h); }
+      drawPond(pond.getContext('2d'), { w, h, shore, cell: CELL, t: calm ? 0 : now / 1000, night, tint, veil });
+    }
 
     /* ---------------------------------------------------------------- the loop: full rate, or nothing at all */
     let raf = 0, timer = 0, forget = 0, prev = 0;
@@ -821,7 +855,7 @@ export function mount(hm, cfg, calm, signal) {
       if (now >= wordAt && !writing && now - acted < QUIET) { wordAt = Infinity; spawnWord(now); }
       step(dt, now / 1000, writing ? 0.35 : 1);
       for (const c of pool) {drawOne(c);}
-      drawFx(now);
+      drawFx(now); water(now);
       if (!pool.length && !parts.length && !ripples.length && !queue.length) {   // everybody is out
         stop();
         forget = setTimeout(dropDrawings, FORGET);
@@ -885,7 +919,7 @@ export function mount(hm, cfg, calm, signal) {
     signal.addEventListener('abort', () => {
       io.disconnect(); ro.disconnect(); stop(); clearTimeout(forget);
       while (pool.length) {drop(0);}
-      parts.length = ripples.length = 0; drawFx(0);
+      parts.length = ripples.length = 0; drawFx(0); if (pond) { pond.remove(); pond.width = 0; pond = null; }
     });
 
     paint(); layout();

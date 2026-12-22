@@ -97,7 +97,7 @@ test('Finder keyboard navigation, nonadjacent selection, both Copy buttons and f
   await folder.press('F2');
   await page.getByRole('textbox', {name:'Rename folder'}).fill('North bank');
   await page.keyboard.press('Enter');
-  await expect(page.locator('.mt-heading h2')).toContainText('North bank');
+  await expect(page.locator('.tb-crumb h1')).toContainText('North bank');
 
   await page.getByRole('button', {name:'Shelf', exact:true}).click();
   const covers = page.locator('[data-act=m50-pick]');
@@ -181,7 +181,7 @@ catalogTest('processing overflow, populated status and kind filters and duplicat
   }
 
   // The fragment differs, but the local URL key is identical. Never press Add.
-  await page.getByLabel('Add material',{exact:true}).click();
+  await page.getByRole('button',{name:'Add material',exact:true}).click();
   const dialog = page.getByRole('dialog', {name:'Add material'});
   const field = dialog.getByLabel('Link or any text');
   await field.fill('https://example.invalid/tides#hours');

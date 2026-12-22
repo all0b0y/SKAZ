@@ -2,13 +2,14 @@ import { isPageHidden } from '../shared/visibility';
 import { AnimalLoader } from '../shared/AnimalLoader';
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
-import { get, go, report, send, Side, useData, useLook, useRoute } from '../core';
+import { get, go, Icon, report, send, Side, useData, useLook, useRoute } from '../core';
 import { Perch } from '../composer/Animals';
 import { $, $$, plural } from '../reference/core';
 import type { KbNotification as Notice, KbNotifyRule, KbNotifyRules } from '../types';
 import { Decision } from './Decision';
 import { hasTarget, open, path, refresh, useSection } from './data';
-import { DAY, DAYS, OPEN, TONE, clearHTML, header, side, tabs } from './reference';
+import { DAY, DAYS, OPEN, TONE, clearHTML, side } from './reference';
+import { Figure, Strip } from '../shell/Strip';
 
 const kinds: Array<KbNotifyRule['kind']> = ['decisions', 'materials_ready', 'connections', 'exports'];
 const rulesPath = '/kb/settings/notifications';
@@ -127,20 +128,23 @@ function NotificationList({p}: {p:Record<string,string>}) {
     const {act, i, v} = button.dataset;
     if (act === 'nb-filter') {go('notifications', {f:v === 'all' ? undefined : v});}
     if (act === 'nb-rule') {void toggle(Number(i));}
-    if (act === 'nb-read-all' && data) {void send('POST','/kb/notifications/read', {up_to_seq:data.cursor}).then(refresh, report);}
+  }
+  function readAll() {
+    if (data) {void send('POST','/kb/notifications/read', {up_to_seq:data.cursor}).then(refresh, report);}
   }
   return <>
     <Side>
       <div style={{display:'contents'}} onClick={handle} dangerouslySetInnerHTML={{__html:side(filter, unread, count, toggles)}}/>
       {rules.error && <button type="button" className="btn ghost sm" onClick={rules.reload}>{rules.error.message} · Retry</button>}
     </Side>
+    <Strip section="notifications" meta={unread ? <Figure value={unread} one="unread" many="unread"/> : <span>All read</span>}>
+      <button type="button" className="btn ghost sm" data-act="nb-read-all" disabled={!unread} onClick={readAll}><Icon name="check"/>Mark all read</button>
+    </Strip>
     <div className="pg"><div className="pg-in nb-pg" ref={page}>
-      <div style={{display:'contents'}} onClick={handle} dangerouslySetInnerHTML={{__html:header(unread)}}/>
       {data && <p className="nb-digest"><span className="nb-digest__k">At a glance</span>{' '}
         {latest ? <><a href="#" data-act="nb-open" data-id={latest.id} onClick={e => { e.preventDefault(); void open(latest).catch(report); }}>{latest.title}</a>{' · '}</> : null}
         {plural(data.updates, 'update', 'updates')}. {count ? (count === 1 ? 'One thing needs' : count + ' things need') + ' your decision.' : ''}
       </p>}
-      <div className="nb-tabs" onClick={handle} dangerouslySetInnerHTML={{__html:tabs(filter, count)}}/>
       <div id="nb-body">
         {waitingDecisions && <AnimalLoader size="panel" label="Loading notifications…"/>}
         {filter !== 'updates' && !waitingDecisions && <section className="nb-sec" id="nb-need">

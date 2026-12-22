@@ -17,6 +17,7 @@ import type { Edit } from './Controls';
 import { Inspector, Row, Shelf } from './Views';
 import { PublicationPopover } from '../explore/Publication';
 import { YearFilter } from '../shared/YearFilter';
+import { Strip } from '../shell/Strip';
 import type { Years } from '../shared/YearFilter';
 import './materials.css';
 
@@ -65,6 +66,19 @@ function Processing({total,scope,showAll}: {total: number; scope:Scope; showAll:
     </li>)}</ul>
     {data?.more && <button type="button" className="lnk" onClick={showAll}>Processing · {data.total??total}</button>}
   </section>;
+}
+
+/** The same bar over the list and over an open material: what the library holds, and the way to add to it. */
+function Bar({folder, up, count, ready}: {folder?: KbFolder; up?: () => void; count?: number; ready?: number}) {
+  const {p} = useRoute();
+  return <Strip section="materials" now={folder?.name} up={up} meta={count!==undefined && <>
+    <span><b>{count}</b>{quantity(count,'material').slice(String(count).length)}</span>
+    {ready!==undefined && <span><b>{ready}</b> {label('ready','готово')}</span>}
+  </>}>
+    <button type="button" className="btn fill sm" data-act="add-material" onClick={()=>addMaterial(p.f)}>
+      <Icon name="plus"/>{label('Add material','Добавить материал')}
+    </button>
+  </Strip>;
 }
 
 type BrowserProps = {q: string; folder?: KbFolder; stats?: Stats; setMenu: (menu: Menu | null) => void; menu: Menu | null;
@@ -201,6 +215,7 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag, onCounts}
   const rows = items.map(item => <Row key={item.id} item={item} finder={eventRef} shelf={shelf}
     picked={chosen.length ? finder.selected.has(item.id) : picked === item.id}/>);
   return <>
+    <Bar folder={folder} up={folder && (() => update({f:undefined,focus:undefined,sel:undefined}))} count={count} ready={p.f || filtered ? undefined : stats?.ready}/>
     <div className="mt50w" data-view={shelf ? 'shelf' : 'list'} data-pane={visible ? '1' : ''}
       onDragStart={e => {
         if (finder.isPending()) {
@@ -225,13 +240,6 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag, onCounts}
       }}>
         <div className="pg-in m50pg">
           {(shelf || visible) && <HalftoneSymbol cover/>}
-          <header className="mt-heading">
-            <h2>{label('Materials','Материалы')}{folder && <> <Icon name="chevron-right"/> {folder.name}</>}</h2>
-            {count!==undefined && <span className="pg-meta">{quantity(count,'material')}</span>}
-            <button type="button" className="btn fill sm" data-act="add-material" aria-label={label('Add material','Добавить материал')} onClick={()=>addMaterial(p.f)}>
-              <Icon name="plus"/>{label('Add material','Добавить материал')}
-            </button>
-          </header>
           {!!busyCount && (!query.status || query.status==='processing') && <Processing total={busyCount} scope={scope}
             showAll={()=>update({st:'processing',focus:undefined,sel:undefined})}/>}
           <div className="m50t">
@@ -341,15 +349,13 @@ export default function Materials() {
   }
   return <>
     <Side>
-      {p.m && <div className="sd-head"><button type="button" className="btn line sm" data-act="add-material"
-        onClick={()=>addMaterial(p.f)}><Icon name="plus"/>{label('Add material','Добавить материал')}</button></div>}
       <label className="field sd-search"><Icon name="search"/><input type="search" placeholder={label('Title, author or source','Название, автор или источник')}
         aria-label={label('Search materials','Поиск материалов')} maxLength={255} value={query} onChange={e => {
           setSearch({source: p.q, value: e.target.value});
           if (p.m) {navigate({q: e.target.value});}
         }}/></label>
       <div className="sd-list" aria-busy={folders.loading}>
-        <div className="sd-group mt-folders" onContextMenu={e => showFolder(e)}>Folders
+        <div className="sd-group" onContextMenu={e => showFolder(e)}>Folders
           <button type="button" className="ib sm" aria-label="New folder" onClick={()=>editFolder({op:'create'})}><Icon name="folder-plus"/></button>
         </div>
         <button type="button" className="sd-row" data-act="mt-folder" data-id="all" aria-current={!p.f ? 'true' : undefined}
@@ -392,6 +398,7 @@ export default function Materials() {
         </button>)}
       </div>
     </Side>
+    {p.m && <Bar up={() => navigate({})} count={stats.data?.total} ready={stats.data?.ready}/>}
     {p.m ? <Suspense fallback={<AnimalLoader size="page" label="Loading material…"/>}><Reader key={p.m} kind="material" id={p.m} seg={p.seg} onClose={() => navigate({})}/></Suspense>
       : <Browser key={JSON.stringify([q,p.f,p.st,p.mk,p.ms,p.focus,p.sel])} q={q} stats={stats.data}
         folder={folder} onCounts={setCounts} menu={menu} setMenu={setMenu} drag={rows => {drag.current = rows;}} update={update} edit={setEdit}/>}

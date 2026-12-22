@@ -13,7 +13,7 @@ function FolderMenu({ libraryId, folder, choose, anchor, close }: Props & { anch
     })
     return { items: rows.slice(0, 40), more: rows.length > 40 }
   }, 'Loading folders…')
-  return <Popover anchor={anchor} onClose={close} align="end" className="g54-folders" label="Folders" role="menu">
+  return <Popover anchor={anchor} onClose={close} className="g54-folders" label="Folders" role="menu">
     {[undefined, ...items].map((item, index) =>
       <button key={item?.id ?? ''} className="mi" type="button" role="menuitemradio" autoFocus={!index}
         aria-checked={item?.id === folder?.id} onClick={() => { close(); choose(item) }}
@@ -33,9 +33,9 @@ function FolderMenu({ libraryId, folder, choose, anchor, close }: Props & { anch
 export function FolderPicker({ libraryId, folder, choose }: Props) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   return <>
-    <button type="button" className="chip" aria-haspopup="menu" aria-expanded={!!anchor}
+    <button type="button" className="tb-pick" aria-haspopup="menu" aria-expanded={!!anchor}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <Icon name="folder" /><span>{folder?.name ?? 'All folders'}</span><Icon name="chevron-down" />
+      <span>{folder?.name ?? 'All folders'}</span><Icon name="chevron-down" />
     </button>
     {anchor && <FolderMenu anchor={anchor} libraryId={libraryId} folder={folder} choose={choose} close={() => setAnchor(null)} />}
   </>

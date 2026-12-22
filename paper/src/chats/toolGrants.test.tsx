@@ -13,7 +13,8 @@ vi.mock('../core',async () => {
     get:vi.fn(), send:vi.fn(), mark:vi.fn(), toast:vi.fn(), report:vi.fn() }
 })
 afterEach(() => vi.resetAllMocks())
-const show = () => screen.getByRole('button',{name:'Tool permissions in this chat'})
+const shield = 'Tool permissions in this chat'
+const show = () => screen.getByRole('button',{name:shield})
 
 it('refreshes after a decision, keeps Ask again on failure, clears Web too and isolates another chat', async () => {
   let web = true
@@ -40,14 +41,14 @@ it('refreshes after a decision, keeps Ask again on failure, clears Web too and i
   fireEvent.click(screen.getByRole('button',{name:'Ask again'}))
   await waitFor(()=>expect(screen.queryByText('Web allowed')).toBeNull())
   expect(capability).toHaveBeenCalledWith({op:'toolGrants.clear',chatId:'A'})
-  await waitFor(()=>expect(show().textContent).toBe(''))
+  await waitFor(()=>expect(screen.queryByRole('button',{name:shield})).toBeNull())
   count = 1
   invalidate('chats')
   await waitFor(()=>expect(show().textContent).toBe('1'))
   fireEvent.click(show())
   rerender(<WebGrant id="B"/>)
   expect(screen.queryByText('Ask again')).toBeNull()
-  expect(show().textContent).toBe('')
+  expect(screen.queryByRole('button',{name:shield})).toBeNull()
   await waitFor(()=>expect(capability).toHaveBeenCalledWith({op:'toolGrants.list',chatId:'B'}))
   expect(capability).not.toHaveBeenCalledWith({op:'toolGrants.clear',chatId:'B'})
 })

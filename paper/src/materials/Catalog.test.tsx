@@ -39,7 +39,7 @@ async function read(path:string,q:Parameters<typeof get>[1]={}){
   throw new Error('unexpected '+path);
 }
 beforeEach(()=>{
-  document.body.innerHTML='<div class="kb-app"><aside class="kb-side__in"></aside></div>';
+  document.body.innerHTML='<div class="kb-app"><div id="tb-mid"></div><aside class="kb-side__in"></aside></div>';
   go('materials');vi.resetAllMocks();vi.mocked(get).mockImplementation(read);vi.mocked(send).mockResolvedValue({id:null});
   vi.stubGlobal('IntersectionObserver',class {observe(){} disconnect(){}});
   vi.stubGlobal('ResizeObserver',class {observe(){} disconnect(){}});
@@ -270,7 +270,7 @@ it('does not let an interactive date action or a status row trigger unrelated op
 it('keeps the search field local, uses scoped totals, and clears an empty filter',async()=>{
   go('materials',{q:'does-not-exist'});
   await showEmpty();
-  expect(sel('.mt-heading').textContent).toMatch(/0 materials/);
+  expect(sel('.tb-meta').textContent).toMatch(/0 materials/);
   expect(screen.getByText('Search text in all materials')).toBeTruthy();
   fireEvent.click(screen.getByText('Clear filters'));
   await waitFor(()=>expect(row('b')).toBeTruthy());
@@ -291,8 +291,8 @@ it('ignores a late catalog response when switching to an empty folder',async()=>
   await screen.findByText('This folder is empty');
   await act(async()=>finish({items:all,total:2,more:false}));
   expect(screen.getByText('This folder is empty')).toBeTruthy();
-  expect(screen.getAllByLabelText('Add material')).toHaveLength(1);
-  expect(sel('.mt-heading').textContent).toMatch(/0 materials/);
+  expect(screen.getAllByText('Add material')).toHaveLength(1);
+  expect(sel('.tb-meta').textContent).toMatch(/0 materials/);
   expect(row('b')).toBeFalsy();
 });
 

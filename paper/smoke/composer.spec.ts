@@ -3,6 +3,8 @@ import { chatTest, test, studyTest, expect } from './fixture'
 chatTest('[perf:I03] returning to Chats reuses the agent label and opening the picker refreshes it', async ({ app, page }) => {
   const statuses = () => app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.action === 'statuses').length)
   const label = page.locator('.pk-btn__m')
+  // The app asks once more when the opened library finishes indexing.
+  await expect(page.locator('.kb-app')).toHaveAttribute('data-indexing', 'false')
   await expect(label).toHaveText('Paper Demo')
   const count = await statuses()
   expect(count).toBeGreaterThan(0)

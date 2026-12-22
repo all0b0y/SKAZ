@@ -9,13 +9,10 @@
 /* r054 J1 */
 .pop.m54-save { width:340px; max-width:calc(100% - 16px); }
 .m54-save .mi .t { overflow-wrap:anywhere; }
-.m54-saved { margin-top:8px; font-size:13.5px; color:var(--kb-muted); }
+.m54-saved { flex-basis:100%; margin-top:6px; font-size:13.5px; color:var(--kb-muted); }
 .m54-saved .animal-loader { margin-inline-end:5px; }
 
-/* Keep the reference dot sizing and spacing when the rail exceeds the viewport. */
+/* Keep the size and spacing of the ticks when the rail exceeds the viewport. */
 .ch .ch-rail { justify-content:safe center; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none; }
 .ch .ch-dot { flex:none; }
 .ch .ch-rail:has(> :nth-child(16)) { top:56px; pointer-events:auto; }
-.ch:has(.ch-find) .ch-rail:has(> :nth-child(16)) { top:110px; }
-
-.kb-app[data-section=chats] { grid-template-columns:minmax(0, 1fr); }

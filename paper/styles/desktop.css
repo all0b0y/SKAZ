@@ -1,12 +1,8 @@
-/* Native window controls occupy the placeholder in the supplied titlebar. */
-.kb-titlebar { -webkit-app-region: drag; user-select: none; }
-.kb-titlebar :is(button,input,a,[role=tab],.kb-tab,.kb-rec) { -webkit-app-region: no-drag; }
-.kb-lights { visibility: hidden; }
-[data-fullscreen=true] .kb-lights { display: none; }
-.kb-rail__item:is(:hover,:focus-visible) .kb-rail__label { opacity:1; clip-path:inset(0 round 12px); transition-delay:300ms; }
-.kb-titlebar, .kb-side, .kb-rail, .dialog, .pop { -webkit-user-select:none; }
-.kb-titlebar input, .dialog :is(pre,textarea,input), .pop :is(pre,input,textarea) { user-select:text; }
-.kb-rail__item[aria-current] .kb-rail__label { color:var(--kb-on-fill); }
+/* macOS draws its window buttons in the room .kb-lights leaves on the card. The bar and the wordmark's row move the window. */
+.kb-titlebar, .kb-lights, .sb-brand { -webkit-app-region: drag; user-select: none; }
+:is(.kb-titlebar,.sb-brand) :is(button,input,a,[role=tab],.kb-tab,.kb-rec) { -webkit-app-region: no-drag; }
+.kb-titlebar, .kb-sb, .dialog, .pop { -webkit-user-select:none; }
+.kb-titlebar input, .kb-sb input, .dialog :is(pre,textarea,input), .pop :is(pre,input,textarea) { user-select:text; }
 .kb-app .dialog:focus { outline:none; }
 .pop { max-height:calc(100% - 16px); overflow:auto; }
 .pop:has(.recp), .scrim ~ .pop { z-index:85; }
@@ -25,8 +21,7 @@ html[data-hidden=true] *, html[data-hidden=true] *::before, html[data-hidden=tru
 .paper-selection.paper-rename input { color:var(--kb-text); width:min(340px,42vw); border-radius:6px; background:var(--kb-raise); padding:6px; }
 .kb-app:has(.paper-rename) .paper-selection:not(.paper-rename) { visibility:hidden; }
 .paper-row { display:flex; gap:8px; align-items:center; }
-html[data-glass-field=on] .ch-dock .cmp { background:color-mix(in oklab,var(--kb-over) 97%,transparent); }
-html[data-glass-field=on] .ch-dock :is(.ch-dock__status,.qu) { background:var(--kb-bg); }
+html[data-glass-field=on] .ch-dock .cmp { background:color-mix(in oklab,var(--kb-over) 88%,transparent); backdrop-filter:blur(18px) saturate(1.3); }
 .kb-main > .view > .empty:only-child { justify-content:center; height:100%; }
 .kb-app .recp__row button.t { text-align:left; }
 .kb-rec .recp .t, .recp__row .t { overflow-wrap:anywhere; }

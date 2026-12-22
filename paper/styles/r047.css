@@ -41,19 +41,7 @@ html[data-glass=on] .kb-app { background: light-dark(color-mix(in oklab, var(--k
 [data-theme=light] :is(.btn:not(.fill, .accent, .line, .ghost, .danger), .chip:not(.line, [aria-pressed=true]), .seg) { background: transparent; box-shadow: inset 0 0 0 1px var(--kb-line-strong); }
 [data-theme=light] .btn.danger { background: transparent; box-shadow: inset 0 0 0 1px var(--kb-line-strong); }
 .kb-app mark, .s54-p mark { padding: .06em 0; background: light-dark(#e6e6f6, #35365a); color: inherit; border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-html[data-glass=on] .kb-rail .kb-badge, html[data-glass=on] .kb-rail .kb-wait { box-shadow: none; }
-html[data-glass=on] .kb-tab:hover, html[data-glass=on] .sd-row:hover { background: color-mix(in oklab, var(--kb-text) 7%, transparent); }
-
-/* ---------------------------------------------------------------- glass message field: answers scroll under it */
-html[data-glass-field=on] .ch-dock { grid-area: 1 / 1; align-self: end; z-index: 5; background: none; pointer-events: none; padding-top: 0; }
-html[data-glass-field=on] .ch-dock > * { pointer-events: auto; }
-html[data-glass-field=on] .ch-col { padding-bottom: calc(var(--dock-h, 140px) + 36px); }
-html[data-glass-field=on] .ch-rail { bottom: var(--dock-h, 140px); }
-html[data-glass-field=on] .ch-dock .cmp { background: color-mix(in oklab, var(--kb-over) 56%, transparent); }
-html[data-glass-field=on] .ch-dock__status,
-html[data-glass-field=on] .ch-dock .qu {
-  background: color-mix(in oklab, var(--kb-bg) 70%, transparent); }
-html[data-glass-field=on] .ch-dock__status { padding: 2px 10px; border-radius: 999px; }
+html[data-glass=on] .kb-tab:hover { background: color-mix(in oklab, var(--kb-text) 7%, transparent); }
 
 /* ---------------------------------------------------------------- one colour for real notifications only */
 .st { background: transparent; padding: 0; height: auto; color: var(--kb-muted); }
@@ -64,7 +52,7 @@ html[data-glass-field=on] .ch-dock__status { padding: 2px 10px; border-radius: 9
 .mst > i { background: var(--ink-faint); }
 .mst[data-tone=warn] > i, .mst[data-tone=accent] > i { background: var(--kb-muted); }
 .wk-st[data-tone=warn] { color: var(--kb-muted-strong); }
-.kb-tab .wait, .kb-rail .kb-wait { background: var(--kb-text); }
+.kb-tab .wait { background: var(--kb-text); }
 .cmp-ctx[data-level=high] circle.on { fill: var(--kb-text); }
 .rvw-g[data-g=hard] .rvw-g__l { color: var(--kb-muted-strong); }
 .rvw-done__dots i[data-g=hard] { background: var(--kb-muted); }
@@ -193,8 +181,6 @@ mark.fd { background: none; text-decoration: underline dotted var(--kb-muted); t
 .hm-mode { height: 28px; padding: 0 12px; color: var(--kb-muted); font-size: 13px; }
 .hm-mode[aria-checked=true] { color: var(--kb-text); }
 .hm-modes__ink { top: 2px; height: 28px; background: var(--kb-raise); }
-.hm-center .cmp { box-shadow: var(--edge-line); }
-.hm-center .cmp:focus-within { box-shadow: var(--edge-ink); }
 
 /* ---------------------------------------------------------------- line length (Settings → Window, reader Aa) */
 html[data-measure=narrow] { --kb-measure: 56ch; }

@@ -37,10 +37,11 @@ chatTest('restoring up to forty open chats keeps both rows inside the viewport',
       const widths = await page.evaluate(async () => {
         await document.fonts.ready;
         await new Promise(requestAnimationFrame);
-        return [window.innerWidth, ...Array.from(document.querySelectorAll('.kb-titlebar, .kb-body'),
-          node => node.getBoundingClientRect().width)];
+        const [app, bar, sheet] = Array.from(document.querySelectorAll('.kb-app, .kb-titlebar, .kb-body'),
+          node => node.getBoundingClientRect());
+        return [window.innerWidth, app?.width, document.documentElement.scrollWidth, (bar?.right ?? 0) - (sheet?.right ?? -1)];
       });
-      expect(widths, count + ' open chats at ' + width).toEqual([width, width, width]);
+      expect(widths, count + ' open chats at ' + width).toEqual([width, width, width, 0]);
       await expect(selected).toBeInViewport({ratio:1});
       await expect.poll(() => tabs.evaluate(row => {
         const box = row.getBoundingClientRect();

@@ -5,6 +5,7 @@ import { CHANNELS } from '../../electron/channels'
 import type { BbChatRequest, BbChatResponse, BbProviderRequest, BbProviderResult } from '../src/types'
 import { installChatBridge } from './chatBridge'
 import { chatTest as test, expect, studyTest } from './fixture'
+import { newChat } from './navigate'
 
 // Each test owns a temporary library and a disposable BB transport. Inspect
 // the requests received by the main process, including unexpected duplicates.
@@ -22,7 +23,7 @@ async function openNotes(page: Page) {
 test('the home field keeps typed text while switching focus without suggesting or sending questions', async ({ app, page }) => {
   const expected: Array<{searchRules:{mode:string};input:{text:string}}> = []
   for (const mode of ['library','materials','wiki','agent']) {
-    if (expected.length) {await page.locator('.sd-head').getByLabel('New chat').click()}
+    if (expected.length) {await newChat(page)}
     await expect(page.locator('.cmp--home')).toHaveAttribute('data-context-ready','true')
     const field = page.locator('textarea.cmp__field')
     const text = 'My draft for ' + mode

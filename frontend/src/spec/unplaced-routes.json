@@ -95,7 +95,6 @@
   "POST /kb/explore/repeat-checks/{check_id}/pause": "unplaced: repeat checks across the library (api/repeats.ts)",
   "POST /kb/explore/runs/{run_id}/cancel": "unplaced: Explore can continue an interrupted run but cannot cancel one.",
   "POST /kb/explore/runs/{run_id}/candidates/{candidate_id}/fits": "unplaced: Explore dismisses findings without rating individual candidates.",
-  "POST /kb/explore/runs/{run_id}/pause": "unplaced: Explore can continue an interrupted run but cannot pause one.",
   "POST /kb/explore/topics/sort": "unplaced: sorting topics (explore/clients.ts)",
   "POST /kb/export/items": "unplaced: export chosen items from a page or material (document/exportItems.tsx)",
   "POST /kb/freshness/link-checks": "unplaced: link checks: start, pause, continue (api/freshness.ts)",

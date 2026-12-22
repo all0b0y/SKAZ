@@ -8,7 +8,7 @@ import Graph from './index'
 
 vi.mock('../core', () => ({
   Icon: () => null, toast: vi.fn(), invalidate: vi.fn(), useLook: () => ({}), useRoute: () => ({ p: {} }),
-  useData: () => ({ data: { library_id: 'library' } }),
+  useData: () => ({ data: { library_id: 'library' } }), Titlebar: () => null, Side: () => null,
 }))
 vi.mock('../shared/network', () => ({ api: { request: vi.fn() } }))
 vi.mock('../chats/model', () => ({ capability: async () => ({ kind: 'ok' }) }))

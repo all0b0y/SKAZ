@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { chatTest, expect, studyTest, test } from './fixture';
+import { openSettings } from './navigate';
 
 const mod = process.platform==='darwin'?'Meta':'Control';
 const where = (page:Page,s:string) => expect(page.locator('.kb-app')).toHaveAttribute('data-section',s);
@@ -18,15 +19,27 @@ test('rail, title bar, command shortcuts, keyboard focus and recovery [perf:P04]
   await expect(graph).toHaveAccessibleName('Graph');
   await expect(graph.locator('use').first()).toHaveAttribute('href','#i-graph');
   await expect(page.locator('symbol#i-graph')).toHaveCount(1);
-  for (const section of ['materials','wiki','graph','explore','study','notifications','settings','chats']){
+  for (const section of ['materials','wiki','graph','explore','study','notifications','chats']){
     const button=page.locator('[data-rail='+section+']');
     await button.click();
     await where(page,section);
     await expect(button).toHaveAttribute('aria-current','page');
     await expect(page.locator('.kb-main .view')).not.toBeEmpty();
   }
+  await openSettings(page);
+  await where(page,'settings');
   await page.locator('[data-act=side-toggle]').click();
   await expect(frame).toHaveAttribute('data-side','closed');
+  // The folded panel is the same list of sections as icons, and the hidden one leaves the keyboard's path.
+  const rail=page.locator('.kb-rail');
+  await expect(page.locator('.kb-sb__wide')).toHaveAttribute('inert','');
+  await expect(page.locator('[data-rail=wiki]')).toHaveCount(1);
+  await expect(rail.locator('[data-rail=settings]')).toHaveAttribute('aria-current','page');
+  await expect(page.locator('[data-act=side-toggle]')).toBeFocused();
+  for (const section of ['materials','wiki','graph','explore','study','chats','notifications']){
+    await rail.locator('[data-rail='+section+']').click();
+    await where(page,section);
+  }
   await page.keyboard.press(mod+'+Backslash');
   await expect(frame).toHaveAttribute('data-side','open');
   await page.keyboard.press(mod+'+Comma');
@@ -34,16 +47,16 @@ test('rail, title bar, command shortcuts, keyboard focus and recovery [perf:P04]
   await page.keyboard.press(mod+'+n');
   await where(page,'chats');
   const bar=page.locator('.kb-titlebar__right');
-  await expect(bar.locator('button')).toHaveCount(2);
-  await expect(bar.getByRole('button',{name:'Search or ask ⌘K'})).toHaveText('');
+  await expect(bar.locator('button')).toHaveCount(1);
   await expect(bar.getByRole('button',{name:'Record'})).toHaveText('');
+  await expect(page.locator('.sb-brand').getByRole('button',{name:'Search or ask ⌘K'})).toHaveText('');
   await page.locator('.cmp [data-act=attach]').click();
   await page.getByRole('tab',{name:'New material'}).click();
   await expect(page.locator('.a9-drop')).toBeVisible();
   await page.keyboard.press('Escape');
   for(const open of [()=>page.keyboard.press(mod+'+i'),async()=>{
     await page.locator('[data-rail=materials]').click();
-    await page.locator('.sd-head').getByLabel('Add material').click();
+    await page.locator('[data-act=add-material]').click();
   }]){
     await open();
     await expect(page.locator('.scrim')).toContainText('Add material');

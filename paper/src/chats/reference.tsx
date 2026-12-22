@@ -17,17 +17,6 @@ export const WORD = { answering: 'Working', waiting: 'Needs you', new: 'New answ
 export const clock = (n: number) => (n < 60 ? `${n} s` : `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`);
 export const TAGS = { once: ['Allowed once', 'ok'], chat: ['Allowed in this chat', 'ok'], deny: ['Denied', 'danger'] } as const;
 
-// js/chat.js, chatMain()
-export function ChatActions({find, overview, exportChat}: {
-  find: () => void; overview: () => void; exportChat: () => void
-}) {
-  return <>
-    <button type="button" onClick={find} className="ib" data-act="find" data-tip="Find in chat" data-tip-pos="below" aria-label="Find in chat"><Icon name="search" /></button>
-    <button type="button" onClick={overview} className="ib" data-act="overview" data-tip="Chat overview" data-tip-pos="below" aria-label="Chat overview"><Icon name="align-left" /></button>
-    <button type="button" onClick={exportChat} className="ib" data-act="export" data-tip="Export" data-tip-pos="below" aria-label="Export"><Icon name="share" /></button>
-  </>
-}
-
 // js/chat.js, answerActsHTML(), with the Save to wiki action from r054 J1.
 export function AnswerActions({i, copy, wiki}: {
   i: number; copy?: () => void; wiki?: (anchor: HTMLElement) => void

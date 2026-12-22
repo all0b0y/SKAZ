@@ -55,7 +55,7 @@ async function captureCopy(app: ElectronApplication) {
 test('intake stages addresses locally, rejects malformed input and escapes titles', async ({page}) => {
   await materials(page);
   await expect(page.getByText('Your library is empty')).toBeVisible();
-  await page.getByLabel('Add material',{exact:true}).click();
+  await page.getByRole('button',{name:'Add material',exact:true}).click();
   const dlg = page.getByRole('dialog', {name: 'Add material'});
   const submit = dlg.locator('[data-act=ai-add]');
   await expect(submit).toBeDisabled();
@@ -88,7 +88,7 @@ test('intake stages addresses locally, rejects malformed input and escapes title
       return true;
     };
   });
-  await page.getByLabel('Add material',{exact:true}).click();
+  await page.getByRole('button',{name:'Add material',exact:true}).click();
   await dlg.getByText('Record instead').click();
   await expect(page.locator('body')).toHaveAttribute('data-record-requested','yes');
   await expect(dlg).toHaveCount(0);
@@ -258,7 +258,7 @@ test('[perf:P29] [perf:P31] [perf:P32] page boundaries, folded search, kind, sta
   await expect(page.locator('.rdr-title')).toHaveText('Journal 00');
   await closeReader(page);
   await expect(page.locator('.m50s__add button')).toHaveCount(0);
-  await page.getByLabel('Add material',{exact:true}).click();
+  await page.getByRole('button',{name:'Add material',exact:true}).click();
   await page.getByLabel('Link or any text').press('Escape');
   await page.locator('.m50t__v').getByLabel('List').click();
   await expect(rows.first()).toBeVisible();
@@ -272,14 +272,14 @@ test('folder menu, material picker, drag, multi-selection and destructive confir
   const dialog = page.locator('.scrim .dialog');
   await dialog.getByLabel('Name').fill('Field notes');
   await dialog.getByText('Create').click();
-  await expect(page.locator('.mt-heading h2')).toContainText('Field notes');
+  await expect(page.locator('.tb-crumb h1')).toContainText('Field notes');
   const folder = page.locator('[data-act=mt-folder]').filter({hasText: 'Field notes'});
   await folder.click({button: 'right'});
   await menu.getByText('Rename').click();
   await page.locator('.paper-rename input').fill('Field notes 2');
   await page.locator('.paper-rename').getByText('Save').click();
   await expect(folder).toContainText('Field notes 2');
-  await page.getByLabel('Add material',{exact:true}).click();
+  await page.getByRole('button',{name:'Add material',exact:true}).click();
   await stage(page, 'Folder preselected');
   await expect(dialog.getByLabel('Folder', {exact:true})).toHaveText('Field notes 2');
   await dialog.getByLabel('Folder', {exact:true}).click();
@@ -398,7 +398,7 @@ test('native picker, local .txt ingest and duplicate opening', async ({page, app
     dialog.showOpenDialog = async () => ({canceled:false, filePaths:[file]});
   }, local);
   const choose = async () => {
-    await page.getByLabel('Add material',{exact:true}).click();
+    await page.getByRole('button',{name:'Add material',exact:true}).click();
     await page.locator('[data-act=ai-files]').click();
     await expect(page.locator('.ai-it')).toContainText('field-observation.txt');
   };

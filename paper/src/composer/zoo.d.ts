@@ -24,7 +24,7 @@ export interface ZooController {
   leaveNow(): void
   act(): void
 }
-export function mount(home: HTMLElement, config: {on: boolean, species: Array<string>, size: string, count: string}, calm: boolean, signal: AbortSignal): ZooController | null
+export function mount(home: HTMLElement, config: {on: boolean, species: Array<string>, size: string, count: string, pond?: boolean}, calm: boolean, signal: AbortSignal): ZooController | null
 export function dropDrawings(): void
 export function thumbs(parent: HTMLElement, dark: boolean): void
 export function sprite(ctx: CanvasRenderingContext2D, drawing: Drawing, cell: number, dark: boolean, width: number, height: number, alpha?: number): number

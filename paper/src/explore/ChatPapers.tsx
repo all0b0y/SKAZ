@@ -72,7 +72,7 @@ export function usePaperChecks(run?:string) {
 
 type Check = (choice?:DecisionChoice)=>void
 
-function CheckActions({disabled, checking, check}:{disabled:boolean; checking:boolean; check:Check}) {
+export function CheckActions({disabled, checking, check}:{disabled:boolean; checking:boolean; check:Check}) {
   const options = useData('decisions', () => get<KbDecisions>('/kb/decisions'))
   const value = options.data
   const local = value?.local

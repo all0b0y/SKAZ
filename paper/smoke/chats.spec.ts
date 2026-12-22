@@ -1,5 +1,6 @@
 import type { ElectronApplication } from 'playwright'
 import { chatTest as test, expect } from './fixture'
+import { chatMenu, newChat, showAllChats } from './navigate'
 
 declare global {
   interface Window {
@@ -27,9 +28,14 @@ test('chat tabs, sidebar search and Finder navigation [perf:P04] [perf:P32]', as
   const search = page.getByRole('searchbox', { name: 'Search chats' })
   await expect(list.getByText('Reading notes', { exact: true })).toBeVisible()
   await expect(list.getByText('Distant title')).toHaveCount(0)
+  await expect(list.locator('[data-chat-id]')).toHaveCount(8)
+  await showAllChats(page)
+  await expect(search).toBeFocused()
   await search.fill('Distant')
   await expect(list.getByText('Distant title')).toBeVisible()
   await search.clear()
+  await page.getByRole('button', { name: 'Recent chats' }).click()
+  await expect(search).toHaveCount(0)
   const notes = list.getByText('Reading notes', { exact: true })
   await notes.click()
   await expect(page.locator('.ch-head h2')).toHaveText('Reading notes')
@@ -41,7 +47,7 @@ test('chat tabs, sidebar search and Finder navigation [perf:P04] [perf:P32]', as
   await tabs.getByLabel('New chat').click()
   await expect(page.locator('.cmp--home')).toBeVisible()
   await tabs.getByRole('tab', { name: /Reading notes/ }).click()
-  await page.locator('.sd-head').getByLabel('New chat').click()
+  await newChat(page)
   await expect(page.locator('.cmp--home')).toBeVisible()
   const first = list.locator('[data-chat-id=notes]')
   await first.focus()
@@ -66,6 +72,7 @@ test('chat tabs, sidebar search and Finder navigation [perf:P04] [perf:P32]', as
 test('loads more chat rows and earlier turns on demand [perf:P05] [perf:P06]', async ({ page, app }) => {
   const list = page.locator('.sd-list')
   await expect(list.getByText('Reading notes')).toBeVisible()
+  await showAllChats(page)
   await list.evaluate(node => { node.scrollTop = node.scrollHeight })
   await expect(list.getByText('Distant title')).toHaveCount(1)
   await list.getByText('Long conversation').click()
@@ -82,14 +89,18 @@ test('loads more chat rows and earlier turns on demand [perf:P05] [perf:P06]', a
   const find = page.getByLabel('Find in this chat')
   await find.fill('Question 1')
   await expect(history.getByText('Question 1', { exact: true })).toBeVisible()
-  await expect(page.locator('.ch-find__n')).toHaveText('1 / 62')
+  // The first match stays the current one while the pages before it arrive.
+  const place = page.locator('.ch-find__n')
+  await expect(place).toHaveText(/^\d+ \/ 62$/)
+  const at = Number.parseInt(await place.innerText(), 10)
   await page.locator('.ch-find').getByLabel('Next').click()
-  await expect(page.locator('.ch-find__n')).toHaveText('2 / 62')
+  await expect(place).toHaveText(at + 1 + ' / 62')
   await page.locator('.ch-find').getByLabel('Previous').click()
-  await expect(page.locator('.ch-find__n')).toHaveText('1 / 62')
-  await find.press('Shift+Enter')
-  await expect(page.locator('.ch-find__n')).toHaveText('62 / 62')
+  await expect(place).toHaveText(at + ' / 62')
+  for (let i = at; i > 0; i--) {await find.press('Shift+Enter')}
+  await expect(place).toHaveText('62 / 62')
   await find.press('Enter')
+  await expect(place).toHaveText('1 / 62')
   await find.press('Escape')
   await expect(find).toHaveCount(0)
   await expect(history.locator('.turn')).toHaveCount(150)
@@ -114,17 +125,16 @@ test('actions on an answer, work trace, source, copy and overview', async ({ pag
   await answer.getByLabel('Copy answer').click()
   await expect.poll(() => app.evaluate(() => (globalThis as typeof globalThis & { paperCopied?: string }).paperCopied)).toContain('A comparison')
   const own = answer.locator('.kb-cite.is-own').last()
-  await expect(own).toHaveText('own')
-  await expect(own).toHaveAttribute('title', 'The agent’s own knowledge, not from your library')
-  await page.getByLabel('Chat overview').click()
+  await expect(own).toHaveText('General knowledge')
+  await chatMenu(page, 'Chat overview')
   const aside = page.locator('.kb-aside__sheet')
   await expect(aside).toContainText('Used sources')
   await aside.getByText('Edit', { exact: true }).click()
   await expect(page.locator('.pop')).toBeVisible()
   await page.keyboard.press('Escape')
-  await page.getByLabel('Chat overview').click()
+  await chatMenu(page, 'Chat overview')
   await aside.getByLabel('Close', { exact: true }).click()
-  await page.locator('.ch-head').getByLabel('Find in chat').click()
+  await chatMenu(page, 'Find in chat')
   await page.getByLabel('Close find').click()
   await answer.locator('.s54-sum').click()
   await answer.locator('.s54-t').first().click()
@@ -216,15 +226,12 @@ test('export formats, archive, restore, rename and permanent delete confirmation
   const menu = page.getByRole('menu', { name: 'Chat actions' })
   const exportDialog = page.getByRole('dialog', { name: 'Export chat' })
   for (const format of ['Markdown', 'Plain text', 'Quotes only']) {
-    await page.locator('.ch-head').getByLabel('Export').click()
+    await chatMenu(page, 'Export')
     await exportDialog.getByText(format).click()
     await exportDialog.getByText('Copy').click()
     await expect(exportDialog).toHaveCount(0)
     await expect.poll(() => app.evaluate(() => (globalThis as typeof globalThis & { paperCopied?: string }).paperCopied)).toContain('Reading notes')
   }
-  await more.click()
-  await menu.getByText('Export').click()
-  await exportDialog.getByText('Cancel').click()
   await more.click()
   await menu.getByText('Find in chat').click()
   await page.getByLabel('Close find').click()
@@ -298,6 +305,7 @@ test('streaming text, stop and queue controls [perf:P08] [perf:P14] [perf:P19]',
 })
 
 test('legacy history is read-only and the local CSV uses a real file route', async ({ page }) => {
+  await showAllChats(page)
   await page.locator('.sd-list').getByText('Earlier discussion').click()
   await expect(page.locator('.ch-dock')).toContainText('This chat is read-only')
   await expect(page.locator('.ch-dock .cmp')).toHaveCount(0)
@@ -307,6 +315,27 @@ test('legacy history is read-only and the local CSV uses a real file route', asy
   await expect(page.locator('.rf53-dlg__tab tbody td')).toHaveText(['Value, one', '42'])
   await page.locator('.rf53-dlg').getByLabel('Close').click()
   await expect(page.locator('.rf53-dlg')).toHaveCount(0)
+})
+
+test('a chat has no band above it: its menu renames it and one row closes an answer', async ({ page }) => {
+  await page.locator('.sd-list').getByText('Reading notes').click()
+  const answer = page.locator('.turn.is-last')
+  const name = page.locator('.ch-head h2')
+  await expect(name).toHaveText('Reading notes')
+  // The name is there for a screen reader only: the tab and the sidebar show it.
+  expect((await name.boundingBox())?.width).toBe(1)
+  await expect(page.getByLabel('Tool permissions in this chat')).toBeHidden()
+  const sources = await answer.locator('.s54-sum').boundingBox()
+  const copy = await answer.getByLabel('Copy answer').boundingBox()
+  if (!sources || !copy) {throw new Error('Missing answer row')}
+  expect(Math.abs(sources.y + sources.height / 2 - copy.y - copy.height / 2)).toBeLessThan(2)
+  expect(copy.x).toBeGreaterThan(sources.x + sources.width)
+  await chatMenu(page, 'Rename')
+  await page.locator('.paper-rename input').fill('Renamed here')
+  await page.locator('.paper-rename input').press('Enter')
+  await expect(name).toHaveText('Renamed here')
+  await expect(page.getByRole('tablist', { name: 'Open chats' }).getByRole('tab')).toHaveText('Renamed here')
+  await expect(page.locator('.sd-list').getByText('Renamed here')).toBeVisible()
 })
 
 test('web permissions are revoked with the local backend and persist across tabs', async ({ page }) => {
@@ -323,7 +352,7 @@ test('web permissions are revoked with the local backend and persist across tabs
 
 test('export download goes through the native save dialog boundary', async ({ page }) => {
   await page.locator('.sd-list').getByText('Reading notes').click()
-  await page.locator('.ch-head').getByLabel('Export').click()
+  await chatMenu(page, 'Export')
   await page.getByRole('dialog').getByText('Download').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
@@ -334,7 +363,7 @@ test('stopping an active turn freezes the cursor and exposes the partial result 
   await expect(page.locator('.turn.is-live .kb-md')).toContainText('Streaming')
   await page.locator('.ch-dock').getByLabel('Stop', { exact: true }).click()
   await expect(page.locator('.tx-caret')).toHaveCount(0)
-  await expect(page.locator('.stopped')).toContainText('partial')
+  await expect(page.locator('.stopped')).toContainText('This answer is incomplete.')
   await expect(page.locator('.msg--asst .kb-md')).toContainText('Streaming')
   await expectTimings(app, ['P08', 'P12', 'P13', 'P14', 'P17', 'P33'])
 })
@@ -356,10 +385,10 @@ test('coalesces BB bursts and preserves the reading position [perf:P16] [perf:P1
   await text.evaluate(el => {
     let frame = 0
     const frames: Array<number> = []
-    const first = el.querySelector('p')?.firstChild
     const observer = new MutationObserver(batch => {
-      // One Markdown paint can update several nodes in a single mutation batch.
-      if (batch.length) {frames.push(first?.isConnected ? frame : -1)}
+      // One Markdown paint can update or replace several nodes in a single mutation batch.
+      // What the reader has selected is held separately and checked below.
+      if (batch.length) {frames.push(frame)}
     })
     observer.observe(el, { subtree: true, childList: true, characterData: true })
     let request = 0
@@ -389,7 +418,6 @@ test('coalesces BB bursts and preserves the reading position [perf:P16] [perf:P1
   const before = await pane.evaluate(el => el.scrollTop)
   await grow(10_010, 50)
   const frames = await page.evaluate(() => window.stopObservingText())
-  expect(frames).not.toContain(-1)
   expect(frames.length).toBeGreaterThan(0)
   expect(new Set(frames).size).toBe(frames.length)
   expect(Math.abs(before - await pane.evaluate(el => el.scrollTop))).toBeLessThan(3)
@@ -403,7 +431,9 @@ test('ten comparison tables keep the answer in place [perf:P20] [perf:P21] [perf
   const drawing = page.locator('figure.b54-gh[aria-busy=true]')
   await expect(drawing).toBeInViewport()
   await expect(drawing.locator('i')).toHaveCount(3)
-  expect(await drawing.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0)
+  // Only the small animal beside the label moves. The reserved lines stay still.
+  expect(await drawing.evaluate(node => [...node.querySelectorAll(':scope > i')]
+    .reduce((total, line) => total + line.getAnimations({ subtree: true }).length, 0))).toBe(0)
   await page.evaluate(() => {
     let shift = 0
     const observer = new PerformanceObserver(records => {

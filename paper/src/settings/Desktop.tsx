@@ -28,6 +28,7 @@ function Appearance() {
     'zoo-on': <AnimalsOptions row="zoo-on"/>,
     zoo: <AnimalsOptions row="zoo"/>,
     'zoo-size': <AnimalsOptions row="zoo-size"/>,
+    'zoo-scene': <AnimalsOptions row="zoo-scene"/>,
     'zoo-count': <AnimalsOptions row="zoo-count"/>,
     'text-size': <Seg label="Text size" value={look.size} items={[[ 's', 'Small'], ['m', 'Medium'], ['l', 'Large']]} onChange={size => setLook({size})}/>,
     density: <Seg label="Density" value={look.density} items={[[ 'compact', 'Compact'], ['comfortable', 'Comfortable'], ['spacious', 'Spacious']]} onChange={density => setLook({density})}/>,

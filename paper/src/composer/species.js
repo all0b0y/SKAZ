@@ -17,4 +17,6 @@ const SIZE_L = [['s', 'S'], ['m', 'M'], ['l', 'L'], ['xl', 'XL']];
 const COUNTS = { few: 4, some: 7, many: 11 };   // r054: fewer on the sheet (was 6 / 11 / 18)
 const COUNT_L = [['few', 'Few'], ['some', 'Some'], ['many', 'Many']];
 
-export { SPECIES, ORDER, GLOW, SIZES, SIZE_L, COUNTS, COUNT_L };
+const SCENE_L = [['pond', 'Pond'], ['sheet', 'Open sheet']];
+
+export { SPECIES, ORDER, GLOW, SIZES, SIZE_L, COUNTS, COUNT_L, SCENE_L };

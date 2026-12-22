@@ -15,7 +15,6 @@ import type { Conversation, Draft, Entry } from './model';
 import type { LiveText } from './stream'
 import { PendingTurn, TurnView } from './turn';
 import type { Pending } from './turn';
-import { ChatActions } from './reference'
 
 type Props = {
   conversation: Conversation; entry: Entry; pending?: Pending; live: LiveText; frozen: boolean
@@ -54,7 +53,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
   const [find, setFind] = useState(false)
   const [scan, setScan] = useState(false)
   const [overview, setOverview] = useState(false)
-  const [dialog, setDialog] = useState<'export' | 'delete'>()
+  const [dialog, setDialog] = useState<'export' | 'rename' | 'delete'>()
   const [menu, setMenu] = useState<HTMLElement>()
   const [pinTarget, setPinTarget] = useState<string>()
   const delivering = useRef(false)
@@ -131,29 +130,32 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
     } catch (error_) { report(error_) } finally { delivering.current = false; setWorking(false) }
   }
   const count = turns.length
+  const open = (name: 'export' | 'rename' | 'delete') => { setMenu(undefined); setDialog(name) }
   const controls = <>
     <button type="button" className="ib" data-tip="More" data-tip-pos="below" aria-label="More" aria-haspopup="menu"
       onClick={e => setMenu(menu ? undefined : e.currentTarget)}><Icon name="ellipsis" /></button>
     {menu && <Popover anchor={menu} onClose={() => setMenu(undefined)} align="end" role="menu" label="Chat actions">
       <button type="button" className="mi" onClick={toggleFind}><Icon name="search" /><span className="t">Find in chat</span><kbd>⌘F</kbd></button>
-      <button type="button" className="mi" onClick={() => { setMenu(undefined); setDialog('export') }}><Icon name="share" /><span className="t">Export</span></button>
+      {count > 0 && <button type="button" className="mi" onClick={() => { setMenu(undefined); setOverview(!overview) }}>
+        <Icon name="align-left" /><span className="t">Chat overview</span></button>}
+      <button type="button" className="mi" onClick={() => open('export')}><Icon name="share" /><span className="t">Export</span></button>
+      {!archived && <button type="button" className="mi" onClick={() => open('rename')}><Icon name="pencil" /><span className="t">Rename</span></button>}
       <div className="hr" />
       <button type="button" className="mi" disabled={locked} onClick={() => void archive()}>
         <Icon name={archived ? 'archive-restore' : 'archive'} /><span className="t">{archived ? 'Restore chat' : 'Archive chat'}</span></button>
-      <button type="button" className="mi danger" disabled={locked} onClick={() => { setMenu(undefined); setDialog('delete') }}>
+      <button type="button" className="mi danger" disabled={locked} onClick={() => open('delete')}>
         <Icon name="trash-2" /><span className="t">Delete permanently</span></button>
     </Popover>}
   </>
-  return <div className="ch" data-head="shown" data-title="hidden" ref={threadScreen}>
-    <header className="ch-head" onFocus={e => { if (e.currentTarget.parentElement) {e.currentTarget.parentElement.dataset.head = 'shown'} }}>
-      <div className="ch-head__t"><h2>{chat.title}</h2></div>
-      {writable && <span className="ch-meta ch-head__web"><WebGrant id={id} /></span>}
-      {count > 0 && <ChatActions find={toggleFind} overview={() => setOverview(!overview)}
-        exportChat={() => setDialog('export')} />}
+  return <div className="ch" ref={threadScreen}>
+    {/* The tab and the sidebar already show the chat's title. */}
+    <header className="ch-head">
+      <h2 className="vh">{chat.title}</h2>
+      {writable && <WebGrant id={id} />}
+      {find && <FindBar scroll={history.scroll} revision={history.messages.length} onScan={setScan}
+        loading={scan && history.hasOlder && !history.failure} onClose={toggleFind} />}
       {controls}
     </header>
-    {find && <FindBar scroll={history.scroll} revision={history.messages.length} onScan={setScan}
-      loading={scan && history.hasOlder && !history.failure} onClose={toggleFind} />}
     <div className="ch-scroll" ref={history.scroll} onScroll={history.onScroll} onKeyDown={history.keyScroll}
       onFocus={e => { if (e.target.closest('.q53:not([data-live])')) {setFollowing(false)} }}>
       <div className="ch-col">
@@ -173,7 +175,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
           const hasDecisions = latest || product || decisions.resolved.some(r => turn.answers.some(m => m.id === r.part.messageId))
           return <Fragment key={owner + '/' + turn.id}>
           {boundary && <ProviderBoundary engine={engine} model={model} />}
-          <TurnView turn={turn} index={index} first={index === 0 && !history.hasOlder} last={latest} chatId={id} engine={engine ?? chat.engine}
+          <TurnView turn={turn} index={index} last={latest} chatId={id} engine={engine ?? chat.engine}
             papers={papers.get(turn.id)} plan={latest ? chat.plan : undefined} retryFailed={latest && !!retryMessageId}
             legacy={conversation.source === 'archive'}
             onStop={latest && writable ? onStop : undefined}
@@ -216,7 +218,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
     {overview && <Overview conversation={{ ...conversation, chat: { ...chat, messages: history.messages } }}
       loading={history.hasOlder && !history.failure} onClose={() => setOverview(false)} />}
     {dialog === 'export' && <ExportDialog entry={entry} onClose={() => setDialog(undefined)} />}
-    {dialog === 'delete' && <ChangeDialog kind="delete" rows={[entry]} onClose={() => setDialog(undefined)} />}
+    {(dialog === 'rename' || dialog === 'delete') && <ChangeDialog kind={dialog} rows={[entry]} onClose={() => setDialog(undefined)} />}
     <Selection key={String(writable)} chatId={id} screen={threadScreen} readOnly={!writable} onSeek={setPinTarget} />
   </div>
 }

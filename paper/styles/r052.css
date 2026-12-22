@@ -1,8 +1,5 @@
 /* ================================================================ r052 «Бумага», раунд 10
-   1. Layers: one shape per row. The follow highlight takes the row's own corner curve and keeps off the current row;
-      the current row keeps its raised sheet on hover (the glass hover tint used to replace it). */
-html[data-glass] .sd-row:is([aria-current=true], [aria-current=page]):hover,
-.sd-row:is([aria-current=true], [aria-current=page]):hover { background: var(--kb-bg); }
+   1. Layers: one shape per row. The follow highlight takes the row's own corner curve and keeps off the current row. */
 .x-grp:has(> .fx50-hl[data-on]) .x-row:hover:not(.is-open) { background: transparent; }
 
 /* ---------------------------------------------------------------- 2. media viewers: video, slides, picture (media52.js) */

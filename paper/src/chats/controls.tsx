@@ -106,6 +106,7 @@ function ChatGrants({ id }: { id: string }) {
   const since = data?.granted_at ? ' since ' + formatDate(new Date(data.granted_at)) : ''
   return <>
     <button type="button" className="chat-grants" title={title} aria-label={title} aria-haspopup="dialog"
+      hidden={!count && !grants.error && !web.error && !tools}
       aria-expanded={!!tools} onClick={event => {setTools(event.currentTarget); grants.reload(); web.reload()}}>
       <Icon name="shield-check"/>{grants.error || web.error ? '!' : count || null}
     </button>
@@ -127,7 +128,7 @@ function ChatGrants({ id }: { id: string }) {
     </Popover>}
     {data?.allowed && <button type="button" className="wb53" aria-haspopup="dialog"
       aria-label={'Web search allowed in this chat' + since} onClick={e => setAnchor(e.currentTarget)}>
-      <i aria-hidden="true" />Web allowed
+      <Icon name="globe" />Web allowed
     </button>}
     {anchor && data?.allowed && <Popover className="wb53w" label="Web search in this chat" anchor={anchor} onClose={() => setAnchor(undefined)}>
       <div className="wb53-pop">

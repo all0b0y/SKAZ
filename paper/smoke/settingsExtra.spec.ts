@@ -6,6 +6,7 @@ import type { ElectronApplication } from 'playwright';
 import { CHANNELS } from '../../electron/channels';
 import type { BridgeRequest } from '../src/types';
 import { chatTest, expect, onboardingTest, test } from './fixture';
+import { openSettings } from './navigate';
 
 const row = (page:Page, id:string) => page.locator('#set-body [data-row="'+id+'"]');
 async function section(page:Page, tab:string) {
@@ -14,7 +15,7 @@ async function section(page:Page, tab:string) {
   await expect(item).toHaveAttribute('aria-current','true');
 }
 async function settings(page:Page, tab:string) {
-  await page.locator('.kb-rail [data-rail=settings]').click();
+  await openSettings(page);
   await section(page,tab);
 }
 async function library(page:Page) {

@@ -6,6 +6,7 @@ import type { Tab } from './catalog';
 
 import { elementTarget } from './controls';
 import { navHTML, results } from './nav';
+import { Strip } from '../shell/Strip';
 
 const Agents = lazy(() => import('./Agents'));
 const Defaults = lazy(() => import('./Defaults'));
@@ -41,7 +42,6 @@ function Navigation({ tab, row }: { tab: Tab; row?: string }) {
     });
   }, [showResults, query, row]);
   return <Side>
-    <div className="sd-head"><h2>Settings</h2></div>
     <label className="field sd-search"><Icon name="search"/><input type="search" placeholder="Search settings" aria-label="Search settings"
       id="set-q" autoComplete="off" value={query} onChange={e => setQuery(e.target.value)}
       onKeyDown={e => {
@@ -84,8 +84,8 @@ export default function Settings() {
   }, [tab, p.row]);
   return <>
     <Navigation tab={tab} row={p.row}/>
+    <Strip section="settings" now={title} meta={about[tab] && <span className="tb-say" title={about[tab]}>{about[tab]}</span>}/>
     <div className="pg"><div className="pg-in set-pg">
-      <header className="set-head"><h1 className="pg-title">{title}</h1>{about[tab] && <p>{about[tab]}</p>}</header>
       <div id="set-body" ref={body}><Suspense fallback={<AnimalLoader size="panel" label="Loading settings…"/>}><Body tab={tab} key={tab}/></Suspense></div>
     </div></div>
   </>;

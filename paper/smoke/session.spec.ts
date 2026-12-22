@@ -1,8 +1,9 @@
 import type { Page } from 'playwright';
 import { expect, studyTest, test } from './fixture';
+import { openSettings } from './navigate';
 
 async function settings(page:Page, tab: string) {
-  await page.locator('[data-rail=settings]').click();
+  await openSettings(page);
   await page.locator('#set-nav [data-v="'+tab+'"]').click();
 }
 

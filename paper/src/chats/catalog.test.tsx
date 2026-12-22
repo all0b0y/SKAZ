@@ -15,6 +15,7 @@ vi.mock('../core', async () => {
     SelectionBar:() => null, useLook:() => ({restore:true})}
 })
 vi.mock('./answer', () => ({}))
+vi.mock('../shell/OpenFolder', () => ({OpenFolder:() => null}))
 vi.mock('../shared/state', () => ({report:vi.fn()}))
 vi.mock('../shared/icons', () => ({Icon:() => null}))
 
@@ -30,9 +31,31 @@ beforeEach(() => {
   document.body.classList.add('kb-app')
 })
 afterEach(() => {
+  // The panel remembers for the whole window whether it shows the history.
+  const back = screen.queryByRole('button',{name:'Recent chats'})
+  if (back) {fireEvent.click(back)}
   document.body.classList.remove('kb-app')
   localStorage.removeItem('paper.openChatIds')
   vi.unstubAllGlobals()
+})
+
+const showHistory = () => fireEvent.click(screen.getByRole('button',{name:'All chats'}))
+const rowOf = (title:string) => screen.getByText(title,{selector:'.sd-row .t'}).closest('button')!
+
+it('shows the newest chats first, keeps an old open one among them and finds the rest in the history', () => {
+  const many = Array.from({length:12},(_, i) => ({...chat,id:'c'+i,title:'Chat number '+i,updated_at:'2026-12-'+(20-i)}))
+  api.useData.mockReturnValue({data:{rows:[...many,archive],next:null,bound:new Set()},reload:api.reload})
+  const view = render(<Catalog current={many[11]}/>)
+  const shown = () => [...view.container.querySelectorAll('[data-chat-id]')].map(row => row.getAttribute('data-chat-id'))
+  expect(shown()).toEqual(['c0','c1','c2','c3','c4','c5','c6','c11'])
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  showHistory()
+  expect(shown()).toEqual([...many.map(row => row.id),'archive'])
+  expect(document.activeElement).toBe(screen.getByRole('searchbox',{name:'Search chats'}))
+  fireEvent.click(screen.getByRole('button',{name:'Recent chats'}))
+  expect(shown()).toHaveLength(8)
+  view.rerender(<Catalog/>)
+  act(() => {window.dispatchEvent(new CustomEvent('paper:chats-removed',{detail:['c11']}))})
 })
 
 it('distinguishes a cold list, background work and a chat waiting for the user', () => {
@@ -64,6 +87,7 @@ it('only shows the pagination indicator while the next list page is actually fet
   api.useData.mockReturnValue({data:{rows:[chat],next,bound:new Set()},reload:api.reload})
   api.get.mockReturnValueOnce(new Promise(resolve => {finish=()=>resolve({chats:[archive]})}))
   const view = render(<Catalog/>)
+  showHistory()
   expect(view.container.querySelector('.animal-loader')).toBeNull()
   act(() => request())
   expect(view.container.querySelector('.sd-list .animal-loader')).toBeTruthy()
@@ -101,6 +125,8 @@ it('retains hits available from either search provider', async () => {
 
 it('keeps archive read-only across F2, Enter, double click and context menu', () => {
   render(<Catalog/>)
+  expect(screen.queryByText('Old answers')).toBeNull()
+  showHistory()
   const row = screen.getByText('Old answers').closest('button')!
   fireEvent.keyDown(row,{key:'F2'})
   fireEvent.keyDown(row,{key:'Enter'})
@@ -113,7 +139,7 @@ it('keeps archive read-only across F2, Enter, double click and context menu', ()
 
 it('opens a chat on Enter, leaves F2 for rename, and ignores composing keystrokes', () => {
   render(<Catalog current={chat}/>)
-  const row = screen.getByRole('button',{name:chat.title})
+  const row = rowOf(chat.title)
   fireEvent.keyDown(row,{key:'Enter',isComposing:true})
   fireEvent.keyDown(row,{key:'F2',isComposing:true})
   expect(api.go).not.toHaveBeenCalled()
@@ -132,8 +158,8 @@ it('closes a rename on navigation before the next snapshot and never restores fo
   const next = {...chat,id:'second',title:'Another QA'}
   api.useData.mockReturnValue({data:{rows:[chat,next],next:null,bound:new Set()},reload:api.reload})
   const view = render(<Catalog current={chat} routeId={chat.id}/>)
-  const first = screen.getByRole('button',{name:chat.title})
-  const second = screen.getByRole('button',{name:next.title})
+  const first = rowOf(chat.title)
+  const second = rowOf(next.title)
   first.focus()
   fireEvent.keyDown(first,{key:'F2'})
   fireEvent.change(screen.getByRole('textbox',{name:'Chat title'}),{target:{value:'Unsaved rename'}})
@@ -156,19 +182,20 @@ it('keeps a later rename open when a save to the previous route finishes', async
   const next = {...chat,id:'second',title:'Another QA'}
   api.useData.mockReturnValue({data:{rows:[chat,next],next:null,bound:new Set()},reload:api.reload})
   const view = render(<Catalog routeId={chat.id}/>)
-  fireEvent.keyDown(screen.getByRole('button',{name:chat.title}),{key:'F2'})
+  fireEvent.keyDown(rowOf(chat.title),{key:'F2'})
   fireEvent.change(screen.getByRole('textbox',{name:'Chat title'}),{target:{value:'A different title'}})
   await act(async () => {fireEvent.click(screen.getByRole('button',{name:'Save'}))})
   expect(api.api.bbChat).toHaveBeenCalledWith({op:'rename',chatId:chat.id,title:'A different title'})
   view.rerender(<Catalog routeId={next.id}/>)
-  fireEvent.keyDown(screen.getByRole('button',{name:next.title}),{key:'F2'})
+  fireEvent.keyDown(rowOf(next.title),{key:'F2'})
   await act(async () => {finish()})
   expect(screen.getByRole<HTMLInputElement>('textbox',{name:'Chat title'}).value).toBe(next.title)
 })
 
 it('allows Escape to cancel a rename when focus has moved outside its portal', () => {
   render(<Catalog/>)
-  const row = screen.getByRole('button',{name:chat.title})
+  showHistory()
+  const row = rowOf(chat.title)
   row.focus()
   fireEvent.keyDown(row,{key:'F2'})
   const search = screen.getByRole('searchbox')
@@ -186,7 +213,7 @@ it('allows Escape to cancel a rename when focus has moved outside its portal', (
 
 it.each([199,200,201,255])('matches the IPC name limit for %i characters', length => {
   render(<Catalog/>)
-  fireEvent.keyDown(screen.getByRole('button',{name:chat.title}), {key:'F2'})
+  fireEvent.keyDown(rowOf(chat.title), {key:'F2'})
   const input = screen.getByRole('textbox',{name:'Chat title'})
   expect(input.getAttribute('maxlength')).toBe('200')
   fireEvent.change(input, {target:{value:'a'.repeat(length)}})

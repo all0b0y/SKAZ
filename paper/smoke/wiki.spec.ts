@@ -103,7 +103,7 @@ test('filter on the server, incrementally load both lists, rename, preview and s
   await expect(page.locator('.as-body')).toContainText('Unique bluebells');
   await page.locator('.as-body').getByText('Open page').click();
   await expect(page.locator('.wk-page')).toContainText('Chapter 000');
-  await page.locator('.wk-crumbs').getByText('Wiki').click();
+  await page.locator('.tb-crumb').getByRole('button', {name:'Wiki'}).click();
   await search.fill('');
   await rows.first().click({button:'right'});
   await page.locator('.pop').getByText('Rename').click();
@@ -127,7 +127,7 @@ test('filter on the server, incrementally load both lists, rename, preview and s
 
 studyTest('open cited claim, source and backlink without leaving the local library', async ({page}) => {
   await page.locator('[data-rail=wiki]').click();
-  await expect(page.locator('.pg-head .pg-meta > span')).toHaveText(['1 page', '1 citation', '0 disputed claims']);
+  await expect(page.locator('.tb-meta > span')).toHaveText(['1 page', '1 citation', '0 disputed claims']);
   await page.locator('.wk-index').getByText('Field notes', {exact:true}).click();
   const view = page.locator('.wk-page');
   await view.getByText('Write', {exact:true}).click();

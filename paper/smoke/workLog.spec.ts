@@ -1,13 +1,14 @@
 import { appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from './fixture';
+import { openSettings } from './navigate';
 import { CHANNELS } from '../../electron/channels';
 import type { BridgeRequest } from '../src/types';
 
 test('J7 combines /logs with local timings, newest first, without provider payloads', async ({page,app}) => {
   const now = Date.now();
   await page.evaluate(() => window.skazPaper.timings([{metric:'P08',ms:14}]));
-  await page.locator('.kb-rail [data-rail=settings]').click();
+  await openSettings(page);
   await app.evaluate(({ipcMain}, {channel,now}) => {
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, (_event,input:BridgeRequest) => {
@@ -61,7 +62,7 @@ test('J7 shows only recent, completed chat stages in Privacy', async ({page, dir
   expect(recent.map(entry => entry.metric)).toEqual(['P15','P14.opencode','P13','P12','P11.hermes','P10.codex','P09','P08']);
   expect(recent.at(-1)).toEqual({metric:'P08', ms:24.6, at});
   expect(JSON.stringify(recent)).not.toContain(other);
-  await page.locator('.kb-rail [data-rail=settings]').click();
+  await openSettings(page);
   const privacy = page.locator('#set-nav [data-v=privacy]');
   await privacy.click();
   const table = page.getByRole('table', {name:'Activity log'});

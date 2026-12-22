@@ -607,7 +607,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       {mirrored && <Mirror tokens={draft.tokens} text={draft.text} field={field} at={mention?.at} setAnchor={setAnchor}/>}
       <MessageField field={field} text={draft.text} expanded={!!mention} events={events}
         className={'cmp__field' + (mirrored ? ' m50-field' : '') + (draft.tokens.length ? ' m50-has' : '')}
-        placeholder={draft.pin ? 'Ask about the selection…' : chat?.id ? modes[focus.focus.mode].ph : modes[focus.focus.mode].ph.replace(' · / for tools','')}/>
+        placeholder={draft.pin ? 'Ask about the selection…' : home ? modes[focus.focus.mode].ph.replace(' · / for tools','') : 'Reply… · @ to reference · / for tools'}/>
       <div className="cmp__bar">
         <button type="button" className="ib sm" data-act="attach" aria-expanded={open?.name === 'attach'} data-tip="Reference a material" aria-label="Reference a material" onClick={e => toggle('attach',e.currentTarget)}><Icon name="plus"/></button>
         <button type="button" ref={focusButton} className="cmp-focus" data-act="focus" aria-expanded={open?.name === 'focus'} data-narrowed={focus.focus.mode !== 'library' || !!focus.sources.length}

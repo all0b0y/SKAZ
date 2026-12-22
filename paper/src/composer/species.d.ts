@@ -5,3 +5,4 @@ export const SIZES: Record<string,number>
 export const SIZE_L: Array<[string,string]>
 export const COUNTS: Record<string,number>
 export const COUNT_L: Array<[string,string]>
+export const SCENE_L: Array<[string,string]>

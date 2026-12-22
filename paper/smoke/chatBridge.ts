@@ -156,14 +156,15 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
     ] }
     notes.plan = { ...plan.plan, sourceSeq: 4, steps: [...plan.plan.steps, { text: 'Share the results', status: 'pending' }] }
     const permissions = add('permissions', 'Permissions')
-    append(permissions, 'user', 'Check the source and suggest a correction')
+    // The request id ties both permissions to this question, as the service does.
+    append(permissions, 'user', 'Check the source and suggest a correction').bbRequestId = 'permissions-request'
     permissions.state = 'answering'
     permissions.waiting_for_user = true
     const product: Array<BbProductInteraction> = [
-      { id: 'web', kind: 'web_search', title: 'Search the web?', detail: 'Reading seminar', status: 'pending', effect: null,
+      { id: 'web', requestId: 'permissions-request', kind: 'web_search', title: 'Search the web?', detail: 'Reading seminar', status: 'pending', effect: null,
         decisions: ['allow', 'allow_chat', 'deny'], undoable: false, webSearch: { query: 'Reading seminar', engine: 'codex',
           links: [{ title: 'Reading group', url: 'https://example.invalid/', site: 'Example' }] } },
-      { id: 'fix', kind: 'wiki_edit', title: 'Correct the summary?', detail: null, status: 'pending', effect: null,
+      { id: 'fix', requestId: 'permissions-request', kind: 'wiki_edit', title: 'Correct the summary?', detail: null, status: 'pending', effect: null,
         decisions: ['allow', 'deny'], undoable: false, wikiFix: { before: 'First reading', after: 'Second reading', reason: 'Correct the order' } },
     ]
     const math = add('math', 'Fifty formulas')
@@ -422,6 +423,7 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
           chat.state = 'idle'
           append(chat, 'user', item.text)
           append(chat, 'assistant', 'Queued answer')
+          return { kind: 'done', delivery: 'sent' }
         }
       }
       if (request.op === 'stop') {

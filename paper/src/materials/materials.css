@@ -9,19 +9,12 @@
 }
 
 /* Catalog and inspector share the same neutral selection and compact labels. */
-.mt-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 20px; }
-.mt-heading h2 { min-width: 0; margin: 0; font: 620 21px/1.25 var(--kb-font-display); letter-spacing: -.02em;
-  overflow-wrap: anywhere; --is: 15px; }
-.mt-heading h2 svg { display: inline-block; vertical-align: middle; color: var(--kb-muted); }
-.mt-heading .btn { margin-left: auto; }
-.mt-heading .pg-meta { margin: 0; }
-.mt-folders { justify-content: space-between; }
 .m50pg .mt-table, .mt50w[data-pane="1"] .m50pg .mt-table { min-width: min(520px, 100%); }
 .mt50w[data-pane="1"] .m50pg .mt-table :is(th,td):last-child { display: table-cell; }
 .m50pg .mt-material { min-width: 156px; }
 .m50pg .mt-sub, .m50pg .mt-name, .m50p__t, .m50p__by { overflow-wrap: anywhere; }
 .m50pg .mt-size { white-space: normal; }
-.m50pg .mt-table th, .m50p__in .m50p__h, .mt-heading .pg-meta {
+.m50pg .mt-table th, .m50p__in .m50p__h {
   font: 550 11px/1.4 var(--kb-font-mono, monospace); text-transform: uppercase; letter-spacing: .05em;
   color: var(--kb-muted-strong);
 }

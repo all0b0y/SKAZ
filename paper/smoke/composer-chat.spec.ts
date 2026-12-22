@@ -56,7 +56,7 @@ test('agent, model, reasoning choices and restrictions in a bound chat', async (
   await expect(picker).toContainText('Start a new chat to use a different agent.')
   await picker.getByText('Paper Second',{exact:true}).click()
   await expect(button).toContainText('Paper Second')
-  await page.locator('.ch-head h2').click()
+  await page.locator('.turn.is-last .prompt-bubble').click()
   await expect(picker).toHaveCount(0)
 })
 

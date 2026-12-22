@@ -1,4 +1,5 @@
 import { expect, test } from './fixture';
+import { openSettings } from './navigate';
 
 const linear = (n: number) => n <= 10 ? n / 3294.6 : ((n / 255 + .055) / 1.055) ** 2.4;
 function luminance([red, green, blue]: Array<number>) {
@@ -10,7 +11,7 @@ test('A5 · native theme follows SKAZ and the light frame stays warm on a dark d
   // Clear Playwright's default light override to exercise Electron's system preference.
   await page.emulateMedia({colorScheme:null});
   await expect.poll(native).toBe('light');
-  await page.locator('.kb-rail [data-rail=settings]').click();
+  await openSettings(page);
   await page.locator('#set-nav [data-v=look]').click();
   const theme = page.locator('#set-body [data-row=theme]');
   await theme.getByRole('radio', {name:'Dark'}).click();

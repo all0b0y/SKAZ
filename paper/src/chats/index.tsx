@@ -245,7 +245,7 @@ function Session({ id, conversation, entry, error, reload }: {
     <div style={{ display: pending ? 'none' : 'contents' }}>
       <Composer home chat={chat} adoptable={conversation?.source === 'adoptable'} busy={false} onSend={submit} onStop={handleStop} />
     </div>
-    {pending && <div className="ch" data-head="shown">
+    {pending && <div className="ch">
       <div className="ch-scroll"><div className="ch-col"><PendingTurn pending={pending} frozen={frozen} /></div></div>
       <div className="ch-dock">
         <button type="button" className="btn line sm" disabled={frozen} onClick={handleStop}><Icon name="square" />{frozen ? 'Stopping…' : 'Stop'}</button>

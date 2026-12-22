@@ -5,12 +5,14 @@ import { AnimalLoader } from '../shared/AnimalLoader'
 import type { KbFolder, KbGraph, KbLibrary } from '../types'
 import { cachedGraph, loadGraph } from './data'
 import { FolderPicker } from './FolderPicker'
+import { PageList } from './PageList'
 import { graphView } from './graphView'
 import type { Places } from './graphView'
 import { readInk } from './ink'
 import { PageCard, selection } from './PageCard'
 import type { Selection } from './PageCard'
 import { loadPlaces, savePlaces } from './places'
+import { Figure, Strip } from '../shell/Strip'
 import './graph.css'
 
 function onlyConcepts(graph: KbGraph): KbGraph {
@@ -155,21 +157,15 @@ function GraphScreen({ libraryId, initialPage, indexing }: Scope) {
     event.preventDefault()
   }
   return <div className="g54">
-    <div className="g54-top">
-      <h1>Graph</h1>
-      <label className="field"><Icon name="search" />
-        <input placeholder="Find a page" aria-label="Find a page" data-gq="" value={query}
-          disabled={!data?.nodes.length || !!empty} onChange={event => search(event.target.value)}
-          onKeyDown={event => {
-            if (event.key === 'Enter' && page && !event.nativeEvent.isComposing) {openPage(page.node.id)}
-          }} />
-      </label>
-      <span className="seg">
+    <Strip section="graph" now={<FolderPicker libraryId={libraryId} folder={folder} choose={target => filter(concepts, target)} />}
+      up={() => filter(false)} meta={data && !empty && <><Figure value={data.nodes.length} one="page" /><Figure value={data.edges.length} one="link" /></>}>
+      <span className="seg" role="group" aria-label="Show">
         <button type="button" aria-pressed={!concepts} data-gf="all" onClick={() => filter(false, folder)}>All</button>
         <button type="button" aria-pressed={concepts} data-gf="c" onClick={() => filter(true, folder)}>Concepts</button>
       </span>
-      <FolderPicker libraryId={libraryId} folder={folder} choose={target => filter(concepts, target)} />
-    </div>
+    </Strip>
+    <PageList graph={empty ? undefined : data} query={query} selected={page?.node.id} search={search}
+      choose={choose} open={() => { if (page) {openPage(page.node.id)} }} />
     {error && !graph ? <div className="empty" role="alert">
       <p>{error}</p><button type="button" className="btn sm" onClick={() => retry(attempt + 1)}>Try again</button>
     </div> : !data ? <AnimalLoader size="page" label="Loading graph…"/>

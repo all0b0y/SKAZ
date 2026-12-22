@@ -57,6 +57,7 @@ export function ClosedQuestion({ part, who, send }: {
           <span className="q53__t"><span className="q53__l">{o.label}
             {o.recommended && <span className="q53__rec">recommended</span>}</span>
             {o.description && <span className="q53__d">{o.description}</span>}</span>
+          <Icon name="arrow-right" className="q53__go" />
         </button>
       </li>)}</ol>
       {part.allow_other && <form className="q53__other" data-q53-other="" onSubmit={e => {

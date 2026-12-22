@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
 test('overview, preview source chips, controls and archive', async ({ page }) => {
   await expect(page.locator('.s50w__d')).toHaveCount(7);
   await expect(page.locator('.sm-fc__c')).toHaveCount(14);
-  await page.locator('.sm-pg').getByRole('button', { name: 'New', exact: true }).click();
+  await page.locator('.kb-titlebar').getByRole('button', { name: 'New', exact: true }).click();
   const dialog = page.locator('.w51nd');
   await expect(dialog.getByText('Make 20 cards')).toBeDisabled();
   await dialog.getByRole('radio', { name: 'Test' }).click();
@@ -40,7 +40,7 @@ test('overview, preview source chips, controls and archive', async ({ page }) =>
   await source.press('Backspace');
   await expect(dialog.getByText('Make the cards')).toBeDisabled();
   await dialog.getByText('Cancel').click();
-  await page.locator('.sd-head').getByLabel('New', { exact: true }).click();
+  await page.locator('[data-act=w51-deck]').click();
   await dialog.getByLabel('Close').click();
   await page.locator('.sm-table').getByText('Archive cards').click();
   await page.getByText('Restore', { exact: true }).click();

@@ -1,4 +1,5 @@
 import { chatTest as test, expect } from './fixture'
+import { newChat } from './navigate'
 
 declare global {
   interface Window {
@@ -22,7 +23,7 @@ test('C1, C2 and C4 share a one-second clock without blinking or repainting idle
   await expect(page.locator('.turn.is-last')).toContainText('Thank you')
   await expect(row.locator('.w54-wait')).toHaveCount(0)
   await expect(waiting.locator('.w54-wait')).toHaveCount(0)
-  await page.locator('.sd-head').getByLabel('New chat').click()
+  await newChat(page)
   await page.locator('.cmp--home .cmp__field').fill('New question')
   await page.locator('.cmp--home .cmp-go').click()
   await expect(page.locator('.tx-live')).toContainText('Streaming ' + 'answer '.repeat(12).trim())

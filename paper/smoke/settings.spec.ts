@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixture';
+import { openSettings } from './navigate';
 
 const row = (page:Page,id:string) => page.locator('#set-body [data-row="'+id+'"]');
 const body = (page:Page) => page.locator('#set-body');
@@ -7,7 +8,7 @@ const select = async (page:Page,id:string) => {
   const item = page.locator('#set-nav [data-v="'+id+'"]');
   await item.click();
   await expect(item).toHaveAttribute('aria-current','true');
-  await expect(page.locator('.set-head h1')).toHaveText(await item.locator('.t').innerText());
+  await expect(page.locator('.tb-crumb h1')).toHaveText(await item.locator('.t').innerText());
 };
 async function toggle(button:Locator, target?:boolean) {
   await expect(button).toBeEnabled();
@@ -29,7 +30,7 @@ async function cancel(page:Page) {
 }
 
 test.beforeEach(async ({page}) => {
-  await page.locator('.kb-rail [data-rail=settings]').click();
+  await openSettings(page);
   await expect(page.locator('#set-nav button')).toHaveCount(14);
 });
 
@@ -56,7 +57,7 @@ test('Appearance and Window apply and survive navigation',async ({page})=>{
   await select(page,'look');
   const sw = row(page,'zoo-on').getByRole('switch');
   await toggle(sw,true);
-  for (const id of ['pv-icons','theme','base','accent','text-size','density','motion','sounds','zoo-size','zoo-count']) {
+  for (const id of ['pv-icons','theme','base','accent','text-size','density','motion','sounds','zoo-scene','zoo-size','zoo-count']) {
     const choices = row(page,id).getByRole('radio');
     await expect(choices.first()).toBeVisible();
     for (const option of await choices.all()) {

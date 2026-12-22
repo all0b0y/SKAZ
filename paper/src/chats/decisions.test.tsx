@@ -121,7 +121,7 @@ it('says what a wiki change does: the new title, the links, the text, and its ow
   const removed = wikiCard({...none, action:'delete', linkingPages:1, changes:[{op:'remove', before:'Предел КПД.', after:null}]}, ['allow','deny'])
   expect(removed).toContain('Delete the page “Цикл Карно”?')
   expect(removed).toContain('1 page links here. Those links will become plain text. You can undo this.')
-  expect(screen.getAllByRole('button').map(b => b.dataset.decision)).toEqual(['deny','once'])
+  expect(screen.getAllByRole('button').map(b => b.dataset.decision)).toEqual(['once','deny'])
   cleanup()
   const added = wikiCard({...none, action:'create', changes:[{op:'add', before:null, after:'Предел **КПД**.'}]})
   expect(added).toContain('Предел КПД.')

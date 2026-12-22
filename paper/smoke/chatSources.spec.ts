@@ -1,5 +1,6 @@
 import { chatTest as test, expect } from './fixture'
 import { addCitationSamples } from './chatBridge'
+import { chatMenu } from './navigate'
 
 test('one material citation highlights the source and disables both steps', async ({page}) => {
   await page.locator('.sd-list').getByText('Reading notes').click()
@@ -62,7 +63,7 @@ test('answer and overview traverse their own available passages and append a ref
   const before = await draft.inputValue()
   const attachments = page.locator('.ch-dock .cmp-mention')
   await expect(attachments).toHaveText('Colour handout')
-  await page.getByLabel('Chat overview').click()
+  await chatMenu(page, 'Chat overview')
   await sheet.getByText('Earlier handout',{exact:true}).click()
   await expect(meta).toContainText('Source 1 of 3')
   await expect(quote).toHaveText('First observation')

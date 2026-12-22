@@ -139,8 +139,9 @@ function NextPage({onVisible}: {onVisible: () => void}) {
   return <div ref={marker} aria-hidden="true" style={{height: 1}} />;
 }
 
-export function useFolders(q = '') {
-  return usePages<KbFolder>('folders:paper:' + q, async after => {
+/** A list that stays on screen keeps a cache of its own, so a picker opened over it still reads fresh folders. */
+export function useFolders(q = '', cache = 'folders:paper:') {
+  return usePages<KbFolder>(cache + q, async after => {
     const rank = after?.id === INBOX ? 0 : after?.id === 'fld-explore' ? 1 : after?.system ? 2 : 3;
     const rows = await get<Array<KbFolder>>('/kb/folders', {
       limit: 41, q: q || undefined, after_key: after?.name, after_id: after?.id, after_rank: after ? rank : undefined,

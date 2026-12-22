@@ -6,8 +6,12 @@ import type { KbArchivedChats, KbChatSummary } from '../types'
 import { archiveConversation, chatTitle, copy, day, exportConversation } from './model'
 import type { Entry } from './model'
 import { ChangeDialog } from './dialogs'
+import { OpenFolder } from '../shell/OpenFolder'
 
 const PAGE = 36
+/** Chats the panel shows before the whole history is asked for. */
+const RECENT = 8
+let showsAll = false
 type Cursor = { offset: number | null; legacy: KbChatSummary | null | undefined; archive: number | null }
 type Page = { rows: Array<Entry>; next: Cursor | null; bound: Set<string>; warning?: Error }
 const start: Cursor = { offset: 0, legacy: undefined, archive: PAGE }
@@ -55,12 +59,12 @@ function useCatalog(query: string) {
   const { data: first, error, reload } = useData('chats:catalog:' + query, () => loadPage(query))
   const [result, setResult] = useState<{ first: Page; page: Page }>()
   const current = result?.first === first ? result?.page ?? first : first
-  const end = useRef<HTMLDivElement>(null)
+  // The history opens after the list has loaded, so its end can appear at any time.
+  const [target, end] = useState<HTMLDivElement | null>(null)
   const [fetching, setFetching] = useState<Page>()
   const [failed, setFailure] = useState<{ page: Page; reason: Error }>()
   const failure = failed && failed.page === current ? failed.reason : undefined
   useEffect(() => {
-    const target = end.current
     if (!target || !first || !current?.next || failure) {return}
     let disposed = false
     const observer = new IntersectionObserver(records => {
@@ -75,7 +79,7 @@ function useCatalog(query: string) {
     }, { root: target.parentElement, rootMargin: '200px' })
     observer.observe(target)
     return () => { disposed = true; observer.disconnect() }
-  }, [first, current, query, failure])
+  }, [target, first, current, query, failure])
   return { first, end, page: current, loadingMore: !!current && fetching === current,
     error: error ?? failure ?? current?.warning, reload: () => { setFailure(undefined); reload() } }
 }
@@ -116,6 +120,13 @@ async function copyChats(rows: Array<Entry>) {
     }
   }
   await copy(content.join('\n\n'))
+}
+
+/** The newest chats, with the open one among them however old it is. */
+function recent(rows: Array<Entry>, current?: Entry) {
+  const list = rows.filter(row => !row.archived).slice(0, RECENT)
+  if (!current || list.some(row => row.id === current.id)) {return list}
+  return [...list.slice(0, RECENT - 1), current]
 }
 
 const openChat = (c: string) => go('chats', { c })
@@ -283,10 +294,20 @@ function status(entry: Entry, active: boolean) {
   return !active && entry.unread ? 'new' : undefined
 }
 
+const clock = new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit', hourCycle: 'h23' })
+const month = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' })
+function shortDate(value: string) {
+  const at = new Date(value)
+  if (Number.isNaN(+at)) {return ''}
+  return (at.toDateString() === new Date().toDateString() ? clock : month).format(at)
+}
+
 type Change = { kind: 'rename' | 'delete'; rows: Array<Entry> }
 export default function Catalog({ current, routeId = current?.id }: { current?: Entry; routeId?:string }) {
+  const [all, setAll] = useState(showsAll)
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
+  const field = useRef<HTMLInputElement>(null)
   const [change, setChange] = useState<Change>()
   const [menu, setMenu] = useState<{ row: Entry; anchor: HTMLElement }>()
   const [working, setWorking] = useState(false)
@@ -295,12 +316,13 @@ export default function Catalog({ current, routeId = current?.id }: { current?: 
     return () => window.clearTimeout(timer)
   }, [search])
   const { first, page, end, loadingMore, error, reload } = useCatalog(query)
-  const rows = useMemo(() => ordered(new Map(page?.rows.map(row => [row.id, row])), query, current), [page, current, query])
+  const history = useMemo(() => ordered(new Map(page?.rows.map(row => [row.id, row])), query, current), [page, current, query])
+  const rows = useMemo(() => all ? history : recent(history, current), [all, history, current])
   const ids = useMemo(() => rows.map(row => row.id), [rows])
   const stale = query !== search.trim()
   const finder = useFinder<Entry>({
     ids, onOpen: openChat,
-    all: { scope: first, retainVisible: true, load: page?.next || error || !page || stale ? async signal => {
+    all: { scope: first, retainVisible: true, load: !all ? undefined : page?.next || error || !page || stale ? async signal => {
       if (error) {throw error}
       if (!page || stale) {throw new Error('Wait for the chat list to load.')}
       return collectAll(query, page, current, signal)
@@ -381,21 +403,38 @@ export default function Catalog({ current, routeId = current?.id }: { current?: 
     </>
   }
   const groups = rows.map(row => row.archived ? 'Archived' : day(row.updated_at))
+  function show(next: boolean) {
+    showsAll = next
+    finder.clear()
+    setSearch('')
+    setQuery('')
+    setAll(next)
+  }
+  // Opening the history is a way to find a chat, so its field takes the focus.
+  const shown = useRef(all)
+  useEffect(() => {
+    if (all && !shown.current) {field.current?.focus({ preventScroll: true })}
+    shown.current = all
+  }, [all])
   return <>
-    <Tabs current={current} rows={rows} bound={page?.bound} />
+    <Tabs current={current} rows={history} bound={page?.bound} />
     <Side>
-      <div className="sd-head"><h2>Chats</h2>
-        <button type="button" className="ib" data-tip="New chat" data-tip-pos="below" aria-label="New chat" onClick={() => go('chats')}><Icon name="square-pen" /></button>
-      </div>
-      <label className="field sd-search"><Icon name="search" /><input type="search" placeholder="Search chats" aria-label="Search chats"
-        value={search} maxLength={300} onChange={e => { finder.clear(); setSearch(e.target.value) }} /></label>
-      <div className="sd-list" key={query}>
+      {all && <div className="sd-back">
+        <button type="button" className="ib sm" aria-label="Recent chats" title="Back to recent chats" onClick={() => show(false)}><Icon name="arrow-left" /></button>
+        <label className="field sd-search"><Icon name="search" /><input ref={field} type="search" placeholder="Search chats" aria-label="Search chats"
+          value={search} maxLength={300} onChange={e => { finder.clear(); setSearch(e.target.value) }} /></label>
+      </div>}
+      <div className="sd-list" key={(all ? 'all/' : 'recent/') + query}>
+        {!all && <><OpenFolder />
+          <div className="sd-group">Chats
+            <button type="button" className="ib" aria-label="All chats" title="All chats and search" onClick={() => show(true)}><Icon name="history" /></button>
+          </div></>}
         {!page && !error && !rows.length && (!routeId || query) &&
           <AnimalLoader size="panel" label={query ? 'Searching chats…' : 'Loading chats…'}/>}
         {error && <div role="alert" className="sd-foot">{error.message} <button type="button" className="btn line sm" onClick={reload}>Retry</button></div>}
         {rows.map((row, i) => {
           const label = groups[i]
-          const header = groups[i - 1] !== label
+          const header = all && groups[i - 1] !== label
           const active = row.id === current?.id
           const state = status(row, active)
           const handlers = finder.row(row.id)
@@ -419,14 +458,14 @@ export default function Catalog({ current, routeId = current?.id }: { current?: 
               {state === 'waiting' || (state === 'answering' && !active) ? <WorkMark small waiting={state === 'waiting'} />
                 : <Icon name="message-circle" />}
               <span className="t">{row.title}</span>
-              {state && <span className="n">{WORD[state]}</span>}
+              {state ? <span className="n">{WORD[state]}</span> : !all && <span className="n">{shortDate(row.updated_at)}</span>}
               {row.archived && <span className="n">archived</span>}
             </button>
           </Fragment>
         })}
-        {page?.next && <div style={{ height: 1 }} ref={end} />}
+        {all && page?.next && <div style={{ height: 1 }} ref={end} />}
         {loadingMore && <div className="sd-foot" role="status"><AnimalLoader size="inline"/> Loading more…</div>}
-        {!error && page && !page.next && !rows.length && <div className="sd-foot">No chats match.</div>}
+        {!error && page && !page.next && !rows.length && <div className="sd-foot">{all ? 'No chats match.' : 'No chats yet.'}</div>}
       </div>
     </Side>
     {menu && <Popover anchor={menu.anchor} onClose={() => setMenu(undefined)}><div role="menu">{actions(true)}</div></Popover>}

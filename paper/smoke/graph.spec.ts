@@ -8,7 +8,7 @@ test('A4, G5 · Graph sits between Wiki and Explore and opens an empty library',
   await expect(rail).toHaveAccessibleName('Graph');
   await expect(page.locator('[data-rail=graph] + [data-rail=explore]')).toBeVisible();
   await rail.click();
-  await expect(page.locator('.g54-top > h1')).toHaveText('Graph');
+  await expect(page.locator('.tb-crumb').getByRole('button', { name: 'Graph' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Nothing to connect yet' })).toBeVisible();
   await expect(page.locator('.g54-c > canvas')).toHaveCount(0);
   const cache = await page.evaluate(async () => {
@@ -108,7 +108,7 @@ chatTest('G1–G3 · zoom, search, filter, follow connections and return to the 
     await page.locator('[data-gf=all]').click();
     await expect(canvas).toHaveAccessibleName(/5 pages and 4 links/);
     expect(await calls()).toHaveLength(1);
-    const folder = page.locator('.g54-top .chip');
+    const folder = page.locator('.tb-pick');
     await folder.click();
     await page.getByRole('menuitemradio', { name: 'Seminar' }).click();
     await expect(canvas).toHaveAccessibleName(/3 pages and 2 links/);

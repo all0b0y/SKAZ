@@ -8,6 +8,7 @@ import { collectShelf, DeckAside, useShelf } from './Shelf';
 import type { Entry } from './Shelf';
 import { retakeHint } from './retake';
 import { Unclear } from './Unclear';
+import { Strip } from '../shell/Strip';
 import './layout.css';
 
 const NewDeck = lazy(() => import('./NewDeck'));
@@ -136,9 +137,6 @@ export default function Study() {
   }
   return <>
     <Side>
-      <div className="sd-head"><h2>Study</h2>
-        <button type="button" className="ib" data-act="w51-deck" data-tip="New deck or test" data-tip-pos="below" aria-label="New" onClick={newDeck}><Icon name="plus"/></button>
-      </div>
       <div className="sd-list" onFocusCapture={main.clear} onMouseDownCapture={main.clear}>
         <button type="button" className="sd-row" aria-current={!p.d && !unclear && !taking || undefined} onClick={overview}><Icon name="gauge"/><span className="t">Overview</span></button>
         <button type="button" className="sd-row" data-act="study-unclear" aria-current={unclear || undefined}
@@ -148,13 +146,12 @@ export default function Study() {
         <div className="sd-group">Archived</div>{archive.rows.map(sideEntry)}{archive.tail}
       </div>
     </Side>
+    <Strip section="study" now={unclear ? 'Unclear' : undefined} up={unclear ? overview : undefined}
+      meta={<><Exam date={settings.data?.exam_date} today={stats?.forecast[0]?.day}/><span>{look.animals && look.zoo.length ? 'Your animals keep you company' : 'A little every day keeps the curve flat'}</span></>}>
+      {busy && <span role="status" aria-label="Preparing study session"><AnimalLoader size="inline"/></span>}
+      <button type="button" className="btn fill sm" data-act="w51-deck" title="A deck of cards or a test" onClick={newDeck}><Icon name="plus"/>New</button>
+    </Strip>
     <div className="pg" onFocusCapture={side.clear} onMouseDownCapture={side.clear}><div className="pg-in sm-pg">
-      <header className="pg-head"><h1 className="pg-title">Study</h1>
-        <div className="pg-meta"><Exam date={settings.data?.exam_date} today={stats?.forecast[0]?.day}/><span>{look.animals && look.zoo.length ? 'Your animals keep you company' : 'A little every day keeps the curve flat'}</span></div>
-        <div className="pg-actions">
-          {busy && <span role="status" aria-label="Preparing study session"><AnimalLoader size="inline"/></span>}
-          <button type="button" className="btn line sm" data-act="w51-deck" data-tip="A deck of cards or a test" data-tip-pos="below" onClick={newDeck}><Icon name="plus"/>New</button></div>
-      </header>
       {unclear ? <Unclear/> : <>
       {error && <p role="alert">{error.message}<button type="button" className="btn ghost sm" onClick={reload}>Retry</button></p>}
       {!busy && loadingOverview && <AnimalLoader size="panel" label="Loading study overview…"/>}

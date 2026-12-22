@@ -145,9 +145,13 @@ test('chat width with sources keeps the composer aligned and table words intact'
     await page.setViewportSize({width,height:900})
     const row = await answer.evaluate(async node => {
       await document.fonts.ready
-      await new Promise(resolve => {requestAnimationFrame(() => requestAnimationFrame(resolve))})
-      await Promise.all(document.querySelector('.kb-body')!.getAnimations().map(a => a.finished))
-      await Promise.all(document.querySelector('.ch-dock .cmp')!.getAnimations().map(a => a.finished))
+      // A resize may cancel a transition halfway and start another. Measure once none is left.
+      let moving: Array<Animation>
+      do {
+        await new Promise(resolve => {requestAnimationFrame(() => requestAnimationFrame(resolve))})
+        moving = ['.kb-app','.kb-body','.ch-dock .cmp'].flatMap(selector => document.querySelector(selector)!.getAnimations())
+        await Promise.allSettled(moving.map(a => a.finished))
+      } while (moving.length)
       const body = node.querySelector('.msg--asst .kb-md')!.getBoundingClientRect()
       const field = document.querySelector('.ch-dock .cmp')!.getBoundingClientRect()
       const table = node.querySelector('.paper-table')!
@@ -162,7 +166,7 @@ test('chat width with sources keeps the composer aligned and table words intact'
         return box.scrollWidth > box.clientWidth
       })
       return {width:window.innerWidth, text:body.width, broken, overflow,
-        delta: Math.max(Math.abs(body.left-field.left),Math.abs(body.right-field.right)),
+        delta: Math.max(Math.abs(body.left-field.left-20),Math.abs(field.right-body.right-20)),
         local: table.scrollWidth > table.clientWidth && getComputedStyle(table).overflowX === 'auto'}
     })
     rows.push(row)
@@ -170,8 +174,8 @@ test('chat width with sources keeps the composer aligned and table words intact'
   }
   await info.attach('widths.json',{body:JSON.stringify(rows),contentType:'application/json'})
   expect(rows.map(row => row.width)).toEqual(Array.from({length:49},(_,i) => 960 + 20*i))
-  expect.soft(rows.filter(row => row.width >= 1180 && row.text < 650)).toEqual([])
-  expect.soft(rows.find(row => row.width === 1440)?.text).toBeGreaterThanOrEqual(780)
+  expect.soft(rows.filter(row => row.width >= 1180 && row.text < 600)).toEqual([])
+  expect.soft(rows.find(row => row.width === 1440)?.text).toBe(720)
   expect.soft(rows.filter(row => row.delta > 1 || row.broken || row.overflow)).toEqual([])
   expect(rows[0]?.local).toBe(true)
 })

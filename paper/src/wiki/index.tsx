@@ -8,6 +8,7 @@ import { copy, dateLabel, kinds, pagePath, sections, useCatalog, useWindowRows, 
 import type { Kind, PageName, Stats } from './data';
 import { DeletePages } from './PageActions';
 import { NewTopic, Topics } from './Topics';
+import { Figure, Strip } from '../shell/Strip';
 
 const Reader = lazy(() => import('./Reader'));
 function PageForm({ close }: { close: () => void }) {
@@ -125,13 +126,11 @@ function Header({kind,select,stats,total}: IndexProps) {
   const {p} = useRoute();
   const [creating, setCreating] = useState(false);
   return <>
-    <header className="pg-head"><h1 className="pg-title">Wiki</h1>
-      <div className="pg-meta"><span><b>{total ?? '—'}</b> page{total === 1 ? '' : 's'}</span>
-        <span><b>{stats?.citations ?? '—'}</b> citation{stats?.citations === 1 ? '' : 's'}</span>
-        <span><b>{stats?.disputed ?? '—'}</b> disputed claim{stats?.disputed === 1 ? '' : 's'}</span></div>
-      <div className="pg-actions">{p.topics ? <NewTopic/> :
-        <button type="button" className="btn line sm" onClick={() => setCreating(true)}><Icon name="plus" />New page</button>}</div>
-    </header>
+    <Strip section="wiki" meta={<><Figure value={total} one="page"/><Figure value={stats?.citations} one="citation"/>
+      <Figure value={stats?.disputed} one="disputed claim"/></>}>
+      {p.topics ? <NewTopic/> :
+        <button type="button" className="btn fill sm" onClick={() => setCreating(true)}><Icon name="plus" />New page</button>}
+    </Strip>
     <div className="pg-bar"><div className="tabs" role="tablist" aria-label="Kinds">
       <button type="button" role="tab" onClick={() => select()} aria-selected={!p.topics && !kind}>
         All pages<span className="n">{total ?? '—'}</span>
@@ -182,12 +181,11 @@ export default function Wiki() {
   }, [search]);
   return <>
     <Side>
-      <div className="sd-head"><h2>Wiki</h2></div>
       <label className="field sd-search"><Icon name="search" /><input type="search" placeholder="Search wiki" aria-label="Search wiki" maxLength={500}
         value={search} onChange={e => setSearch(e.target.value)} /></label>
       <SideList key={query} query={query} total={total} />
     </Side>
-    {p.p ? <Suspense fallback={<AnimalLoader size="page" label="Loading page…"/>}><Reader kind="wiki" id={p.p} seg={p.seg} onClose={() => go('wiki')} /></Suspense>
+    {p.p ? <Suspense fallback={<><Strip section="wiki" up={() => go('wiki')}/><AnimalLoader size="page" label="Loading page…"/></>}><Reader kind="wiki" id={p.p} seg={p.seg} onClose={() => go('wiki')} /></Suspense>
       : p.topics ? <div className="pg" key={p.topic}><div className="pg-in">
         <Header select={k => {setKind(k); go('wiki');}} stats={stats.data} total={total}/>
         <Topics id={p.topic}/>

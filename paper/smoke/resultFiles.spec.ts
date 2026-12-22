@@ -5,6 +5,7 @@ import type { KbLocalResultFile } from '../src/types'
 import { installChatBridge } from './chatBridge'
 import { environment, python, root } from './desktop'
 import { expect, test as base } from './fixture'
+import { showAllChats } from './navigate'
 
 type Saved = {name: string; bytes: Array<number>}
 
@@ -65,6 +66,7 @@ test('visible PNG thumbnail and both result download controls use the exact loca
 
   // Hold the original result strip outside layout until its intersection changes.
   const hidden = await page.addStyleTag({content:'.rf53s { display: none !important }'})
+  await showAllChats(page)
   await page.locator('.sd-list').getByText('Earlier discussion').click()
   await expect(page.locator('.rf53')).toHaveCount(2)
   expect(await reads()).toEqual([])

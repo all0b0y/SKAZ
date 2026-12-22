@@ -44,7 +44,7 @@ test('E1–E15 and F1–F7 render checked answer blocks and keep their actions u
     const sides = figure('pros_cons').locator('.b54-pc')
     await expect(sides.locator('h5')).toHaveText(['For', 'Against'])
     await expect(sides.locator('li > span')).toContainText([...pros, ...cons].map(item => item.text))
-    await expect(sides.locator('.kb-cite.is-own')).toHaveText('own')
+    await expect(sides.locator('.kb-cite.is-own')).toHaveText('General knowledge')
     for (const width of [360, 720]) {
       await setBlockWidth(page, width)
       expect(await figures.evaluateAll(items => [...new Set(items.map(item => item.clientWidth))])).toEqual([width])

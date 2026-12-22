@@ -109,7 +109,7 @@ async function history(app: ElectronApplication, page: Page, sample: Sample) {
   }
   await paints(page)
   sample('P27.longtasks', (await formulas()).tasks)
-  await page.locator('.sd-head [aria-label="New chat"]').click()
+  await page.locator('.kb-sb__top .sb-new').click()
   // P07 idle starts once the new chat has its real sending context. Every
   // commit between a key and the observed frames still counts, even reloads.
   await page.locator('.cmp--home[data-context-ready=true] .cmp__field').waitFor()
@@ -333,7 +333,7 @@ export async function stream(app: ElectronApplication, page: Page, sample: Sampl
     if (options.long) {
       // A fresh answer keeps the ten-minute run under BB's 32,768-character
       // fragment limit. Each 20 ms event adds one character to the answer.
-      await page.locator('.sd-head [aria-label="New chat"]').click()
+      await page.locator('.kb-sb__top .sb-new').click()
       await startTurn(page)
       await resources('C14.stream', async () => {
         await taskWindow(app, page, session, 60_000, 'C14.stream.first', sample)

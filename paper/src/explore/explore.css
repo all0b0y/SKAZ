@@ -1,0 +1,47 @@
+/* A search is a thread, as a chat is: the goal, the agent's steps, what it found, and a field for the next goal. */
+.x-view { position: absolute; inset: 0; }
+.x-pg { max-width: 940px; }
+.x-pg--th { padding-top: 34px; padding-bottom: 132px; }
+.x-th { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }
+.x-th > * { max-width: 100%; }
+.x-th > :is(.x-list, .x-tri__bar) { width: 100%; }
+.x-goal { justify-self: end; max-width: min(76%, 62ch); margin: 0 0 22px; padding: 11px 18px; border-radius: 22px;
+  background: color-mix(in oklab, var(--kb-text) 7%, var(--kb-bg)); font-size: 16px; line-height: 1.52; overflow-wrap: anywhere; }
+
+/* the work: steps while it runs, one line when it is over */
+.x-work { margin: 0 0 18px; color: var(--kb-muted-strong); font-size: 14px; }
+.x-work > summary { display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; font-weight: 560; list-style: none; cursor: pointer; --is: 15px; }
+.x-work > summary::-webkit-details-marker { display: none; }
+.x-work > summary:hover { color: var(--kb-text); }
+.x-work > summary .i { color: var(--kb-muted); transition: rotate 180ms var(--ease); }
+.x-work:not([open]) > summary .i { rotate: -90deg; }
+.x-steps { display: grid; gap: 2px; margin: 4px 0 0; padding: 0; list-style: none; }
+.x-steps li { display: flex; align-items: center; gap: 12px; min-height: 30px; --is: 16px; }
+.x-steps li > :first-child { flex: none; display: grid; place-items: center; width: 18px; color: var(--kb-muted); }
+.x-steps li > i { height: 6px; }
+.x-steps li > i::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--kb-line-strong); }
+.x-steps li[data-state=now] { color: var(--kb-text); font-weight: 560; }
+.x-steps li[data-state=next] { color: var(--kb-muted); }
+.x-steps .n { min-width: 0; overflow: hidden; color: var(--kb-muted); font-size: 13px; font-weight: 450; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.x-stop { display: grid; gap: 10px; margin: 0 0 20px; padding: 14px 16px; border-radius: calc(var(--r-card) * var(--sqk)); corner-shape: squircle; box-shadow: var(--edge-line); }
+.x-stop span { color: var(--kb-muted-strong); }
+.x-stop__acts { display: flex; gap: 6px; }
+.x-stop__acts:empty { display: none; }
+.x-none { color: var(--kb-muted-strong); font-size: 15px; line-height: 1.5; }
+.x-again { margin: 14px 0 0 -10px; }
+
+/* the field: on top of the list, under a thread */
+.x-dock { position: absolute; inset: auto 0 0; padding: 26px 40px 18px; pointer-events: none;
+  background: linear-gradient(transparent, var(--kb-bg) 42%); border-radius: 0 0 calc(var(--r-sheet, 18px) * var(--sqk)) calc(var(--r-sheet, 18px) * var(--sqk)); }
+.x-dock > .x-search { max-width: 860px; margin: 0 auto; pointer-events: auto; }
+.x-go { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; --is: 17px; background: var(--kb-raise); color: var(--kb-muted);
+  transition: background-color 140ms, color 140ms, transform 140ms var(--ease); }
+.x-go:is([data-on], [type=button]) { background: var(--kb-fill); color: var(--kb-on-fill); }
+.x-go:active { transform: scale(.93); }
+.x-pg > .x-try { margin-bottom: 26px; }
+.x-pg .x-tri__bar { margin: 0 0 6px; }
+.x-pg .x-grp:first-child { margin-top: 8px; }
+.x-pg .x-row { padding: 12px; border-top-color: transparent; border-radius: calc(14px * var(--sqk)); corner-shape: squircle; }
+.x-pg .x-grp__h { gap: 6px; padding-bottom: 4px; }
+.x-pg .x-chart { margin: 14px 0 24px; }
+@media (max-width: 1180px) { .x-dock { padding-inline: 28px; } }

@@ -38,7 +38,7 @@ test('J4 · year, kind and undated filters also scope Select All beyond the 40 +
   await page.getByLabel('Shelf',{exact:true}).click();
   await expect(page.locator('.m50s__it[data-id] .m50s__b')).toHaveCount(1);
   await expect(page.locator('.m50s__add .m50s__b')).toHaveCount(0);
-  await expect(page.getByLabel('Add material',{exact:true})).toHaveCount(1);
+  await expect(page.getByRole('button',{name:'Add material',exact:true})).toHaveCount(1);
   await page.getByLabel('List',{exact:true}).click();
   await toggle.click();
   await expect(rows).toHaveCount(40);

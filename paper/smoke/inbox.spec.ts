@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
 
 test('read marks, log, filters and persisted alert settings', async ({ page }) => {
   await page.getByText('Mark all read').click();
-  await expect(page.locator('.nb-pg .pg-meta')).toContainText('All read');
+  await expect(page.locator('.tb-meta')).toContainText('All read');
   await expect(page.locator('[data-rail=notifications] .kb-badge')).toHaveCount(0);
   for (const name of ['Decisions', 'Materials ready', 'New connections', 'Exports']) {
     const rule = page.getByRole('switch', { name, exact: true });
@@ -15,11 +15,11 @@ test('read marks, log, filters and persisted alert settings', async ({ page }) =
     await rule.click();
     await expect(rule).toHaveAttribute('aria-checked', on === 'true' ? 'false' : 'true');
   }
-  await page.getByRole('tab', { name: 'Updates' }).click();
+  await page.locator('.sd-list .sd-row').filter({ hasText: 'Updates' }).click();
   await expect(page.locator('.nb-queue')).toHaveCount(0);
   await page.locator('.sd-list .sd-row').filter({ hasText: 'Decisions' }).click();
   await expect(page.locator('.nb-log')).toHaveCount(0);
-  await page.getByRole('tab', { name: 'All' }).click();
+  await page.locator('.sd-list .sd-row').filter({ hasText: 'All' }).click();
   await page.locator('.nb-log__r').filter({ hasText: 'Notebook ready' }).getByText('Open').click();
   await expect(page.locator('[data-rail=materials]')).toHaveAttribute('aria-current', 'page');
 });
@@ -68,7 +68,7 @@ test('the journal marks only updates as read', async ({page}) => {
   await expect(queue).toHaveCount(3);
   await expect(page.locator('.nb-log__r.is-unread')).toHaveCount(0,{timeout:6500});
   await expect(queue).toHaveCount(3);
-  await expect(page.locator('.nb-pg .pg-meta')).toContainText('3 unread');
+  await expect(page.locator('.tb-meta')).toContainText('3 unread');
 });
 
 test('wiki fix scrolls to the explanation on the relevant page', async ({ page }) => {

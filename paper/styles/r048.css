@@ -143,7 +143,8 @@
 .h8-zoo { --grid: color-mix(in oklab, var(--kb-text) 5%, transparent);
   background-image: linear-gradient(to right, var(--grid) 1px, transparent 1px), linear-gradient(var(--grid) 1px, transparent 1px); background-size: 10px 10px; }
 .h8-one { position: absolute; left: 0; top: 0; pointer-events: none; }
-.h8-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+:is(.h8-fx, .h8-pond) { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.h8-pond { image-rendering: pixelated; }
 .hm[data-art=creatures] .hm-center::before { content: ''; position: absolute; z-index: -1; inset: -36px -56px; pointer-events: none;
   background: radial-gradient(closest-side, var(--kb-bg) 72%, color-mix(in oklab, var(--kb-bg) 0%, transparent)); }
 .hm[data-art=creatures] .hm-title { margin-top: 8px; }

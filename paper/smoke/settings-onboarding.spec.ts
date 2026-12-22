@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, onboardingTest as test } from './fixture';
+import { openSettings } from './navigate';
 
 async function state(page:Page) {
   return page.evaluate(async () => {
@@ -45,7 +46,7 @@ test('Welcome, full tour, change folder and only connect on Start',async ({page,
   const result = await state(page);
   expect(result.state).toBe('ready');
   expect(result.root).toMatch(/onboarding-library/);
-  await page.locator('.kb-rail [data-rail=settings]').click();
+  await openSettings(page);
   await page.locator('#set-nav [data-v=wiki]').click();
   await expect(page.locator('#set-cards')).toHaveText(String(old+5));
 });

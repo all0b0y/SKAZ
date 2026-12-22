@@ -2,11 +2,17 @@ import { memo, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Popover, report, setLook, toast, useLook } from '../core'
 
-import { SPECIES, ORDER as order, SIZES as sizes, COUNTS as counts, SIZE_L, COUNT_L } from './species.js'
+import { SPECIES, ORDER as order, SIZES as sizes, COUNTS as counts, SIZE_L, COUNT_L, SCENE_L } from './species.js'
+
+const segments = {
+  'zoo-scene': { key: 'zooScene', act: 'z9-scene', label: 'Where they live', options: SCENE_L },
+  'zoo-size': { key: 'zooSize', act: 'z9-size', label: 'Animal size', options: SIZE_L },
+  'zoo-count': { key: 'zooCount', act: 'z9-count', label: 'How many animals', options: COUNT_L },
+} as const
 
 const selected = (ids: Array<string>) => ids.some(k => order.includes(k)) ? order.filter(k => ids.includes(k)) : order
 
-export function AnimalsOptions({ row }: {row: 'zoo-on' | 'zoo' | 'zoo-size' | 'zoo-count'}) {
+export function AnimalsOptions({ row }: {row: 'zoo-on' | 'zoo' | keyof typeof segments}) {
   const look = useLook()
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -31,12 +37,11 @@ export function AnimalsOptions({ row }: {row: 'zoo-on' | 'zoo' | 'zoo-size' | 'z
       data-k={id} aria-pressed={current.includes(id)} disabled={!look.animals} onClick={() => toggle(id)}>
       <canvas data-zoo-th={id} aria-hidden="true"/><span>{SPECIES[id]?.label}</span></button>)}
   </div>}
-  const size = row === 'zoo-size'
-  return <div className="z9-seg" role="radiogroup" aria-label={size ? 'Animal size' : 'How many animals'}>
-    {(size ? SIZE_L : COUNT_L).map(([value, name]) =>
-      <button type="button" key={value} role="radio" data-act={size ? 'z9-size' : 'z9-count'} data-v={value}
-        disabled={!look.animals} aria-checked={value === (size ? look.zooSize : look.zooCount)}
-        onClick={() => setLook(size ? { zooSize: value } : { zooCount: value })}>{name}</button>)}
+  const { key, act, label, options } = segments[row]
+  return <div className="z9-seg" role="radiogroup" aria-label={label}>
+    {options.map(([value, name]) =>
+      <button type="button" key={value} role="radio" data-act={act} data-v={value}
+        disabled={!look.animals} aria-checked={value === look[key]} onClick={() => setLook({ [key]: value })}>{name}</button>)}
   </div>
 }
 
@@ -55,6 +60,7 @@ export const Animals = memo(function Animals() {
       const zoo = mount(home, {
         on: true, species: ids.split(','), size: Object.hasOwn(sizes, look.zooSize) ? look.zooSize : 'm',
         count: Object.hasOwn(counts, look.zooCount) ? look.zooCount : 'some',
+        pond: look.zooScene !== 'sheet',
       }, look.motion === 'calm', ctrl.signal)
       if (import.meta.env.MODE === 'test' && zoo) {
         Object.defineProperty(sheet, 'zooStats', {value:() => zoo.stats(), configurable:true})
@@ -62,7 +68,7 @@ export const Animals = memo(function Animals() {
       }
     }).catch(report)
     return () => ctrl.abort()
-  }, [look.animals, ids, look.zooCount, look.zooSize, look.motion, look.theme, look.accent, look.base])
+  }, [look.animals, ids, look.zooCount, look.zooSize, look.zooScene, look.motion, look.theme, look.accent, look.base])
   return <>
     <div className="h8-stage h8-zoo" aria-hidden="true" ref={stage}/>
     <button type="button" className="z9-open" data-act="z9-open" aria-haspopup="dialog" aria-expanded={!!anchor}
@@ -72,9 +78,10 @@ export const Animals = memo(function Animals() {
         <div className="z9__on"><span className="z9__h">Show animals throughout SKAZ</span><AnimalsOptions row="zoo-on"/></div>
         <div className="z9__opts" data-off={!look.animals ? '' : undefined}>
           <AnimalsOptions row="zoo"/>
+          <div className="z9__row"><span>Where they live</span><AnimalsOptions row="zoo-scene"/></div>
           <div className="z9__row"><span>Size</span><AnimalsOptions row="zoo-size"/></div>
           <div className="z9__row"><span>How many</span><AnimalsOptions row="zoo-count"/></div>
-          <p className="z9__hint">Click an animal and it falls apart into its cells. Hold the cursor still and a butterfly lands. Once in a while SKAZ itself flies by.</p>
+          <p className="z9__hint">Click an animal and it falls apart into its cells. Hold the cursor still and a butterfly lands{look.zooScene === 'sheet' ? '' : ', or a koi comes up in the water'}. Once in a while SKAZ itself flies by.</p>
         </div>
       </div>
     </Popover>}

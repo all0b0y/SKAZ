@@ -14,9 +14,6 @@
   border-radius: calc(10px * var(--sqk)); corner-shape: squircle; --is: 16px; }
 .wk-cell b { display: block; font-weight: 620; line-height: 1.3; }
 .wk-cell small { display: block; margin-top: 3px; max-width: 56ch; overflow: hidden; color: var(--kb-muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
-.wk-crumbs { display: flex; align-items: center; gap: 6px; margin-bottom: 16px; color: var(--kb-muted); font-size: 12.5px; --is: 13px; }
-.wk-crumbs button { color: var(--kb-muted-strong); font-weight: 560; }
-.wk-crumbs button:hover { color: var(--kb-text); text-decoration: underline; text-underline-offset: 3px; }
 .wk-sec { margin-top: 40px; }
 .wk-sec__h { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; }
 .wk-sec__h h2 { font: 720 19px/1.2 var(--kb-font-display); letter-spacing: -0.02em; }
@@ -231,10 +228,9 @@
 
 /* ---------------------------------------------------------------- Notifications */
 .nb-pg { max-width: 920px; }
-.nb-digest { max-width: 78ch; margin: -6px 0 22px; padding: 14px 16px; background: var(--kb-raise); color: var(--kb-muted-strong);
+.nb-digest { max-width: 78ch; margin: 0 0 22px; padding: 14px 16px; background: var(--kb-raise); color: var(--kb-muted-strong);
   border-radius: calc(14px * var(--sqk)); corner-shape: squircle; font-size: 14px; line-height: 1.55; }
 .nb-digest a { color: var(--kb-text); text-decoration: underline; text-underline-offset: 3px; }
-.nb-tabs { margin-bottom: 4px; }
 .nb-sec .pg-sec { margin-top: 30px; }
 .nb-count { min-width: 20px; height: 20px; display: inline-grid; place-items: center; padding: 0 6px; align-self: center; background: var(--kb-accent); color: var(--kb-on-accent);
   border-radius: 999px; font-size: 12px; font-weight: 650; }
@@ -282,9 +278,6 @@
 
 /* ---------------------------------------------------------------- Settings */
 .set-pg { max-width: 860px; }
-.set-head { margin-bottom: 28px; }
-.set-head .pg-title { font-size: clamp(30px, 2.6vw, 40px); }
-.set-head p { max-width: 62ch; margin-top: 6px; color: var(--kb-muted); font-size: 14.5px; }
 .set-g { margin-bottom: 26px; }
 .set-grp { margin: 0 0 7px 2px; color: var(--kb-muted); font-size: 12px; font-weight: 650; }
 .set-list { background: var(--kb-pane); border-radius: calc(var(--r-card) * var(--sqk)); corner-shape: squircle; box-shadow: var(--edge-line); }
@@ -471,3 +464,11 @@
   .nb-q { grid-template-columns: 8px minmax(0, 1fr) auto; grid-template-areas: "dot t when" ". acts acts" ". fold fold"; row-gap: 8px; }
   .nb-q__acts { justify-content: flex-start; }
 }
+
+/* ---------------------------------------------------------------- r057 · one language with the sidebar
+   A label inside a section page is the sidebar's label at page width, and list rows have no rules between them.
+   A document (a wiki page, a reader) keeps its own headings. */
+:is(.sm-pg, .nb-pg) .pg-sec h2, .sm-card__h h2, .set-grp, .nb-day h3 {
+  color: var(--kb-muted-strong); font: 500 11px/1.4 var(--kb-font-mono); letter-spacing: .12em; text-transform: uppercase; }
+:is(.sm-table, .wk-index) th { color: var(--kb-muted); font: 500 11px/1.4 var(--kb-font-mono); letter-spacing: .05em; text-transform: uppercase; }
+:is(.sm-table, .wk-index) td { border-top-color: transparent; }

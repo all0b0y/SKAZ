@@ -2,11 +2,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { ZooStats } from '../src/composer/zoo.js'
 import { test, expect } from './fixture'
 
-test('[perf:C03] B1 releases idle canvases and only wakes on activity outside typing', async ({page}) => {
+for (const scene of ['sheet', 'pond'] as const) {
+test('[perf:C03] B1 ' + scene + ' releases idle canvases and only wakes on activity outside typing', async ({page}) => {
   await page.emulateMedia({reducedMotion:'no-preference'})
-  await page.evaluate(() => localStorage.setItem('paper.look', JSON.stringify({
-    motion:'full', animals:true, zooSize:'m', zooCount:'some',
-  })))
+  await page.evaluate(zooScene => localStorage.setItem('paper.look', JSON.stringify({
+    motion:'full', animals:true, zooSize:'m', zooCount:'some', zooScene,
+  })), scene)
   await page.reload()
   await page.bringToFront()
   const sheet = page.locator('.h8-zoo')
@@ -20,8 +21,11 @@ test('[perf:C03] B1 releases idle canvases and only wakes on activity outside ty
   // Measure real time, including the staggered exits, without polling the page.
   await sleep(35_000)
   const idle = await stats()
-  expect(idle).toMatchObject({running:false, animals:0, bytes:0})
-  await expect(sheet.locator('canvas')).toHaveCount(0)
+  expect(idle).toMatchObject({running:false, animals:0})
+  await expect(sheet.locator('.h8-one')).toHaveCount(0)
+  // The water stays as one still picture. An open sheet keeps nothing.
+  await expect(sheet.locator('canvas')).toHaveCount(scene === 'pond' ? 1 : 0)
+  if (scene === 'sheet') {expect(idle).toMatchObject({bytes:0})}
   const field = page.locator('.cmp__field')
   await field.focus()
   await field.pressSequentially('Draft')
@@ -33,3 +37,4 @@ test('[perf:C03] B1 releases idle canvases and only wakes on activity outside ty
   await expect(sheet.locator('.h8-one')).toHaveCount(7)
   await field.clear()
 })
+}

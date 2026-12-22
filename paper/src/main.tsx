@@ -1,17 +1,17 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PropsWithChildren } from 'react';
 import {createPortal} from 'react-dom';
-import {activate, mount, waiting} from './reference/shell';
 import { createRoot } from 'react-dom/client';
 import type { BackendStatus, KbLibrary, KbNotificationFeed } from './types';
 import {
   api, addMaterial, Aside, closeIntake, closeReader, get, go, Icon, invalidate, mark,
   navigationPainted, report, send, Toast, useData, useIntake, useLook, useReader, useRoute,
 } from './core';
-import type { Section } from './core';
-import {isElement,slot} from './shared/dom';
+import {slot} from './shared/dom';
 import {AnimalLoader, LoaderAppearance, LoadingOverlay} from './shared/AnimalLoader';
 import { Recorder } from './recording/Recorder';
+import { mountFrame } from './shell/frame';
+import { Sidebar } from './shell/Sidebar';
 import { useReopen } from './shared/reopen';
 import { refreshCached } from './shared/network';
 import type { PaperChatChange } from '../../electron/paperContract';
@@ -27,7 +27,6 @@ const screens = {
   settings: lazy(() => import('./settings')),
   notifications: lazy(() => import('./inbox')),
 };
-function isSection(id:string):id is Section {return Object.hasOwn(screens,id);}
 const Intake = lazy(() => import('./materials/Intake'));
 const IntakeTools = lazy(async () => {
   const {IntakeTray, DropZone} = await import('./materials/Intake');
@@ -130,12 +129,11 @@ function App() {
     return () => media.removeEventListener('change',update);
   },[sourceOpen]);
   const folded = sourceOpen && narrow;
-  const side = sideOpen && !folded && s !== 'graph';
+  const side = sideOpen && !folded;
   const toggleSide = useCallback(() => {
-    if (s === 'graph') {return;}
     if (folded) {closeReader(); setSide(true);}
     else {setSide(open => !open);}
-  },[folded,s]);
+  },[folded]);
 
   const [search,showSearch] = useState(false);
   const [status,setStatus] = useState<BackendStatus>({phase:'starting'});
@@ -223,6 +221,7 @@ function App() {
     }
   }, [ready, library, loading, error, reload]);
   const closeSearch = useCallback(() => showSearch(false), []);
+  const openSearch = useCallback(() => showSearch(true), []);
   useEffect(() => {
     if (!ready) {return;}
     const shortcuts = (e:KeyboardEvent) => {
@@ -246,36 +245,9 @@ function App() {
     const app = slot('.kb-app');
     Object.assign(app.dataset,{motion:look.motion,side:side?'open':'closed',section:s,fullscreen,ready,
       indexing:!!library?.indexing});
-    const panel = slot('.kb-side',app);
-    panel.inert=!side;
-    panel.setAttribute('aria-hidden',String(!side));
-    const toggle = app.querySelector<HTMLButtonElement>('[data-act=side-toggle]');
-    if (toggle) {
-      toggle.disabled = s === 'graph';
-      toggle.setAttribute('aria-expanded',String(side));
-    }
-    activate(s,ready,feed?.unread ?? 0);
-  },[look.motion,s,fullscreen,ready,side,feed,library?.indexing]);
-  useEffect(() => {
-    const onWait = (e:Event) => waiting('detail' in e && e.detail===true);
-    const onClick = (e:Event) => {
-      if (!isElement(e.target)) {return;}
-      const button=e.target.closest<HTMLButtonElement>('button[data-act]');
-      if (!button || button.disabled) {return;}
-      if (button.dataset.rail && isSection(button.dataset.rail)) {go(button.dataset.rail);}
-      else if (button.dataset.act==='side-toggle') {toggleSide();}
-      else if (button.dataset.act==='palette') {button.focus({preventScroll:true});showSearch(true);}
-      else if (button.dataset.act==='add-material') {addMaterial();}
-    };
-    const controls = document.querySelectorAll('.kb-titlebar,.kb-rail');
-    controls.forEach(node=>node.addEventListener('click',onClick));
-    window.addEventListener('paper:waiting',onWait);
-    return () => {
-      controls.forEach(node=>node.removeEventListener('click',onClick));
-      window.removeEventListener('paper:waiting',onWait);
-    };
-  },[toggleSide]);
+  },[look.motion,s,fullscreen,ready,side,library?.indexing]);
   return <LoaderAppearance.Provider value={look}>
+    <Sidebar ready={ready} open={side} unread={feed?.unread ?? 0} toggle={toggleSide} find={openSearch}/>
     {createPortal(<Recorder ready={ready}/>, recorder)}
     {ready ? <Current/> : failure || error ?
           <div className="empty" role="alert">
@@ -289,7 +261,7 @@ function App() {
     {createPortal(<Toast/>,frame)}
   </LoaderAppearance.Provider>;
 }
-mount(slot('#app'));
+mountFrame(slot('#app'));
 const frame=slot('.kb-app');
 const recorder=slot('#kb-rec');
 const root=createRoot(slot('.kb-main .view'));

@@ -8,6 +8,7 @@ import { DeletePages, History, PersonalNote, personal } from './PageActions';
 import type { ReaderProps } from './Reader';
 import { STATUS } from './r053.js';
 import { chatTitle } from '../chats/model';
+import { Strip, usePast } from '../shell/Strip';
 
 const NewDeck = lazy(() => import('../study/NewDeck'));
 const Connections = lazy(() => import('../graph/Connections'));
@@ -85,6 +86,7 @@ function Content({ page, context, seg, aside, onClose }: {
   const [open, setOpen] = useState('');
   const [editing, setEditing] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const [past, heading] = usePast();
   const note = page.kind === 'note';
   const descriptor = page.kind === 'deck' || page.kind === 'test' ? ['layers', page.kind, 'Study'] : kinds[page.kind];
   const blocks = page.blocks.filter(b => !personal(b));
@@ -113,8 +115,8 @@ function Content({ page, context, seg, aside, onClose }: {
     el?.scrollIntoView({ block: 'center' });
   }, [seg, p.fix, context]);
   return <div className="pg" ref={root}><div className="pg-in read wk-page">
-    <nav className="wk-crumbs"><button type="button" onClick={() => go('wiki')}>Wiki</button><Icon name="chevron-right" /><span>{descriptor[2]}</span></nav>
-    <header className="pg-head"><h1 className="pg-title">{page.title}</h1>
+    {!aside && <Strip section="wiki" up={onClose} path={descriptor[2]} late={{title:page.title, shown:past}}/>}
+    <header className="pg-head"><h1 className="pg-title" ref={heading}>{page.title}</h1>
       <div className="pg-meta"><span className="st" data-tone="line"><Icon name={descriptor[0] ?? 'book-open'} />{descriptor[1]}</span>
         <span>Updated {dateLabel(page.updated_at)}</span>{context && <span>by {context.by === 'user' ? 'you' : 'the agent'}</span>}
         <span>{page.sources.length} source{page.sources.length === 1 ? '' : 's'}</span></div>
@@ -200,8 +202,9 @@ export default function WikiPage({ id, seg, onClose, aside }: ReaderProps) {
   const { data, error, reload } = useData('wiki:page:' + id, () => get<KbPage>(pagePath(id)));
   const context = useData('wiki:context:' + id, () => get<Context>(WIKI + '/context', { page_id: id }));
   useEffect(() => { if (context.error) {report(context.error);} }, [context.error]);
-  if (error) {return <div className="pg"><div className="pg-in"><button type="button" className="lnk" onClick={onClose}>Wiki</button>
+  const bar = !aside && <Strip section="wiki" up={onClose}/>;
+  if (error) {return <div className="pg"><div className="pg-in">{bar}<button type="button" className="lnk" onClick={onClose}>Wiki</button>
     <p role="alert">{error.message} <button type="button" className="lnk" onClick={reload}>Retry</button></p></div></div>;}
   return data ? <Content key={id} page={data} context={context.data} seg={seg} aside={aside} onClose={onClose} />
-    : <AnimalLoader size="page" label="Loading page…"/>;
+    : <>{bar}<AnimalLoader size="page" label="Loading page…"/></>;
 }

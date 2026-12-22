@@ -8,7 +8,7 @@ export type Route = { s: Section; p: Record<string, string> };
 export type Look = {
   theme: 'dark' | 'light'; motion: 'calm' | 'full' | 'off'; animals: boolean;
   accent: string; size: string; base: string; density: string; measure: string;
-  glass: boolean; glassField: boolean; zoo: Array<string>; zooSize: string; zooCount: string;
+  glass: boolean; glassField: boolean; zoo: Array<string>; zooSize: string; zooCount: string; zooScene: string;
   sounds: string; provIcons: string; restore: boolean; systemTheme: boolean;
 };
 
@@ -28,7 +28,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const defaults: Look = {
   theme: 'light', motion: reduced.matches ? 'calm' : 'full',
   animals: true, zoo: ['butterfly', 'moth', 'jelly', 'dragonfly', 'koi', 'crane'],
-  zooSize: 'm', zooCount: 'some', accent: 'cobalt', base: 'paper', size: 'm', density: 'comfortable',
+  zooSize: 'm', zooCount: 'some', zooScene: 'pond', accent: 'cobalt', base: 'paper', size: 'm', density: 'comfortable',
   measure: 'medium', glass: true, glassField: true, sounds: 'subtle', provIcons: 'colour',
   restore: true, systemTheme: false,
 };

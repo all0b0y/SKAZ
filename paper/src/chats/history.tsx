@@ -193,13 +193,10 @@ export function useHistory(conversation: Conversation, scan: boolean) {
       sc.removeEventListener('pointerdown', pointer)
     }
   }, [markPosition])
-  const last = useRef(0)
   const onScroll = () => {
     const sc = scroll.current
     if (!sc) {return}
     const top = sc.scrollTop
-    const delta = top - last.current
-    last.current = top
     const view = sc.clientHeight
     const dist = sc.scrollHeight - top - view
     const user = scrolling.current > performance.now()
@@ -208,14 +205,6 @@ export function useHistory(conversation: Conversation, scan: boolean) {
     if (user && field?.dataset.compact !== undefined && field.dataset.compact !== String(dist > 160)
       && !(field.contains(document.activeElement) && field.querySelector<HTMLTextAreaElement>('.cmp__field')?.value.trim())) {
       field.dataset.compact = String(dist > 160)
-    }
-    if (screen.current) {
-      if (top < 60 || (user && delta < -3)) {screen.current.dataset.head = 'shown'}
-      else if (user && delta > 3 && top > 140) {screen.current.dataset.head = 'hidden'}
-      // The first message is the title. The bar names the chat once that message has scrolled away.
-      const first = sc.querySelector<HTMLElement>('.msg--user[data-first]')
-      const gone = first ? first.getBoundingClientRect().bottom < sc.getBoundingClientRect().top + 56 : top > 0
-      screen.current.dataset.title = gone ? 'shown' : 'hidden'
     }
     if (top < 220 && !sticky.current) {void loadMore()}
     markPosition(dist, top + view * 0.3)
@@ -226,7 +215,7 @@ export function useHistory(conversation: Conversation, scan: boolean) {
     const turn = index === undefined ? undefined : sc.querySelectorAll<HTMLElement>('.turn')[index]
     scrolling.current = 0
     sticky.current = !turn
-    sc.scrollTo({ top: turn ? turn.offsetTop - 70 : sc.scrollHeight, behavior })
+    sc.scrollTo({ top: turn ? turn.offsetTop - 16 : sc.scrollHeight, behavior })
     if (turn && turn.offsetTop < 290) {void loadMore()}
   }, [behavior, loadMore])
 

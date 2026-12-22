@@ -4,6 +4,7 @@ import type { ElectronApplication, Locator, Page } from 'playwright';
 import { CHANNELS } from '../../electron/channels';
 import type { BridgeRequest, KbCorrection, KbFindings, KbNotificationFeed, KbNotifyRules } from '../src/types';
 import { expect, studyTest as test } from './fixture';
+import { openSettings, showMap, showPapers } from './navigate';
 
 async function open(page: Page, section: 'study' | 'explore' | 'notifications') {
   await page.locator('[data-rail=' + section + ']').click();
@@ -81,7 +82,7 @@ async function drag(page: Page, card: Locator, dx: number, dy: number) {
 test('study entry by Enter, guarded swipes, left and up grades and the difficult-card draft', async ({page}) => {
   await open(page, 'study');
   await expect(page.locator('.s50-now [data-act=sm-review]')).toBeEnabled();
-  await page.locator('.sm-pg h1').click();
+  await page.locator('.tb-crumb h1').click();
   await page.keyboard.press('Enter');
   const card = page.locator('.s50c--top');
   await expect(card).toBeFocused();
@@ -169,6 +170,7 @@ test('quiz multiline draft survives navigation and skipped answers can be discus
 test('Explore opens a ring with Space, copies a range, gates bulk Add and undoes bulk dismissal', async ({page, app}) => {
   const copied = await captureCopy(app);
   await open(page, 'explore');
+  await showMap(page);
   await page.locator('.x54-c circle.find').first().press('Space');
   await expect(page.locator('.x-row.is-open')).toContainText('Observing Blue light');
   // Capture the renderer intent, never launch the OS browser or follow the fixture DOI.
@@ -184,6 +186,7 @@ test('Explore opens a ring with Space, copies a range, gates bulk Add and undoes
     return 'paperDoi' in data ? data.paperDoi : undefined;
   }))
     .toEqual(['https://doi.org/10.0000/fixture.0','_blank','noopener,noreferrer']);
+  await showPapers(page);
   const rows = page.locator('.x-row__main');
   const actions = page.getByRole('toolbar', {name:'Selection actions'});
   await rows.first().press('Shift+ArrowDown');
@@ -227,7 +230,10 @@ test('offline Explore consent, retry, checkpoint continuation and deduplicated b
     const calls: Array<unknown> = [];
     Object.assign(globalThis, {paperOfflineCalls:calls});
     let enabled = false, retried = false, resumed = false;
-    const run = {id:'offline-run',query:text,checkpoint_id:'offline-checkpoint',checkpoint_revision:7};
+    const run = {id:'offline-run',query:text,owner:'explore',stage:'decision',plan:[],decision_choices:[],decision_provider:null,
+      counters:{checked:4,after_rules:4,decided:0,on_topic:0,novelty_checked:0,new:0,covered:0},
+      checkpoint:{id:'offline-checkpoint',revision:7,stage:'decision',cursor:null,completed_ids:[],pending_ids:[],saved_at:''}};
+    const now = () => resumed ? {...run,state:'done',stop_reason:'completed',checkpoint:null} : {...run,state:'paused',stop_reason:'agent_required'};
     const group = findings.groups.find(g => g.findings.length);
     const first = group?.findings[0];
     if (!group || !first) {throw new Error('Empty fixture findings');}
@@ -244,13 +250,16 @@ test('offline Explore consent, retry, checkpoint continuation and deduplicated b
       }
       if (method === 'POST' && path === '/kb/explore/runs' && enabled) {
         calls.push({path,body});
-        return {...success,data:{...run,state:'paused',stop_reason:'agent_required'}};
+        return {...success,data:now()};
       }
       if (method === 'GET' && path === '/kb/paper/explore/searches') {
-        return {...success,data:{items:[{...run,state:resumed ? 'completed':'paused'}],next_id:null}};
+        return {...success,data:{items:[{id:run.id,query:text,state:now().state,checkpoint_id:run.checkpoint.id,checkpoint_revision:7}],next_id:null}};
+      }
+      if (method === 'GET' && path === '/kb/explore/runs/offline-run') {
+        return {...success,data:now()};
       }
       if (method === 'GET' && path === '/kb/explore/findings') {
-        if (!retried) {
+        if (!retried && input.query?.run_id) {
           retried = true;
           return {ok:false,status:503,detail:'Offline results interrupted'};
         }
@@ -259,7 +268,7 @@ test('offline Explore consent, retry, checkpoint continuation and deduplicated b
       if (method === 'POST' && path === '/kb/explore/runs/offline-run/continue') {
         calls.push({path,body});
         resumed = true;
-        return {...success,data:{...run,state:'completed'}};
+        return {...success,data:now()};
       }
       if (method === 'POST' && /^\/kb\/explore\/findings\/[^/]+\/materials$/.test(path) && resumed) {
         calls.push({path});
@@ -286,7 +295,12 @@ test('offline Explore consent, retry, checkpoint continuation and deduplicated b
   await expect(page.locator('.toast')).toContainText('Search paused');
   await page.locator('.x-list').getByText('Retry').click();
   await expect(page.locator('.x-row')).toHaveCount(4);
-  await page.locator('.sd-list').getByText(text).click();
+  // The search is a thread now: its goal, the step it stopped at and a way to go on.
+  await expect(page.locator('.x-goal')).toHaveText(text);
+  await expect(page.locator('.x-steps [aria-current=step]')).toContainText('Checking which papers fit');
+  await expect(page.locator('.sd-list .sd-row').filter({hasText:text})).toContainText('Paused');
+  await page.locator('[data-act=x-continue]').click();
+  await expect(page.locator('.x-work summary')).toHaveText('Looked through 4 papers');
   const posted = [
     {path:'/kb/settings/science',body:{enabled:true,consent:'topics_dois_ids'}},
     {path:'/kb/explore/runs',body:{query:text,channels:['search']}},
@@ -442,7 +456,7 @@ test('local Markdown export, Show in folder and a moved export stay inside the d
     const data:object = globalThis;
     return 'paperExportOpens' in data ? data.paperExportOpens : undefined;
   });
-  await page.locator('[data-rail=settings]').click();
+  await openSettings(page);
   await page.locator('#set-nav [data-v=storage]').click();
   await page.locator('#set-body [data-row=export] button').click();
   await expect.poll(() => page.evaluate(async () => {

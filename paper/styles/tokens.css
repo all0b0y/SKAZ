@@ -9,9 +9,9 @@
   --kb-measure: 66ch;
   --kb-lh-read: 1.62;
   --rv-h: 0px;
-  --kb-titlebar-h: 44px;
-  --kb-rail-w: 60px;
-  --side-w: 268px;
+  --kb-titlebar-h: 50px;
+  --kb-rail-w: 68px;
+  --side-w: 292px;
   --aside-w: clamp(380px, calc(100vw - 800px), 430px);
   --dock-w: 740px;
   --dock-w-compact: 440px;
@@ -24,7 +24,7 @@
   --r-ctl: 10px; --r-card: 16px; --r-field: 22px; --r-pop: 16px; --r-sheet: 22px;
 
   --kb-rail: light-dark(#f1f1f1, #0b0b0b);
-  --kb-side: var(--kb-rail);
+  --kb-side: color-mix(in oklab, var(--kb-rail), var(--kb-bg) 55%);
   --kb-bg: light-dark(#ffffff, #141414);
   --kb-pane: light-dark(#ffffff, #181818);
   --kb-raise: light-dark(#f0f0f0, #222222);
@@ -41,10 +41,12 @@
   --kb-ok: light-dark(#0f7a43, #7ee2a8);
   --kb-warn: light-dark(#8f5400, #ffc166);
   --kb-rec: light-dark(#c4261c, #ff5a4a);
+  --kb-pond: light-dark(#6f93a3, #56808f);
+  --kb-reed: light-dark(#75845f, #7c8b68);
+  --kb-moon: light-dark(#a9a08a, #d8d2bd);
 
   --kb-line: color-mix(in oklab, var(--kb-text) 10%, transparent);
   --kb-line-strong: color-mix(in oklab, var(--kb-text) 18%, transparent);
-  --reply-dot: color-mix(in oklab, var(--kb-text) 48%, transparent);
   --kb-ink: color-mix(in oklab, var(--kb-text) 90%, transparent);
   --kb-hover: color-mix(in oklab, var(--kb-text) 6%, transparent);
   --kb-press: color-mix(in oklab, var(--kb-text) 10%, transparent);
@@ -58,6 +60,7 @@
 
   --edge-sheet: 0 0 0 1px light-dark(rgb(0 0 0 / .05), rgb(255 255 255 / .06));
   --edge-line: 0 0 0 1px var(--kb-line-strong);
+  --lift-card: 0 1px 2px light-dark(rgb(40 30 20 / .05), transparent), 0 10px 34px light-dark(rgb(40 30 20 / .08), rgb(0 0 0 / .32));
   --edge-ink: 0 0 0 1.5px var(--kb-ink);
   --edge-accent: 0 0 0 1.5px var(--kb-accent);
 }

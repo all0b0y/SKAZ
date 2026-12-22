@@ -2,6 +2,7 @@ import type { ElectronApplication, Page } from 'playwright'
 import { CHANNELS } from '../../electron/channels'
 import { captureChatDownloads, installDecisionCards, installStudyAnswer } from './chatBridge'
 import { chatTest as test, expect, studyTest } from './fixture'
+import { chatMenu, showAllChats } from './navigate'
 
 // chatTest replaces the provider and clipboard in a disposable main process.
 function copied(app: ElectronApplication) {
@@ -14,8 +15,13 @@ function decisions(app: ElectronApplication) {
 
 async function pressDecision(page: Page, title: string, key: 'Enter' | 'n') {
   const card = page.getByRole('group', { name: title, exact: true })
-  await expect(card.locator(key === 'Enter' ? '[data-decision="once"]' : '[data-decision="deny"]')).toBeEnabled()
+  // The keys belong to the card's own buttons, so a stray key elsewhere never grants or denies anything.
   await card.locator('.perm__title').click()
+  await page.keyboard.press(key)
+  await expect(card).toHaveCount(1)
+  const button = card.locator(key === 'Enter' ? '[data-decision="once"]' : '[data-decision="deny"]')
+  await expect(button).toBeEnabled()
+  await button.focus()
   await page.keyboard.press(key)
   await expect(card).toHaveCount(0)
 }
@@ -40,8 +46,11 @@ test('decision shortcuts ignore the editor, question and menu, then apply only t
   expect(await decisions(app)).toEqual([])
   await pressDecision(page, 'Use a tool?', 'Enter')
   await expect(page.locator('.q53__opt').last()).toBeEnabled()
+  // A number picks an option only while the question itself has the focus.
   await page.locator('.turn.is-last .msg--user .q').click()
   await page.keyboard.press('2')
+  await expect(page.locator('.q53')).toHaveCount(1)
+  await page.locator('.q53').press('2')
   await expect(page.locator('.turn.is-last')).toContainText('Thank you')
   await expect(field).toHaveValue('n2')
   await field.clear()
@@ -60,7 +69,7 @@ test('N denies search and the wiki correction independently, with no search link
   await expect(page.locator('.turn.is-last .th')).toHaveAttribute('data-state', 'done')
   await expect(page.locator('.turn.is-last').getByText('Links', { exact: true })).toHaveCount(0)
   await page.locator('.turn.is-last .th__sum').click()
-  await expect(page.locator('.calls .call__tag')).toHaveText(['denied', 'denied'])
+  await expect(page.locator('.calls .call__tag')).toHaveText(['Denied', 'Denied'])
   expect(await decisions(app)).toEqual([
     { op: 'product.decide', chatId: 'permissions', interactionId: 'web', decision: 'deny' },
     { op: 'product.decide', chatId: 'permissions', interactionId: 'fix', decision: 'deny' },
@@ -71,7 +80,7 @@ test('command, file, plan and folder cards respect the offered decisions and sho
   await installDecisionCards(app, 'approvals')
   await page.locator('.sd-list [data-chat-id=decision]').click()
   await expect(page.locator('.ap53__cmd')).toContainText('python plan_reviews.py')
-  await expect(page.locator('.perm__note')).toHaveText('~/Anki/export')
+  await expect(page.getByRole('group', { name: 'Run a command?' })).toContainText('~/Anki/export')
   await pressDecision(page, 'Run a command?', 'Enter')
   const file = page.getByRole('group', { name: 'Change a file?' })
   await expect(file).toContainText('notes/fsrs.md')
@@ -91,10 +100,12 @@ test('command, file, plan and folder cards respect the offered decisions and sho
   await expect(folder).toBeVisible()
   await pressDecision(page, 'Give access?', 'n')
   await expect(page.locator('.th__ask')).toHaveCount(0)
-  await page.locator('.turn.is-last .th__sum').click()
-  await expect(page.locator('.calls .call__tag')).toHaveText(['Allowed once', 'Denied', 'Allowed once', 'Denied'])
-  await expect(page.locator('.call-sub code')).toContainText('$ python plan_reviews.py')
-  await expect(page.locator('.calls button')).toHaveCount(0)
+  // The simulated requests name no message, so their outcome is listed after the conversation.
+  const earlier = page.locator('details').filter({ hasText: 'Earlier activity without a linked message' })
+  await earlier.locator('summary').click()
+  await expect(earlier.locator('li')).toHaveText([/· Allowed once$/u, /· Denied$/u, /· Allowed once$/u, /· Denied$/u])
+  await expect(earlier.locator('li').first()).toContainText('Counts the review dates')
+  await expect(earlier.getByRole('button')).toHaveCount(0)
   expect(await decisions(app)).toEqual(['command', 'file', 'plan', 'grant'].map(id => ({
     op: 'interactions.resolve', chatId: 'decision', interactionId: id, decision: id === 'file' || id === 'grant' ? 'deny' : 'allow_once',
   })))
@@ -141,19 +152,18 @@ test('export sends each format intact to copy and download, and cancellation kee
   await captureChatDownloads(app)
   await page.locator('.sd-list [data-chat-id=notes]').click()
   const dialog = page.getByRole('dialog', { name: 'Export chat' })
-  const open = page.locator('.ch-head').getByLabel('Export')
   const download = dialog.getByRole('button', { name: 'Download' })
   const saved = () => app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.op === 'save-text'))
   const files = []
   for (const [label, format] of [['Plain text', 'text'], ['Markdown', 'markdown'], ['Quotes only', 'quotes']] as const) {
     const text = 'Reading notes · ' + format
     const file = { op: 'save-text', file: { suggested_name: 'notes.md', text } }
-    await open.click()
+    await chatMenu(page, 'Export')
     await dialog.getByText(label, { exact: true }).click()
     await dialog.getByRole('button', { name: 'Copy' }).click()
     await expect(dialog).toHaveCount(0)
     await expect.poll(() => copied(app)).toBe(text)
-    await open.click()
+    await chatMenu(page, 'Export')
     await dialog.getByText(label, { exact: true }).click()
     if (format === 'text') {
       await download.click()
@@ -169,6 +179,7 @@ test('export sends each format intact to copy and download, and cancellation kee
 })
 
 test('Finder cancels rename and group deletion, copies both chats, archives and restores only them', async ({ app, page }) => {
+  await showAllChats(page)
   const notes = page.locator('.sd-list [data-chat-id=notes]')
   const long = page.locator('.sd-list [data-chat-id=long]')
   const actions = page.getByRole('toolbar', { name: 'Selection actions' })
@@ -215,6 +226,7 @@ test('Finder cancels rename and group deletion, copies both chats, archives and 
 })
 
 test('Finder selects all paged chats, cancels and applies copy and archive to the filtered result only', async ({ app, page }) => {
+  await showAllChats(page)
   const search = page.getByRole('searchbox', { name: 'Search chats' })
   const list = page.locator('.sd-list')
   const rows = list.locator('[data-chat-id]')
@@ -283,24 +295,22 @@ test('Finder selects all paged chats, cancels and applies copy and archive to th
   await expect(list.locator('[aria-selected=true]')).toHaveCount(0)
 })
 
-test('old chat prefixes disappear from the UI without renaming the stored chat or exposing Branch actions', async ({ app, page }) => {
-  await page.evaluate(() => window.skaz.bbChat?.({ op: 'rename', chatId: 'notes', title: 'Branch of Branch of Reading notes' }))
+test('a title that mentions a branch stays as stored and no Branch action is offered', async ({ page }) => {
+  const title = 'Branch of Branch of Reading notes'
+  await page.evaluate(name => window.skaz.bbChat?.({ op: 'rename', chatId: 'notes', title: name }), title)
+  await showAllChats(page)
   await page.getByRole('searchbox', { name: 'Search chats' }).fill('Reading notes')
-  await expect(page.locator('.sd-list [data-chat-id=notes] .t')).toHaveText('Reading notes')
+  await expect(page.locator('.sd-list [data-chat-id=notes] .t')).toHaveText(title)
   await page.locator('.sd-list [data-chat-id=notes]').press('ControlOrMeta+Enter')
+  await expect(page.locator('.ch-head h2')).toHaveText(title)
+  await expect(page.getByRole('tablist', { name: 'Open chats' }).getByRole('tab')).toHaveText(title)
   await page.locator('.ch-head').getByLabel('More').click()
-  await expect(page.getByRole('menu', { name: 'Chat actions' })).toBeVisible()
-  await expect(page.getByLabel(/branch/iu)).toHaveCount(0)
+  const menu = page.getByRole('menu', { name: 'Chat actions' })
+  await expect(menu).toBeVisible()
+  await expect(menu).not.toContainText(/branch/iu)
+  await expect(page.locator('.ch').getByRole('button', { name: /^branch/iu })).toHaveCount(0)
   await expect(page.locator('[data-tip*="branch" i]')).toHaveCount(0)
-  await expect(page.locator('body')).not.toContainText('Branch')
-  await expect(page.locator('.ch-head h2')).toHaveText('Reading notes')
-  await expect(page.locator('.ch-hero')).toHaveCount(0)
-  await expect(page.locator('.msg--user[data-first] .q')).toHaveText('What is in my library?')
-  await expect(page.getByRole('tablist', { name: 'Open chats' }).getByRole('tab')).toHaveText('Reading notes')
   await expect(page.locator('.turn .msg--user .q')).toHaveText(['What is in my library?', 'Compare these'])
-  expect(await page.evaluate(() => window.skaz.bbChat?.({ op: 'snapshot', chatId: 'notes' })))
-    .toMatchObject({ kind: 'snapshot', chat: { title: 'Branch of Branch of Reading notes' } })
-  expect(await app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.op === 'rename'))).toHaveLength(1)
 })
 
 test('removing the middle message and sending the last leaves the first queued', async ({ app, page }) => {
@@ -345,13 +355,14 @@ test('removing the middle message and sending the last leaves the first queued',
 
 test('the local archive exports the actual conversation and no quotes, without using BB export', async ({ app, page }) => {
   await captureChatDownloads(app)
+  await showAllChats(page)
   await page.locator('.sd-list [data-chat-id=legacy]').click()
   await expect(page.locator('.ch-dock')).toContainText('This chat is read-only')
   const dialog = page.getByRole('dialog', { name: 'Export chat' })
   const save = dialog.getByRole('button', { name: 'Download' })
   const captured = () => app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.op === 'save-text'))
   for (const format of ['Markdown', 'Plain text', 'Quotes only']) {
-    await page.locator('.ch-head').getByLabel('Export').click()
+    await chatMenu(page, 'Export')
     await dialog.getByText(format, { exact: true }).click()
     await save.click()
     if (format === 'Markdown') {
@@ -376,10 +387,11 @@ test('overview opens the linked conversation while the sidebar search still filt
     if (!add) {throw new Error('Missing question fixture')}
     add({ text: 'Compare @Reading notes', mentions: [{ type: 'chat', id: 'notes', title: 'Reading notes' }], attachments: [], quotes: [] })
   })
+  await showAllChats(page)
   await page.getByRole('searchbox', { name: 'Search chats' }).fill('New question')
   await page.locator('.sd-list [data-chat-id="new-question"]').click()
   await expect(page.locator('.sd-list [data-chat-id=notes]')).toHaveCount(0)
-  await page.getByLabel('Chat overview').click()
+  await chatMenu(page, 'Chat overview')
   const links = page.locator('.kb-aside__sheet .ov-list .ref')
   await expect(links).toHaveText(['Reading notes'])
   await links.click()
@@ -391,7 +403,6 @@ test('overview opens the linked conversation while the sidebar search still filt
 studyTest('trace and overview open real linked items and created results, and Not now leaves the wiki unchanged', async ({ app, page }) => {
   await installStudyAnswer(app, page)
   const chat = page.locator('.sd-list').getByText('Early observations', { exact: true })
-  const overview = page.getByLabel('Chat overview')
   const sheet = page.locator('.kb-aside__sheet')
   const close = sheet.getByLabel('Close', { exact: true })
   const deck = sheet.locator('.sm-aside')
@@ -405,11 +416,11 @@ studyTest('trace and overview open real linked items and created results, and No
   await expect(sheet.locator('.rd-tr')).toContainText(passage)
   await close.click()
   await trace.click()
-  await overview.click()
+  await chatMenu(page, 'Chat overview')
   await sheet.getByText('Seminar notes', { exact: true }).click()
   await expect(sheet.locator('.rd-tr')).toContainText(passage)
   await close.click()
-  await overview.click()
+  await chatMenu(page, 'Chat overview')
   await sheet.getByText('Field notes', { exact: true }).click()
   await expect(sheet.locator('.wk-body')).toContainText('The iris has three petals and three sepals.')
   await close.click()
@@ -417,13 +428,13 @@ studyTest('trace and overview open real linked items and created results, and No
   await expect(proposal.getByText('Apply', { exact: true })).toBeEnabled()
   await proposal.getByText('Not now').click()
   await expect(proposal).toHaveCount(0)
-  await page.locator('.x-note').getByText('Open', { exact: true }).click()
+  await page.locator('.x-note').getByText('Open deck', { exact: true }).click()
   await expect(deck.locator('h2')).toHaveText('Garden cards')
   await expect(deck.locator('.sm-cards li')).toHaveCount(6)
   await close.click()
   await page.locator('[data-rail=chats]').click()
   await chat.click()
-  await overview.click()
+  await chatMenu(page, 'Chat overview')
   await expect(sheet.getByText('Created here')).toBeVisible()
   await sheet.getByText('Garden cards', { exact: true }).click()
   await expect(deck.locator('h2')).toHaveText('Garden cards')
@@ -431,7 +442,7 @@ studyTest('trace and overview open real linked items and created results, and No
   await close.click()
   await page.locator('[data-rail=chats]').click()
   await chat.click()
-  await overview.click()
+  await chatMenu(page, 'Chat overview')
   await sheet.getByText('Fix for «Field notes»', { exact: true }).click()
   await expect(page.locator('.wk-page .pg-title')).toHaveText('Field notes')
   await expect(page.locator('.wk-page')).toContainText('The iris has three petals and three sepals.')

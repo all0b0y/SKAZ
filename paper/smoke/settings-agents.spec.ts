@@ -1,10 +1,10 @@
 import { chatTest as test, expect } from './fixture';
+import { openSettings } from './navigate';
 
 // The shared isolated chat fixture supplies two illustrative BB models per engine.
 // Picker preferences still persist through the normal, temporary library backend.
 test('Picker visibility, provider menus and search with the simulated BB catalogue',async ({page})=>{
-  const settings = page.locator('.kb-rail [data-rail=settings]');
-  await settings.click();
+  await openSettings(page);
   await page.locator('[data-row=agent-codex]').getByRole('button',{name:'Models'}).click();
   const provider = page.locator('#s51-pvs [data-row=pv-openai]');
   const open = provider.locator('.s51-p__l');

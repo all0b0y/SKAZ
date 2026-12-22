@@ -11,6 +11,10 @@
   .sm-unclear .m54-note { flex-wrap: wrap; }
   .sm-unclear .m54-note > span { flex-basis: 100%; }
 }
+/* Beside two other cards there is no room next to the buttons, so the pet sits above them. */
+@container study (max-width: 1160px) {
+  .sm-pg .s50-now__pet { bottom: 66px; }
+}
 @container study (max-width: 760px) {
   .sm-bento.s50b { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .s50b > .s50-now { grid-column: 1 / -1; }

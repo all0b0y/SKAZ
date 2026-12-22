@@ -202,6 +202,7 @@ export async function idle(app:ElectronApplication, page:Page, sample:Sample, op
   try {
     await show(win,page);
     if (options.frame) {
+      await page.locator('.sb-vault').click();
       await page.locator('[data-rail=settings]').click();
       await page.locator('#set-nav [data-v=window]').click();
       const toggle=page.locator('#set-body [data-row=glass]').getByRole('switch');
@@ -261,7 +262,7 @@ export async function idle(app:ElectronApplication, page:Page, sample:Sample, op
       await pair('.later');
     }
     if (options.resources) {
-      await page.locator('.sd-head [aria-label="New chat"]').click();
+      await page.locator('.kb-sb__top .sb-new').click();
       const sheet = page.locator('.h8-zoo');
       await sheet.waitFor({state:'visible'});
       await page.waitForFunction(() => document.hasFocus() && document.querySelector('canvas.h8-one')?.getAttribute('width'),

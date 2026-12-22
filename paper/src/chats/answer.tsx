@@ -159,8 +159,9 @@ function SourceRow({ group, open }: { group: CitationGroup; open: (c: KbCitation
   </li>
 }
 
-export function AnswerSources({ messages, chatId, children }: {
-  messages: Array<BbChatMessage>; chatId?: string; children: ReactNode
+// One row closes an answer: its sources on the left, its actions on the right. An opened list follows the row.
+export function AnswerSources({ messages, chatId, actions, children }: {
+  messages: Array<BbChatMessage>; chatId?: string; actions?: ReactNode; children: ReactNode
 }) {
   const [expanded, setExpanded] = useState(false)
   const { documents, open, cite } = useMemo(() => {
@@ -189,10 +190,13 @@ export function AnswerSources({ messages, chatId, children }: {
   }, [messages, chatId])
   return <Citation.Provider value={cite}>
     {children}
-    {documents.length > 0 && <div className="s54" data-open={expanded}>
-      <button type="button" className="s54-sum" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <Icon name="book-open" />{documents.length} {documents.length === 1 ? 'source' : 'sources'}<Icon name="chevron-down" className="chev" />
-      </button>
+    {(documents.length > 0 || !!actions) && <div className="s54" data-open={expanded}>
+      <div className="s54-row">
+        {documents.length > 0 && <button type="button" className="s54-sum" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          <Icon name="book-open" />{documents.length} {documents.length === 1 ? 'source' : 'sources'}<Icon name="chevron-down" className="chev" />
+        </button>}
+        {actions}
+      </div>
       <ol className="s54-l">{expanded && documents.map(group => <SourceRow key={group.materialId} group={group} open={open} />)}</ol>
     </div>}
   </Citation.Provider>

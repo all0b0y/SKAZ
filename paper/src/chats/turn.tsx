@@ -286,12 +286,14 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
   if (!live && !stopped && !hasDetails && !elapsed && !children) {return null}
   const heading = stopped ? (ru() ? 'Остановлено' : 'Stopped') :
     elapsed ? (ru() ? 'Время работы' : 'Worked for') : (ru() ? 'Ход работы' : 'Work')
+  const kinds = [...new Set(steps.filter(step => !step.comment).map(step => step.icon))].slice(0, 3)
   const summary = <>
     {live ? <>
       {waiting ? <><WorkMark waiting /><span className="th__label">{ru() ? 'Ожидаю вашего решения' : 'Waiting for your answer'}</span></>
         : <LiveLine step={label} agent={agent} sending={sending} status={status}/>}
       <span className="dot-sep">·</span><Clock started={started} />
     </> : <>
+      {kinds.map(icon => <Icon key={icon} name={icon} />)}
       <span className="th__label">{heading}{elapsed && ' ' + elapsed}</span>
       {!!failed && <span className="th__err">{failed} {ru() ? 'с ошибкой' : 'failed'}</span>}
     </>}
@@ -331,7 +333,7 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
   </div>
 }
 
-function Question({ message, first }: { message: BbChatMessage; first?: boolean }) {
+function Question({ message }: { message: BbChatMessage }) {
   const unavailable = 'bbInputUnavailable' in message && message.bbInputUnavailable === true
   const text = unavailable ? '' : textOf(message)
   const copyValue = unavailable ? '' : copyTextOfQuestion(message)
@@ -347,8 +349,7 @@ function Question({ message, first }: { message: BbChatMessage; first?: boolean 
       data-type={ref.type === 'page' ? 'wiki' : ref.type} onClick={() => linkTo(ref)}>{label}</button>)
     offset = at + label.length
   }
-  const long = !first || text.length <= 110 ? undefined : text.length > 260 ? 'xl' : 'long'
-  return <div className="msg msg--user" data-message-id={message.id} data-first={first || undefined} data-long={long}>
+  return <div className="msg msg--user" data-message-id={message.id}>
     <div className="prompt-bubble">
     {unavailable && <div role="status">Message details are unavailable. Reload this chat to retry.</div>}
     {text && <p className="q">{content}{text.slice(offset)}</p>}
@@ -381,7 +382,7 @@ type TurnProps = {
   onStop?: () => void
   plan?: BbChatSnapshot['plan']; retryFailed?: boolean
   questions?: ReadonlyArray<PaperQuestion>; followUp?: FollowUp; sendMessage?: FollowUp
-  turn: Turn; index: number; first?: boolean; last: boolean; chatId: string; engine: BbChatSnapshot['engine']; writable: boolean
+  turn: Turn; index: number; last: boolean; chatId: string; engine: BbChatSnapshot['engine']; writable: boolean
   legacy?: boolean
   live?: LiveText; frozen?: boolean; waiting?: boolean; decisions?: Decisions; retry?: () => void
 }
@@ -398,7 +399,7 @@ function RepeatQuestion({input, send}: {input:string; send:FollowUp}) {
   </button>
 }
 
-export const TurnView = memo(function TurnView({ papers, turn, index, first, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, pendingDecisions, retry, retryFailed, questions, followUp, sendMessage, onStop, plan }: TurnProps) {
+export const TurnView = memo(function TurnView({ papers, turn, index, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, pendingDecisions, retry, retryFailed, questions, followUp, sendMessage, onStop, plan }: TurnProps) {
   const steps = turn.answers.flatMap(row => stepsFor(row, !!live))
   const finals = useMemo(() => turn.answers.map(finalMessage),[turn.answers])
   const answer = finals.at(-1)
@@ -536,7 +537,7 @@ export const TurnView = memo(function TurnView({ papers, turn, index, first, las
   return <CanvasTurn chatId={owner} turnId={answer ? canvasTurnId(answer) : turn.id} language={ru() ? 'ru' : 'en'}>
   <article className={'turn' + (last ? ' is-last' : '') + (live ? ' is-live' : '')} data-i={index} id={'turn-' + index}
     style={last ? undefined : { contentVisibility: 'auto', containIntrinsicSize: 'auto 280px' }}>
-    {question && <Question message={question} first={first} />}
+    {question && <Question message={question} />}
     {writable && question && <ToolSetup text={textOf(question)}/>}
     <div className="msg msg--asst" data-message-id={answer?.id}>
       {hidden ? <div className="stopped" role="status">{ru()
@@ -544,7 +545,10 @@ export const TurnView = memo(function TurnView({ papers, turn, index, first, las
         : 'Answer hidden. Access changed or the source data is unavailable.'}</div> : <>
       {trace}
       {questions?.map(part => <ClosedQuestion key={part.id} part={part} who={engineNames[engine]} send={followUp} />)}
-      <AnswerSources messages={finals} chatId={writable ? chatId : undefined}>
+      <AnswerSources messages={finals} chatId={writable ? chatId : undefined}
+        actions={!live && answer && (!stopped || partial) && <AnswerFooter key={answer.id} i={index} chatId={chatId} answer={answer}
+          question={question} source={legacy ? 'legacy' : writable ? 'bb' : undefined}
+          messages={finals} />}>
         {finals.map(message => message === answer && live && message.role === 'assistant'
           ? null : <Answer key={message.id} message={message} chatId={owner} writable={writable && owner === chatId} followUp={followUp} />)}
         {live && <StreamingText bus={live} answer={answer?.role === 'assistant' ? turn.answers.at(-1) : undefined}
@@ -552,21 +556,18 @@ export const TurnView = memo(function TurnView({ papers, turn, index, first, las
         {live && answer?.parts.some(part => part.type === 'answer_block' && part.kind !== 'canvas') && <Answer
           message={{ ...answer, parts: answer.parts.filter(part => part.type === 'answer_block' && part.kind !== 'canvas') }}
           chatId={chatId} writable={writable} streaming />}
+        {papers && <ChatPapers papers={papers} />}
+        {decisions && writable && <McpFiles chatId={owner} items={decisions.product}/>}
+        {!!links.size && <WebLinks title={searches.length === 1 ? searches[0]?.title ?? 'Sources' : 'Sources'} links={[...links.values()]}/>}
+        {stopped && (partial || retry) && <div className="stopped">
+          {partial && (ru() ? 'Ответ не завершён.' : 'This answer is incomplete.')}
+          {retry && <button type="button" onClick={retry}>Retry delivery</button>}
+        </div>}
+        {failed && <div className="stopped" role="alert"><Icon name="x" />
+          {failure ? failure.message : engineNames[engine] + ' couldn’t finish the answer.'}
+          {retry && <button type="button" onClick={retry}>Retry delivery</button>}
+        </div>}
       </AnswerSources>
-      {papers && <ChatPapers papers={papers} />}
-      {decisions && writable && <McpFiles chatId={owner} items={decisions.product}/>}
-      {!!links.size && <WebLinks title={searches.length === 1 ? searches[0]?.title ?? 'Sources' : 'Sources'} links={[...links.values()]}/>}
-      {stopped && (partial || retry) && <div className="stopped">
-        {partial && (ru() ? 'Ответ не завершён.' : 'This answer is incomplete.')}
-        {retry && <button type="button" onClick={retry}>Retry delivery</button>}
-      </div>}
-      {failed && <div className="stopped" role="alert"><Icon name="x" />
-        {failure ? failure.message : engineNames[engine] + ' couldn’t finish the answer.'}
-        {retry && <button type="button" onClick={retry}>Retry delivery</button>}
-      </div>}
-      {!live && answer && (!stopped || partial) && <AnswerFooter key={answer.id} i={index} chatId={chatId} answer={answer}
-        question={question} source={legacy ? 'legacy' : writable ? 'bb' : undefined}
-        messages={finals} />}
       </>}
     </div>
   </article></CanvasTurn>

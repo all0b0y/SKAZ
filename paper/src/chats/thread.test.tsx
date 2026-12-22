@@ -1,5 +1,6 @@
 import {fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {beforeEach, expect, it, vi} from 'vitest'
+import type {ReactNode} from 'react'
 import type {BbChatMessage, BbChatRequest, BbChatResponse} from '../types'
 import type {Conversation, Entry} from './model'
 import {LiveText} from './stream'
@@ -11,7 +12,7 @@ const mock = vi.hoisted(() => ({
 }))
 vi.mock('../core', () => ({
   api: {bbChat: mock.bbChat}, Icon: () => null, go: mock.go, report: mock.report,
-  invalidate: vi.fn(), toast: vi.fn(),
+  invalidate: vi.fn(), toast: vi.fn(), Popover: ({children}: {children: ReactNode}) => <div role="menu">{children}</div>,
 }))
 vi.mock('../composer', () => ({default: () => null}))
 vi.mock('./stream', () => ({LiveText:class {}}))
@@ -79,7 +80,9 @@ it('preserves read-only decision history on archived continuations', () => {
   show(value)
   expect(mock.decisions).toHaveBeenCalledWith('chat',['original','chat'],value.chat.messages)
   expect(screen.queryByText('Repeat')).toBeNull()
-  expect(screen.getByLabelText('Chat overview')).toBeTruthy()
+  fireEvent.click(screen.getByLabelText('More'))
+  expect(screen.getByText('Chat overview')).toBeTruthy()
+  expect(screen.queryByText('Rename')).toBeNull()
 })
 
 it('marks each provider boundary once before and after the new provider has answered', () => {

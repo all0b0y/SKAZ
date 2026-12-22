@@ -1,30 +1,14 @@
-/* One reading column, with room under each prompt for the local actions.
-   Keep the work header in flow before, during and after the answer. */
-.ch .turn .msg--user {
-  display:flex; flex-direction:column; align-items:flex-end; gap:3px;
-  margin:32px 0 14px; padding:0; text-align:start;
-}
-.ch .turn .msg--user[data-first] {margin-top:2px}
-.ch .prompt-bubble {
-  width:fit-content; min-width:0; max-width:min(76%,62ch);
-  border-radius:22px; padding:11px 18px;
-  background:color-mix(in oklab, var(--kb-text) 7%, var(--kb-bg));
-  color:var(--kb-text); overflow-wrap:anywhere;
-}
-.ch .turn .msg--user .prompt-bubble .q {
-  margin:0; max-width:none; font:450 16px/1.52 var(--kb-font);
-  text-wrap:wrap; letter-spacing:normal; white-space:pre-wrap;
-}
-.ch .turn .msg--user .msg__acts {position:static; min-height:26px; margin-right:6px}
-.ch .turn .prompt-bubble .cmp__mentions {max-width:100%; flex-wrap:wrap}
+/* Keep the work header in flow before, during and after the answer. */
+.ch .turn .msg--user {text-align:start}
+.ch .prompt-bubble .q {text-wrap:wrap; white-space:pre-wrap}
 .ch .prompt-bubble .selchip {max-width:100%}
 .ch .msg--asst {min-width:0}
-.ch .turn .msg--asst .th {margin:0 0 14px}
+.ch .turn .msg--asst .th {margin:0 0 8px}
 .ch .turn .msg--asst .th__sum {
-  color:var(--kb-muted-strong); min-height:28px; padding:3px 0; margin:0;
-  font:500 14px/1.45 var(--kb-font); gap:7px; text-align:left;
+  color:var(--kb-muted); min-height:28px; padding:3px 8px; margin:0 0 0 -8px; border-radius:9px; --is:14px;
+  font:450 13px/1.45 var(--kb-font); gap:6px; text-align:left;
 }
-.ch .turn .th button.th__sum:hover {background:none;color:var(--kb-text)}
+.ch .turn .th button.th__sum:hover {background:var(--kb-hover);color:var(--kb-text)}
 .ch .turn .th div.th__sum {background:none;cursor:default}
 .ch .turn .th__time {white-space:nowrap;flex:none}
 .ch .turn .th__sum .th__label {min-width:0;max-width:none}
@@ -33,8 +17,7 @@
 .ch .turn .th[data-state=run]:has(.g-work) + .kb-md > .b54-gh:first-child .animal-loader {display:none}
 .ch .turn .th[data-open=true] .chev {rotate:0deg}
 .ch .turn .th .calls {
-  margin:9px 0 4px 6px; padding:2px 0 3px 16px;
-  border-inline-start:1px solid color-mix(in oklab,var(--kb-text) 16%,transparent); gap:9px;
+  margin:6px 0 14px; padding:0; gap:7px;
 }
 .ch .th .call {align-items:flex-start; padding:0; gap:9px;font-size:13.5px;line-height:1.52}
 .ch .th .call__ic {transform:translateY(3px)}
@@ -52,8 +35,7 @@
 .work-memory {padding:4px 0;border:0;display:flex;flex-wrap:wrap;gap:12px;font-size:13px}
 .work-memory label {display:flex;align-items:center;gap:5px}
 @media (max-width:760px) {
-  .ch .turn .prompt-bubble {max-width:91%;padding:10px 15px}
-  .ch .turn .th .calls {padding-left:10px}
+  .ch .prompt-bubble {max-width:91%}
 }
 @media (prefers-reduced-motion:reduce) {
   .ch .turn :is(.th__fold,.th .chev,.msg__acts) {transition:none;animation:none}
@@ -63,12 +45,11 @@
 .ch .ch-continuation::before,.ch .ch-continuation::after {content:"";height:1px;flex:1;background:color-mix(in oklab,var(--kb-text) 13%,transparent)}
 .ch:has(.ch-dock button[aria-label="Stop"]) .th .work-stop {display:none}
 .ch .th .work-stop {vertical-align:baseline}
-.study-consent {max-width:520px;padding:17px 18px;margin:12px 0;background:var(--kb-over);box-shadow:var(--edge-ink);border-radius:18px;color:var(--kb-text)}
-.study-consent__heading {display:flex;align-items:center;gap:7px;color:var(--kb-muted-strong);font-weight:540;font-size:13px}
-.study-consent p {margin:10px 0 6px;font:530 16px/1.45 var(--kb-font);overflow-wrap:anywhere}
+.study-consent {padding:14px 20px;margin:12px 0;background:var(--kb-side);box-shadow:inset 0 0 0 1px var(--kb-line-strong);border-radius:calc(18px * var(--sqk));corner-shape:squircle;color:var(--kb-text)}
+.study-consent__heading {display:flex;align-items:center;gap:8px;color:var(--kb-muted-strong);font:500 11px/1.4 var(--kb-font-mono);letter-spacing:.08em;text-transform:uppercase;--is:14px}
+.study-consent p {margin:8px 0 6px;font:600 15.5px/1.4 var(--kb-font);overflow-wrap:anywhere}
 .study-consent small {display:block;color:var(--kb-muted-strong);font-size:13px;line-height:1.45}
-.study-consent__actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px}
-.study-consent__actions .btn {min-height:33px;padding-inline:15px}
+.study-consent__actions {display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
 summary.chat-disclosure {display:flex;align-items:center;gap:5px;list-style:none;cursor:pointer}
 summary.chat-disclosure::-webkit-details-marker {display:none}
 summary.chat-disclosure::marker {content:""}
@@ -85,14 +66,13 @@ details[open] > summary.chat-disclosure > svg.i {transform:rotate(90deg)}
 .ch .work-repeats ol {padding-left:24px;font-variant-numeric:tabular-nums;margin-top:6px}
 .ch .work-decisions {display:contents}
 .ch .work-requests {display:block;font-size:13px;color:var(--kb-muted-strong);margin-top:8px}
-.ch .th__ask[data-multiple] .work-decisions {display:grid;grid-template-columns:minmax(0,1fr);max-height:47dvh;overflow:auto;gap:10px;align-items:start;scroll-snap-type:y proximity;padding:4px;scroll-padding:4px}
+.ch .th__ask[data-multiple] .work-decisions {display:grid;grid-template-columns:minmax(0,1fr);max-height:47dvh;overflow:auto;gap:10px;align-items:start;scroll-snap-type:y proximity;margin-inline:-4px;padding:4px 4px 24px;scroll-padding:4px;
+  mask-image:linear-gradient(#000 calc(100% - 24px),transparent)}
 .ch .work-decisions > * {scroll-snap-align:start;min-width:0}
 
 .ch .perm--act .perm__acts{flex-wrap:wrap;min-width:0}
 .ch .perm--act .perm__acts .btn{height:auto;min-height:34px;max-width:100%;white-space:normal;overflow-wrap:anywhere;padding-block:7px;line-height:1.35;text-align:center}
 .ch .perm--act .perm__note{display:block;white-space:normal;overflow-wrap:anywhere;line-height:1.45}
-.ch .ch-head__web{flex:none;overflow:visible;gap:6px}
-.ch .ch-head__web .wb53{margin:0}
 .chat-grants{display:inline-flex;align-items:center;justify-content:center;gap:4px;border-radius:7px;padding-inline:6px;height:30px;min-width:30px;font-size:12px;color:var(--kb-muted-strong)}
 .chat-grants svg{width:17px;height:17px}
 .chat-grants[aria-expanded=true],.chat-grants:hover{background:var(--kb-hover);color:var(--kb-text)}

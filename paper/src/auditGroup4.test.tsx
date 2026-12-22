@@ -13,6 +13,7 @@ import { native } from './materials/ingestion';
 vi.mock('./core', () => ({
   Dialog: ({ title, children }: { title: string; children: ReactNode }) => <div role="dialog" aria-label={title}>{children}</div>,
   Icon: () => null,
+  Titlebar: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   Markdown: ({ text }: { text: string }) => <div>{text}</div>,
   Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   RenameBar: () => null,
@@ -144,6 +145,7 @@ function page(id: string, blockId: string): KbPage {
 }
 
 it('gives WikiPage lead paragraph a data-block attribute and avoids duplicating a fixed first block', () => {
+  vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
   const contextWithFix = {
     by: 'agent', disputed: [], chats: [], sources: [],
     fixes: [{ id: 'fx-1', block_id: 'b-lead', chat_id: 'c-1', message_id: 'm-1', title: 'Chat', replacement: 'Updated.', reason: 'Newer' }],

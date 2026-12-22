@@ -295,7 +295,7 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
         event.currentTarget.querySelector<HTMLButtonElement>('[data-decision="deny"]')?.click()
       }
     }}>
-      {[...buttons].sort((a, b) => Number(b === 'deny') - Number(a === 'deny') || Number(b === 'allow_chat') - Number(a === 'allow_chat')).map(d => {
+      {[...buttons].sort((a, b) => Number(a === 'deny') - Number(b === 'deny') || Number(a === 'allow_chat') - Number(b === 'allow_chat')).map(d => {
         const deny = d === 'deny'
         const chat = d === 'allow_chat'
         const choose = () => {
@@ -366,8 +366,8 @@ function QuestionCard({ item, chatId, agent, commit, disabled }: {
           event.preventDefault()
         }
       }}>
-        <button type="button" className="btn ghost sm" disabled={disabled} onClick={() => decide(1)}>Отмена</button>
         <button type="button" className="btn fill sm" disabled={disabled} onClick={() => decide(0)}>Я согласен</button>
+        <button type="button" className="btn ghost sm" disabled={disabled} onClick={() => decide(1)}>Отмена</button>
       </div>
     </section>
   }
@@ -399,6 +399,7 @@ function QuestionCard({ item, chatId, agent, commit, disabled }: {
             aria-keyshortcuts={String(index + 1)} onClick={() => pick(o.value)}>
             <kbd className="q53__n">{selected.includes(o.value) ? <Icon name="check" /> : index + 1}</kbd>
             <span className="q53__t"><span className="q53__l">{o.label}</span>{o.description && <span className="q53__d">{o.description}</span>}</span>
+            {!q.multiSelect && <Icon name="arrow-right" className="q53__go" />}
           </button>
         </li>)}</ol>
         {q.allowFreeText && <label className="q53__other"><Icon name="pencil" />

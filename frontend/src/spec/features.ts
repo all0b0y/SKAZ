@@ -314,7 +314,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
       r('POST /kb/explore/findings/{finding_id}/materials'), r('POST /kb/explore/findings/{finding_id}/dismiss'),
       r('POST /kb/explore/findings/{finding_id}/discuss'),
       legacy('GET /kb/explore/jobs'), legacy('POST /kb/explore/runs/{run_id}/cancel'),
-      legacy('POST /kb/explore/runs/{run_id}/pause'), r('POST /kb/explore/runs/{run_id}/continue'),
+      r('POST /kb/explore/runs/{run_id}/pause'), r('POST /kb/explore/runs/{run_id}/continue'),
       paper('GET /kb/paper/explore/searches'), r('POST /kb/explore/findings/{finding_id}/seen'),
       r('POST /kb/explore/findings/{finding_id}/restore'), r('PUT /kb/explore/findings/{finding_id}/publication'),
       r('POST /kb/materials/publication-index'), r('GET /kb/explore/map')] },

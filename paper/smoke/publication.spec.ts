@@ -1,5 +1,6 @@
 import { expect, test } from './fixture'
 import type { KbDatedMaterials, KbMaterialPublication } from '../src/types'
+import { showMap, showPapers } from './navigate'
 import { filterYears, showPublications } from './showPublications'
 
 test('H1, H3 · an undated library stays visible, edits persist across Explore and Materials', async ({ page }) => {
@@ -18,6 +19,7 @@ test('H1, H3 · an undated library stays visible, edits persist across Explore a
     if (/^https?:/.test(request.url())) {httpRequests++}
   })
   await page.locator('[data-rail=explore]').click()
+  await showMap(page)
   const chart = page.locator('.x54-c')
   await expect(chart).toContainText('When you added them')
   await expect(chart.locator('circle.lib')).toHaveCount(titles.length)
@@ -65,6 +67,7 @@ test('H1, H3 · an undated library stays visible, edits persist across Explore a
   await expect(detail).toContainText('No date')
   expect(await stored()).toMatchObject({ year: null, origin: 'user' })
   await page.locator('[data-rail=explore]').click()
+  await showMap(page)
   await expect(chart).toContainText('No date · 4')
   await chart.locator('circle.lib[data-id="' + source.material_id + '"]').press('Enter')
   await expect(editor.getByRole('button', { name: 'Change' })).toBeVisible()
@@ -86,6 +89,7 @@ test('H1, H3, H4 · estimates, intervals and undated results survive an explicit
     { title: 'Working notes', finding: true },
     { title: 'Spacing in classrooms', finding: true, year: 2021, guess: true },
   ])
+  await showMap(page)
   const chart = page.locator('.x54-c')
   const rows = page.locator('.x-row.x54-r')
   await expect(chart).toContainText('No date · 3')
@@ -101,12 +105,10 @@ test('H1, H3, H4 · estimates, intervals and undated results survive an explicit
   expect((await log()).dates).toEqual([expect.objectContaining({ dates: { unknown: 'separate' } })])
   expect((await log()).index).toHaveLength(0)
 
+  await showPapers(page)
   await expect(rows).toHaveCount(5)
   await filterYears(page)
   await expect(rows).toHaveCount(4)
-  await expect.poll(async () => (await log()).dates.at(-1)).toMatchObject({
-    dates: { from_date: '2020-01-01', to_date: '2026-12-31', unknown: 'separate' },
-  })
   await expect(rows.filter({ hasText: 'Earlier work' })).toHaveCount(0)
   await expect(rows.filter({ hasText: 'Memory models' }).locator('.d')).toContainText('2024')
   await expect(rows.filter({ hasText: 'Memory models' }).locator('.d small')).toHaveText('Mar')
@@ -115,6 +117,12 @@ test('H1, H3, H4 · estimates, intervals and undated results survive an explicit
   await expect(rows.filter({ hasText: 'Feedback timing' }).locator('.d small')).toHaveText('checked 15 Dec')
   await expect(rows.nth(2).locator('.d')).toContainText('No date')
   await expect(rows.nth(3).locator('.d')).toContainText('No date')
+  // The chart follows the same years.
+  await showMap(page)
+  await expect.poll(async () => (await log()).dates.at(-1)).toMatchObject({
+    dates: { from_date: '2020-01-01', to_date: '2026-12-31', unknown: 'separate' },
+  })
+  await showPapers(page)
   const clear = page.locator('.b54-more').filter({ hasText: '2020–2026 is on. 2 results have no date and are shown last' })
   await clear.click()
   await expect(rows).toHaveCount(5)
@@ -126,12 +134,14 @@ test('H1, H3, H4 · estimates, intervals and undated results survive an explicit
   await editor.getByRole('button', { name: 'Save' }).click()
   await expect(feedback.locator('.d')).toContainText('2022')
   expect((await log()).writes).toEqual([{ path: '/kb/explore/findings/f4/publication', body: { year: 2022 } }])
+  await showMap(page)
   await expect(chart).toContainText('No date · 2')
 })
 
 test('H1, H2 · long shelf, explicit date indexing, Stop, and batches of 32', async ({ app, page }) => {
   const old = Array.from({ length: 103 }, (_, i) => ({ title: 'Archived item ' + (i + 1) }))
   const { log, release } = await showPublications(app, page, [...dated, ...old], { holdBatch: 1 })
+  await showMap(page)
   const chart = page.locator('.x54-c')
   const job = page.locator('.x54-job')
   await expect(chart.locator('[aria-label="No date · 103"]')).toBeVisible()
