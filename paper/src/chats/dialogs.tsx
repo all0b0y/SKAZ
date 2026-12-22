@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimalLoader } from '../shared/AnimalLoader'
 import { api, Aside, Dialog, get, go, Icon, invalidate, openReader, RenameBar, report, send, toast, useData } from '../core'
 import type { KbChatExport, KbChatSearchRules, KbCitation, KbMessagePart, KbQuote, KbRef } from '../types'
-import { archiveConversation, chatPath, chatRequest, copy, deleteArchivedConversation, exportConversation, position } from './model'
+import { archiveConversation, chatPath, chatRequest, copy, deleteArchivedConversation, exportConversation, position, quotesOf } from './model'
 import type { Conversation, Entry } from './model'
 import { citationList } from './answer'
 import { studyRoute } from '../study/route'
@@ -164,7 +164,7 @@ export function Overview({ conversation, onClose, loading }: {
   for (const message of chat.messages) {
     for (const ref of message.input?.mentions ?? []) {mentioned.set(ref.type + '/' + ref.id, ref)}
     for (const id of message.input?.attachments ?? []) {attachments.add(id)}
-    for (const quote of message.input?.quotes ?? []) {quotes.set(JSON.stringify(quote), quote)}
+    for (const quote of quotesOf(message.input, chat.id)) {quotes.set(JSON.stringify(quote), quote)}
     for (const part of message.parts) {
       if (part.type === 'study' || part.type === 'wiki_fix') {made.set(part.id, part)}
     }

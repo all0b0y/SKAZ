@@ -118,19 +118,17 @@ def seed_recording(kb: KnowledgeService, folder: str, inputs: Path) -> None:
     seed_moments(kb, mid, tokens, duration)
 
 
-def seed_video(kb: KnowledgeService, folder: str, inputs: Path) -> None:
+def write_video(path: Path, seconds: int) -> None:
     """An actual seekable video track. No decoder shim, microphone, speech engine or network."""
     import av
 
-    path = inputs / "two-hours.webm"
-    duration = 7_200_000
     with av.open(str(path), "w", format="webm") as container:
         stream = container.add_stream("libvpx", rate=1)
         stream.width = 96
         stream.height = 54
         stream.pix_fmt = "yuv420p"
         stream.options = {"deadline": "realtime", "cpu-used": "8", "g": "10"}
-        for second in range(duration // 1000):
+        for second in range(seconds):
             frame = av.VideoFrame.from_image(
                 Image.new("RGB", (96, 54), (second % 240, 75, (second // 60) % 120))
             )
@@ -139,6 +137,12 @@ def seed_video(kb: KnowledgeService, folder: str, inputs: Path) -> None:
                 container.mux(packet)
         for packet in stream.encode():
             container.mux(packet)
+
+
+def seed_video(kb: KnowledgeService, folder: str, inputs: Path) -> None:
+    path = inputs / "two-hours.webm"
+    duration = 7_200_000
+    write_video(path, duration // 1000)
     mid, tokens = seed_media(kb, folder, path, "Offline two hour video", "video", duration)
     seed_moments(kb, mid, tokens, duration)
 

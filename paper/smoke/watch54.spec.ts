@@ -37,12 +37,9 @@ test('steps refresh only the active timeline, without committing the composer [p
     probe.step?.('Outdated step', {idle:true})
   })
   await expect.poll(() => app.evaluate(() => !!globalThis.paperChatHarness.releaseSnapshot)).toBe(true)
+  // A step that comes during a slow read waits for it. The late, older reply must not win.
   await app.evaluate(() => globalThis.paperChatHarness.step?.('Reading 0'))
-  await expect(label).toHaveText('Reading 0')
   await app.evaluate(() => globalThis.paperChatHarness.releaseSnapshot?.())
-  await page.evaluate(() => new Promise<void>(resolve => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-  }))
   await expect(label).toHaveText('Reading 0')
   await expect(stop).toHaveAccessibleName(/Stop/)
   await page.evaluate(() => {

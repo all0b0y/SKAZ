@@ -137,7 +137,13 @@ test('Older reveals a hidden model, Favorites chooses it, and ArrowRight changes
   expect(await sends(app)).toMatchObject([{providerId:'codex',model:'paper-second',reasoning:'high'}])
   await openNotes(page)
   await trigger.click()
-  await expect(picker.locator('.pk-fav').filter({hasText:'paper-demo'})).toBeDisabled()
+  // A favourite of another agent asks about the history first.
+  await picker.locator('.pk-fav').filter({hasText:/paper.demo/i}).click()
+  const change = picker.getByRole('region',{name:'Change agent'})
+  await expect(change).toContainText('Continue with Hermes')
+  await change.getByRole('button',{name:'Cancel'}).click()
+  await expect(change).toHaveCount(0)
+  expect(await sends(app)).toHaveLength(1)
 })
 
 test('focus defaults survive reload and changing the current window keeps a separate chat grant', async ({ page }) => {
@@ -178,9 +184,11 @@ test('focus defaults survive reload and changing the current window keeps a sepa
 
 test('built-in tool details carry the switch to Settings and slash Enter completes without sending', async ({ app, page }) => {
   const field = page.locator('textarea.cmp__field')
+  // Commands belong to an agent, so the start page offers none.
   await field.fill('/stu')
-  await expect(page.locator('.sl')).toContainText('Agent commands are available in an active chat.')
-  await field.press('Escape')
+  await expect(field).toHaveValue('/stu')
+  await expect(page.locator('.sl')).toHaveCount(0)
+  await field.fill('')
   await page.locator('.cmp-skills').click()
   await page.locator('.s9__row[data-id=humanizer] .s9__t').click()
   const detail = page.locator('.s9s')
@@ -440,7 +448,7 @@ async function selectPassage(page: Page) {
   return page.getByRole('toolbar',{name:'Selection'})
 }
 
-test('Where from opens the original passage, Escape unpins it and That’s wrong keeps a separate draft', async ({ app, page }) => {
+test('Where from only opens the original passage, Escape unpins a phrase and That’s wrong keeps a separate draft', async ({ app, page }) => {
   const field = await openNotes(page)
   await field.fill('Keep this other draft')
   await (await selectPassage(page)).getByText('Where from?').click()
@@ -448,6 +456,9 @@ test('Where from opens the original passage, Escape unpins it and That’s wrong
   await expect(reader.locator('.rd-tr .is-cited')).toContainText('Reference passage for the reading seminar.')
   await reader.getByLabel('Close',{exact:true}).click()
   const pin = page.locator('.pinbar')
+  await expect(pin).toHaveCount(0)
+  await expect(field).toHaveValue('Keep this other draft')
+  await (await selectPassage(page)).getByText('Focus on this').click()
   await expect(pin).toContainText('A comparison')
   await field.press('Escape')
   await expect(pin).toHaveCount(0)
@@ -455,8 +466,8 @@ test('Where from opens the original passage, Escape unpins it and That’s wrong
   await (await selectPassage(page)).getByText('Focus on this').click()
   await pin.getByText('That’s wrong').click()
   await expect.poll(() => sends(app)).toMatchObject([{input:{
-    text:'Это неверно: «A comparison». Проверь по источникам.',
-    quotes:[{source:'chat',id:'notes',message_id:'notes-4',text:'A comparison'}],
+    text:'That’s wrong. Check it against the sources.',quotes:[],
+    selection:{kind:'text',message_id:'notes-4',text:'A comparison',intent:'wrong'},
   }}])
   await expect(pin).toHaveCount(0)
   await expect(field).toHaveValue('Keep this other draft')
@@ -467,9 +478,10 @@ test('direct Explain submits the selected quote once and the sent quote reveals 
   await (await selectPassage(page)).getByText('Explain',{exact:true}).click()
   const quote = page.locator('.turn.is-last .selchip')
   await expect(quote).toHaveText('«A comparison»')
-  expect(await sends(app)).toMatchObject([{input:{
-    text:'Объясни подробнее: «A comparison»',
-    quotes:[{source:'chat',id:'notes',message_id:'notes-4',text:'A comparison'}],
+  // The phrase is on screen before the request leaves.
+  await expect.poll(() => sends(app)).toMatchObject([{input:{
+    text:'Explain this in more detail.',quotes:[],
+    selection:{kind:'text',message_id:'notes-4',text:'A comparison',intent:'explain'},
   }}])
   await quote.click()
   await expect(page.locator('.msg--asst[data-message-id=notes-4] .kb-md.flash')).toContainText('A comparison')

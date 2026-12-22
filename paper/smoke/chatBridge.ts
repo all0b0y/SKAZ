@@ -409,6 +409,7 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
           warning: request.pageId ? 'Two sentences without a source were left out.' : null } }
       }
       if (request.op === 'export') {return { kind: 'export', file_name: 'notes.md', content: chat.title + ' · ' + request.format, format: request.format }}
+      if (request.op === 'previewContinuation') {return { kind: 'continuation', version: '1', text: 'History of ' + chat.title }}
       if (request.op === 'archive' || request.op === 'restore') {chat.archived = request.op === 'archive'}
       if (request.op === 'rename') {chat.title = request.title}
       if (request.op === 'markRead') {chat.unread = false}

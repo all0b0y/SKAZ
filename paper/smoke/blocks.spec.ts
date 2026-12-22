@@ -164,8 +164,11 @@ test('E1–E15 and F1–F7 render checked answer blocks and keep their actions u
     const draft = page.locator('.ch-dock textarea.cmp__field')
     await draft.fill('Keep my question')
     const actions = chart.locator('.b54-acts')
-    await chart.hover()
-    await expect(actions).toHaveCSS('opacity', '1')
+    // Blocks above may still settle and move the chart from under a still pointer.
+    await expect(async () => {
+      await chart.hover()
+      await expect(actions).toHaveCSS('opacity', '1', { timeout: 1000 })
+    }).toPass()
     await page.mouse.move(1, 1)
     await expect(actions).toHaveCSS('opacity', '0')
     const copy = actions.getByRole('button', { name: 'Copy', exact: true })

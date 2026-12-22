@@ -153,7 +153,8 @@ it('opens attached, mentioned and quoted material by ID in the read-only overvie
   render(<Overview loading={false} onClose={vi.fn()} conversation={{kind:'snapshot',source:'bb',older:null,
     archived:true, chat:{...value,cursor:1,messages:[{id:'q',role:'user',seq:1,engine:'codex',model:null,
       saved_page_id:null,created_at:'',state:'done',failure:null,parts:[],input:{text:'',attachments:['file-id'],
-        mentions:[{type:'page',id:'page-id',title:'Wiki page'}],quotes:[{source:'material',id:'other',seg:12,text:'An excerpt'}]}}]}}}/>)
+        mentions:[{type:'page',id:'page-id',title:'Wiki page'}],quotes:[{source:'material',id:'other',seg:12,text:'An excerpt'}],
+        selection:{kind:'text',message_id:'answer',text:'A picked phrase',intent:'explain'}}}]}}}/>)
   expect(screen.queryByRole('button',{name:'Edit'})).toBeNull()
   fireEvent.click(screen.getByText('Lecture notes'))
   expect(openReader).toHaveBeenCalledWith('material','file-id')
@@ -161,6 +162,10 @@ it('opens attached, mentioned and quoted material by ID in the read-only overvie
   expect(openReader).toHaveBeenCalledWith('wiki','page-id')
   fireEvent.click(screen.getByText('An excerpt'))
   expect(openReader).toHaveBeenCalledWith('material','other',12)
+  const show = vi.fn()
+  window.addEventListener('paper:pin-show',event => {show(event.detail.messageId)},{once:true})
+  fireEvent.click(screen.getByText('A picked phrase'))
+  expect(show).toHaveBeenCalledExactlyOnceWith('answer')
 })
 
 it('stops a batch, reporting only completed deletions and retrying only the archived row', async () => {

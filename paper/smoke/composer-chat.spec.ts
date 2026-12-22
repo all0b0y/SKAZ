@@ -28,7 +28,7 @@ test('only the typed question is submitted in the selected mode', async ({page,a
   expect((await sent(app))[0]).toMatchObject({providerId:'codex',searchRules:{mode:'materials'},input:{text:question}})
 })
 
-test('agent, model, reasoning choices and restrictions in a bound chat', async ({page}) => {
+test('agent, model and reasoning choices, and a different agent in a bound chat only after a decision', async ({page,app}) => {
   const button = page.locator('.pk-btn')
   await expect(button).toContainText('Paper Demo')
   await button.click()
@@ -52,8 +52,20 @@ test('agent, model, reasoning choices and restrictions in a bound chat', async (
   await expect(button).toContainText('Paper Second')
   await page.locator('.sd-list').getByText('Reading notes').click()
   await button.click()
-  await expect(picker.locator('[data-act=pk-agent][data-id=hermes]')).toHaveAttribute('aria-disabled','true')
-  await expect(picker).toContainText('Start a new chat to use a different agent.')
+  // Another agent opens a choice about the history. Nothing changes until it is made.
+  await picker.locator('[data-act=pk-agent][data-id=hermes]').click()
+  const change = picker.getByRole('region',{name:'Change agent'})
+  await expect(change).toContainText('Continue with Hermes')
+  await change.getByText('Review the exact text').click()
+  await expect(change.locator('pre')).toHaveText('History of Reading notes')
+  for (const name of ['Continue with history','Continue without history','Start separate chat']) {
+    await expect(change.getByRole('button',{name})).toBeEnabled()
+  }
+  await change.getByRole('button',{name:'Cancel'}).click()
+  await expect(picker).toHaveCount(0)
+  await button.click()
+  await expect(picker.locator('.pk-models')).toHaveAttribute('data-agent','codex')
+  expect(await sent(app)).toHaveLength(0)
   await picker.getByText('Paper Second',{exact:true}).click()
   await expect(button).toContainText('Paper Second')
   await page.locator('.turn.is-last .prompt-bubble').click()
@@ -75,7 +87,12 @@ test('agent skills, keyboard selection, details and slash completion', async ({p
   await search.fill('')
   await search.press('ArrowDown')
   await search.press('ArrowUp')
+  // In the search field Space is a character. On the switch it toggles the skill.
   await search.press('Space')
+  await expect(search).toHaveValue(' ')
+  await expect(sw).toHaveAttribute('aria-checked','false')
+  await search.fill('')
+  await sw.press('Space')
   await expect(sw).toHaveAttribute('aria-checked','true')
   await search.fill('Study guide')
   await search.press('Enter')
@@ -100,7 +117,7 @@ test('agent skills, keyboard selection, details and slash completion', async ({p
   await skill.click()
   await expect(message).toHaveValue(/^\/study[-\w]* $/)
   await message.fill('/none')
-  await expect(page.locator('.sl')).toContainText('No skill')
+  await expect(page.locator('.sl')).toContainText('No command starts with that')
   await message.press('Escape')
   await expect(page.locator('.sl')).toHaveCount(0)
   await button.click()

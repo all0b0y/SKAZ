@@ -10,8 +10,6 @@ let timer: number | undefined
 function tick() {
   if (isPageHidden()) {return}
   const now = Date.now()
-  // A single inherited value advances all hands, including the sidebar.
-  document.documentElement.style.setProperty('--s', String(Math.floor(now / 1000) % 60))
   for (const update of listeners) {update(now)}
 }
 
@@ -105,8 +103,9 @@ export function useWorkStatus(active: boolean, started: number, step: string, te
   return status
 }
 
-// Do not queue every short step. When the current label has been legible
-// for long enough, show the latest available one, even if it already ended.
+// A timeline row can arrive before its matching thread status. Allow one
+// watch cycle to reconcile them. In case of a lost event, read once more
+// and let the server's idle state win instead of trapping the user in Stop.
 export function useTurnHandoff(messageId: string | undefined, reload: () => void) {
   const [expired, setExpired] = useState<string>()
   const since = useRef(0)

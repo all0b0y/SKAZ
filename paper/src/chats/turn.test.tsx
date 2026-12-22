@@ -721,3 +721,19 @@ it('makes a zero, incomplete and failed local search distinct and lets the user 
     expect(send).toHaveBeenCalledExactlyOnceWith(input.text)
   } finally {document.documentElement.lang=lang}
 })
+
+it.each([
+  ['a phrase',{kind:'text',message_id:'answer-1',text:'A comparison',intent:'explain'},'«A comparison»'],
+  ['a block',{kind:'block',message_id:'answer-1',block_id:'b1',title:null,items:[{id:'1',label:'Tea'},{id:'2',label:'Coffee'}]},'«Tea, Coffee»'],
+] as const)('shows %s the question is about before and after it is sent',(_name,selection,label) => {
+  const input = {text:'Explain this in more detail.',attachments:[],mentions:[],quotes:[],
+    selection:selection.kind === 'text' ? selection : {...selection,items:[...selection.items]}}
+  const show = vi.fn()
+  window.addEventListener('paper:pin-show',event => {show(event.detail.messageId)},{once:true})
+  const {rerender} = render(<PendingTurn pending={{text:input.text,input,begin:performance.now(),started:Date.now()}}/>)
+  expect(screen.getByRole('button',{name:label})).toBeTruthy()
+  rerender(<TurnView turn={{id:'turn',answers:[],question:{...message([]),id:'q',role:'user',state:'done',input}}}
+    index={0} last chatId="chat" engine="codex" writable onStop={vi.fn()}/>)
+  fireEvent.click(screen.getByRole('button',{name:label}))
+  expect(show).toHaveBeenCalledExactlyOnceWith('answer-1')
+})

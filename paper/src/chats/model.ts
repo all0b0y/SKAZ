@@ -9,7 +9,7 @@ import { canvasIdentity, exportedCanvasText, forgetCanvas, visibleCanvasText } f
 import { CanvasSyncError, preferenceKey, savedCanvasChanges } from './canvas/preferences'
 import type {
   BbChatCursor, BbChatMessage, BbChatRequest, BbChatResponse, BbChatSend, BbChatSnapshot,
-  BbCapabilityRequest, KbChatExport, KbChatSummary, KbCitation, KbMessagePart,
+  BbCapabilityRequest, KbChatExport, KbChatSummary, KbCitation, KbMessageInput, KbMessagePart, KbQuote,
 } from '../types'
 
 export type Snapshot = Extract<BbChatResponse, { kind: 'snapshot' }>
@@ -90,6 +90,14 @@ export function textOf(raw: BbChatMessage) {
     const next = textOfPart(part)
     return next && text && starts.has(index) ? text.trimEnd() + '\n\n' + next : text + next
   }, '')
+}
+
+// A passage picked in an answer is sent as a selection. Older questions keep it in quotes.
+export function quotesOf(input: KbMessageInput | null | undefined, chatId = ''): Array<KbQuote> {
+  if (!input?.selection) {return input?.quotes ?? []}
+  const picked = input.selection
+  const text = picked.kind === 'text' ? picked.text : picked.title || picked.items.map(item => item.label).join(', ')
+  return text ? [{ source: 'chat', id: chatId, message_id: picked.message_id, text }, ...input.quotes] : input.quotes
 }
 
 export function copyTextOfQuestion(message: BbChatMessage) {

@@ -323,6 +323,8 @@ test('removing the middle message and sending the last leaves the first queued',
   const questions = [first, 'Remove this ' + 'x'.repeat(512), 'Send this']
   for (const [index, text] of questions.entries()) {
     await field.fill(text)
+    // Until the model and focus of the new chat are known, Enter keeps the text and says to try again.
+    await expect(page.locator('.ch-dock .cmp-go')).toBeEnabled()
     await field.press('Enter')
     await expect(page.locator('.qu__n')).toHaveText(String(index + 1))
     await expect(field).toHaveValue('')

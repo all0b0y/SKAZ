@@ -1,6 +1,5 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import type { Locator, Page } from '@playwright/test';
 import type { ElectronApplication } from 'playwright';
 import { CHANNELS } from '../../electron/channels';
@@ -111,7 +110,7 @@ onboardingTest('Welcome keyboard loop, empty keys and first file passed to revie
   const daily = Number(await cards.innerText())-5;
   await welcome.getByRole('button',{name:'Fewer'}).click();
   await expect(cards).toHaveText(String(daily));
-  await switchOff(welcome.getByRole('switch',{name:/Animals/}));
+  await switchOff(welcome.getByRole('switch',{name:/animals/i}));
   await welcome.getByRole('button',{name:'Next'}).click();
   await expect(welcome.locator('.o50-sum')).toContainText(daily+' new cards a day · speech on this computer');
   await expect(welcome.locator('.o50-sum')).toContainText(' · Obsidian');
@@ -267,16 +266,16 @@ test('Install a selected local SKILL.md, undo removal, then remove without delet
   const file = join(dir,'Documents','SKILL.md');
   const source = '---\nname: paper-outline\ndescription: Outline a paragraph.\n---\nWrite a short outline.\n';
   await writeFile(file,source);
-  await app.evaluate(({dialog},{path,url}) => {
+  await app.evaluate(({dialog},path) => {
     dialog.showOpenDialog = async () => ({canceled:false,filePaths:[path]});
     dialog.showMessageBox = async (...args:Array<unknown>) => {
       const request = args.at(-1);
       const local = request && typeof request === 'object' && 'message' in request &&
         request.message === 'Install this skill?' && 'detail' in request &&
-        typeof request.detail === 'string' && request.detail.startsWith(url+'\n');
+        typeof request.detail === 'string' && request.detail.startsWith('SKILL.md\n');
       return {response:local ? 1 : 0,checkboxChecked:false};
     };
-  },{path:file,url:pathToFileURL(file).href});
+  },file);
   await settings(page,'skills');
   const body = page.locator('#set-body');
   await body.getByRole('button',{name:'Add MCP'}).click();
@@ -288,7 +287,8 @@ test('Install a selected local SKILL.md, undo removal, then remove without delet
   await body.getByRole('tab',{name:/Skills/}).click();
   await body.getByRole('button',{name:'Add skill'}).click();
   const picker = page.getByRole('dialog',{name:'Add a skill'});
-  await picker.getByRole('button',{name:'Add',exact:true}).click();
+  await expect(picker.getByRole('button',{name:'Add',exact:true})).toBeDisabled();
+  await picker.getByRole('button',{name:'Choose SKILL.md…'}).click();
   await expect(picker).toHaveCount(0);
   const skill = body.locator('.s51-tool').filter({hasText:'paper-outline'});
   await expect(skill).toContainText('Local file');
@@ -318,7 +318,8 @@ test('A simulated MCP connection shows its tools, refreshes the list and can be 
   const source = 'https://paper-test.invalid/mcp';
   await app.evaluate(({ipcMain},{channels,source}) => {
     const root = '/kb/settings/tools';
-    const mcp = {id:'ext-000000000001',kind:'mcp',name:'Offline books',recipient:source,active:true,tools:[{name:'list_books'}]};
+    const mcp = {id:'ext-000000000001',kind:'mcp',name:'Offline books',recipient:source,active:true,
+      alias:null as string | null,tools:[{name:'list_books'}]};
     const target = '/kb/paper/tools/' + mcp.id;
     const refused = {ok:false,status:404,detail:'Outside the offline tools fixture'};
     let connected = false;
@@ -335,6 +336,11 @@ test('A simulated MCP connection shows its tools, refreshes the list and can be 
     ipcMain.handle(channels.request,(_event,input:BridgeRequest) => {
       if (input.method === 'GET' && input.path === root) {
         return {ok:true,status:200,data:{mcp:connected ? [mcp] : [],skills:[]}};
+      }
+      if (connected && input.method === 'PATCH' && input.path === root+'/'+mcp.id &&
+          input.body && typeof input.body === 'object' && 'alias' in input.body && typeof input.body.alias === 'string') {
+        mcp.alias = input.body.alias;
+        return {ok:true,status:200,data:mcp};
       }
       if (connected && input.method === 'POST' && input.path === root+'/'+mcp.id+'/refresh') {
         mcp.tools.push({name:'read_book'});

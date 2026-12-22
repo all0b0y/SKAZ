@@ -1,7 +1,15 @@
+import { CHANNELS } from '../../electron/channels'
 import { chatTest, test, studyTest, expect } from './fixture'
 
 chatTest('[perf:I03] returning to Chats reuses the agent label and opening the picker refreshes it', async ({ app, page }) => {
   const statuses = () => app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.action === 'statuses').length)
+  // The real agent service of this profile may start at any moment and rightly refreshes the agents once.
+  await app.evaluate(({ BrowserWindow }, session) => {
+    for (const { webContents } of BrowserWindow.getAllWindows()) {
+      const send = webContents.send.bind(webContents)
+      webContents.send = (channel, ...args) => { if (channel !== session) {send(channel, ...args)} }
+    }
+  }, CHANNELS.paperSession)
   const label = page.locator('.pk-btn__m')
   // The app asks once more when the opened library finishes indexing.
   await expect(page.locator('.kb-app')).toHaveAttribute('data-indexing', 'false')
@@ -153,7 +161,6 @@ studyTest('inline references respond to tabs, arrows, Enter, Escape, click and c
   await expect(field).toHaveValue('Ask @Botany notebook ')
   await expect(page.locator('.m50-tok')).toHaveText('@Botany notebook')
   await field.press('Backspace')
-  await field.press('Backspace')
   await expect(field).toHaveValue('Ask ')
   await expect(page.locator('.m50-tok')).toHaveCount(0)
   await field.fill('Why @Field')
@@ -167,7 +174,7 @@ studyTest('inline references respond to tabs, arrows, Enter, Escape, click and c
   await expect(page.locator('.m50-tok')).toHaveCount(1)
 })
 
-studyTest('adds multiple library references and can amend or remove them independently', async ({page}) => {
+studyTest('adds multiple library references, keeps attached ones marked and removes them independently', async ({page}) => {
   const plus = page.getByLabel('Reference a material')
   await plus.click()
   const popup = page.locator('.a9')
@@ -190,10 +197,17 @@ studyTest('adds multiple library references and can amend or remove them indepen
   await expect(popup.getByText('Drop files here, or choose them')).toBeVisible()
   await popup.getByRole('tab',{name:'From library'}).click()
   await search.fill('Field notes')
-  await expect(popup.getByRole('option').first()).toHaveAttribute('aria-selected','true')
+  const attached = popup.getByRole('option').first()
+  await expect(attached).toHaveAttribute('aria-selected','true')
+  await expect(attached).toHaveAttribute('aria-disabled','true')
   await search.press('Enter')
-  await reference.click()
+  await expect(attached).toHaveAttribute('aria-selected','true')
+  await expect(reference).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(popup).toHaveCount(0)
+  await refs.filter({hasText:'Field notes'}).getByLabel(/^Remove/).click()
   await expect(refs).toHaveCount(1)
-  await refs.getByLabel('Remove').click()
+  await expect(refs).toContainText('Botany notebook')
+  await refs.getByLabel(/^Remove/).click()
   await expect(refs).toHaveCount(0)
 })

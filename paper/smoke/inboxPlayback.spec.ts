@@ -10,7 +10,7 @@ const test = base.extend({
   },
 });
 
-test('Play at starts the local recording at the selected word only for that visit', async ({page}) => {
+test('a time in the Inbox starts a local video at the selected word only for that visit', async ({page}) => {
   const title = 'Offline timestamp check';
   const decision = page.locator('.nb-q').filter({hasText:'Check timed words'});
   const player = page.locator('.m52[data-kind=video]');
@@ -22,10 +22,10 @@ test('Play at starts the local recording at the selected word only for that visi
   };
   const playAt = async (label:string, seconds:number) => {
     await openDecision();
-    await decision.getByRole('button', {name:'Play at ' + label}).click();
+    await decision.getByRole('button', {name:'Open at ' + label}).click();
     await expect(media).toHaveAttribute('aria-label',title);
     await expect(player).toHaveAttribute('data-playing','true');
-    // The muted renderer plays a real local WAV. Check where playback actually
+    // The muted renderer plays a real local video. Check where playback actually
     // started as well as advancement, since a seek alone changes currentTime.
     await expect.poll(() => media.evaluate(el => el.closest('video')?.currentTime ?? -1)).toBeGreaterThan(seconds + .15);
     const start = await media.evaluate(el => {
@@ -57,4 +57,18 @@ test('Play at starts the local recording at the selected word only for that visi
   await openDecision();
   await decision.getByText('Read in context').click();
   await expectPausedOnOpen();
+});
+
+// SKAZ keeps no playable copy of sound (18 December). Its text is the place to check a word.
+test('a time in the Inbox opens the text of a sound recording at that moment, without a player', async ({page}) => {
+  const decision = page.locator('.nb-q').filter({hasText:'Check words in the memo'});
+  await page.locator('[data-rail=notifications]').click();
+  await decision.locator('.nb-q__t').click();
+  await decision.getByRole('button', {name:'Open at 01:06'}).click();
+  const reader = page.locator('.r50p__pages');
+  await expect(reader).toBeVisible();
+  const passage = reader.locator('[data-fragment]').filter({hasText:'Sample passage number 12.'});
+  await expect(passage).toBeInViewport();
+  await expect(page.locator('.rdr-title')).toHaveText('Offline voice memo');
+  await expect(page.locator('video,audio')).toHaveCount(0);
 });

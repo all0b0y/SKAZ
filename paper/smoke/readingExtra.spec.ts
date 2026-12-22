@@ -101,6 +101,10 @@ test('Enter keeps the highlight and Ctrl+Enter saves its comment for an offline 
   const dialog = page.getByRole('dialog', {name:'New note from this material'});
   const save = dialog.getByRole('button', {name:'Save note'});
   const note = dialog.getByRole('textbox', {name:'Note', exact:true});
+  // Nothing is generated until it is asked for.
+  await expect(note).toHaveValue('');
+  expect(await calls()).toEqual([]);
+  await dialog.getByRole('button', {name:'Generate draft'}).click();
   await expect(note).toHaveAttribute('aria-busy','true');
   await expect(save).toBeDisabled();
   await app.evaluate(() => {
@@ -165,30 +169,36 @@ readerTest('Wiki filters all five kinds and routes F2, Escape, Enter and Ctrl+En
   await expect(page.locator('.wk-page')).toContainText('Early spring level.');
 });
 
-async function expectDraft(page: Page, title: string, quote: string) {
+// The quote opens with its exact address, so the parts are separate lines.
+async function expectDraft(page: Page, title: string, ...parts: Array<string | RegExp>) {
   await expect(page.locator('[data-rail=chats]')).toHaveAttribute('aria-current','page');
   const field = page.locator('textarea.cmp__field');
   await expect.poll(() => field.inputValue()).toContain(title);
-  await expect.poll(() => field.inputValue()).toContain('«' + quote + '»');
+  const value = await field.inputValue();
+  expect(value).toMatch(/«[^]+»/u);
+  for (const part of parts) {
+    if (typeof part === 'string') {expect(value).toContain(part);}
+    else {expect(value).toMatch(part);}
+  }
 }
 
-readerTest('a moved recording keeps its transcript, relocates, seeks by transcript and quotes a timestamp in Ask', async ({page, app, dir}) => {
+readerTest('a moved video keeps its transcript, relocates, seeks by transcript and quotes a timestamp in Ask', async ({page, app, dir}) => {
   // Both paths belong to this reader fixture. The native picker and Finder
   // never open. IPC, file validation, playback and transcript navigation stay real.
   const docs = join(dir,'Documents');
   const inputs = (await readdir(docs, {withFileTypes:true})).find(f => f.isDirectory() && f.name.startsWith('reader-inputs-'));
   if (!inputs) {throw new Error('Missing local reader fixtures');}
-  const moved = join(docs,inputs.name,'relocated.wav');
-  await rename(join(docs,inputs.name,'two-hours.wav'), moved);
+  const moved = join(docs,inputs.name,'relocated.webm');
+  await rename(join(docs,inputs.name,'two-hours.webm'), moved);
   await app.evaluate(({dialog, shell}, moved) => {
     dialog.showOpenDialog = async () => ({canceled:false, filePaths:[moved]});
     shell.showItemInFolder = file => {Object.assign(globalThis, {paperRevealed:file});};
   }, moved);
-  const title = 'Offline two hour recording';
+  const title = 'Offline two hour video';
   await showInput(page, title);
   const player = page.locator('.m52[data-kind=video]');
   const gone = player.locator('.m52v__gone');
-  await expect(gone).toContainText('two-hours.wav isn’t where it was');
+  await expect(gone).toContainText('two-hours.webm isn’t where it was');
   await player.getByRole('tab', {name:/Moments/}).click();
   await gone.getByText('Read the transcript').click();
   const line = player.locator('.m52t li').first();
@@ -218,7 +228,7 @@ readerTest('a moved recording keeps its transcript, relocates, seeks by transcri
   const time = await line.locator('.m52t__t').innerText();
   await selectText(text);
   await page.locator('.m52-am').getByRole('button', {name:'Ask', exact:true}).click();
-  await expectDraft(page, title, quote + ' (' + time + ')');
+  await expectDraft(page, title, '«' + quote + ' (' + time + '–');
 });
 
 readerTest('pan a picture, return to its Text pane and drag the chart comparison before asking about that figure', async ({page}) => {
@@ -256,7 +266,8 @@ readerTest('pan a picture, return to its Text pane and drag the chart comparison
   await expect.poll(cut).toBeGreaterThan(70);
   expect(await cut()).toBeLessThan(74);
   await detail.getByRole('button', {name:'Ask about it'}).click();
-  await expectDraft(page, title, caption + ' (p. 1)');
+  await expectDraft(page, title, /«p\. 1 · fig-1-1 · Area \(x, y, w, h\) /u, '\n' + caption + '\n"Series","X","Y"',
+    /\n"Series 1","[\d.]+","[\d.]+","drawing",""\n… \d+ more rows»/u);
 });
 
 // This fixture starts at the output of Office conversion. It exercises the
@@ -367,5 +378,5 @@ slideTest('stored slides support thumbnails, speaker notes, keyboard paging, the
   await page.mouse.move(bounds.x + bounds.width*.7, bounds.y + bounds.height*.6, {steps:8});
   await page.mouse.up();
   await page.locator('.m52-am').getByRole('button', {name:'Ask', exact:true}).click();
-  await expectDraft(page, 'Offline stored slides', 'The river in June · Slide 2');
+  await expectDraft(page, 'Offline stored slides', /«Slide 2 · Area \(x, y, w, h\) 5%, 20%, 65%, 40%\nThe river in June»/u);
 });

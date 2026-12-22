@@ -374,6 +374,20 @@ it('keeps the second chart selected across rotation, reflection, Ask and Save',a
     target:{kind:'area',page:1,slide:null,rect:second}});
 });
 
+it('asks about a large chart with its caption and whole rows of numbers',async()=>{
+  const points = Array.from({length:1000},(_,x)=>({x,y:x/2,how:'drawing' as const,error:null}));
+  render(renderImage({...figure,data:{...data,series:[{name:'Series 1',points}]}}));
+  fireEvent.click(screen.getByLabelText('The numbers'));
+  fireEvent.click(await screen.findByText('Ask about it'));
+  const lines = vi.mocked(ask).mock.calls[0]?.[1]?.split('\n') ?? [];
+  expect(lines[0]).toBe(caption);
+  expect(lines[1]).toBe('"Series","X","Y","How","Error"');
+  const sent = lines.length-3;
+  expect(sent).toBeLessThan(1000);
+  expect(lines.at(-2)).toBe(`"Series 1","${sent-1}","${(sent-1)/2}","drawing",""`);
+  expect(lines.at(-1)).toBe('… ' + (1000-sent) + ' more rows');
+});
+
 it('cancels a pending redraw and ignores the late result',async()=>{
   let finish:(value:typeof diagram)=>void=vi.fn();
   vi.mocked(send).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;})).mockResolvedValue(true);

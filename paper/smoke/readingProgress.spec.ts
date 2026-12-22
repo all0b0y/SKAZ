@@ -1,6 +1,6 @@
 import { expect, studyTest, test } from './fixture';
 
-test('a partially read chapter keeps its furthest percentage after closing and reloading', async ({page}) => {
+test('a partially read chapter reopens where it was left and keeps its furthest place out of the catalogue', async ({page}) => {
   const title = 'Coastal survey';
   await page.evaluate(async title => {
     const text = Array.from({length: 48}, (_, i) =>
@@ -12,27 +12,43 @@ test('a partially read chapter keeps its furthest percentage after closing and r
 
   const materials = page.locator('[data-rail=materials]');
   const row = page.locator('.mt-row').filter({hasText:title});
-  const saved = row.locator('.mt-read .tnum');
-  await materials.click();
-  await expect(row).toContainText('Not opened');
-  await row.press('Control+Enter');
   const view = page.locator('.r50p__view');
+  // The furthest place and the last one are separate. Neither is shown as a grade in the list.
+  const stored = () => page.evaluate(async title => {
+    const reply = await window.skaz.request<{items:Array<{title:string; read:number|null; position:number|null}>}>(
+      {method:'GET', path:'/kb/paper/materials', query:{limit:40}});
+    if (!reply.ok) {throw new Error(reply.detail);}
+    const item = reply.data.items.find(row => row.title === title);
+    return {read:Math.round((item?.read ?? 0) / 10) * 10, position:Math.round((item?.position ?? 0) / 10) * 10};
+  }, title);
+  const wheelTo = async (part:number) => {
+    await view.hover();
+    await page.mouse.wheel(0, await view.evaluate((el,part) => (el.scrollHeight - el.clientHeight) * part - el.scrollTop, part));
+  };
+  const place = () => view.evaluate(el => Math.round(el.scrollTop * 10 / (el.scrollHeight - el.clientHeight)) * 10);
+  const plainRow = async () => {
+    await expect(row).toBeVisible();
+    await expect(row).not.toContainText(/Not opened|%/);
+  };
+  await materials.click();
+  await plainRow();
+  await row.press('Control+Enter');
   await expect(view.locator('.rdr-title')).toHaveText(title);
-  await view.evaluate(el => {el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;});
-  const progress = page.locator('.r50p__info > div').filter({has:page.getByText('Read', {exact:true})}).locator('dd');
-  await expect(progress).toHaveText(/^[1-9]\d?%$/);
-  const percent = await progress.innerText();
-  await view.evaluate(el => {el.scrollTop = 0;});
-  await expect(view.locator('.rdr-read')).toHaveText(percent + ' read');
+  await wheelTo(.6);
+  await expect.poll(stored).toEqual({read:60, position:60});
+  await wheelTo(.3);
+  await expect.poll(stored).toEqual({read:60, position:30});
   await page.getByRole('button', {name:'All materials', exact:true}).click();
-  await expect(saved).toHaveText(percent);
+  await plainRow();
 
   await page.reload();
   await expect(page.locator('.kb-app[data-ready=true]')).toBeVisible({timeout:15_000});
   await materials.click();
-  await expect(saved).toHaveText(percent);
+  await plainRow();
   await row.press('Control+Enter');
-  await expect(progress).toHaveText(percent);
+  await expect(view.locator('.rdr-title')).toHaveText(title);
+  await expect.poll(place).toBe(30);
+  expect(await stored()).toEqual({read:60, position:30});
 });
 
 studyTest('renaming a wiki page immediately updates the same reference in the material inspector', async ({page}) => {

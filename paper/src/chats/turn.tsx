@@ -18,7 +18,7 @@ import type { FollowUp } from './question'
 import type { PaperQuestion } from '../../../electron/paperContract'
 import type { Decisions } from './decisions';
 import { linkTo } from './dialogs'
-import { copy, copyTextOfQuestion, engineNames, textOf } from './model';
+import { copy, copyTextOfQuestion, engineNames, quotesOf, textOf } from './model';
 import type { Turn } from './model';
 import { snapshotActivityPhase, StreamingText } from './stream';
 import type { LiveText } from './stream';
@@ -358,15 +358,19 @@ function Question({ message }: { message: BbChatMessage }) {
       {chips.map(ref => <button type="button" key={ref.type + ref.id} className="chip line" onClick={() => linkTo(ref)}>
         <Icon name={ref.type === 'chat' ? 'message-circle' : 'file-text'} />{ref.title}</button>)}
     </div>}
-    {message.input?.quotes.map((q, i) => <button type="button" key={i} className="selchip" title={q.text} onClick={() => {
-      if (q.source === 'chat') {window.dispatchEvent(new CustomEvent('paper:pin-show', { detail: { messageId: q.message_id } }))}
-      else {openReader(q.source === 'page' ? 'wiki' : 'material', q.id, q.block_id ?? q.seg ?? undefined)}
-    }}><Icon name="pin" /><span>«{q.text.slice(0, 56)}»</span></button>)}
+    <Quotes input={message.input}/>
     </div>
     <div className="msg__acts">
       <button type="button" className="ib sm" data-tip="Copy" aria-label="Copy question" disabled={!copyValue.trim()} onClick={() => void copy(copyValue).catch(report)}><Icon name="copy" /></button>
     </div>
   </div>
+}
+
+function Quotes({ input }: { input?: KbMessageInput | null }) {
+  return quotesOf(input).map((q, i) => <button type="button" key={i} className="selchip" title={q.text} onClick={() => {
+    if (q.source === 'chat') {window.dispatchEvent(new CustomEvent('paper:pin-show', { detail: { messageId: q.message_id } }))}
+    else {openReader(q.source === 'page' ? 'wiki' : 'material', q.id, q.block_id ?? q.seg ?? undefined)}
+  }}><Icon name="pin" /><span>«{q.text.slice(0, 56)}»</span></button>)
 }
 
 function Attachments({input,parts,names}: {names?:BbChatMessage['bbFiles']; input?:KbMessageInput | null; parts?: ReadonlyArray<KbMessagePart>}) {
@@ -585,7 +589,7 @@ export function PendingTurn({ pending, frozen, onStop }: { pending: Pending; fro
     return () => cancelAnimationFrame(frame)
   }, [pending])
   return <article className="turn is-last is-live">
-    <div className="msg msg--user"><div className="prompt-bubble"><p className="q">{pending.text}</p><Attachments input={pending.input}/></div></div>
+    <div className="msg msg--user"><div className="prompt-bubble"><p className="q">{pending.text}</p><Attachments input={pending.input}/><Quotes input={pending.input}/></div></div>
     <div className="msg msg--asst">{frozen
       ? <span className="th__label" role="status"><WorkMark/> {ru() ? 'Останавливаю…' : 'Stopping…'}</span>
       : <Trace started={pending.started} agent={pending.agent} sending={pending.sending ?? false} live steps={[]} onStop={onStop} />}</div>

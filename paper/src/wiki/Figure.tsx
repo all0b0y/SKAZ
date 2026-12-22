@@ -187,6 +187,14 @@ function DataTable({ data }: { data: KbChartData }) {
   </div>;
 }
 
+// Keep a question readable. Send whole rows only and say how many were left out.
+function numbers(data: KbChartData | null | undefined) {
+  const text = data ? csv(data) : '';
+  if (text.length <= 6000) {return text;}
+  const end = text.lastIndexOf('\n',6000);
+  return text.slice(0,end) + '\n… ' + (text.slice(end).split('\n').length-1) + ' more rows';
+}
+
 function csv(data: KbChartData) {
   const rows = [['Series',data.x.label || 'X', data.y.label || 'Y','How','Error'],
     ...data.series.flatMap(s => s.points.map(p => [s.name, p.x, p.y, p.how, p.error ?? '']))];
@@ -398,7 +406,7 @@ function Numbers({ material:m, figure:f, clips, close, orient, region, slide }: 
         <div className="f52d__b"><div className="f52d__chart"><Compare big figure={f} id={m.id} orient={orient} />
 </div><DataTable data={f.data} /></div>
         <footer className="f52d__f"><button type="button" className="btn ghost sm" onClick={() => { if (f.data) {void copy(csv(f.data));} }}><Icon name="copy" />Copy as table</button>
-          <span className="sp" /><button type="button" className="btn line sm" onClick={() => ask(m, f.data ? csv(f.data).slice(0,6000) : undefined,
+          <span className="sp" /><button type="button" className="btn line sm" onClick={() => ask(m, [f.caption,numbers(f.data)].filter(Boolean).join('\n'),
             {kind:region === undefined ? 'figure' : 'area',figure_id:f.id,page:slide ? undefined : f.page,slide,region,
              rect:f.rect, orientation:orient.transform})}>Ask about it</button>
           <button type="button" className="btn fill sm" autoFocus onClick={() => void save()}><Icon name="bookmark-plus" />Save figure</button></footer>

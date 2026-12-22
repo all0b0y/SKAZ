@@ -37,13 +37,14 @@ function Corrections({n, words, unchecked, toggle, busy}: {
           <input type="checkbox" data-act="nb-corr" data-i={i} checked={!unchecked.has(word.id)} disabled={busy}
             onChange={() => toggle(word.id)}/><span className="box" aria-hidden="true"><Icon name="check"/></span>
           <del>{word.before}</del><span className="nb-arw" aria-hidden="true">→</span><ins>{word.after}</ins>
-          {ms !== null && <button type="button" className="nb-ts" data-act="nb-play" data-t={t} aria-label={'Play at ' + t}
+          {/* A video starts playing here. A sound recording has no player and opens its text at this time. */}
+          {ms !== null && <button type="button" className="nb-ts" data-act="nb-play" data-t={t} aria-label={'Open at ' + t}
             onClick={e => {
               e.preventDefault();
               void mark(n).catch(report);
               go('materials', {m:id, seg:word.seg, t:ms, autoplay:1});
             }}>
-            <Icon name="play"/>{t}
+            <Icon name="clock"/>{t}
           </button>}
         </label>;
       })}
