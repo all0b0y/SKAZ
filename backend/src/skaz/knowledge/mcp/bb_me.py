@@ -16,7 +16,7 @@ from ..agents.tools import SkazTool, ToolContext, ToolInputError
 from ..api.chats import to_input
 from ..api.schemas_chats import KbMessageInput, KbSend
 from ..chats.model import MessageInput
-from ..extensions.intent import tool_settings_intent
+from ..extensions.intent import setup_tool, tool_settings_intent
 from ..me import MeError, MeNotFound
 from ..me.experience import own_input, ranked
 from ..me.graph import Area, GraphEdit, GraphState, MeGraphStore
@@ -98,6 +98,8 @@ class BbMeEdits:
             raise ToolInputError(NOT_AVAILABLE)
         given = KbMessageInput.model_validate_json(row["user_input"])
         setting = tool_settings_intent(given.text)
+        if tool := setup_tool(given.text):
+            raise ToolInputError(f"This is not a memory. Nothing was saved. Use {tool} for this request.")
         if setting:
             destination = {
                 "humanizer": "Skills > Humanizer",

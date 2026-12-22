@@ -136,7 +136,8 @@ function productRows(value: unknown): Array<BbProductInteraction> {
       return [{ ...owner, id, kind, title, status, detail: null, effect: null, decisions: [], undoable: false,
         questions: [card], late: item.late === true, answer: text(item.answer, 10_000) }];
     }
-    if ((kind !== 'web_search' && kind !== 'wiki_edit' && kind !== 'me_edit' && kind !== 'mcp_call')
+    if ((kind !== 'web_search' && kind !== 'wiki_edit' && kind !== 'me_edit' && kind !== 'mcp_call'
+      && kind !== 'mcp_connect' && kind !== 'skill_install')
       || (status !== 'pending' && status !== 'allowed' && status !== 'denied' && status !== 'cancelled' && status !== 'undone')
       || !Array.isArray(item.decisions)) {return [];}
     const decisions = item.decisions.filter((d): d is 'allow' | 'allow_chat' | 'deny' =>
@@ -154,6 +155,14 @@ function productRows(value: unknown): Array<BbProductInteraction> {
       const action = mcpAction(item.mcp);
       if (action) { entry.mcp = action; }
       if (status === 'pending' && !entry.detail) { entry.decisions = ['deny']; }
+    }
+    if (kind === 'mcp_connect' || kind === 'skill_install') {
+      const setup = record(item.setup);
+      const failure = text(setup?.failure, 500);
+      entry.setup = { local: setup?.local === true, verified: setup?.verified === true, ...(failure && { failure }) };
+      // One decision adds one source. Without its address there is nothing to agree to.
+      entry.decisions = entry.detail ? decisions.filter(d => d !== 'allow_chat') : decisions.filter(d => d === 'deny');
+      entry.undoable = false;
     }
     const memory = kind === 'me_edit' ? record(item.memory) : null;
     if (memory && (memory.kind === 'fact' || memory.kind === 'instruction') && memory.retention === 'until_deleted'

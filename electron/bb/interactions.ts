@@ -261,7 +261,9 @@ function normalizeNative(value: unknown, binding: BbCapabilityBinding): (BbNativ
   if (elicitation) {
     return { kind: 'approval', id: row.id, subject: 'tool_use', detail: elicitation.tool,
       reason: elicitation.tool === 'skaz_web_search' ? 'Web search requires separate permission in SKAZ.'
-        : elicitation.tool === 'skaz_mcp_call' ? 'The agent needs permission to request this action. SKAZ checks the destination and data separately.' : null,
+        : elicitation.tool === 'skaz_mcp_call' ? 'The agent needs permission to request this action. SKAZ checks the destination and data separately.'
+        : elicitation.tool === 'skaz_skill_install' || elicitation.tool === 'skaz_mcp_propose'
+          ? 'Nothing is added yet. SKAZ will show the address and ask you separately.' : null,
       note: elicitation.query ?? undefined, decisions: ['allow_once', 'deny'], messageId, itemId: null };
   }
   if (payload?.kind === 'user_question') {

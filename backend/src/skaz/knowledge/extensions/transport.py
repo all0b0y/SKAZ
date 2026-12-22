@@ -164,6 +164,9 @@ class Transport:
                                 raise NameRejected("Redirect to an unverified recipient. Use its direct URL.")
                             current = target
                             continue
+                        if res.status_code in (401, 403):
+                            raise NameRejected("The server requires sign-in or a key. SKAZ can connect "
+                                               f"only without them (HTTP {res.status_code}).")
                         if not res.is_success:
                             raise NameRejected(f"The server responded with HTTP {res.status_code}.")
                         call_id = payload.get("id") if payload else None

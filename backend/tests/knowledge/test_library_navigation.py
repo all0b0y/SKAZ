@@ -83,6 +83,42 @@ async def test_grep_timed_out_cursor_and_mixed_pages(
     assert any(row.get("page_id") == "pg-entropy" for row in results)
 
 
+async def test_grep_gives_other_sources_a_turn_and_loses_nothing(
+    ready: KnowledgeService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tools = ToolRegistry(ready)
+    inbox = ready.folders()[0].id
+
+    def add(title: str, count: int) -> str:
+        parts = [FragmentInput(text=f"Маяк {title} {i}") for i in range(count)]
+        return ready.create_material(inbox, title, "text", parts).manifest.id
+
+    log, review, mail = add("Журнал", 60), add("Разбор", 2), add("Письма", 1)
+
+    async def pages(**args: Any) -> list[list[tuple[str, int]]]:
+        found, cursor = [], {}
+        while True:
+            page = payload(await tools.call("skaz_grep", {"pattern": "маяк", **args, **cursor}))
+            found.append([(row["material_id"], row["seg"]) for row in page["fragments"]])
+            if not page["has_more"]:
+                return found
+            cursor = {"cursor": page["next_cursor"]}
+
+    found = await pages()
+    first = [mid for mid, _ in found[0]]
+    assert len(first) == 8 and {log, review, mail} == set(first) and first.count(log) == 5
+    everything = [hit for page in found for hit in page]
+    assert len(everything) == len(set(everything)) == 63
+    # A single source still fills the page, whether chosen or simply the only one that matches.
+    assert [mid for mid, _ in (await pages(material_id=log))[0]] == [log] * 8
+    alone = await pages(exclude_material_ids=[review, mail])
+    assert len(alone[0]) == 8 and sum(map(len, alone)) == 60
+    # Looking for others is bounded. The scan then resumes where it stopped.
+    monkeypatch.setattr(library_navigation, "_OTHERS_SECONDS", 0)
+    hurried = [hit for page in await pages() for hit in page]
+    assert len(hurried) == len(set(hurried)) == 63
+
+
 async def test_grep_fails_closed_for_excluded_text_and_changed_scope(ready: KnowledgeService) -> None:
     tools = ToolRegistry(ready)
     lib = seed(ready)

@@ -16,10 +16,12 @@ export function toolSetup(text: string) {
     ...(add && {setup:mcp ? 'mcp' : 'skill'})}}
 }
 
-export function ToolSetup({text}: {text:string}) {
+/** The agent can add a skill or a connection in the chat. Everything else changes only in Settings. */
+export function ToolSetup({text, sent = false}: {text:string; sent?:boolean}) {
   const target = toolSetup(text)
-  if (!target) {return null}
-  return <div className="t-meta" role="status">Review this change in Settings.
+  const add = !!target && 'setup' in target.route
+  if (!target || (sent && add)) {return null}
+  return <div className="t-meta" role="status">{add ? 'The agent can add it from a link you send.' : 'Review this change in Settings.'}
     <button type="button" className="btn sm ghost" onClick={() => go('settings', target.route)}>{target.label}</button>
   </div>
 }

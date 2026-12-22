@@ -1,6 +1,6 @@
 import type { ElectronApplication, Page } from 'playwright'
 import { CHANNELS } from '../../electron/channels'
-import { captureChatDownloads, installDecisionCards, installStudyAnswer } from './chatBridge'
+import { captureChatDownloads, installDecisionCards, installSetupCards, installStudyAnswer } from './chatBridge'
 import { chatTest as test, expect, studyTest } from './fixture'
 import { chatMenu, showAllChats } from './navigate'
 
@@ -73,6 +73,31 @@ test('N denies search and the wiki correction independently, with no search link
   expect(await decisions(app)).toEqual([
     { op: 'product.decide', chatId: 'permissions', interactionId: 'web', decision: 'deny' },
     { op: 'product.decide', chatId: 'permissions', interactionId: 'fix', decision: 'deny' },
+  ])
+})
+
+test('the agent adds a skill and an app only after a decision on each address', async ({ app, page }) => {
+  await installSetupCards(app)
+  await page.locator('.sd-list [data-chat-id=permissions]').click()
+  const skill = page.getByRole('group', { name: 'Install this skill?', exact: true })
+  await expect(skill).toContainText('https://github.com/example/skills/tree/main/lecture-brief')
+  await expect(skill).toContainText('for all agents')
+  const connection = page.getByRole('group', { name: 'Connect this app?', exact: true })
+  await expect(connection).toContainText('https://notes.example.org/mcp')
+  await expect(connection).toContainText('SKAZ has not verified the publisher')
+  await expect(page.getByRole('button', { name: /Always allow/u })).toHaveCount(0)
+  await page.screenshot({ path: test.info().outputPath('setup-cards.png') })
+  await pressDecision(page, 'Connect this app?', 'n')
+  await pressDecision(page, 'Install this skill?', 'Enter')
+  await expect(page.locator('.turn.is-last .th')).toHaveAttribute('data-state', 'done')
+  await page.locator('.turn.is-last .th__sum').click()
+  const row = page.locator('.turn.is-last .calls li').filter({ hasText: 'Install a skill' })
+  await page.screenshot({ path: test.info().outputPath('setup-history.png') })
+  await row.getByRole('button', { name: 'Settings' }).click()
+  await expect(page.getByRole('tab', { name: /^Skills/u })).toHaveAttribute('aria-selected', 'true')
+  expect(await decisions(app)).toEqual([
+    { op: 'product.decide', chatId: 'permissions', interactionId: 'app', decision: 'deny' },
+    { op: 'product.decide', chatId: 'permissions', interactionId: 'skill', decision: 'allow' },
   ])
 })
 

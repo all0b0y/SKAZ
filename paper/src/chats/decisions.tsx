@@ -177,6 +177,25 @@ export function readPermission(part: Approval) {
   }
 }
 
+/** Adding a skill or a connection. It changes every chat, so the card says what happens after Allow. */
+function setupCard(kind: 'mcp_connect' | 'skill_install', from?: { local: boolean; verified: boolean }) {
+  const publisher = from?.local ? (ru() ? 'Сервер работает на этом компьютере. ' : 'The server runs on this computer. ')
+    : from?.verified ? '' : (ru() ? 'SKAZ не проверял издателя. ' : 'SKAZ has not verified the publisher. ')
+  if (kind === 'skill_install') {return ru() ? {
+    title:'Установить навык?', action:'Установить',
+    note:'SKAZ скачает инструкции, проверит их и добавит навык для всех агентов. Вложенные скрипты не запускаются.',
+  } : {
+    title:'Install this skill?', action:'Install',
+    note:'SKAZ will download the instructions, check them and add the skill for all agents. Bundled scripts never run.',
+  }}
+  if (ru()) {return {title:'Подключить приложение?', action:'Подключить',
+    note:publisher +
+      'SKAZ обратится по этому адресу и сохранит подключение для всех чатов. Передача данных требует отдельного разрешения.'}}
+  return {title:'Connect this app?', action:'Connect',
+    note:publisher +
+      'SKAZ will contact this address and save the connection for all chats. Sharing data needs separate permission.'}
+}
+
 export function approvalLabel(part: Approval) {
   if (part.subject === 'tool_use') {return ru() ? 'Разрешение на вызов инструмента' : 'Tool permission'}
   return part.reason || ({
@@ -200,6 +219,8 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
   const wiki = native ? undefined : item.wiki
   const mcp = !native && item.mcp
   const memory = !native && item.memory
+  const setup = !native && (item.kind === 'mcp_connect' || item.kind === 'skill_install')
+    ? setupCard(item.kind, item.setup) : undefined
   const [scope, setScope] = useState<'this_chat' | 'all_chats'>()
   const needsScope = memory && memory.scope === 'choose'
   const read = native ? readPermission(item) : undefined
@@ -207,9 +228,11 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
   const builtInTitle = tool && (
     item.detail === 'skaz_web_search' ? (russian ? 'Разрешить запрос на поиск в интернете?' : 'Allow a web search request?') :
     item.detail === 'skaz_web_read' ? (russian ? 'Разрешить чтение веб-страницы?' : 'Allow reading a web page?') :
+    item.detail === 'skaz_skill_install' ? (russian ? 'Разрешить запрос на установку навыка?' : 'Allow a request to install a skill?') :
+    item.detail === 'skaz_mcp_propose' ? (russian ? 'Разрешить запрос на подключение приложения?' : 'Allow a request to connect an app?') :
     item.detail === 'skaz_calculate' ? (russian ? 'Выполнить код Python в изолированной среде?' : 'Run Python code in an isolated environment?') : null)
   const title = builtInTitle || (native ? read?.title ?? (russian && tool ? 'Разрешить вызов инструмента?' : titles[item.subject]) :
-    wiki ? wikiTitle(wiki, item.title) : mcp ? (russian ? 'Передать данные подключению?' : 'Share data with this connection?') :
+    setup ? setup.title : wiki ? wikiTitle(wiki, item.title) : mcp ? (russian ? 'Передать данные подключению?' : 'Share data with this connection?') :
       russian && item.kind === 'web_search' ? 'Разрешить поиск в интернете?' : item.title)
   const kind = native ? ({ command: 'command', file_change: 'file', tool_use: 'tool', plan: 'plan',
     permission_grant: 'grant' } as const)[item.subject] : 'tool'
@@ -218,7 +241,8 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
   // Translate only the fixed bridge explanations. Never discard the query or a provider's custom note.
   const appPrompt = tool && item.reason === 'The agent needs permission to request this action. SKAZ checks the destination and data separately.'
   const webPrompt = tool && item.detail === 'skaz_web_search' && item.reason === 'Web search requires separate permission in SKAZ.'
-  const reason = native ? !read && !appPrompt && !webPrompt && item.reason : item.wikiFix?.reason
+  const setupPrompt = tool && item.reason === 'Nothing is added yet. SKAZ will show the address and ask you separately.'
+  const reason = native ? !read && !appPrompt && !webPrompt && !setupPrompt && item.reason : item.wikiFix?.reason
   const note = appPrompt && item.note === 'This step only lets the agent ask SKAZ. A matching chat permission may already exist.'
     ? (russian ? 'В этом чате уже может действовать подходящее разрешение.' : 'A matching chat permission may already exist.')
     : native && item.note
@@ -235,6 +259,7 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
         {russian ? 'Агент получит право только запрашивать эту операцию. ' : 'This only lets the agent request this operation. '}
         {appPrompt ? (russian ? 'SKAZ проверяет получателя и отдельно запрашивает разрешение на передачу данных.'
           : 'SKAZ checks the destination and requests separate permission to share data.')
+          : setupPrompt ? (russian ? 'Пока ничего не добавится: SKAZ покажет адрес и спросит вас отдельно.' : item.reason)
           : (russian ? 'На передачу данных нужно отдельное разрешение SKAZ.' : 'Sharing data requires separate permission in SKAZ.')}
         {persistent && (russian ? ' Постоянный доступ действует только для этой операции в текущем чате.'
           : ' This permission applies only to this operation in this chat.')}
@@ -251,6 +276,7 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
             : ' In this chat, this operation on this connection may run again with different arguments.')}
         </small>
       </>}
+      {setup && <small className="perm__note">{setup.note}</small>}
       {!native && persistent && !mcp && <small className="perm__note">{item.kind === 'web_search' ?
         (russian ? 'Следующие поисковые запросы в этом чате можно будет отправлять в интернет без подтверждения.'
           : 'Further web searches in this chat can run without asking again.') :
@@ -316,7 +342,7 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
             if (event.detail <= 1 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {choose()}
           }} className={'btn ' + style + ' sm'}
           data-act="perm" data-v={value} data-decision={action}>
-          {chat ? always : action === 'once' && wiki ? wikiVerb[wiki.action] :
+          {chat ? always : action === 'once' && setup ? setup.action : action === 'once' && wiki ? wikiVerb[wiki.action] :
             russian && kind === 'tool' ? (deny ? 'Отклонить' : 'Разрешить один раз') : label}{deny && <kbd>N</kbd>}
         </button>
       })}

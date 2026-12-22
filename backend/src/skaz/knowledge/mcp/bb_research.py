@@ -137,7 +137,7 @@ class Preparation:
         if self.calculation and _PRICE_CLAIM.fullmatch(self.task.claim):
             # Only the local comparison, after verification, needs the proposed value.
             return self.task.question
-        if self.task.claim:
+        if self.task.claim and self.task.changed:
             # The claim may only be compared with the result after the independent scan.
             return (
                 self.task.question + "\n\n"

@@ -195,7 +195,7 @@ class GrepArgs(_TopicArgs):
     kinds: list[SearchKind] | None = Field(default=None, max_length=12)
     exclude_material_ids: list[_MaterialId] = Field(default_factory=list, max_length=3000)
     limit: int = Field(default=8, ge=1, le=30)
-    cursor: str | None = Field(default=None, min_length=1, max_length=200,
+    cursor: str | None = Field(default=None, min_length=1, max_length=400,
                                description="Pass next_cursor from the previous grep to continue.")
 
 

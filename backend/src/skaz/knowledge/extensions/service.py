@@ -194,6 +194,13 @@ class Extensions:
             raise NotFound("This connection or skill is unavailable.")
         return self._item(row)
 
+    def find(self, kind: str, url: str) -> tuple[str, bool] | None:
+        """The id of an added source and whether it is on."""
+        with self.kb.db.read() as db:
+            row = db.execute("SELECT id,active FROM external_tools WHERE kind=? AND url=?",
+                             (kind, url)).fetchone()
+        return (row["id"], bool(row["active"])) if row else None
+
     def active_mcp(self, ident: str) -> dict[str, Any]:
         item = self.get(ident)
         if not item["active"] or item["kind"] != "mcp":

@@ -3,14 +3,69 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
+
+from ..index.source_queries import is_function_word, word_key
 
 _WORD = re.compile(r"[^\W_]+(?:[-.][^\W_]+)*", re.UNICODE)
 _QUOTE = re.compile(r'[«“"]([^»”"\n]{1,90})[»”"]')
 _GUESS = re.compile(
     r"^(?:(?:мне )?кажется|(?:я\s+)?(?:думаю|предполагаю|считаю|ожидаю|полагаю)|"
-    r"по[- ]моему|наверное|вероятно|возможно|скорее всего|my guess is|i (?:think|suppose|expect)|"
-    r"probably|maybe)\b",
+    r"по[- ]моему|наверное?|вероятно|возможно|видимо|скорее всего|моя оценка|"
+    r"my (?:guess|estimate) is|i (?:think|suppose|expect|believe|assume|guess)|"
+    r"i(?:['’]d| would) (?:guess|say|expect)|probably|perhaps|presumably|maybe)\b",
+    re.I,
+)
+# A sum, a share or a bare number. Codes, versions and dates such as host-250, GPT-4 or 1.2.3 are not one.
+_FIGURE = re.compile(
+    r"(?<![\w.-])(?P<sign>[$€₽£]\s?)?(?P<number>\d{1,3}(?:[ \u00a0,]\d{3})+|\d+(?:[.,]\d+)?)"
+    r"(?:[kк]\b|(?P<unit>\s?(?:%|[$€₽£]|(?:тыс|млн|млрд|руб|доллар|евро|процент|usd|eur|rub|gbp|percent|"
+    r"dollar|euro|pound|buck|thousand|million|billion)\w*)))?(?!\w|[.,]\d)",
+    re.I,
+)
+_MODEL = re.compile(r"\b([A-ZА-ЯЁ][\w-]*|[a-z]+[A-Z]\w*) (\d{1,2}(?:\.\d+)?)\b(?!\s?[%$€₽£])")
+_AMOUNT_WORD = re.compile(
+    r"(?:двест|трист|четырест|пятьсот|шестьсот|семьсот|восемьсот|девятьсот|тысяч|миллион|миллиард)\w*|"
+    r"сто|ста|тыс|млн|млрд|hundreds?|thousands?|millions?|billions?",
+    re.I,
+)
+_ABOUT = r"(?:около|примерно|приблизительно|порядка|где[- ]то|about|around|roughly|approximately|some)"
+_HEDGE = (
+    r"(?:(?:мне\s+)?кажется|наверное?|видимо|вероятно|возможно|(?:я\s+)?(?:думаю|предполагаю)|скорее всего|"
+    r"может(?:\s+быть)?|типа|like|maybe|probably|perhaps|i (?:think|guess)|i(?:['’]d| would) (?:guess|say))"
+)
+_SUM = r"[$€₽£]?\s?\d[\d .,\u00a0]*(?:[kк]\b)?(?:\s?(?:%|[$€₽£]|(?:тыс|млн|руб|доллар|евро|процент|usd|eur|"
+_SUM += r"rub|percent|dollar|euro|pound|buck|thousand|million)\w*)){0,2}"
+#: «…, наверное 250 долларов?» — the user's own estimate after a question that asks for the value.
+_ASIDE = re.compile(
+    rf"[\s,;:—–-]+(?:{_HEDGE}[\s,:—–-]*(?:что\s+|это\s+)?{_ABOUT}?|{_ABOUT})\s*{_SUM}\s*[?!.]*$", re.I
+)
+#: «…, это из-за DNS?» after a question about the cause.
+_CAUSE_ASIDE = re.compile(
+    rf"(?:\s*[,;:—–]\s*|\s+-\s+|\s+(?={_HEDGE}))(?:{_HEDGE}[\s,:—–-]*)?(?:это\s+|is it\s+|was it\s+)?"
+    r"(?:из-за|because of|due to)\s+([^?]{1,80}?)\s*\?$",
+    re.I,
+)
+_WHY = re.compile(r"^(?:почему|отчего|из-за чего|why)\b", re.I)
+#: The figure itself is the answer. A search that already names one can only confirm it.
+_VALUE = re.compile(
+    r"\b(?:сколько|поч[её]м|каков[аы]?|какой процент|как(?:ая|ую) дол[яю]|насколько|"
+    r"how (?:much|many|long|often|big|large|old|far|fast|high)|what (?:percent(?:age)?|share|proportion)|"
+    r"(?:средн|медиан|процентил|перцентил|стоимост|зарплат|тариф|расцен|percentile|salar)\w*|"
+    r"цен[аыуе]|average|median|prices?|costs?|fees?|rates?)\b",
+    re.I,
+)
+_WHEN = re.compile(
+    r"(?:^|[.?!]\s+|\b(?:скажи|найди|узнай|подскажи|напомни|tell me|find(?: out)?)\s*,?\s+)(?:когда|when)\b|"
+    r"\b(?:в каком году|в каком месяце|какого числа|(?:what|which) (?:year|date|month))\b",
+    re.I,
+)
+_YES_NO = re.compile(r"^(?:is|are|was|were|does|do|did)\b", re.I)
+_TAG = re.compile(r"[\s,—–-]+(?:верно|правда|правильно|так|да|right|correct|yes)\s*\?$", re.I)
+_ASKS_OPEN = re.compile(
+    r"\b(?:сколько|как(?:ой|ая|ое|ие|ую|их)|каков\w*|где|кто|когда|почему|что|чем|чему|which|what|where|who|when|"
+    r"why|how|найди|покажи|find|show|упомина\w*|написан\w*|встреча\w*|указан\w*|mention\w*|written)\b",
     re.I,
 )
 _BOUNDARY = re.compile(r"(?<!\d)[.!?]+(?:\s+|$)|(?<=\d)[.!?](?:\s+|$)|[;\n]+")
@@ -119,6 +174,22 @@ _STOP = frozenset(
         "with",
         "the",
         "and",
+        "does",
+        "did",
+        "per",
+        "верно",
+        "правда",
+        "около",
+        "примерно",
+        "случилось",
+        "произошло",
+        "говорится",
+        "известно",
+        "материалах",
+        "источниках",
+        "документах",
+        "заметках",
+        "happened",
     ]
 )
 _NEUTRAL = frozenset(
@@ -192,6 +263,11 @@ _OUTCOME = frozenset(
         "elite",
     ]
 )
+_OUTCOME_FORM = re.compile(
+    r"премиальн\w*|элитн\w*|люксов\w*|дорог(?:ой|ая|ое|ие|их|им|ими|ого|ому|остоящ\w*)|деш[её]в\w*|"
+    r"сам(?:ый|ая|ое|ые|ых|ым|ыми)|premium|luxur\w*|expensive|cheap\w*|costl\w*|high-end|top-tier",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -205,20 +281,67 @@ class ResearchPlan:
     required_subject: str = ""
 
 
+@dataclass(frozen=True)
+class Grounds:
+    """What the user added and what this answer has already read. Never the model's own expectation."""
+
+    quoted: str = ""  # passages, selections and mentions sent with this very question
+    earlier: str = ""  # previous questions of the chat, with their guesses set aside
+    words: frozenset[str] = frozenset()  # vocabulary keys of the sources opened so far
+    materials: frozenset[str] = frozenset()
+
+
+def vocabulary(texts: Iterable[str]) -> set[str]:
+    """Keys of the words, and names that end in a number: «iPhone 17» is a subject, «250» alone is not."""
+    known: set[str] = set()
+    for text in texts:
+        known.update(word_key(word) for word in tokens(text))
+        known.update(_model(match) for match in _MODEL.finditer(text))
+    return known
+
+
+def _model(match: re.Match[str]) -> str:
+    return f"{match[1].casefold()} {match[2]}"
+
+
 def tokens(text: str) -> list[str]:
     return [w.casefold().replace("ё", "е") for w in _WORD.findall(text)]
 
 
-def _keywords(question: str, independent: bool) -> tuple[str, ...]:
+def _figures(text: str) -> dict[str, tuple[bool, bool]]:
+    """Every separate number with two facts: is it a sum or share, and can it be a year."""
+    found: dict[str, tuple[bool, bool]] = {}
+    for match in _FIGURE.finditer(text):
+        number = re.sub(r"[ \u00a0]|,(?=\d{3}\b)", "", match["number"]).replace(",", ".")
+        money = bool(match["sign"] or match["unit"])
+        found[number] = money, not money and bool(re.fullmatch(r"(?:19|20)\d\d", number))
+    return found
+
+
+def _doubted(question: str) -> str:
+    """The figure in «Час стоит 250 долларов, верно?» is what the user wants checked, not a search term."""
+    if not question.endswith("?") or _LIMIT.search(question) or _ASKS_OPEN.search(_TAG.sub("", question)):
+        return ""
+    for match in _FIGURE.finditer(question):
+        money = match["sign"] or match["unit"]
+        rough = re.search(_ABOUT + r"\s*$", question[: match.start()], re.I)
+        if rough or (money and (_YES_NO.match(question) or _TAG.search(question))):
+            return match[0].strip()
+    return ""
+
+
+def _keywords(question: str, independent: bool, claim: str = "") -> tuple[str, ...]:
     question = re.sub(
         r"^(?:что (?:означает|значит|такое)|кто (?:такой|такая)|what is)\s+", "", question, flags=re.I
     )
     quoted = [v.strip() for v in _QUOTE.findall(question) if v.strip()]
+    doubted = set(tokens(claim))
     terms = [
         w
         for w in _WORD.findall(question)
         if (len(w) >= 3 or (len(w) > 1 and w.isupper()) or w.isdecimal())
         and (not w.isdecimal() or not independent)
+        and w.casefold() not in doubted
         and w.casefold() not in _STOP
         and (not independent or w.casefold() not in _OUTCOME)
     ]
@@ -271,11 +394,22 @@ def plan(text: str) -> ResearchPlan:
         ):
             claim = match[1].strip()
             question = body[: match.start()].rstrip(" ,:—-") + "?"
+    if not _LIMIT.search(question):
+        if _VALUE.search(question) and (aside := _ASIDE.search(question)):
+            before = question[: aside.start()].rstrip(" ,:—–-")
+            period = any(year for _, year in _figures(aside[0]).values())
+            if not period and _VALUE.search(before) and _ASKS_OPEN.search(before):
+                question = before + "?"
+        if _WHY.match(question) and (aside := _CAUSE_ASIDE.search(question)):
+            claim = aside[1].strip()
+            question = question[: aside.start()].rstrip(" ,:—–-") + "?"
+    if not claim and question == original:
+        claim = _doubted(question)
     causal = _CAUSAL.fullmatch(question)
     if causal and not _LIMIT.search(question):
         claim = causal[1]
         question = "Каковы причины события «" + causal[2].rstrip("?.") + "»?"
-    independent = bool(_ANALYSIS.search(question) or question != original)
+    independent = bool(_ANALYSIS.search(question) or question != original or claim)
     exhaustive = independent and bool(
         re.search(
             r"\d\s*%|средн\w*|процентил\w*|перцентил\w*|тариф\w*|дороже|дешевле|ровно|"
@@ -285,7 +419,12 @@ def plan(text: str) -> ResearchPlan:
         )
     )
     return ResearchPlan(
-        question, _keywords(question, independent), independent, claim, question != original, exhaustive
+        question,
+        _keywords(question, independent, claim if question == original else ""),
+        independent,
+        claim,
+        question != original,
+        exhaustive,
     )
 
 
@@ -298,15 +437,72 @@ SEARCH_FIELDS = {
 }
 
 
-def refusal(request: ResearchPlan, name: str, args: object) -> str | None:
-    """Check actual parsed tool arguments, not a provider-supplied provenance label."""
-    if not request.independent or name not in SEARCH_FIELDS:
+#: A word nobody used yet is a smaller step away from the question than a presumed value or a filter.
+UNFAMILIAR = "Not in the question or in a source opened for this answer: "
+
+
+def _presumed(request: ResearchPlan, query: str, grounds: Grounds) -> list[str]:
+    """Figures that only the model could have supplied, in a query for the very thing being asked."""
+    value = bool(_VALUE.search(request.question))
+    doubted = _figures(request.claim)
+    known = _figures(request.question) | _figures(grounds.quoted)
+    if not value:
+        known |= _figures(grounds.earlier)
+    names = vocabulary([request.question, grounds.quoted]) | grounds.words
+    dated = bool(_WHEN.search(request.question))
+    lowered = query.casefold()
+    presumed = []
+    for number, (money, year) in _figures(query).items():
+        if number in doubted:
+            presumed.append(number)
+        elif number not in known and (money or (dated if year else value)):
+            # «iPhone 17» is a name when a source or the user wrote it so. A sum never is.
+            named = any(m[0] in names for m in re.finditer(rf"[\w-]+ {re.escape(number)}\b", lowered))
+            if money or not named:
+                presumed.append(number)
+    if value:
+        said = set(tokens(request.question + " " + grounds.quoted))
+        presumed += [w for w in tokens(query) if _AMOUNT_WORD.fullmatch(w) and w not in said]
+    return presumed
+
+
+def _familiar(word: str, known: set[str]) -> bool:
+    key = word_key(word)
+    if key in known:
+        return True
+    # «задержек» and «задержки» differ inside the stem. Compare long Russian words by their beginning.
+    if len(key) < 6 or not re.fullmatch("[а-я]+", key):
+        return False
+    size = max(5, (3 * len(key) + 3) // 4)
+    return any(other[:size] == key[:size] and 3 * len(other) <= 4 * size for other in known)
+
+
+def refusal(request: ResearchPlan, name: str, args: object, grounds: Grounds | None = None) -> str | None:
+    """Check actual parsed tool arguments, not a provider-supplied provenance label.
+
+    A presumed figure is refused for every question. An independent question also keeps its
+    vocabulary: the user's words, neutral terms and words read in the sources, in any form."""
+    if name not in SEARCH_FIELDS:
+        return None
+    grounds = grounds or Grounds()
+    query = getattr(args, "pattern" if name == "skaz_grep" else "query", None)
+    if isinstance(query, str):
+        # The counts and ranges of an expression that looks for any price are not a price.
+        literal = re.sub(r"\{[\d,]*\}|\[[^\]]*\]|\\.", " ", query) if getattr(args, "regex", False) else query
+        if presumed := _presumed(request, literal, grounds):
+            return (
+                "Do not search for a value you expect: " + ", ".join(presumed[:5]) + ". Search for the "
+                "subject and what is measured. The sources supply the value."
+            )
+    if not request.independent:
         return None
     # Registry arguments are already parsed. Newly introduced filters must be reviewed
     # before an independent lookup can use them, even when the text is unchanged.
     fields = getattr(args, "__dict__", None)
     if not isinstance(fields, dict) or fields.keys() - SEARCH_FIELDS[name]:
         return "This lookup cannot be verified. Keep the existing evidence and state the limitation."
+    # A sample for a calculation stays whole. Otherwise a found source can be searched further or skipped.
+    found = frozenset() if request.exhaustive else grounds.materials
     material_id = getattr(args, "material_id", None)
     site = getattr(args, "site", "web")
     if name == "skaz_science_search" and getattr(args, "provider", "openalex") not in (
@@ -316,27 +512,38 @@ def refusal(request: ResearchPlan, name: str, args: object) -> str | None:
     if (
         getattr(args, "folder", None)
         or getattr(args, "kinds", None)
-        or getattr(args, "exclude_material_ids", None)
-        or (material_id and material_id.casefold() not in tokens(request.question))
+        or set(getattr(args, "exclude_material_ids", None) or ()) - found
+        or (material_id and material_id not in found
+            and material_id.casefold() not in tokens(request.question))
         or (site != "web" and site not in tokens(request.question))
         or getattr(args, "regex", False)
     ):
         return "Keep the independent source set. Do not narrow it by an inferred filter."
-    query = getattr(args, "pattern" if name == "skaz_grep" else "query", None)
     if (
         not isinstance(query, str)
         or not tokens(query)
         or re.search(r"(?:^|\s)[+−-]\S|[|*<>^?=&\\]|://|(?:site|inurl|intitle):", query, re.I)
     ):
         return "Do not filter the independent search with an inferred operator."
-    allowed = set(tokens(request.question)) | _NEUTRAL
     if request.required_subject and tokens(query) != tokens(request.required_subject):
         return "Keep the complete subject specified by the user."
     topic = getattr(args, "topic", None)
-    if topic and not set(tokens(topic)).issubset(allowed):
-        return "An inferred subtopic cannot narrow the source set."
-    if request.exhaustive and not _LIMIT.search(request.question):
-        allowed -= _OUTCOME
-    if any(w not in allowed for w in tokens(query)):
-        return "A proposed search condition is not grounded in the question. Use neutral subject terms."
+    if topic and (_presumed(request, topic, grounds) or _outcome(request, topic)):
+        # The label itself selects nothing, but it must not smuggle in the expected result either.
+        return "Name the topic by its subject, not by the expected result."
+    if outcome := _outcome(request, query):
+        return "Do not search for the expected result: " + ", ".join(outcome[:5]) + "."
+    known = vocabulary([request.question, grounds.quoted, grounds.earlier]) | vocabulary(_NEUTRAL)
+    if not request.exhaustive:
+        known |= grounds.words
+    unknown = [w for w in tokens(query) if not is_function_word(w) and not _familiar(w, known)]
+    if unknown:
+        return UNFAMILIAR + ", ".join(unknown[:5]) + ". Use its subject words or neutral terms."
     return None
+
+
+def _outcome(request: ResearchPlan, text: str) -> list[str]:
+    """«Премиум» or «самые дорогие» pick the sample by its result. Only the user may set that condition."""
+    unconditional = request.exhaustive and not _LIMIT.search(request.question)
+    said = set() if unconditional else set(tokens(request.question))
+    return [w for w in tokens(text) if (w in _OUTCOME or _OUTCOME_FORM.fullmatch(w)) and w not in said]

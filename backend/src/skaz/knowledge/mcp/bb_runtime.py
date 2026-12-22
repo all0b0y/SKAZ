@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 import sqlite3
 import threading
 import time
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -16,6 +17,7 @@ from ..agents.context_parts import ContextKind, add_characters, record_context
 from ..agents.library_reads import MAX_LIBRARY_READS
 from ..agents.tools import TOOL_NAMES, ResultNarrowing, SkazTool, ToolContext, ToolRegistry
 from ..api.schemas_chats import KbMessageInput
+from ..chats.model import MessageInput
 from ..chats.wiki_fix import FIX_TOOL
 from ..errors import LibraryUnavailable, NotFound
 from ..me.prompt import EDIT_TOOL
@@ -25,7 +27,8 @@ from ..permissions.store import RunRef
 from ..permissions.web_read import WEB_READ_TOOL
 from ..permissions.web_tool import WEB_TOOL
 from ..permissions.wiki_tools import WIKI_TOOL_NAMES
-from ..research.intent import SEARCH_FIELDS, plan
+from ..research.collect import Evidence
+from ..research.intent import SEARCH_FIELDS, UNFAMILIAR, Grounds, plan, vocabulary
 from ..research.intent import refusal as search_refusal
 from ..service import KnowledgeService
 from ..skills import SKILL_READER
@@ -40,6 +43,11 @@ from .server import McpServer, _bearer
 from .tokens import McpRunScope, McpTokens
 
 GRANT_TTL_S = 20 * 60
+#: Allowance for refused searches of one answer. A presumed value costs twice an unfamiliar word.
+REFUSED_SEARCHES = 4
+EARLIER_QUESTIONS = 6
+_ATTACHED = re.compile(
+    r'<untrusted-data label="(?:attached|mentioned) material[^"]*">\n(.*?)\n</untrusted-data>', re.DOTALL)
 log = logging.getLogger(__name__)
 
 
@@ -69,6 +77,19 @@ def _wall_time_ms() -> int:
     return time.time_ns() // 1_000_000
 
 
+def _strings(data: object) -> Iterator[str]:
+    """The words of an attached passage or selection, without its addresses."""
+    if isinstance(data, Mapping):
+        for key, value in data.items():
+            if key not in ("id", "type", "source", "kind", "message_id", "block_id", "intent"):
+                yield from _strings(value)
+    elif isinstance(data, (list, tuple)):
+        for value in data:
+            yield from _strings(value)
+    elif isinstance(data, str):
+        yield data
+
+
 class BbChatMcp:
     def __init__(self, kb: KnowledgeService, *, port: int, ttl_s: float = GRANT_TTL_S,
                  clock_ms: Callable[[], int] = _wall_time_ms) -> None:
@@ -83,6 +104,8 @@ class BbChatMcp:
         self._turn_sizes: OrderedDict[tuple[str, str], Counter[ContextKind] | None] = OrderedDict()
         self._profile_sizes: dict[tuple[str, str], int] = {}
         self._rejected_searches: Counter[str] = Counter()
+        # What SKAZ itself read before the answer began, as words and ids. The same limits as above.
+        self._prepared: OrderedDict[tuple[str, str], tuple[frozenset[str], frozenset[str]]] = OrderedDict()
         self._tokens = McpTokens(ttl_s=ttl_s, prefix="")
         self._wiki_tools: frozenset[str] = frozenset()
         self._wiki_fix_tools: frozenset[str] = frozenset()
@@ -160,6 +183,10 @@ class BbChatMcp:
         return replace(ref, message_id=row["request_id"]) if row else None
 
     def turn_request(self, ref: RunRef) -> str | None:
+        given = self._turn_input(ref)
+        return given.text if given else None
+
+    def _turn_input(self, ref: RunRef) -> KbMessageInput | None:
         resolved = self._active(ref.run_id)
         if resolved is None or resolved.binding.chat_id != ref.chat_id:
             return None
@@ -171,7 +198,38 @@ class BbChatMcp:
                 "AND a.revoked = 0 AND t.answer_id IS NULL",
                 (ref.run_id, ref.chat_id, ref.message_id),
             ).fetchone()
-        return KbMessageInput.model_validate_json(row["user_input"]).text if row else None
+        return KbMessageInput.model_validate_json(row["user_input"]) if row else None
+
+    def _earlier(self, ref: RunRef) -> list[str]:
+        with self.bindings.kb.db.read() as connection:
+            rows = connection.execute(
+                "SELECT user_input FROM bb_chat_turn_inputs WHERE chat_id = ? AND request_id != ? "
+                "AND dispatched_at IS NOT NULL AND user_input != '{}' ORDER BY id DESC LIMIT ?",
+                (ref.chat_id, ref.message_id, EARLIER_QUESTIONS),
+            ).fetchall()
+        return [KbMessageInput.model_validate_json(row["user_input"]).text for row in rows]
+
+    def setup_turn(self, ref: RunRef) -> MessageInput | None:
+        """The message a skill or connection is requested in. ``None`` once the turn is over."""
+        turn = self.turn_ref(ref.run_id)
+        given = self._turn_input(turn) if turn and turn.chat_id == ref.chat_id else None
+        return MessageInput(text=given.text, attachments=tuple(given.attachments)) if given else None
+
+    def setup_earlier(self, ref: RunRef) -> list[str]:
+        turn = self.turn_ref(ref.run_id)
+        return self._earlier(turn) if turn and turn.chat_id == ref.chat_id else []
+
+    def _grounds(self, ref: RunRef, given: KbMessageInput) -> Grounds:
+        """The user's side of the conversation plus the sources of this answer. Never earlier answers."""
+        # A guess set aside in an earlier question must not come back as its subject.
+        earlier = (plan(text).question for text in self._earlier(ref))
+        attached = given.model_dump(include={"quotes", "mentions", "selection"})
+        key = ref.chat_id, ref.message_id.lower()
+        words, materials = self._prepared.get(key, (frozenset(), frozenset()))
+        read, found = self.server.registry.research.grounds(ref.run_id)
+        chosen = {*given.attachments, *(ref.id for ref in given.mentions if ref.type == "material")}
+        return Grounds(" ".join(_strings(attached)), " ".join(earlier), words | read,
+                       materials | found | chosen)
 
     def register_me_tool(self, tool: SkazTool) -> None:
         if tool.name not in (EDIT_TOOL, "skaz_me_search"):
@@ -181,7 +239,8 @@ class BbChatMcp:
 
     def register_external_tools(self, tools: tuple[SkazTool, ...]) -> None:
         names = frozenset(tool.name for tool in tools)
-        if names != frozenset({"skaz_mcp_list", "skaz_mcp_call", SKILL_READER}):
+        if names != frozenset({"skaz_mcp_list", "skaz_mcp_call", "skaz_mcp_propose",
+                               "skaz_skill_install", SKILL_READER}):
             raise ValueError("The BB external tool set does not match the approved tools.")
         self.server.registry.add(tools)
         self._external_tools = names
@@ -310,6 +369,9 @@ class BbChatMcp:
                 if key[0] == chat_id:
                     del self._turn_sizes[key]
                     self._profile_sizes.pop(key, None)
+            for key in tuple(self._prepared):
+                if key[0] == chat_id:
+                    del self._prepared[key]
             for session in tuple(self._sessions.values()):
                 if session.thread.chat_id == chat_id:
                     self._forget(session.activation_id)
@@ -369,12 +431,26 @@ class BbChatMcp:
                 oldest, _ = self._turn_sizes.popitem(last=False)
                 self._profile_sizes.pop(oldest, None)
 
+    def prepare_evidence(self, chat_id: str, message_id: str, notes: str, evidence: Evidence | None) -> None:
+        """Everything the agent is given to read with the question counts as read, attachments included."""
+        texts = _ATTACHED.findall(notes)
+        if evidence is not None:
+            texts.extend(text for p in evidence.passages if p.rank < 2 for text in (p.title, p.text))
+        with self._lock:
+            key = chat_id, message_id.lower()
+            self._prepared[key] = (frozenset(vocabulary(texts)),
+                                   frozenset(evidence.read if evidence is not None else ()))
+            self._prepared.move_to_end(key)
+            if len(self._prepared) > 64:
+                self._prepared.popitem(last=False)
+
     def cancel_queued(self, request: BbCheckDispatch) -> None:
         with self._lock:
             if cancel_input(self.bindings, request):
                 key = request.chat_id, request.request_id.lower()
                 self._turn_sizes.pop(key, None)
                 self._profile_sizes.pop(key, None)
+                self._prepared.pop(key, None)
 
     def _dispatch_session(self, thread_id: str, headers: Mapping[str, str]) -> _Session | None:
         """Only the BB dispatch hook gets this second credential. MCP clients cannot select a budget."""
@@ -508,16 +584,19 @@ class BbChatMcp:
         # this allowance, nor can switching from local search to a different route.
         with self._lock:
             turn = self.turn_ref(run_id)
-            question = self.turn_request(turn) if turn else None
-            if question is None:
+            given = self._turn_input(turn) if turn else None
+            if turn is None or given is None:
                 return "RESEARCH_INACTIVE: search requires an active question. Do not retry elsewhere."
-            if self._rejected_searches[run_id] < 2:
-                error = search_refusal(plan(question), name, args)
-                if error is None:
-                    return None
-                self._rejected_searches[run_id] += 1
-                log.info("RESEARCH_REFUSED route=%s attempt=%d", name, self._rejected_searches[run_id])
-                if self._rejected_searches[run_id] == 1:
+            task = plan(given.text)
+            stopped = self._rejected_searches[run_id] >= REFUSED_SEARCHES
+            error = None if stopped else search_refusal(task, name, args, self._grounds(turn, given))
+            if not stopped and error is None:
+                return None
+            if error is not None:
+                if task.independent:
+                    self._rejected_searches[run_id] += 1 if error.startswith(UNFAMILIAR) else 2
+                log.info("RESEARCH_REFUSED route=%s used=%d", name, self._rejected_searches[run_id])
+                if self._rejected_searches[run_id] < REFUSED_SEARCHES:
                     return "RESEARCH_REFUSED: " + error
             return ("RESEARCH_LIMIT: stop searching. Report only supported results and the missing evidence. "
                     "Do not switch channels or retry.")

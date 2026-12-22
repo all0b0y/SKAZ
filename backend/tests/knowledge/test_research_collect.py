@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from collections import Counter
 from dataclasses import replace
 
 import pytest
@@ -139,3 +141,77 @@ def test_exact_reference_reads_its_window_and_a_popular_term_keeps_both_streams(
     assert overview.partial and len(overview.read) <= 15
     assert any(mid.startswith("pg-") for mid in overview.read)
     assert any(mid.startswith("mat-") for mid in overview.read)
+
+
+def _rows(note: str) -> list[dict[str, str]]:
+    return [json.loads(line) for line in note.splitlines() if line.startswith("{")]
+
+
+def _owners(note: str) -> list[str]:
+    return [row["ref"].split(":")[1] for row in _rows(note)]
+
+
+def _text(kb: KnowledgeService, title: str, *paragraphs: str) -> str:
+    parts = [FragmentInput(text=text) for text in paragraphs]
+    return kb.create_material("fld-inbox", title, "text", parts).manifest.id
+
+
+def test_long_log_does_not_fill_the_evidence(ready: KnowledgeService) -> None:
+    log = _text(ready, "Журнал", *(f"Маяк: запись {i}, проверка узла {i}." for i in range(120)))
+    review = _text(ready, "Разбор", "Введение.", "Маяк остановился после переполнения очереди.")
+    mail = _text(ready, "Переписка", "Доброе утро.", "По Маяку: обработчиков осталось 2 вместо 12.")
+    evidence = collect(ready, plan("Что случилось с Маяком?"), None)
+    note = evidence.note()
+    assert "переполнения" in note and "2 вместо 12" in note
+    counts = Counter(_owners(note))
+    assert counts[log] == 3 and counts[review] and counts[mail] and not evidence.weak
+    assert "left out" in note
+    # The calculator and the reader still have every record.
+    assert sum(p.source == log for p in evidence.passages) == 120
+
+
+def test_log_alone_is_shown_in_full_and_table_rows_are_never_dropped(ready: KnowledgeService) -> None:
+    log = _text(ready, "Журнал", *(f"Маяк: запись {i}." for i in range(20)))
+    alone = collect(ready, plan("Что случилось с Маяком?"), None).note()
+    assert _owners(alone) == [log] * 20 and "left out" not in alone
+    table = _text(ready, "Таблица", *(f"Маяк {i} | {i * 3}" for i in range(12)))
+    counts = Counter(_owners(collect(ready, plan("Что случилось с Маяком?"), None).note()))
+    assert counts[table] == 12 and counts[log] == 3
+
+
+def test_one_sufficient_source_is_not_buried_under_common_words(ready: KnowledgeService) -> None:
+    prices = (4000, "по прайсу клиники"), (5000, "с опытом"), (6200, "медиана выплат"), (9000, "ночью")
+    good = _text(ready, "Обзор", *(
+        f"Терапевт в Рязани берёт за час {price} рублей, {where}." for price, where in prices))
+    filler = "Погода и дорога. " * 30
+    for i in range(14):
+        _text(ready, f"Лекция {i}", f"Лекция {i} длилась один час. {filler}", "Итоги. " * 80)
+    evidence = collect(ready, plan("Сколько берёт терапевт за час в Рязани?"), None)
+    owners = _owners(evidence.note())
+    assert owners[:4] == [good] * 4 and len(evidence.weak) == 14
+    assert len(owners) <= 4 + 3
+
+
+def test_short_contrary_source_with_the_subject_is_not_weak(ready: KnowledgeService) -> None:
+    _text(ready, "Прайс", "Терапевт в Рязани берёт за час 4000 рублей.")
+    fund = _text(ready, "Фонд", "Медианная выплата терапевту 6200 рублей.")
+    for i in range(20):
+        _text(ready, f"Лекция {i}", f"Лекция {i} длилась один час.")
+    evidence = collect(ready, plan("Сколько берёт терапевт за час в Рязани?"), None)
+    assert fund not in evidence.weak and fund in _owners(evidence.note())[:2]
+
+
+def test_wiki_page_opens_every_source_it_cites(ready: KnowledgeService) -> None:
+    from skaz.knowledge.research.collect import _links
+
+    scan = synthetic_scan(2, 40, 1, blocks=1)
+    replace_index(ready.db, scan)
+    with ready.db.write() as db:
+        db.execute("DELETE FROM citations")
+        block = db.execute("SELECT block_id FROM blocks WHERE page_id='pg-0'").fetchone()[0]
+        db.executemany(
+            "INSERT INTO citations(page_id,block_id,ordinal,material_id,seg) VALUES('pg-0',?,?,?,?)",
+            [*((block, seg, "mat-0", seg) for seg in range(1, 41)), (block, 41, "mat-1", 7)],
+        )
+    rows = _links(ready, {"pg-0": {block}}, None, 15)
+    assert {mid for mid, _, _ in rows[:2]} == {"mat-0", "mat-1"} and ("mat-1", 7, "pg-0") in rows

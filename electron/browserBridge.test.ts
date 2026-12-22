@@ -72,7 +72,9 @@ it('rejects excessive input and does not send internal error details back to the
     const { socket, frame } = await connect(bridge);
     const received = vi.fn();
     socket.on('data', received);
-    const closed = once(socket, 'close');
+    // Closing with unread input can reach the client as a reset. Either way it gets no data.
+    socket.on('error', () => {});
+    const closed = new Promise(resolve => { socket.once('close', resolve); });
     socket.write(frame({ data }));
     await closed;
     expect(received).not.toHaveBeenCalled();

@@ -122,4 +122,10 @@ it('routes an explicit setup request to a manual review without submitting a sup
   fireEvent.click(screen.getByText('Add MCP'))
   expect(session.go).toHaveBeenCalledWith('settings',{tab:'skills',tt:'mcp',row:'connections',setup:'mcp'})
   expect(session.check).not.toHaveBeenCalled()
+  // The composer explains both ways. Under a sent request only the agent's own card speaks.
+  expect(screen.getByRole('status').textContent).toContain('The agent can add it from a link you send.')
+  screen.rerender(<ToolSetup sent text="Подключи MCP https://app.example/"/>)
+  expect(screen.queryByRole('status')).toBeNull()
+  screen.rerender(<ToolSetup sent text="Удали навык Заметки"/>)
+  expect(screen.getByRole('status').textContent).toContain('Review this change in Settings.')
 })

@@ -5,6 +5,14 @@ Every change to the chat rules (`chats/context.py`: `bb_instructions` and `instr
 starts with `<prompt_version>…</prompt_version>` from chat-v2 on. `test_chat_prompt_versions.py` fails
 when the text changes without a new version.
 
+## chat-v6 — 2026-12-22
+
+- Search queries name the subject and what is measured, never the value, date or cause the agent expects.
+- The answer is built from the opened passages. One sufficient source is enough. Different useful evidence
+  from several sources is used together. The answer says whom the sources cover.
+- Both prompts carry these rules in the same words.
+- BB chats can install a skill and connect an MCP server at the user's request. The user decides on a card.
+
 ## chat-v5 — 2026-12-21
 
 - Separate private app requests from library questions and public search. Resolve the actual

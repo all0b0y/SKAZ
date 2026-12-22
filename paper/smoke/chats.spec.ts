@@ -152,19 +152,22 @@ test('actions on an answer, work trace, source, copy and overview', async ({ pag
 test('selection in an answer pins the source to the message field', async ({ page }) => {
   await page.locator('.sd-list').getByText('Reading notes').click()
   const answer = page.locator('.turn.is-last .kb-md').first()
-  await answer.evaluate(node => {
-    const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
-    let text = walk.nextNode()
-    while (text && !text.textContent?.includes('A comparison')) {text = walk.nextNode()}
-    if (!text) {throw new Error('Missing fixture answer')}
-    const range = document.createRange()
-    range.selectNodeContents(text)
-    window.getSelection()!.removeAllRanges()
-    window.getSelection()!.addRange(range)
-    node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
-  })
   const tools = page.getByRole('toolbar', { name: 'Selection' })
-  await expect(tools.getByText('Where from?')).toBeVisible()
+  // The answer can still be redrawn while the chat opens, which drops a selection made too early.
+  await expect(async () => {
+    await answer.evaluate(node => {
+      const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+      let text = walk.nextNode()
+      while (text && !text.textContent?.includes('A comparison')) {text = walk.nextNode()}
+      if (!text) {throw new Error('Missing fixture answer')}
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      window.getSelection()!.removeAllRanges()
+      window.getSelection()!.addRange(range)
+      node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    })
+    await expect(tools.getByText('Where from?')).toBeVisible({ timeout: 1000 })
+  }).toPass()
   await expect(tools.getByText('Explain')).toBeVisible()
   await tools.getByText('Focus on this').click()
   await expect(page.locator('.pinbar')).toContainText('A comparison')

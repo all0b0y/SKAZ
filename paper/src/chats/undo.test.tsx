@@ -1,16 +1,16 @@
 import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { invalidate, report, toast, useData, useIncrementalData } from '../core'
+import { go, invalidate, report, toast, useData, useIncrementalData } from '../core'
 import type { BbProductInteraction, BbWikiCard } from '../types'
 import { useDecisions } from './decisions'
 import { capability } from './model'
 import type { Turn } from './model'
-import { productsByTurn, UNASSIGNED_TURN } from './undo'
+import { productsByTurn, UNASSIGNED_TURN, useChangeNotice } from './undo'
 import { TurnView } from './turn'
 
 vi.mock('../core', () => ({
-  useData: vi.fn(), useIncrementalData: vi.fn(), Icon: () => null, mark: vi.fn(), invalidate: vi.fn(), toast: vi.fn(), report: vi.fn(),
+  useData: vi.fn(), useIncrementalData: vi.fn(), Icon: () => null, mark: vi.fn(), invalidate: vi.fn(), toast: vi.fn(), report: vi.fn(), go: vi.fn(),
 }))
 vi.mock('./model', () => ({ capability: vi.fn(), engineNames: { codex: 'Codex' } }))
 vi.mock('./SaveAnswer', () => ({ AnswerFooter: () => null }))
@@ -191,4 +191,29 @@ it('anchors web_search interactions to their owning turn and shows WebLinks on n
   render(<TurnView index={0} last={false} chatId="chat" engine="codex" writable turn={first}
     decisions={{ native: [], resolved: [], product: rows.get('turn-1') ?? [] }} />)
   expect(screen.getByTestId('weblinks').textContent).toBe('Web search:1')
+})
+
+it('records an added app with a way to Settings, and says why another one failed', () => {
+  const added:BbProductInteraction = { id:'app', kind:'mcp_connect', title:'Connect an app', detail:'https://notes.test/mcp',
+    status:'allowed', effect:'applied', decisions:[], undoable:false, setup:{local:false,verified:false} }
+  const failed:BbProductInteraction = { ...added, id:'skill', kind:'skill_install', title:'Install a skill',
+    detail:'https://notes.test/SKILL.md', effect:'failed', setup:{...added.setup!,failure:'The server requires sign-in.'} }
+  render(view([added,failed]))
+  fireEvent.click(screen.getByRole('button', { name: /Work/ }))
+  const [app,skill] = screen.getAllByRole('listitem')
+  expect(app!.textContent).toContain('Connect an app · https://notes.test/mcp')
+  fireEvent.click(within(app!).getByRole('button',{name:'Settings'}))
+  expect(go).toHaveBeenCalledWith('settings',{tab:'skills',tt:'mcp',row:'connections'})
+  expect(skill!.textContent).toContain('The server requires sign-in.')
+  expect(within(skill!).queryByRole('button',{name:'Settings'})).toBeNull()
+})
+
+it('refreshes the tool lists when the agent adds a skill during this visit', () => {
+  const skill:BbProductInteraction = { id:'skill', kind:'skill_install', title:'Install a skill', detail:'https://notes.test/SKILL.md',
+    status:'allowed', effect:'pending', decisions:[], undoable:false, setup:{local:false,verified:false} }
+  const { rerender } = renderHook(({product}) => useChangeNotice('chat',product), {initialProps:{product:[skill]}})
+  expect(toast).not.toHaveBeenCalled()
+  rerender({product:[{...skill,effect:'applied'}]})
+  expect(invalidate).toHaveBeenCalledExactlyOnceWith('settings:skills')
+  expect(toast).toHaveBeenCalledWith('Skill installed','ok',expect.objectContaining({label:'Settings'}))
 })

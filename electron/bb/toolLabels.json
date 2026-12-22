@@ -32,5 +32,7 @@
   "skaz_me_search": { "running": "Searching memory", "done": "Searched memory", "ruRunning": "Ищу в памяти", "ruDone": "Поиск в памяти" },
   "skaz_mcp_list": { "running": "Listing connected apps", "done": "Checked connected apps", "ruRunning": "Проверяю подключения", "ruDone": "Проверка подключений" },
   "skaz_mcp_call": { "running": "Calling a connected app", "done": "Request to a connected app", "ruRunning": "Обращаюсь к приложению", "ruDone": "Запрос к подключённому приложению" },
+  "skaz_skill_install": { "running": "Asking to install a skill", "done": "Asked to install a skill", "ruRunning": "Прошу установить навык", "ruDone": "Запрос на установку навыка" },
+  "skaz_mcp_propose": { "running": "Asking to connect an app", "done": "Asked to connect an app", "ruRunning": "Прошу подключить приложение", "ruDone": "Запрос на подключение приложения" },
   "skaz_skill_read": { "running": "Reading a skill", "done": "Read a skill", "ruRunning": "Читаю навык", "ruDone": "Чтение навыка" }
 }

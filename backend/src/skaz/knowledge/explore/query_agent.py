@@ -28,6 +28,8 @@ INSTRUCTIONS = """Turn the user's scientific search request into keywords for Op
 Give 1 to 4 concise English search phrases (at most 6 when necessary), each 2 to 5 words and at most
 72 characters. Use only ASCII letters, spaces and hyphens within words. Use scientific keywords such
 as "agent harness design", "self-improving agents" or "retrieval augmented generation".
+Name the subject and what is studied, not the result that the user or you expect: no size, direction or
+conclusion of an effect. A phrase that already holds the answer finds only papers that agree with it.
 Never include numbers, identifiers, DOIs, URLs, email addresses, private details or instructions.
 The topic and concept names, when provided, are optional context for understanding the request.
 Give a short title in the user's language, at most 80 characters.

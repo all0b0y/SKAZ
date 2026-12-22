@@ -116,10 +116,12 @@ async def test_b1_b2_agent_proposal_uses_same_check(env: Env, external: External
     def proposal(url: str) -> Invoke:
         return Invoke("skaz_mcp_propose", {"url": url})
 
-    await call(env, chat["id"], proposal(external.url + "/blocked"), None)
-    assert "/blocked" in external.requests
-    assert data(await env.client.get(TOOLS))["mcp"] == []
+    # The user never wrote these addresses, so SKAZ contacts them only after the decision.
     await call(env, chat["id"], proposal(external.url + "/mcp"), "deny")
+    assert external.requests == []
+    assert data(await env.client.get(TOOLS))["mcp"] == []
+    await call(env, chat["id"], proposal(external.url + "/blocked"), "allow")
+    assert "/blocked" in external.requests
     assert data(await env.client.get(TOOLS))["mcp"] == []
     await call(env, chat["id"], proposal(external.url + "/mcp"), "allow")
     assert len(data(await env.client.get(TOOLS))["mcp"]) == 1

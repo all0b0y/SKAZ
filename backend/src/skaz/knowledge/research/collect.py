@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 import time
@@ -27,6 +28,12 @@ from .stages import enabled
 MAX_SOURCES = 15
 MAX_ROWS = 1500
 MAX_CHARS = 240_000
+#: Below these shares of the best match a source has only common words in common with the question.
+WEAK_TERM = 0.5
+WEAK_TOTAL = 0.3
+MAX_WEAK = 3
+#: Lines of one source that differ only in their numbers, such as log records.
+MAX_ALIKE = 3
 _ALL = re.compile(
     r"\b(?:все[хм]?|кажд\w*|all|each|every)\s+(?:документ|материал|источник|запис|файл|"
     r"страниц|стать|documents?|materials?|sources?|files?|records?|pages?)\w*",
@@ -42,6 +49,7 @@ _INSTRUCTIONS = (
     "Check contrary observations. Separate observations from proposed causes. Never infer missing fields. "
     "If evidence is insufficient, state the gap. Cite only sources supporting each claim.\n"
 )
+_OMITTED = "Similar or weaker matches are left out. Search again or open a source by its id to see them.\n"
 
 
 @dataclass(frozen=True)
@@ -75,6 +83,41 @@ class Passage:
         return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
+#: One distinct text with the address of every source that repeats it.
+_Item = tuple[Passage, dict[str, str]]
+
+
+def _stages(groups: dict[str, list[_Item]], weak: frozenset[str]) -> tuple[list[list[_Item]], bool]:
+    """Matching passages of the relevant sources in turn, a glance at a few weaker ones, then context.
+
+    A document that shares one common word must not take the place of a second matching
+    passage. A long log must not either: after a few alike lines only its new wording counts.
+    The last value tells whether anything was left out."""
+    hits: dict[str, list[_Item]] = {}
+    context: dict[str, list[_Item]] = {}
+    strong = [source for source in groups if source not in weak]
+    omitted = False
+    for source in strong:
+        shapes: Counter[str] = Counter()
+        for item in groups[source]:
+            text = item[0].text
+            shape = re.sub(r"\d+", "#", text)
+            shapes[shape] += 1
+            if len(strong) > 1 and shapes[shape] > MAX_ALIKE and "|" not in text and "\t" not in text:
+                omitted = True
+            elif item[0].rank and source in hits:
+                context.setdefault(source, []).append(item)
+            else:
+                hits.setdefault(source, []).append(item)
+    others = [items for source, items in groups.items() if source in weak]
+    omitted |= len(others) > MAX_WEAK or any(len(items) > 1 for items in others)
+    first, last = (
+        [item for row in zip_longest(*part.values()) for item in row if item is not None]
+        for part in (hits, context)
+    )
+    return [first, [items[0] for items in others[:MAX_WEAK]], last], omitted
+
+
 @dataclass(frozen=True)
 class Evidence:
     candidates: tuple[str, ...] = ()
@@ -82,6 +125,8 @@ class Evidence:
     partial: bool = False
     failed: bool = False
     probes: int = 0
+    #: Read, but matched only by words that most of the library has as well.
+    weak: frozenset[str] = frozenset()
 
     @property
     def read(self) -> tuple[str, ...]:
@@ -90,7 +135,7 @@ class Evidence:
     def note(self, budget: int = 11500, *, source_chars: Counter[ContextKind] | None = None) -> str:
         # De-duplicate only in the writer's view. The calculator still sees every row,
         # including repeated prices, different records, duplicates and dated revisions.
-        groups: dict[str, list[tuple[Passage, dict[str, str]]]] = {}
+        groups: dict[str, list[_Item]] = {}
         origins: dict[str, dict[str, str]] = {}
         for part in sorted(self.passages, key=lambda p: p.rank):
             key = " ".join(part.text.split())
@@ -108,38 +153,37 @@ class Evidence:
                 f"Incomplete local pass. Read {len(self.read)} of {len(self.candidates)} "
                 "identified sources. More sources or passages may remain.\n"
             )
+        balanced = enabled("BALANCE")
+        strong = [source for source in groups if source not in self.weak]
+        if balanced:
+            stages, omitted = _stages(groups, self.weak)
+            header += _OMITTED if omitted else ""
+        else:
+            stages = [[item for items in groups.values() for item in items]]
         remaining = budget - len(header) - len(untrusted_block("local excerpts", ""))
+        # With one good source there is nobody to make room for.
+        ceiling = budget * (0.4 if len(strong) >= 3 else 0.6) if balanced and len(strong) > 1 else budget
         used: dict[str, int] = {}
         delayed: list[tuple[ContextKind, str]] = []
         entries: list[tuple[ContextKind, str]] = []
-        balanced = enabled("BALANCE")
-        lines = (
-            zip_longest(*groups.values())
-            if balanced
-            else ((it,) for group in groups.values() for it in group)
-        )
-        for row in lines:
+        for part, refs in (item for stage in stages for item in stage):
             if remaining <= 0:
                 break
-            for item in row:
-                if item is None:
-                    continue
-                part, refs = item
-                also = [ref for owner, ref in refs.items() if owner != part.source]
-                line = part.excerpt(also=also)
-                if len(line) >= remaining and part.source not in used:
-                    for limit in (400, 160, 64):
-                        line = part.excerpt(limit, also)
-                        if len(line) < remaining:
-                            break
-                size = len(line) + 1
-                kind: ContextKind = "wiki" if part.ref.startswith("⟦p:") else "materials"
-                if balanced and len(groups) >= 3 and used.get(part.source, 0) + size > budget * 0.4:
-                    delayed.append((kind, line))
-                elif size <= remaining:
-                    entries.append((kind, line))
-                    remaining -= size
-                    used[part.source] = used.get(part.source, 0) + size
+            also = [ref for owner, ref in refs.items() if owner != part.source]
+            line = part.excerpt(400 if part.source in self.weak else 850, also)
+            if len(line) >= remaining and part.source not in used:
+                for limit in (400, 160, 64):
+                    line = part.excerpt(limit, also)
+                    if len(line) < remaining:
+                        break
+            size = len(line) + 1
+            kind: ContextKind = "wiki" if part.ref.startswith("⟦p:") else "materials"
+            if used.get(part.source, 0) + size > ceiling:
+                delayed.append((kind, line))
+            elif size <= remaining:
+                entries.append((kind, line))
+                remaining -= size
+                used[part.source] = used.get(part.source, 0) + size
         for kind, line in delayed:
             if len(line) < remaining:
                 entries.append((kind, line))
@@ -261,21 +305,57 @@ def _wiki(
 
 def _links(
     kb: KnowledgeService, pages: dict[str, set[str]], scope: SourceScope | None, limit: int
-) -> list[tuple[str, int]]:
-    """Follow a single authorized hop. A back-reference never starts a second traversal."""
+) -> list[tuple[str, int, str]]:
+    """Follow a single authorized hop. A back-reference never starts a second traversal.
+
+    Every cited material gets one turn before the next passage of the same one."""
     where, params = id_clause("l.material_id", scope.only if scope else None, scope.excluded if scope else ())
     with kb.db.read() as conn:
         rows = conn.execute(
             "WITH hits AS (SELECT key AS pid,value AS bids FROM json_each(?)), "
-            "links AS (SELECT c.material_id,c.seg FROM hits h JOIN citations c ON c.page_id=h.pid "
+            "links AS (SELECT c.material_id,c.seg,h.pid FROM hits h JOIN citations c ON c.page_id=h.pid "
             "WHERE json_array_length(h.bids)=0 OR c.block_id IN (SELECT value FROM json_each(h.bids)) "
-            "UNION SELECT s.material_id,0 FROM hits h JOIN page_sources s ON s.page_id=h.pid "
+            "UNION SELECT s.material_id,0,h.pid FROM hits h JOIN page_sources s ON s.page_id=h.pid "
             "WHERE NOT EXISTS (SELECT 1 FROM citations c WHERE c.page_id=h.pid)) "
-            "SELECT l.material_id,l.seg FROM links l JOIN materials m ON m.id=l.material_id "
-            f"WHERE 1{where} ORDER BY l.material_id,l.seg LIMIT ?",
+            "SELECT l.material_id,l.seg,min(l.pid),"
+            "row_number() OVER (PARTITION BY l.material_id ORDER BY l.seg) AS turn "
+            "FROM links l JOIN materials m ON m.id=l.material_id "
+            f"WHERE 1{where} GROUP BY l.material_id,l.seg ORDER BY turn,l.material_id LIMIT ?",
             (json.dumps({k: sorted(v) for k, v in pages.items()}), *params, limit + 1),
         )
-        return [(mid, seg) for mid, seg in rows]
+        return [(mid, seg, pid) for mid, seg, pid, _ in rows]
+
+
+def _relevance(
+    kb: KnowledgeService, question: str, matches: dict[str, set[str]]
+) -> tuple[dict[str, float], frozenset[str]]:
+    """Rank by how rare the matched words are. A word found everywhere says little about a source."""
+    with kb.db.read() as conn:
+        total = conn.execute(
+            "SELECT (SELECT count(*) FROM materials)+(SELECT count(*) FROM pages)"
+        ).fetchone()[0]
+    weights: dict[str, float] = {}
+    for term, ids in matches.items():
+        if ids:
+            # A search page filled with different sources means that many more have the word.
+            spread = len(ids) if len(ids) < MAX_SOURCES else max(len(ids), total // 2)
+            weights[term] = math.log1p(total / spread)
+    scores: dict[str, float] = {}
+    peaks: dict[str, float] = {}
+    for term, weight in weights.items():
+        # A name, code or number is the subject even when half of the library mentions it.
+        # The capital that merely opens the sentence says nothing.
+        named = any(ch.isdigit() for ch in term) or (term[0].isupper() and not question.startswith(term))
+        for key in matches[term]:
+            scores[key] = scores.get(key, 0.0) + weight
+            peaks[key] = max(peaks.get(key, 0.0), math.inf if named else weight)
+    if not scores:
+        return scores, frozenset()
+    best, rarest = max(scores.values()), max(weights.values())
+    return scores, frozenset(
+        key for key, score in scores.items()
+        if score < WEAK_TOTAL * best and peaks[key] < WEAK_TERM * rarest
+    )
 
 
 def collect(
@@ -294,7 +374,8 @@ def collect(
     retry = enabled("RETRY")
     cap = MAX_LIBRARY_READS - 1 if full else MAX_SOURCES
     found: dict[str, set[int]] = {k: set() for k in selected if allowed(k)}
-    scores = dict.fromkeys(found, 100)
+    seen = set(found)
+    matches: dict[str, set[str]] = {}
     wiki: dict[str, set[str]] = {}
     failed = False
     partial = (task.exhaustive or inventory) and not full
@@ -325,7 +406,7 @@ def collect(
         # A full scan needs distinct documents, not thousands of snippets. Read each
         # selected file from the start so table headers and all observations stay together.
         while True:
-            if probes + len(scores) >= MAX_LIBRARY_READS:
+            if probes + len(seen) >= MAX_LIBRARY_READS:
                 partial = True
                 break
             try:
@@ -375,23 +456,32 @@ def collect(
             if not full or not retry or not cursor or len(found) + len(wiki) + probes >= MAX_LIBRARY_READS:
                 partial = True
                 break
-        for mid in ids:
-            scores[mid] = scores.get(mid, 0) + 1
+        seen |= ids
+        matches[term] = ids
+    try:
+        scores, weak = _relevance(kb, task.question, matches)
+    except sqlite3.Error:
+        scores, weak, failed = {}, frozenset(), True
     if wiki:
         try:
             links = _links(kb, wiki, scope, cap)
             partial |= len(links) > cap
-            for mid, seg in links[:cap]:
+            for mid, seg, pid in links[:cap]:
                 if allowed(mid) and seg not in excluded_segs(kb, mid):
                     found.setdefault(mid, set())
                     if seg:
                         found[mid].add(seg)
-                    scores.setdefault(mid, 0)
+                    # The original behind a matching page is as relevant as that page, just after it.
+                    if pid not in weak:
+                        weak -= {mid}
+                        scores[mid] = max(scores.get(mid, 0.0), 0.9 * scores.get(pid, 0.0))
+                    elif mid not in scores:
+                        weak |= {mid}
         except (ExclusionsUnreadable, OSError, sqlite3.Error):
             failed = True
     # A full page of equally ranked passages must not crowd out an entire source type.
     merged = (key for pair in zip_longest(found, wiki) for key in pair if key is not None)
-    order = sorted(merged, key=lambda k: -scores.get(k, 0))
+    order = sorted(merged, key=lambda k: (k not in selected, -scores.get(k, 0.0)))
     take = min(cap, MAX_LIBRARY_READS - probes)
     partial |= len(order) > take
     queue = order[:take]
@@ -429,4 +519,5 @@ def collect(
         partial |= cut
         passages.extend(rows)
         remaining -= sum(len(row.text) for row in rows)
-    return Evidence(tuple(order), tuple(passages), partial, failed, probes)
+    weak -= frozenset(selected)
+    return Evidence(tuple(order), tuple(passages), partial, failed, probes, weak)

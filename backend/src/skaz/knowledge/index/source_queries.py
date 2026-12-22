@@ -59,6 +59,19 @@ def title_terms(folded: str) -> list[str]:
     return terms if terms != words and any(len(t) >= 3 for t in terms) else []
 
 
+def word_key(word: str) -> str:
+    """One key for the endings of a word, to compare vocabulary. Codes and numbers stay exact."""
+    word = word.casefold().replace("ё", "е")
+    if re.fullmatch("[а-я]+", word):
+        # «студии» keeps an и in the search stem and «студий» does not. One word needs one key.
+        stem = _stem(word)
+        stem = stem.removesuffix("и") if len(stem) > 4 else stem
+        return stem if len(stem) >= 3 else word
+    if len(word) > 3 and re.fullmatch("[a-z]+", word) and word.endswith("s") and not word.endswith("ss"):
+        return word[:-3] + "y" if word.endswith("ies") else word[:-1]
+    return word
+
+
 def name_forms(folded: str) -> tuple[list[str], list[list[str]]]:
     """In a multiword name keep alternate inflections alongside the literal title.
 
@@ -78,6 +91,11 @@ def name_forms(folded: str) -> tuple[list[str], list[list[str]]]:
         else:
             terms.append(root if len(root) >= 5 else word)
     return (terms, forms) if forms and any(len(t) >= 5 for t in terms) else ([], [])
+
+
+def is_function_word(word: str) -> bool:
+    """Prepositions and question words. A negation changes what is looked for, so it is not one."""
+    return word.casefold() in _FUNCTION and word.casefold() not in ("не", "без")
 
 
 def topical_words(query: str, *, evidence: bool, pattern: re.Pattern[str] = _WORD) -> list[str]:

@@ -5,7 +5,8 @@ import hashlib
 import json
 import sqlite3
 import time
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import re2
@@ -36,6 +37,10 @@ from .tools import (
 _CURSORS = Fernet(Fernet.generate_key())
 _SCAN_SECONDS = 7.0
 _BATCH = 512
+#: Once one source has filled its share of a page, look this long for others before returning to it.
+_OTHERS_SECONDS = 2.0
+#: Sources a cursor can come back to. More would make it needlessly long for the agent.
+_MAX_WAITING = 3
 _FOLD = str.maketrans({"ё": "е", "Ё": "Е", "\u0301": None, "\u0341": None})
 
 
@@ -142,51 +147,98 @@ def _queries(args: GrepArgs, folder: str | None) -> tuple[str, list[tuple[str, l
 
 
 def grep(kb: KnowledgeService, args: GrepArgs) -> dict[str, Any]:
-    deadline = time.monotonic() + _SCAN_SECONDS
+    """Scan in library order, but let no single source fill the page while others match too.
+
+    A source that has had its share waits until the scan is over and then continues from the
+    same place. Nothing is lost: the cursor carries both the scan and the waiting sources."""
+    started = time.monotonic()
     find = _matcher(args)
     folder = _folder(kb, args.folder)
     key, queries = _queries(args, folder.id if folder else None)
     section = last = 0
+    waiting: list[list[Any]] = []  # [section, owner id, last row returned]
     if args.cursor:
         try:
-            previous, section, last = json.loads(_CURSORS.decrypt(args.cursor.encode()))
-        except InvalidToken as error:
+            previous, section, last, waiting = json.loads(_CURSORS.decrypt(args.cursor.encode()))
+        except (InvalidToken, ValueError) as error:
             raise ToolInputError("Invalid or expired grep cursor. Restart without cursor.") from error
         if previous != key:
             raise ToolInputError("Grep query or source selection changed. Restart without cursor.")
     payload: dict[str, Any] = {"fragments": [], "blocks": [], "materials": [], "pages": [],
                                "has_more": False, "timed_out": False, "next_cursor": None}
     hidden = _Hidden(kb)
-    remaining = args.limit
+    share = args.limit if args.material_id is not None else max(2, args.limit * 2 // 5)
+    taken: Counter[str] = Counter()
 
     def partial(*, timeout: bool) -> dict[str, Any]:
-        cursor = _CURSORS.encrypt(json.dumps([key, section, last]).encode()).decode()
+        state = json.dumps([key, section, last, waiting], separators=(",", ":"))
+        cursor = _CURSORS.encrypt(state.encode()).decode()
         payload.update(has_more=True, timed_out=timeout, next_cursor=cursor)
         return payload
 
+    def scan(
+        index: int, after: int, owner: str | None,
+    ) -> Iterator[tuple[sqlite3.Row, tuple[int, int] | None]]:
+        """Rows of one section in order, with the match if there is one the agent may see."""
+        sql, column = queries[index][0], "b.page_id" if index else "f.material_id"
+        skipped = [] if owner else [item[1] for item in waiting if item[0] == index]
+        narrow, values = id_clause(column, [owner] if owner else None, skipped)
+        sql = sql.replace(" ORDER BY ", narrow + " ORDER BY ")
+        while True:
+            # Release the shared DB lock before matching, visibility checks and response formatting.
+            with kb.db.read() as db:
+                batch = db.execute(sql, (after, *queries[index][1], *values, _BATCH)).fetchall()
+            for row in batch:
+                match = find(row["text"])
+                yield row, match if match and (index or not hidden(row["material_id"], row["seg"])) else None
+                after = row["rid"]
+            if len(batch) < _BATCH:
+                return
+
+    def add(row: sqlite3.Row, index: int, match: tuple[int, int]) -> bool:
+        items = payload["blocks" if index else "fragments"]
+        if len(payload["fragments"]) + len(payload["blocks"]) >= args.limit:
+            return False
+        items.append(_hit(row, bool(index), match))
+        if size(render("skaz_grep", payload)) > DEFAULT_MAX_OUTPUT_BYTES - 512:
+            items.pop()
+            return False
+        return True
+
     while section < len(queries):
-        sql, values = queries[section]
-        # Release the shared DB lock before matching, visibility checks and response formatting.
-        with kb.db.read() as db:
-            batch = db.execute(sql, (last, *values, _BATCH)).fetchall()
-        for row in batch:
-            if time.monotonic() >= deadline:
+        restart = False
+        for row, match in scan(section, last, None):
+            spent = time.monotonic() - started
+            if spent >= _SCAN_SECONDS:
                 return partial(timeout=True)
-            match = find(row["text"])
-            if match is not None and (section or not hidden(row["material_id"], row["seg"])):
-                if remaining == 0:
+            if match:
+                if not add(row, section, match):
                     return partial(timeout=False)
-                items = payload["blocks" if section else "fragments"]
-                items.append(_hit(row, bool(section), match))
-                if size(render("skaz_grep", payload)) > DEFAULT_MAX_OUTPUT_BYTES - 512:
-                    items.pop()
-                    return partial(timeout=False)
-                remaining -= 1
+                owner = row["page_id" if section else "material_id"]
+                taken[owner] += 1
+                if taken[owner] >= share < args.limit and len(waiting) < _MAX_WAITING:
+                    # Continue past this source. The query itself then skips the rest of its rows.
+                    waiting.append([section, owner, row["rid"]])
+                    restart = True
             last = row["rid"]
-        if len(batch) < _BATCH:
-            section += 1
-            last = 0
-    return payload
+            if restart or (waiting and spent >= _OTHERS_SECONDS):
+                break
+        if restart:
+            continue
+        if waiting and time.monotonic() - started >= _OTHERS_SECONDS:
+            break
+        section += 1
+        last = 0
+    while waiting:
+        index, owner, after = waiting[0]
+        for row, match in scan(index, after, owner):
+            if time.monotonic() - started >= _SCAN_SECONDS:
+                return partial(timeout=True)
+            if match and not add(row, index, match):
+                return partial(timeout=False)
+            waiting[0][2] = row["rid"]
+        waiting.pop(0)
+    return partial(timeout=False) if section < len(queries) else payload
 
 
 def neighbors(kb: KnowledgeService, args: NeighborsArgs) -> dict[str, Any]:

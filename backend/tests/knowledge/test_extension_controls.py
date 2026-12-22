@@ -12,7 +12,7 @@ import pytest
 
 from skaz.knowledge.api.extensions import _public_source
 from skaz.knowledge.errors import NotFound
-from skaz.knowledge.extensions.intent import tool_settings_intent
+from skaz.knowledge.extensions.intent import setup_tool, tool_settings_intent
 from skaz.knowledge.extensions.results import TTL_SECONDS, ChatResults
 from skaz.knowledge.mcp.bb_capabilities import _mcp_call
 from skaz.knowledge.permissions.store import PermissionRecord
@@ -43,6 +43,9 @@ def test_settings_intent_is_not_an_instruction_to_remember() -> None:
     assert tool_settings_intent("Установи навык по ссылке") == "skill"
     assert tool_settings_intent("Запомни, что мне нравится Humanizer") is None
     assert tool_settings_intent("Как включить Humanizer?") is None
+    assert setup_tool("Установи навык по ссылке") == "skaz_skill_install"
+    assert setup_tool("Connect MCP https://example.org") == "skaz_mcp_propose"
+    assert setup_tool("Удали навык Заметки") is None and setup_tool("Выключи Humanizer") is None
 
 
 async def test_bb_consent_scope_alias_revocation_and_file(

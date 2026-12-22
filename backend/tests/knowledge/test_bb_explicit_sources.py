@@ -260,3 +260,50 @@ async def test_pending_publication_rechecked_at_display_and_commit(
     with rt.kb.db.read() as conn:
         row = conn.execute("SELECT answer_id FROM bb_chat_turn_inputs WHERE request_id='held'").fetchone()
         assert row is not None and row[0] is None
+
+
+async def test_search_builds_on_the_conversation_and_on_what_was_read(
+    client: httpx.AsyncClient, kb_app: Any,  # noqa: F811
+) -> None:
+    from .test_bb_chat_mcp import _mcp
+    from .test_bb_turn_receipts import _compose, _dispatch, _start
+
+    fields, grant, _ = await _start(client)
+    kb = kb_app.state.runtime.kb
+    folder = kb.create_folder("Incidents")
+    kb.create_material(folder.id, "Beacon", "text", [F("Маяк остановился: очередь переполнилась.")])
+    kb.create_material(folder.id, "Rates", "text", [F("Терапевт берёт за час 250 рублей.")])
+
+    async def lookup(keywords: str) -> str:
+        answer = await _mcp(client, grant["grant"], fields["thread_id"], "tools/call", {
+            "name": "skaz_search", "arguments": {"query": keywords}
+        })
+        result = answer.json()["result"]
+        return str(result) if result.get("isError") else ""
+
+    async def ask(request_id: str, text: str) -> None:
+        assert (await _compose(client, fields, request_id, text)).is_success
+        assert (await _dispatch(client, fields, grant, request_id)).is_success
+
+    async def finish(request_id: str) -> None:
+        event = {**fields, "request_id": request_id, "answer_id": "a-" + request_id, "text": "Готово"}
+        assert (await _control(client, "complete-turn", event)).is_success
+
+    await ask("one", "Что случилось с Маяком?")
+    assert not await lookup("Маяк")
+    await finish("one")
+    # «Это» refers to the previous question. Its subject and the words SKAZ has read are both usable.
+    await ask("two", "Почему это произошло?")
+    assert not await lookup("Маяк")
+    assert not await lookup("очередь Маяк")
+    for word in ("DNS", "сеть", "питание"):
+        assert "RESEARCH_REFUSED" in await lookup(word)
+    assert not await lookup("очередь")
+    assert "RESEARCH_LIMIT" in await lookup("погода")
+    await finish("two")
+    # An ordinary question: the estimate is refused every time, a neutral search is never cut off.
+    await ask("three", "Сколько берёт терапевт за час?")
+    for _ in range(3):
+        assert "value you expect" in await lookup("терапевт 250 рублей")
+    assert not await lookup("терапевт час")
+    assert "value you expect" in await lookup("терапевт 250 рублей")

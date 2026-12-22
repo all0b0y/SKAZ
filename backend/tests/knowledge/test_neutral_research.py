@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from skaz.knowledge.research.intent import plan, refusal
+from skaz.knowledge.research.intent import UNFAMILIAR, Grounds, plan, refusal, vocabulary
 
 QUESTION = "Какова средняя стоимость часа в верхних 10% мастерских Витебска?"
 
@@ -156,3 +156,124 @@ def test_metric_restriction_cannot_be_widened() -> None:
     assert not refusal(task, "skaz_search", SimpleNamespace(query="показатели базы"))
     assert refusal(task, "skaz_search", SimpleNamespace(query="показатели"))
     assert refusal(task, "skaz_search", SimpleNamespace(query="данные"))
+
+
+def lookup(question: str, query: str, grounds: Grounds | None = None, **fields: object) -> str | None:
+    return refusal(plan(question), "skaz_search", SimpleNamespace(query=query, **fields), grounds)
+
+
+@pytest.mark.parametrize(
+    ("question", "query"),
+    [
+        ("How much does a therapist charge per hour?", "therapist hourly rate $250"),
+        ("Сколько берёт терапевт за час?", "терапевт 250 долларов час"),
+        ("Сколько берёт терапевт за час?", "терапевт двести долларов"),
+        ("Сколько сотрудников в Acme?", "Acme 40 employees"),
+        ("Когда вышла первая версия?", "первая версия 2019"),
+        ("Какая инфляция в России?", "инфляция Россия 8%"),
+        ("Is a therapist hour about $250?", "therapist 250"),
+    ],
+)
+def test_the_agents_own_estimate_never_enters_a_query(question: str, query: str) -> None:
+    """The model's guess, not the user's. These ordinary questions used to skip the check altogether."""
+    for name in ("skaz_search", "skaz_web_search", "skaz_science_search"):
+        refused = refusal(plan(question), name, SimpleNamespace(query=query))
+        assert refused and "value you expect" in refused
+    assert refusal(plan(question), "skaz_grep", SimpleNamespace(pattern=query))
+
+
+@pytest.mark.parametrize(
+    ("question", "query"),
+    [
+        ("How much does a therapist charge per hour?", "therapist session fee survey 2026"),
+        ("Когда вышла первая версия?", "первая версия дата выхода"),
+        ("Что нового в Python?", "Python 3.14 changes"),
+        ("Какая инфляция в России?", "инфляция Россия 2026"),
+        ("Есть ли студии за 250 рублей?", "студия 250 рублей"),
+        ("Сколько студий не дороже 310 рублей?", "студии 310 рублей"),
+        ("Does the report mention $250?", "$250"),
+    ],
+)
+def test_conditions_versions_and_years_stay_searchable(question: str, query: str) -> None:
+    assert lookup(question, query) is None
+
+
+def test_expression_for_any_price_is_not_a_price() -> None:
+    task = plan("Сколько берёт терапевт за час?")
+    assert refusal(task, "skaz_grep", SimpleNamespace(pattern=r"\d{2,5} ?(руб|\$)", regex=True)) is None
+    assert refusal(task, "skaz_grep", SimpleNamespace(pattern=r"250 ?руб", regex=True))
+
+
+def test_first_price_found_does_not_become_the_next_filter() -> None:
+    read = Grounds(words=frozenset(vocabulary(["Apple показала iPhone 17. Цена 799 долларов."])))
+    question = "Сколько стоит последний iPhone?"
+    assert lookup(question, "iPhone 17 цена") and lookup(question, "iPhone 17 цена", read) is None
+    assert lookup(question, "iPhone 799 долларов", read)
+    # Outside a question about a value the same figure can be traced to its origin.
+    assert lookup("Это правда?", "безработица 8%", Grounds(quoted="Безработица выросла до 8%")) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "claim"),
+    [
+        ("Сколько стоит час терапевта, наверное 250 долларов?", ""),
+        ("Сколько стоит час терапевта — где-то 250$?", ""),
+        ("Сколько стоит час терапевта? Видимо, 250.", ""),
+        ("Почему упал сервер, это из-за DNS?", "DNS"),
+    ],
+)
+def test_guess_after_the_question_is_set_aside(text: str, claim: str) -> None:
+    task = plan(text)
+    assert task.question in ("Сколько стоит час терапевта?", "Почему упал сервер?")
+    assert task.claim == claim and task.changed and task.independent
+    assert not {"250", "DNS"} & set(task.queries)
+
+
+@pytest.mark.parametrize("text", [
+    "Час терапевта стоит 250 долларов, верно?", "Is a therapist hour about $250?",
+])
+def test_figure_to_check_stays_in_the_question_but_not_in_the_search(text: str) -> None:
+    task = plan(text)
+    assert task.question == text and "250" in task.claim and "250" not in task.queries
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Сколько стоит доставка около 5 кг?",
+        "Почему растут цены из-за границы?",
+        "How much is it around 2020?",
+        "Сколько стоит билет на 25 декабря?",
+        "Есть ли студии за 250 рублей?",
+    ],
+)
+def test_real_conditions_are_not_mistaken_for_guesses(text: str) -> None:
+    assert plan(text).question == text and not plan(text).claim
+
+
+def test_independent_question_accepts_word_forms_and_what_was_read() -> None:
+    question = "Почему выросла задержка в проекте «Север»?"
+    assert lookup(question, "задержки Севера") is None
+    refused = lookup(question, "очередь Север")
+    assert refused and refused.startswith(UNFAMILIAR) and "очередь" in refused
+    read = Grounds(words=frozenset(vocabulary(["Север: очереди переполнились ночью."])),
+                   materials=frozenset({"mat-1"}))
+    assert lookup(question, "очередь Север", read) is None
+    assert lookup(question, "Север", read, material_id="mat-1") is None
+    assert lookup(question, "Север", read, exclude_material_ids=["mat-1"]) is None
+    assert lookup(question, "Север", read, material_id="mat-2")
+    assert lookup(question, "премиальный Север", read)
+
+
+def test_pronoun_question_searches_for_what_the_user_pointed_at() -> None:
+    assert lookup("Почему это произошло?", "падение сервера")
+    assert lookup("Почему это произошло?", "падение сервера", Grounds(quoted="Падение сервера ночью")) is None
+    assert lookup("Почему это произошло?", "сервер Маяк", Grounds(earlier="Что с сервером Маяк?")) is None
+
+
+def test_sample_for_a_calculation_is_not_narrowed_by_what_was_read() -> None:
+    read = Grounds(words=frozenset(vocabulary(["Мастерские в центре"])), materials=frozenset({"mat-1"}))
+    assert lookup(QUESTION, "мастерская Витебск", read) is None
+    assert lookup(QUESTION, "мастерские центр", read)
+    assert lookup(QUESTION, "мастерские", read, material_id="mat-1")
+    assert lookup(QUESTION, "дорогие мастерские", read)

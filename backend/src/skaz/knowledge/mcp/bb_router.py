@@ -213,6 +213,8 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
         counts.update(source_chars)
         counts["skills"] += len(text) - original_size - source_chars.total()
         await _control(runtime.prepare_context, request.chat_id, request.request_id, counts)
+        await _control(runtime.prepare_evidence, request.chat_id, request.request_id, notes,
+                       study.evidence if study else None)
     question = study.question() if study else None
     return {"text": text, **({"question": question} if question else {}),
             **({"evidence": evidence} if evidence else {})}

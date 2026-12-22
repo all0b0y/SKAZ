@@ -174,6 +174,15 @@ describe('Codex MCP tool requests', () => {
     expect(JSON.stringify(resolved)).not.toContain('secret');
   });
 
+  it.each(['skaz_skill_install', 'skaz_mcp_propose'])('explains that %s adds nothing before the SKAZ decision', async toolName => {
+    const { call } = setup({ ...request, payload: { ...request.payload, data: {
+      ...request.payload.data, toolName, params: [{ name: 'url', value: 'https://notes.test/?key=secret' }] } } }, 'codex');
+    const result = await call({ op: 'interactions.list', chatId });
+    expect(result).toMatchObject({ interactions: [{ detail: toolName, decisions: ['allow_once', 'deny'],
+      reason: expect.stringContaining('Nothing is added yet') }] });
+    expect(JSON.stringify(result)).not.toContain('secret');
+  });
+
   it('never treats a title or an unrelated server as an SKAZ tool grant', async () => {
     const { call } = setup({...request, payload:{...request.payload,
       data:{...request.payload.data, serverName:'not-skaz'}}}, 'codex');

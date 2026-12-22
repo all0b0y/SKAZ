@@ -101,6 +101,8 @@ interface ProductRecord {
   requestId?: string;
   mcp?: BbMcpAction;
   memory?: {kind:'fact'|'instruction'; scope:BbMemoryScope|'choose'; retention:'until_deleted'};
+  /** A skill or connection the agent asks to add. `detail` holds its address. */
+  setup?: { local: boolean; verified: boolean; failure?: string };
   id: string;
   title: string;
   detail: string | null;
@@ -116,7 +118,7 @@ interface ProductRecord {
 }
 
 export type BbProductInteraction = ProductRecord & (
-  | { kind: 'web_search' | 'wiki_edit' | 'me_edit' | 'mcp_call'; status: 'pending' | 'allowed' | 'denied' | 'cancelled' | 'undone' }
+  | { kind: 'web_search' | 'wiki_edit' | 'me_edit' | 'mcp_call' | 'mcp_connect' | 'skill_install'; status: 'pending' | 'allowed' | 'denied' | 'cancelled' | 'undone' }
   | { kind: 'question'; purpose?: 'study_consent'; status: 'pending' | 'answered' | 'cancelled';
       questions: ReadonlyArray<BbNativeQuestion>;
       late: boolean; answer: string | null });

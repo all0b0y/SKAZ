@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Icon, invalidate, report, toast } from '../core'
+import { go, Icon, invalidate, report, toast } from '../core'
 import type { BbProductInteraction, BbResolvedApproval } from '../types'
 import { capability } from './model'
 import type { Turn } from './model'
@@ -41,7 +41,18 @@ export function canUndo(item: BbProductInteraction) {
     item.status === 'allowed' && item.effect === 'applied' && item.undoable
 }
 
+/** A skill or connection the agent added after the user's decision. */
+export function isSetup(item: BbProductInteraction) {
+  return item.kind === 'mcp_connect' || item.kind === 'skill_install'
+}
+
+export function openSetup(item: BbProductInteraction) {
+  go('settings', item.kind === 'mcp_connect' ? {tab:'skills',tt:'mcp',row:'connections'} : {tab:'skills',tt:'skills',row:'installed'})
+}
+
 export function changeLabel(item: BbProductInteraction) {
+  if (item.kind === 'mcp_connect') {return 'App connected'}
+  if (item.kind === 'skill_install') {return 'Skill installed'}
   if (item.kind === 'me_edit') {return 'Me updated'}
   return item.wiki ? { create: 'Page created', edit: 'Page changed', rename: 'Page renamed', delete: 'Page deleted' }[item.wiki.action]
     : 'Page changed'
@@ -50,6 +61,7 @@ export function changeLabel(item: BbProductInteraction) {
 function refreshChange(item: BbProductInteraction) {
   // Graph cards and connections are cached under wiki: too.
   if (item.kind === 'me_edit') {invalidate('settings:me'); return}
+  if (isSetup(item)) {invalidate('settings:skills'); return}
   invalidate('wiki')
   window.dispatchEvent(new Event('paper:wiki-changed'))
 }
@@ -82,7 +94,7 @@ export function useChangeNotice(chatId: string | undefined, product: ReadonlyArr
   useEffect(() => {
     if (!chatId || !product) {previous.current = undefined; return}
     const prior = previous.current
-    const applied = product.filter(canUndo)
+    const applied = product.filter(item => canUndo(item) || (isSetup(item) && !item.originChatId && item.effect === 'applied'))
     previous.current = { chatId, applied: new Set(applied.map(item => item.id)) }
     // First read includes the history from previous sessions. Only announce
     // newly applied effects, never the earlier permission decision.
@@ -90,7 +102,8 @@ export function useChangeNotice(chatId: string | undefined, product: ReadonlyArr
     const changes = applied.filter(item => !prior.applied.has(item.id))
     for (const item of changes) {refreshChange(item)}
     const latest = changes[0]
-    if (latest) {toast(changeLabel(latest), 'ok', { label: 'Undo', onClick: () => undo(chatId, latest) })}
+    if (latest) {toast(changeLabel(latest), 'ok', isSetup(latest) ? { label: 'Settings', onClick: () => openSetup(latest) }
+      : { label: 'Undo', onClick: () => undo(chatId, latest) })}
   }, [chatId, product])
 }
 

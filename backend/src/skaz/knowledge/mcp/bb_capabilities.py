@@ -36,6 +36,7 @@ router = APIRouter(include_in_schema=False, route_class=ChatRoute)
 Decision = Literal["allow", "allow_chat", "deny"]
 Effect = Literal["pending", "applied", "failed"] | None
 WIKI_KINDS = frozenset({"create", "edit", "rename", "delete"})
+SETUP_KINDS = frozenset({"mcp_connect", "skill_install"})
 
 
 class HumanizerSetting(BaseModel):
@@ -243,6 +244,26 @@ def _mcp_call(record: PermissionRecord, live: bool) -> dict[str, object]:
     }
 
 
+def _setup(record: PermissionRecord, live: bool) -> dict[str, object]:
+    """A skill to install or a server to connect. Each one is a separate decision, never for the chat."""
+    pending = live and record.status == "pending"
+    arguments = record.preview.get("arguments")
+    trust = arguments.get("trust") if isinstance(arguments, dict) else None
+    effect: Effect = None
+    if record.status == "allowed":
+        effect = "applied" if record.applied else "failed" if record.reason else "pending" if live else None
+    recipient = str(record.preview.get("recipient", ""))
+    return {
+        "id": record.id, "kind": record.kind,
+        "title": "Connect an app" if record.kind == "mcp_connect" else "Install a skill",
+        "detail": recipient if recipient == "SKILL.md" else public_recipient(recipient),
+        "setup": {"local": trust == "local", "verified": trust == "verified",
+                  **({"failure": record.reason} if effect == "failed" else {})},
+        "status": "cancelled" if not live and record.status == "pending" else record.status,
+        "effect": effect, "decisions": ["allow", "deny"] if pending else [], "undoable": False,
+    }
+
+
 def _question(runtime: Runtime, record: QuestionRecord) -> dict[str, object]:
     consent = record.id.startswith(STUDY_CONSENT)
     late = record.status == "superseded" and not consent
@@ -274,7 +295,8 @@ def _product_records(
             WITH chat_records AS (
             SELECT p.id AS entry_id, 'permission' AS source, p.status, p.created_at FROM permission_requests p
             JOIN bb_chat_activations a ON a.id = p.run_id AND a.chat_id = p.chat_id
-            WHERE p.chat_id = ? AND (p.kind IN ('create', 'edit', 'rename', 'delete')
+            WHERE p.chat_id = ? AND (p.kind IN ('create', 'edit', 'rename', 'delete',
+                                                'mcp_connect', 'skill_install')
                          OR (p.kind = 'mcp_call' AND (
                              json_extract(p.preview, '$.bb_me_source') IS NOT NULL
                              OR json_extract(p.preview, '$.recipient') IS NOT NULL
@@ -315,6 +337,9 @@ def _product_records(
             elif _is_mcp_call(permission):
                 live = runtime.kb_bb_mcp.product_ref(permission.run_id) is not None
                 result.append(_mcp_call(permission, live))
+            elif permission.kind in SETUP_KINDS:
+                live = runtime.kb_bb_mcp.product_ref(permission.run_id) is not None
+                result.append(_setup(permission, live))
             elif permission.kind in WIKI_KINDS:
                 if FIX_PREVIEW_KIND in permission.preview and permission.page_id:
                     live = runtime.kb_bb_mcp.wiki_fix_ref(permission.run_id, permission.page_id) is not None
@@ -423,6 +448,10 @@ async def decide_product(chat_id: Identifier, record_id: Identifier, body: Produ
                 raise HTTPException(status_code=409, detail="This Me decision is unavailable.")
             ref = await disk_call(runtime.kb_bb_mcp.product_ref, permission.run_id)
         elif _is_mcp_call(permission):
+            ref = await disk_call(runtime.kb_bb_mcp.product_ref, permission.run_id)
+        elif permission.kind in SETUP_KINDS:
+            if body.decision == "allow_chat":
+                raise HTTPException(status_code=409, detail="Each installation needs its own decision.")
             ref = await disk_call(runtime.kb_bb_mcp.product_ref, permission.run_id)
         elif permission.kind in WIKI_KINDS:
             if FIX_PREVIEW_KIND in permission.preview and permission.page_id:

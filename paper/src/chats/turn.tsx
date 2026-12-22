@@ -12,7 +12,7 @@ import type { WorkTiming } from './activity'
 import type { BbChatMessage, BbChatSnapshot, KbMessageInput, KbMessagePart, KbWebLink } from '../types'
 import { Answer, AnswerSources, WebLinks } from './answer'
 import { approvalLabel, readPermission, Requests } from './decisions';
-import { canUndo, changeLabel, UndoButton } from './undo'
+import { canUndo, changeLabel, isSetup, openSetup, UndoButton } from './undo'
 import { ClosedQuestion } from './question'
 import type { FollowUp } from './question'
 import type { PaperQuestion } from '../../../electron/paperContract'
@@ -476,12 +476,14 @@ export const TurnView = memo(function TurnView({ papers, turn, index, last, chat
       if (item.status === 'pending') {continue}
       const index = steps.findIndex(step => step.recordId === item.id)
       const change = canUndo(item) || item.status === 'undone'
-      const row: Step = { recordId: item.id, icon: item.kind === 'web_search' ? 'globe' : item.kind === 'mcp_call' ? 'plug' : 'file-pen',
-        label: 'purpose' in item && item.purpose === 'study_consent' ? 'Тест по общим знаниям' : item.mcp ? item.mcp.name + ' · ' + item.mcp.operation : change ? changeLabel(item) + ' · ' + item.title : item.title,
+      const row: Step = { recordId: item.id, icon: item.kind === 'web_search' ? 'globe' : item.kind === 'mcp_call' || item.kind === 'mcp_connect' ? 'plug' : item.kind === 'skill_install' ? 'download' : 'file-pen',
+        label: 'purpose' in item && item.purpose === 'study_consent' ? 'Тест по общим знаниям' : item.mcp ? item.mcp.name + ' · ' + item.mcp.operation : change ? changeLabel(item) + ' · ' + item.title : isSetup(item) && item.detail ? item.title + ' · ' + item.detail : item.title,
         state: item.effect === 'failed' ? 'error' : (item.kind === 'question' && item.answer === 'Отмена') || outcome(item.status) === 'Denied' ? 'denied' : item.status === 'cancelled' ? 'stopped' : 'ok',
         tag: item.kind === 'question' && 'purpose' in item && item.purpose === 'study_consent' ? item.answer ?? 'Отменено' : item.status === 'allowed' && item.mcp ? ({chat:'Allowed in this chat',once:'Allowed once',auto:'Automatic',pending:'Pending',denied:'Denied'})[item.mcp.scope] : outcome(item.status),
-        note: item.mcp?.failure ?? (item.kind === 'web_search' && item.effect === 'failed' ? item.detail ?? undefined : undefined),
-        action: writable && canUndo(item) ? <UndoButton chatId={chatId} item={item} /> : undefined }
+        note: item.mcp?.failure ?? item.setup?.failure ?? (item.kind === 'web_search' && item.effect === 'failed' ? item.detail ?? undefined : undefined),
+        action: writable && canUndo(item) ? <UndoButton chatId={chatId} item={item} />
+          : isSetup(item) && item.effect === 'applied' ? <button type="button" className="btn sm ghost" onClick={() => openSetup(item)}>Settings</button>
+          : undefined }
       const study = item.kind === 'question' && item.purpose === 'study_consent'
       if (study) {
         row.icon = 'graduation-cap'
@@ -542,7 +544,7 @@ export const TurnView = memo(function TurnView({ papers, turn, index, last, chat
   <article className={'turn' + (last ? ' is-last' : '') + (live ? ' is-live' : '')} data-i={index} id={'turn-' + index}
     style={last ? undefined : { contentVisibility: 'auto', containIntrinsicSize: 'auto 280px' }}>
     {question && <Question message={question} />}
-    {writable && question && <ToolSetup text={textOf(question)}/>}
+    {writable && question && <ToolSetup text={textOf(question)} sent/>}
     <div className="msg msg--asst" data-message-id={answer?.id}>
       {hidden ? <div className="stopped" role="status">{ru()
         ? 'Ответ скрыт. Изменился доступ или недоступны исходные данные.'

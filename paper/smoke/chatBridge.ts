@@ -11,6 +11,7 @@ type ProbeTiming = { metric: string; ms: number }
 type ChatHarness = {
   paperBB: Array<ProbeRequest>
   addEditQuestion?: (input: KbMessageInput) => void
+  product?: Array<BbProductInteraction>
   paperChatMetrics: Array<ProbeTiming>
   paperStream: { manual: boolean; sentAt?: number }
   growAnswer(length: number, chunks: number): void
@@ -167,6 +168,7 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
       { id: 'fix', requestId: 'permissions-request', kind: 'wiki_edit', title: 'Correct the summary?', detail: null, status: 'pending', effect: null,
         decisions: ['allow', 'deny'], undoable: false, wikiFix: { before: 'First reading', after: 'Second reading', reason: 'Correct the order' } },
     ]
+    probe.product = product
     const math = add('math', 'Fifty formulas')
     append(math, 'user', 'Write out the series')
     append(math, 'assistant', Array.from({ length: 50 }, (_, i) => '$x+' + (i + 1) + '$').join(' · '))
@@ -232,6 +234,7 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
         if (!item) {throw new Error('Missing permission')}
         if (input.decision === 'allow_chat') {productGrants.add(item.id)}
         item.status = input.decision === 'deny' ? 'denied' : 'allowed'
+        if (item.setup && item.status === 'allowed') {item.effect = 'applied'}
         if (product.every(p => p.status !== 'pending')) {
           permissions.waiting_for_user = false
           permissions.state = 'idle'
@@ -490,6 +493,21 @@ export async function installDecisionCards(app: ElectronApplication, mode: 'ques
       return { kind: 'ok' }
     })
   }, { channel: CHANNELS.bbCapability, cards })
+}
+
+// Opt in before opening Permissions. Nothing is contacted or installed.
+export async function installSetupCards(app: ElectronApplication) {
+  await app.evaluate(() => {
+    const product = globalThis.paperChatHarness?.product
+    if (!product) {throw new Error('Setup cards require the disposable chat fixture')}
+    const card = { requestId: 'permissions-request', status: 'pending', effect: null, undoable: false,
+      setup: { local: false, verified: false } } as const
+    product.splice(0, product.length,
+      { ...card, id: 'skill', kind: 'skill_install', title: 'Install a skill', decisions: ['allow', 'deny'],
+        detail: 'https://github.com/example/skills/tree/main/lecture-brief' },
+      { ...card, id: 'app', kind: 'mcp_connect', title: 'Connect an app', decisions: ['allow', 'deny'],
+        detail: 'https://notes.example.org/mcp' })
+  })
 }
 
 // The first native prompt is cancelled. Only the disposable process receives

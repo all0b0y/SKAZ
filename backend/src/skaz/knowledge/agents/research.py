@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import threading
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Any
@@ -13,6 +13,7 @@ from ..freshness.iso import partial_iso_date
 from ..ids import utc_now
 from ..ingest.checks import MIN_QUOTE_CHARS
 from ..markdown.text import normalize_text, quote_in_fragment
+from ..research.intent import vocabulary
 from ..service import KnowledgeService
 from .freshness import source_metadata
 from .work_identity import WorkIndex, library_overlap
@@ -24,11 +25,16 @@ STATUS = "skaz_research_status"
 SEARCHES = {"skaz_search", "skaz_grep"}
 READS = {"skaz_read_material", "skaz_get_fragment", "skaz_recent_speech"}
 EXTERNAL_SEARCHES = {"skaz_web_search", "skaz_science_search"}
-TRACKED = SEARCHES | READS | EXTERNAL_SEARCHES | {"skaz_list_materials", "skaz_web_read", STATUS}
+PAGES = {"skaz_read_page"}
+TRACKED = PAGES | SEARCHES | READS | EXTERNAL_SEARCHES | {"skaz_list_materials", "skaz_web_read", STATUS}
 # Normal release is explicit. Bound abandoned runs and optional annotations independently.
 _MAX_RUNS = 64
 _MAX_CHECKS = 64
 _MAX_TOPICS = 128
+_MAX_WORDS = 20_000
+_TEXT_FIELDS = frozenset({
+    "text", "snippet", "title", "material_title", "page_title", "matched_alias", "summary",
+})
 Ref = tuple[str, int]  # seg 0 denotes discovery by title or list only
 
 
@@ -38,6 +44,20 @@ class ResearchInputError(Exception):
 
 def _ref(key: Ref) -> str:
     return f"{key[0]}:seg-{key[1]}" if key[1] else key[0]
+
+
+def _texts(data: object) -> Iterator[str]:
+    """Titles and passages of a tool result. Echoed queries, ids and notes from SKAZ are not evidence."""
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if isinstance(value, str):
+                if key in _TEXT_FIELDS:
+                    yield value.replace("**", "")
+            else:
+                yield from _texts(value)
+    elif isinstance(data, list):
+        for item in data:
+            yield from _texts(item)
 
 
 def _matches(quote: str, text: str) -> bool:
@@ -139,12 +159,24 @@ class Notebook:
     checks: dict[Check, None] = field(default_factory=dict)
     pages: dict[str, PageRead] = field(default_factory=dict)
     works: WorkIndex = field(default_factory=WorkIndex)
+    #: Which words the sources of this answer use (never the passages), so later searches can build on them.
+    words: set[str] = field(default_factory=set)
     clipped: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def _learn(self, data: dict[str, Any]) -> None:
+        if len(self.words) < _MAX_WORDS:
+            self.words |= vocabulary(_texts(data))
+
+    def grounds(self) -> tuple[frozenset[str], frozenset[str]]:
+        """Words read so far and the materials this answer has already come across."""
+        with self._lock:
+            return frozenset(self.words), frozenset(mid for mid, _ in self.hits | self.opened.keys())
 
     def observe_results(self, data: dict[str, Any]) -> None:
         if data.get("status") == "ok":
             with self._lock:
+                self._learn(data)
                 for row in data.get("links", []):
                     self.works.observe(row)
 
@@ -154,6 +186,7 @@ class Notebook:
         if data.get("status") != "ok" or not data.get("text") or not isinstance(key, str) or not key:
             return
         with self._lock:
+            self._learn(data)
             # The browser's root is also returned for followed links. Do not merge a child with it.
             self.works.observe({"url": data.get("final_url") or data.get("url"),
                                 "alternate_url": data.get("url") if redirected else None,
@@ -188,6 +221,9 @@ class Notebook:
         fragments = [data["fragment"]] if "fragment" in data else data.get("fragments", [])
         extra: dict[str, Any] = {}
         with self._lock:
+            self._learn(data)
+            if name in PAGES:
+                return extra
             cursor = getattr(args, "cursor", None)
             if cursor and not args.topic:
                 label = next((k for k, t in self.topics.items() if cursor in t.pending), label)
@@ -359,6 +395,11 @@ class ResearchMemory:
     def current(self, run_id: str, book: Notebook) -> bool:
         with self._lock:
             return self._runs.get(run_id) is book
+
+    def grounds(self, run_id: str) -> tuple[frozenset[str], frozenset[str]]:
+        with self._lock:
+            book = self._runs.get(run_id)
+        return book.grounds() if book else (frozenset(), frozenset())
 
     def forget(self, run_id: str) -> None:
         with self._lock:

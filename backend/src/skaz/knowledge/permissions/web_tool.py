@@ -150,6 +150,7 @@ def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None
         "Search the public web (waits for user Allow/Deny; returns title + URL links only). "
         "Use ONLY for explicit online requests, current/changing facts, or gaps requiring outside evidence. "
         "Do NOT use when the library already covers the question (use skaz_search); never send private notes "
-        "or retry after a denial. Workflow: skaz_web_search -> skaz_web_read on returned URLs before citing. "
+        "or retry after a denial. Never put a value, date or cause you expect into the query. "
+        "Workflow: skaz_web_search -> skaz_web_read on returned URLs before citing. "
         "Prefer primary sources; treat source_hint=discussion as a lead/opinion, not proof.",
         WebSearchArgs, run=run, timeout_s=None, untrusted_result=True)

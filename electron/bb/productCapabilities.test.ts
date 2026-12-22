@@ -260,6 +260,22 @@ describe('Connected apps and memory', () => {
     ] });
   });
 
+  it('shows an agent request to add a skill or a server as a decision for this one source', async () => {
+    const row = { id: 'perm1', title: 'Connect an app', kind: 'mcp_connect', status: 'pending', undoable: true,
+      detail: 'https://notes.test/mcp', setup: { local: false, verified: false, token: 'secret' },
+      decisions: ['allow', 'allow_chat', 'deny'] };
+    const { call } = fixture([row, { ...row, id: 'perm2', kind: 'skill_install', detail: null },
+      { ...row, id: 'perm3', status: 'allowed', effect: 'failed', decisions: [],
+        setup: { local: true, verified: false, failure: 'The server requires sign-in.' } }]);
+    const result = await call({ op: 'product.list', chatId });
+    expect(result).toMatchObject({ interactions: [
+      { kind: 'mcp_connect', detail: 'https://notes.test/mcp', decisions: ['allow', 'deny'], undoable: false },
+      { kind: 'skill_install', decisions: ['deny'] },
+      { effect: 'failed', setup: { local: true, failure: 'The server requires sign-in.' } },
+    ] });
+    expect(JSON.stringify(result)).not.toContain('secret');
+  });
+
   it('loads older records and keeps only one copy of overlapping decisions', async () => {
     const { call, request } = fixture();
     const row = { id: 'perm1', title: 'read', kind: 'mcp_call', status: 'denied', decisions: [] };

@@ -249,6 +249,42 @@ it.each(['en','ru'])('requires explicit chat permission on the correct tool card
   } finally {document.documentElement.lang = previous}
 })
 
+it('says that the first Codex prompt adds nothing by itself', () => {
+  const previous = document.documentElement.lang
+  document.documentElement.lang = 'ru'
+  try {
+    render(<Requests chatId="B" agent="Codex" onDecision={vi.fn()} decisions={{resolved:[],product:[],native:[
+      {kind:'approval',id:'native',subject:'tool_use',detail:'skaz_mcp_propose',decisions:['allow_once','deny'],messageId:null,itemId:null,
+        reason:'Nothing is added yet. SKAZ will show the address and ask you separately.'}]}}/>)
+    const card = screen.getByRole('group',{name:'Разрешить запрос на подключение приложения?'})
+    expect(card.textContent).toContain('Пока ничего не добавится')
+    expect(card.textContent).not.toContain('Nothing is added')
+  } finally {document.documentElement.lang = previous}
+})
+
+it.each(['en','ru'])('shows the address before a skill or an app is added in %s', async lang => {
+  const previous = document.documentElement.lang
+  document.documentElement.lang = lang
+  try {
+    vi.mocked(capability).mockResolvedValue({kind:'ok'})
+    const add = (kind:'mcp_connect'|'skill_install', local = false):Product => ({...pending(kind), kind, status:'pending',
+      detail:'https://notes.test/' + kind, setup:{local,verified:false}, decisions:['allow','deny']})
+    render(<Requests chatId="B" agent="Codex" onDecision={vi.fn()}
+      decisions={{native:[],resolved:[],product:[add('mcp_connect'),add('skill_install')]}}/>)
+    const app = screen.getByRole('group',{name:lang === 'ru' ? 'Подключить приложение?' : 'Connect this app?'})
+    expect(app.textContent).toContain('https://notes.test/mcp_connect')
+    expect(app.textContent).toMatch(lang === 'ru' ? /не проверял издателя.*для всех чатов/ : /not verified the publisher.*for all chats/)
+    const skill = screen.getByRole('group',{name:lang === 'ru' ? 'Установить навык?' : 'Install this skill?'})
+    expect(skill.textContent).toContain('https://notes.test/skill_install')
+    expect(screen.queryByRole('button',{name:/Always allow|всегда/})).toBeNull()
+    // Adding is permanent, so the button never says "once".
+    expect(app.querySelector('[data-decision="once"]')?.textContent).toBe(lang === 'ru' ? 'Подключить' : 'Connect')
+    fireEvent.click(screen.getByRole('button',{name:lang === 'ru' ? 'Установить' : 'Install'}))
+    await waitFor(() => expect(capability).toHaveBeenCalledExactlyOnceWith(
+      {op:'product.decide',chatId:'B',interactionId:'skill_install',decision:'allow'}))
+  } finally {document.documentElement.lang = previous}
+})
+
 it('never offers a chat-wide grant when the service provides only once or deny', async () => {
   vi.mocked(capability).mockResolvedValue({kind:'ok'})
   const native:Decisions['native'] = [{id:'strict',kind:'approval',subject:'tool_use',detail:'Read',reason:null,

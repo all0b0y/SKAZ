@@ -237,7 +237,8 @@ class Runtime:
         from .knowledge.extensions.tools import attach_bb as attach_bb_external_tools
 
         self.kb_bb_mcp.register_external_tools(attach_bb_external_tools(
-            self.kb_extensions, self.kb_permissions, self.kb_bb_mcp.product_ref,
+            self.kb_extensions, self.kb_permissions, self.kb_bb_mcp.product_ref, sources=self.kb_sources,
+            turn=self.kb_bb_mcp.setup_turn, earlier=self.kb_bb_mcp.setup_earlier,
         ))
         self.kb_wiki_edits.runs = self.kb_chats.run_ref
         #: N7-4: a chat's «Use only these sources» / «Exclude from this chat», kept by the library tools.

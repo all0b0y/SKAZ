@@ -118,9 +118,11 @@ async def test_attach_bb_decodes_text_files_and_keeps_binary_metadata(
         async def settle(self, *_args: Any, **_kwargs: Any) -> None:
             return None
 
-    _, call_tool, _ = attach_bb(
+    tools = attach_bb(
         runtime.kb_extensions, _FakeBroker(), lambda _rid: ref,  # type: ignore[arg-type]
+        sources=runtime.kb_sources, turn=lambda _ref: None, earlier=lambda _ref: [],
     )
+    call_tool = next(tool for tool in tools if tool.name == "skaz_mcp_call")
     from skaz.knowledge.agents.tools import ToolContext
 
     assert call_tool.run is not None

@@ -29,3 +29,11 @@ def test_every_version_has_its_text_and_a_changelog_entry() -> None:
 def test_both_prompts_carry_the_version_marker_first() -> None:
     assert bb_instructions(None).startswith(VERSION_MARKER + "\n\n<role>")
     assert instructions(None).startswith(VERSION_MARKER + "\n\n<role>")
+
+
+def test_both_prompts_forbid_searching_for_an_expected_answer() -> None:
+    """Current chats use the compact BB rules. A rule added only to the older prompt never reaches them."""
+    for rules in (bb_instructions(None), instructions(None)):
+        assert "Look things up before estimating." in rules
+        assert "One sufficient source is enough." in rules
+        assert "{found_evidence}" not in rules
