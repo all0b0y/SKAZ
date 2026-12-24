@@ -7,7 +7,7 @@ import type { KbChatWebSearch } from '../types'
 import { ru } from './workLabels'
 import { capability, chatPath, chatRequest } from './model'
 
-export function Queue({ id, idle }: { id: string; idle: boolean }) {
+export function Queue({ id, idle, compacting = false }: { id: string; idle: boolean; compacting?: boolean }) {
   const { data: queue, reload, error, loading } = useData('chats:queue:' + id, async () => {
     const reply = await chatRequest({ op: 'queue', chatId: id })
     if (reply.kind !== 'queue') {throw new Error('Could not verify the message queue.')}
@@ -46,12 +46,12 @@ export function Queue({ id, idle }: { id: string; idle: boolean }) {
     {warning}
     {held && queue.some(item => item.id === held) && <div className="t-meta" role="status">Still queued. Waiting to send.</div>}
     <button type="button" className="qu__head" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <span className="qu__n">{queue.length}</span><span>Queued</span>
+      <span className="qu__n">{queue.length}</span><span>{compacting ? 'After compacting' : 'Queued'}</span>
       <span className="qu__peek">{queue[0]?.text}</span><Icon name="chevron-down" className="chev" />
     </button>
     <div className="qu__fold"><div><ol>{queue.map((item, index) => <li className="qu__row" key={item.id}>
       <span className="ix tnum">{index + 1}</span><span className="tx">{item.text}</span>
-      <button type="button" className="ib sm" data-tip="Send now" aria-label="Send now" disabled={busy || loading || !open}
+      <button type="button" className="ib sm" data-tip="Send now" aria-label="Send now" disabled={busy || loading || !open || compacting}
         onClick={() => void update('queueSend', item.id)}><Icon name="arrow-up" /></button>
       <button type="button" className="ib sm" data-tip="Remove" aria-label="Remove" disabled={busy || loading || !open}
         onClick={() => void update('queueDelete', item.id)}><Icon name="x" /></button>

@@ -9,6 +9,8 @@ import { aggregateLinks, filterEvidence, suppress } from './chatEvidence';
 import { localEvidence } from './materialActivity';
 
 interface Question {
+  /** The user or SKAZ asked the agent to compact its context. Not a message. */
+  compaction?: boolean;
   receipt?: string;
   evidence?: string;
   local?: ReturnType<typeof localEvidence>;
@@ -27,6 +29,7 @@ interface Turn {
   started?: number;
   ended?: number;
   terminal?: KbMessage['state'];
+  error?: string;
 }
 const prefix = 'SKAZ transport receipt ';
 const sectionPrefix = 'skaz-dispatch:';
@@ -73,6 +76,15 @@ export function readReceipt(input: unknown): string | undefined {
     found = id;
   }
   return found;
+}
+
+/** Hermes has no compaction request in its protocol, only a command. Any text after it would steer the summary. */
+export const HERMES_COMPACT = '/compress';
+/** A compaction request: the engine's own command or Hermes's, never a user's message, which carries a receipt. */
+export function isCompaction(input: unknown): boolean {
+  if (!Array.isArray(input) || input.length !== 1 || readReceipt(input)) {return false;}
+  const said = record(input[0]);
+  return said?.type === 'text' && (said.text === '/compact' || said.text === HERMES_COMPACT);
 }
 
 type Lifecycle = Awaited<ReturnType<BbChatSdk['threads']['events']['list']>>;
@@ -147,7 +159,7 @@ export async function readChatReceipts(threads: BbChatSdk['threads'], threadId: 
     if (event.type === 'client/turn/requested') {
       const nativeId = text(data?.requestId);
       current = { receipt: readReceipt(data?.input), evidence:readEvidence(data?.input), local:localEvidence(data?.input),
-        seq, createdAt: stamp, model: text(record(data?.execution)?.model, 192) ?? undefined };
+        compaction: isCompaction(data?.input), seq, createdAt: stamp, model: text(record(data?.execution)?.model, 192) ?? undefined };
       questions.set(seq, current);
       if (nativeId) { byId.set(nativeId, current); }
       continue;
@@ -190,7 +202,11 @@ export async function readChatReceipts(threads: BbChatSdk['threads'], threadId: 
         if (turn.terminal !== 'interrupted' && turn.terminal !== 'cancelled') {
           turn.terminal = state === 'completed' ? 'done' : state;
           outcomes.set(id, turn.terminal);
-          if (state === 'failed') { failures.set(id, chatFailure(record(data?.error)?.message)); }
+          if (state === 'failed') {
+            const reason = record(data?.error)?.message;
+            failures.set(id, chatFailure(reason));
+            if (typeof reason === 'string') { turn.error = reason; }
+          }
         }
       }
     }
@@ -211,9 +227,9 @@ export async function readChatReceipts(threads: BbChatSdk['threads'], threadId: 
   return { questions, accepted, turns, outcomes, boundaries };
 }
 
-type Page = Awaited<ReturnType<typeof readChatReceipts>>;
+export type ChatReceipts = Awaited<ReturnType<typeof readChatReceipts>>;
 
-export async function applyChatReceipts(page: Page | undefined, messages: Array<BbChatMessage>, binding: BbChatBinding,
+export async function applyChatReceipts(page: ChatReceipts | undefined, messages: Array<BbChatMessage>, binding: BbChatBinding,
   api: BbChatBindings, current: () => void, notifyCompleted: boolean, raw = false) {
   const requested = new Set<string>();
   const evidence = new Map<string,string>();

@@ -97,6 +97,8 @@ function Session({ id, conversation, entry, error, reload }: {
     chat?.state === 'idle' && !chat.waiting_for_user && (tail?.state === 'streaming' || acknowledged)
   const handoffActive = useTurnHandoff(intermediate ? last : undefined, reload)
   const busy = writable && (chat?.state === 'answering' || handoffActive)
+  // A compaction keeps the agent busy, but nobody waits for its result as for an answer.
+  const working = busy && !chat?.compacting
   const currentLast = useRef(last)
   useLayoutEffect(() => { currentLast.current = last }, [last])
   const readOnly = !!id && (!conversation || conversation.archived || conversation.source === 'archive')
@@ -118,23 +120,25 @@ function Session({ id, conversation, entry, error, reload }: {
   if (conversation && pending && !handoffActive && (received || chat?.waiting_for_user || error || conversation.retryMessageId)) {
     setPending(undefined)
   }
-  if (frozen && !busy && !pending) { setFrozen(false) }
+  if (frozen && !working && !pending) { setFrozen(false) }
   const priorBusy = useRef(busy)
+  const priorWorking = useRef(working)
   useEffect(() => {
-    if (priorBusy.current !== busy) {
-      if (!busy) {
+    if (priorBusy.current !== busy || priorWorking.current !== working) {
+      if (priorWorking.current && !working) {
         live.reset()
         const reply = chat?.messages.at(-1)
         if (!frozen && !chat?.waiting_for_user && reply?.role === 'assistant' && reply.state === 'done') {notifyResult()}
       }
       priorBusy.current = busy
+      priorWorking.current = working
       invalidate('chats:catalog')
       if (id) {
         invalidate('chats:queue:' + id)
         invalidate('chats:usage:' + id)
       }
     }
-  }, [busy, id, live, chat, frozen])
+  }, [busy, working, id, live, chat, frozen])
   useEffect(() => {
     if (!id || !chat?.unread || conversation?.archived) {return}
     const update = writable ? chatRequest({ op: 'markRead', chatId: id }) : send('POST', chatPath(id) + '/read')
@@ -143,7 +147,7 @@ function Session({ id, conversation, entry, error, reload }: {
   const stop = useCallback(async () => {
     if ((!id && !inflight.current) || frozen || stopping.current || stopAfterSend.current) {return}
     const start = performance.now()
-    live.freeze()
+    if (!chat?.compacting) {live.freeze()}
     setFrozen(true)
     requestAnimationFrame(() => { if (!isPageHidden()) {mark('P14', performance.now() - start)} })
     if (!id || (inflight.current && !busy)) {
@@ -171,7 +175,7 @@ function Session({ id, conversation, entry, error, reload }: {
       invalidate('chats')
     } catch (error_) { live.reset(); setFrozen(false); report(error_) }
     finally {stopping.current = false}
-  }, [id, frozen, busy, live, pending])
+  }, [id, frozen, busy, live, pending, chat?.compacting])
   const handleStop = useCallback(() => { void stop() }, [stop])
   const submit = useCallback(async (draft: Draft) => {
     if (inflight.current) {throw new Error('Already sending a message.')}
@@ -266,6 +270,7 @@ function unchanged(previous: Conversation, next: Conversation) {
   // Server metadata and state can change independently of the timeline.
   return previous.source === next.source && previous.archived === next.archived && previous.retryMessageId === next.retryMessageId &&
     a.cursor === b.cursor && a.state === b.state && a.waiting_for_user === b.waiting_for_user && a.engine === b.engine &&
+    a.compacting === b.compacting && a.canCompact === b.canCompact &&
     a.plan?.sourceSeq === b.plan?.sourceSeq && a.plan?.updated_at === b.plan?.updated_at &&
     a.plan?.turnId === b.plan?.turnId && a.plan?.ended === b.plan?.ended &&
     a.title === b.title && a.pinned === b.pinned && a.unread === b.unread && a.model === b.model && a.effort === b.effort &&

@@ -46,6 +46,18 @@ export interface BbLiveAssistantText {
   }>;
 }
 
+/** One time the agent swapped its earlier messages for a summary. The messages themselves stay in the chat. */
+export interface BbCompaction {
+  id: string;
+  state: 'running' | 'done' | 'skipped' | 'stopped' | 'failed';
+  /** SKAZ or the agent started it, not the user. */
+  auto: boolean;
+  /** How full the context was before, and with the first answer after, in percent. Only what the agent reported. */
+  from?: number;
+  to?: number;
+  error?: string;
+}
+
 export type BbLocalEvidence = { matched: number; read: number; failed: boolean; partial: boolean; verified: boolean };
 
 export interface BbChatAssistant {
@@ -75,8 +87,14 @@ export type BbChatMessage = KbMessage & {
   bbFiles?: Array<{id: string; name: string}>;
   bbInputUnavailable?: boolean;
   bbAssistant?: BbChatAssistant;
+  /** Compactions that happened right after this message. */
+  bbCompactions?: Array<BbCompaction>;
 };
-export type BbChatSnapshot = { plan?: AgentPlan; chainIds?: Array<string> } & Omit<KbChat, 'messages'> & { messages: Array<BbChatMessage> };
+export type BbChatSnapshot = { plan?: AgentPlan; chainIds?: Array<string>;
+  /** The agent can compact its context when asked. */
+  canCompact?: true;
+  /** A compaction is running: the agent is busy, but it is not answering. */
+  compacting?: true } & Omit<KbChat, 'messages'> & { messages: Array<BbChatMessage> };
 
 export interface BbChatSend {
   op: 'send';
@@ -106,6 +124,7 @@ export type BbChatRequest = BbChatSend | BbPreviewRequest
       reasoning?: string | null; version: string; includeHistory: boolean }
   | { op: 'snapshot'; chatId: string; before?: BbChatCursor }
   | { op: 'queue' | 'archive' | 'restore' | 'markRead'; chatId: string }
+  | { op: 'compact'; chatId: string }
   | { op: 'stop'; chatId: string; requestId?: string }
   | { op: 'retry'; chatId: string; messageId: string }
   | { op: 'configure'; chatId: string; providerId?: BbChatProvider; model?: string | null; reasoning?: string | null }

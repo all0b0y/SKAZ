@@ -123,7 +123,7 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
          && count(value.before.anchorSeq) && id(value.before.anchorId)));
     case 'stop': return fields(value, ['op', 'chatId', 'requestId']) && (value.requestId === undefined
       || (typeof value.requestId === 'string' && requestId.test(value.requestId)));
-    case 'queue': case 'archive': case 'restore': case 'markRead': case 'saveChat':
+    case 'queue': case 'archive': case 'restore': case 'markRead': case 'saveChat': case 'compact':
       return fields(value, ['op', 'chatId']);
     case 'retry': return fields(value, ['op', 'chatId', 'messageId']) && id(value.messageId);
     case 'deleteArchived': return fields(value, ['op', 'chatId', 'confirmed']) && value.confirmed === true;

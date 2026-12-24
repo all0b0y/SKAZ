@@ -272,6 +272,8 @@ HERMES_POLICY: dict[str, Any] = {
     "timeouts": {"mcp": {"tool_call": HERMES_MCP_TOOL_CALL_S}},
     "memory": {"memory_enabled": False, "user_profile_enabled": False},
     "skills": {"project_discovery": False, "external_dirs": []},
+    # Hermes compacts by itself from half of a large window on. SKAZ does it at 80%, between answers.
+    "compression": {"threshold": 0.8},
 }
 
 

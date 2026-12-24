@@ -39,6 +39,8 @@ export interface BbChatBindings {
   authorize(binding: BbChatBinding): Promise<void>;
   hasPendingDecision?(binding: BbChatBinding): Promise<boolean>;
   retireGrant?(binding: BbChatBinding): void;
+  /** SKAZ's standing rules, as the agent of this chat got them when its session started. */
+  rules?(binding: BbChatBinding): string | undefined;
   dispatched(binding: BbChatBinding, messageId: string): Promise<void>;
   archive(binding: BbChatBinding): Promise<void>;
   restore(binding: BbChatBinding): Promise<void>;

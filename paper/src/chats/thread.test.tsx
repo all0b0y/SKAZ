@@ -26,8 +26,8 @@ vi.mock('./history', () => ({useHistory: (c: Conversation) => ({
   messages:c.chat.messages, screen:{current:null}, dock:{current:null}, setFollowing:vi.fn(),
 })}))
 vi.mock('./turn', () => ({
-  TurnView: ({index, engine, retry}: {index:number; engine:string; retry?:()=>void}) =>
-    <div data-testid={'turn-'+index} data-engine={engine}>
+  TurnView: ({index, engine, retry, live}: {index:number; engine:string; retry?:()=>void; live?:object}) =>
+    <div data-testid={'turn-'+index} data-engine={engine} data-live={!!live}>
       {retry && <button type="button" onClick={retry}>Repeat</button>}</div>,
 }))
 
@@ -71,6 +71,27 @@ it('retries a failed delivery directly by message id', async () => {
   fireEvent.click(screen.getByText('Repeat'))
   await waitFor(() => expect(mock.bbChat.mock.calls).toEqual([[{op:'retry',chatId:'chat',messageId:'failed'}]]))
   expect(mock.go).not.toHaveBeenCalled()
+})
+
+it('leaves one line where the chat was compacted and does not show the last answer as running meanwhile', () => {
+  const value = chat()
+  const [,first,,,,last] = value.chat.messages
+  first!.bbCompactions = [{id:'c1',state:'done',auto:true,from:83,to:21}]
+  last!.bbCompactions = [{id:'c2',state:'running',auto:false}]
+  const running = {...value,chat:{...value.chat,state:'answering' as const,compacting:true as const}}
+  const view = show(running)
+  const line = screen.getByRole('button',{name:'Compacted by itself · 83% → 21%'})
+  expect(line.closest('.cpk')?.previousElementSibling).toBe(screen.getByTestId('turn-0'))
+  expect(screen.queryByText(/reads a short summary/)).toBeNull()
+  fireEvent.click(line)
+  expect(screen.getByText(/reads a short summary/)).toBeTruthy()
+  expect(screen.getByRole('status').textContent).toBe('Compacting earlier messages…')
+  expect(screen.getByTestId('turn-2').dataset.live).toBe('false')
+
+  last!.bbCompactions = [{id:'c2',state:'failed',auto:false,error:'The agent is out of quota.'}]
+  view.rerender(thread({...value,chat:{...value.chat,messages:[...value.chat.messages]}}))
+  fireEvent.click(screen.getByRole('button',{name:'Could not compact the chat'}))
+  expect(screen.getByText('The agent is out of quota. The agent still reads the whole conversation.')).toBeTruthy()
 })
 
 it('preserves read-only decision history on archived continuations', () => {

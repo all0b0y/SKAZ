@@ -382,6 +382,7 @@ def test_policy_pins_no_builtin_toolsets_no_memory_no_skills(tmp_path: Path) -> 
     engine.prepare()
     policy = json.loads((engine.policy_dir / "config.yaml").read_text())
     assert policy["platform_toolsets"] == {"acp": ["no_mcp"]}
+    assert policy["compression"] == {"threshold": 0.8}
     for toolset in (
         "terminal",
         "file",

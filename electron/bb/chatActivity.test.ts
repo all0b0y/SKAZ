@@ -47,6 +47,26 @@ it('tracks an idle snapshot through immediate navigation, reconnect and archive'
   } finally {activity.stop();vi.useRealTimers();}
 });
 
+it('tells when an answer is over, but not while the agent works or waits for the user', async () => {
+  vi.useFakeTimers();
+  const native = channel();
+  const settled = vi.fn();
+  const activity = createChatActivity({getSession:()=>native.session, onSessionChanged:()=>()=>{}}, vi.fn(), settled);
+  try {
+    activity.observe({library_id:'library',host_id:'host',project_id:'project',provider_id:'acp-opencode',thread_id:'one',chat_id:'public',archived_at_ms:null},
+      {id:'one', projectId:'project', providerId:'acp-opencode', status:'idle'});
+    native.emit('one',{eventTypes:['turn/started']});
+    await vi.advanceTimersByTimeAsync(150);
+    native.emit('one',{eventTypes:['turn/completed'],hasPendingInteraction:true});
+    await vi.advanceTimersByTimeAsync(150);
+    expect(settled).not.toHaveBeenCalled();
+    native.emit('one',{hasPendingInteraction:false});
+    native.emit('one',{statusChange:{status:'idle'}});
+    await vi.advanceTimersByTimeAsync(150);
+    expect(settled.mock.calls).toEqual([['public']]);
+  } finally {activity.stop();vi.useRealTimers();}
+});
+
 it('notifies only the known background chat once on completion, without relaying BB contents', async () => {
   vi.useFakeTimers();
   const first=channel(), second=channel();

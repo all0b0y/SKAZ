@@ -6,14 +6,15 @@ import type { BbChatBinding, BbChatBindings, PreparedInput } from './chatBinding
 import type { AgentPlan } from '../../frontend/src/api/bbPlan';
 import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import { continuationPreview, conversationChain, historicalMessages } from './chatContinuation';
-import { applyChatReceipts, readChatReceipts, readEvidence, readReceipt, receiptReference } from './chatReceipts';
+import { attachCompactions, canCompact, lastCompaction, needsCompaction, repeatedRules, splitCompactions } from './chatCompaction';
+import { applyChatReceipts, HERMES_COMPACT, isCompaction, readChatReceipts, readEvidence, readReceipt, receiptReference } from './chatReceipts';
 import { readChatPlan } from './chatPlan';
 import { readBbChatPage, readTurnOutcomes } from './chatPages';
 import type { ChatSendRecord, ChatSendStore, ReleasedChatSend } from './chatOutbox';
 import { count, record, text } from './capabilityValues';
 import type { BbChatSdk, ChatSdkPrompt, ChatSdkQueueItem, ChatSdkThread, ChatSdkTimeline } from './chatSdk';
 import { flattened, isReservation, projectChatRows, timelineMessageIdentities } from './chatTimeline';
-import { releasingChatInput, stoppingChat } from './chatWatch';
+import { forgetWindow, releasingChatInput, stoppingChat } from './chatWatch';
 import { readStopTarget } from './chatStop';
 import type { ObserveChat } from './chatActivity';
 import { projectMaterialActivity } from './materialActivity';
@@ -31,7 +32,7 @@ export interface BbChatSession {
   libraryId: string;
   workspace: string;
 }
-type BoundRequest = Exclude<BbChatRequest, { op: 'list' | 'send' | 'cancelSend' | 'previewSources' | 'saveAnswer' | 'saveChat' | 'export' | 'deleteArchived' }>;
+type BoundRequest = Exclude<BbChatRequest, { op: 'list' | 'send' | 'cancelSend' | 'previewSources' | 'saveAnswer' | 'saveChat' | 'export' | 'deleteArchived' | 'compact' }>;
 
 export interface BbChatServiceOptions {
   observe?: ObserveChat;
@@ -70,7 +71,7 @@ function allowTranscript(prepared:PreparedInput | undefined) {
 }
 
 function nativeInput(requestId:string, original:string, prepared:PreparedInput | undefined,
-  history?:string | null): Array<ChatSdkPrompt> {
+  history?:string | null, rules?:ChatSdkPrompt): Array<ChatSdkPrompt> {
   const question = typeof prepared === 'object' ? prepared?.question : undefined;
   const body = typeof prepared === 'object' ? prepared?.text : prepared;
   const visible = question ?? original;
@@ -78,6 +79,7 @@ function nativeInput(requestId:string, original:string, prepared:PreparedInput |
     { type:'text', text:visible.trim() ? visible : 'Review the attached material.' },
     receiptReference(requestId),
   ];
+  if (rules) {input.push(rules);}
   // The question and receipt stay first, hidden text stays last: the plugin reads both ends.
   if (typeof prepared === 'object') {
     for (const path of prepared?.pictures ?? []) {input.push({type:'localImage',path,visibility:'agent-only'});}
@@ -291,6 +293,11 @@ export function createBbChatService(options: BbChatServiceOptions) {
   const interrupted = new WeakMap<BbChatSdk, Map<string, Set<string>>>();
   const pending = new Map<string, { fingerprint: string; reply: Promise<BbChatResponse> }>();
   const sending = new Map<string, AbortController>();
+  /** Chats whose compaction is being started. A message sent meanwhile waits for it instead of failing. */
+  const compacting = new Map<string, Promise<BbChatResponse>>();
+  const compactLater = new Set<string>();
+  /** An automatic compaction failed here. Until SKAZ restarts only the user tries again. */
+  const compactFailed = new Set<string>();
 
   const writing = new Set<string>();
   let writeVersion = 0;
@@ -496,6 +503,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
           if (controller.signal.aborted) {return {kind:'sendCancelled'};}
         }
       }
+      await compacting.get(chatId)?.catch(() => undefined);
       return await exclusive(chatId, () => scheduleSend(request, fingerprint, chatId, previous,controller.signal));
     } finally {sending.delete(request.requestId);}
   }
@@ -737,9 +745,11 @@ export function createBbChatService(options: BbChatServiceOptions) {
     await bindings.authorize(binding);
     checkCurrent(conn);
     if (signal.aborted) {return cancelHeld(conn,row,binding);}
-    const input = nativeInput(request.requestId, request.input.text, prepared, history);
     const steer = request.mode === 'steer';
-    const resume = !steer && !fresh && await pausedAfterStop(threads, threadId);
+    const [resume, rules] = await Promise.all([
+      !steer && !fresh && pausedAfterStop(threads, threadId), fresh ? undefined : rulesFor(binding, threads),
+    ]);
+    const input = nativeInput(request.requestId, request.input.text, prepared, history, rules);
     checkCurrent(conn);
     // Context is still a held reservation. A failed freshness check must
     // allow a retry with the same receipt without ever releasing stale data.
@@ -786,6 +796,10 @@ export function createBbChatService(options: BbChatServiceOptions) {
       if (error instanceof BbChatError) { throw error; }
       return result(row, 'uncertain');
     }
+  }
+
+  async function rulesFor(binding: BbChatBinding, threads: BbChatSdk['threads']) {
+    return canCompact(binding.provider_id) ? repeatedRules(threads, binding.thread_id, bindings.rules?.(binding)) : undefined;
   }
 
   async function list(request: Extract<BbChatRequest, { op: 'list' }> & {limit?:number;offset?:number}): Promise<BbChatResponse> {
@@ -969,12 +983,15 @@ export function createBbChatService(options: BbChatServiceOptions) {
     }
     const outcomes = new Map(verified ?? links?.outcomes);
     for (const id of stopped) { outcomes.set(id, 'interrupted'); }
+    const { rows: visibleRows, compactions } = splitCompactions(timeline.rows, links, threadId, active(thread));
+    const last = compactions.at(-1);
+    const compactingNow = latest && !!last?.requested && last.state === 'running';
     const completedAnswerTurns = raw || preview ? new Set([...(outcomes ?? [])].flatMap(([id, state]) => state === 'done' ? [id] : [])) : undefined;
-    const messages = await projectChatRows(timeline.rows, { engine: summary.engine, model: summary.model,
+    const messages = await projectChatRows(visibleRows, { engine: summary.engine, model: summary.model,
       warn: options.warn, failures,
       threadId, completedAnswerTurns, preserveSourceTokens:raw, turnOutcomes: outcomes, beforePartialTurnId: timeline.beforePartialTurnId,
       inputBoundaries: links?.boundaries,
-      live: !raw && summary.state === 'answering' && request.before === undefined,
+      live: !raw && summary.state === 'answering' && request.before === undefined && !compactingNow,
       resolveSources: (refs) => raw ? Promise.resolve([]) : bindings.resolveSources(row, refs),
       resolveAnswerParts: raw || !bindings.resolveAnswerParts ? undefined
         : (answers) => bindings.resolveAnswerParts?.(row, answers) ?? Promise.resolve([]),
@@ -995,6 +1012,10 @@ export function createBbChatService(options: BbChatServiceOptions) {
         bindings.studyParts ? (ids, titles) => bindings.studyParts?.(row, ids, titles) ?? Promise.resolve([]) : undefined, studyByTurn)
         .catch(() => undefined);
     }
+    if (!raw && !preview && compactions.length) {
+      const asked = outbox.askedCompactions?.(row.library_id, threadId);
+      await attachCompactions(threads, threadId, messages, compactions, seq => asked?.has(seq) ?? false);
+    }
     if (latest && outbox.hasPending?.(row.chat_id) && !active(thread) && !writing.has(row.chat_id)) {
       const observed = writeVersion;
       const queued = await threads.queuedMessages.list({ threadId }).catch(() => null);
@@ -1007,12 +1028,13 @@ export function createBbChatService(options: BbChatServiceOptions) {
       }
     }
     checkCurrent(conn);
-    const last = messages.filter((message) => message.role !== 'system' && message.parts.some((part) => part.type === 'text')).at(-1);
-    const text = last?.parts.find((part) => part.type === 'text');
+    const spoken = messages.filter((message) => message.role !== 'system' && message.parts.some((part) => part.type === 'text')).at(-1);
+    const text = spoken?.parts.find((part) => part.type === 'text');
     if (text?.type === 'text') { summary.last_preview = text.text.slice(0, 180); }
     return { kind: 'snapshot', source: 'bb', archived: row.archived_at_ms !== null, older: timeline.timelinePage.olderCursor,
       retryMessageId: retry?.messageId,
-      chat: { ...summary, messages, cursor: timeline.maxSeq, ...(latest && plan && !messages.some(m=>m.bbAssistant?.withheld && m.bbAssistant.turnId===plan.turnId) && { plan }) } };
+      chat: { ...summary, messages, cursor: timeline.maxSeq, ...(latest && canCompact(row.provider_id) && { canCompact: true }),
+        ...(compactingNow && { compacting: true }), ...(latest && plan && !messages.some(m=>m.bbAssistant?.withheld && m.bbAssistant.turnId===plan.turnId) && { plan }) } };
   }
 
   async function snapshot(request: SnapshotRequest, row: BbChatBinding, conn: BbChatSession, raw = false,
@@ -1197,11 +1219,99 @@ export function createBbChatService(options: BbChatServiceOptions) {
       const fingerprint = createHash('sha256').update(JSON.stringify(request)).digest('hex');
       return sameRequest(request.requestId, fingerprint, () => exclusive(request.chatId, () => handleBound(request, raw)));
     }
+    if (request.op === 'compact') { return startCompaction(request.chatId, false); }
     if (request.op === 'configure' || request.op === 'rename' || request.op === 'archive' || request.op === 'restore' || request.op === 'queueSend' || request.op === 'queueDelete'
       || (request.op === 'stop' && request.requestId)) {
       return exclusive(request.chatId, () => handleBound(request, raw));
     }
     return handleBound(request, raw);
+  }
+
+  function startCompaction(chatId: string, automatic: boolean): Promise<BbChatResponse> {
+    const running = compacting.get(chatId);
+    if (running) { return running; }
+    const task = exclusive(chatId, () => compact(chatId, automatic)).finally(() => compacting.delete(chatId));
+    compacting.set(chatId, task);
+    return task;
+  }
+
+  async function compact(chatId: string, automatic: boolean): Promise<BbChatResponse> {
+    const row = await bindings.find(chatId);
+    if (!row) { return { kind: 'legacy', chatId }; }
+    const conn = session();
+    checkBinding(row, conn);
+    if (!canCompact(row.provider_id)) { return fail('BB_COMPACT_UNAVAILABLE', 'This agent cannot compact a chat yet.'); }
+    const { threads } = conn.client;
+    const threadId = row.thread_id;
+    const [thread, queue, pendingDecision, previous] = await Promise.all([
+      threads.get({ threadId }), threads.queuedMessages.list({ threadId }), bindings.hasPendingDecision?.(row), lastCompaction(threads, threadId),
+    ]);
+    checkCurrent(conn);
+    checkThread(row, thread);
+    if (thread.hasPendingInteraction || pendingDecision) { return fail('BB_CHAT_WAITING', 'Answer the question first.'); }
+    if (previous?.state === 'running' && active(thread)) { return { kind: 'done', delivery: 'sent' }; }
+    if (active(thread)) {
+      compactLater.add(chatId);
+      return { kind: 'done', delivery: 'queued' };
+    }
+    if (queue.some(item => !hiddenReservation(item))) {
+      return fail('BB_QUEUE_WAITING', 'Send or remove the waiting messages first.');
+    }
+    const asked = await threads.events.list({ threadId, order: 'desc', limit: 1, types: ['client/turn/requested'] });
+    if (!asked.length || previous?.state === 'done' || previous?.state === 'skipped') {
+      return fail('BB_NOTHING_TO_COMPACT', 'Nothing to compact yet.');
+    }
+    await bindings.authorize(row);
+    checkCurrent(conn);
+    forgetWindow(conn.client, threadId);
+    if (row.provider_id === 'acp-hermes-agent') {
+      const sent = await threads.send({ threadId, input: [{ type: 'text', text: HERMES_COMPACT }],
+        permissionMode: PERMISSION_MODE, mode: 'queue-if-active' });
+      if (sent.delivery === 'queued') {
+        // An answer started in between. Never leave the bare command among the user's messages.
+        if (sent.queuedMessage) { await threads.queuedMessages.delete({ threadId, queuedMessageId: sent.queuedMessage.id }); }
+        compactLater.add(chatId);
+        return { kind: 'done', delivery: 'queued' };
+      }
+    } else if (threads.compact) { await threads.compact({ threadId }); }
+    else { return fail('BB_COMPACT_UNAVAILABLE', 'This agent cannot compact a chat yet.'); }
+    compactLater.delete(chatId);
+    if (!automatic) {
+      const [request] = await threads.events.list({ threadId, order: 'desc', limit: 1, types: ['client/turn/requested'] }).catch(() => []);
+      if (request?.seq !== undefined && isCompaction(record(request.data)?.input)) {
+        outbox.askedCompaction?.(row.library_id, threadId, request.seq);
+      }
+    }
+    return { kind: 'done', delivery: 'sent' };
+  }
+
+  /** The agent has nothing left to do in this chat: compact it if that was asked for or is due, and after a failed
+   * compaction send the message that waited for it. The engine leaves such a message in the queue. */
+  async function settled(chatId: string): Promise<void> {
+    if (writing.has(chatId)) { return; }
+    const row = await bindings.find(chatId);
+    if (!row || !canCompact(row.provider_id)) { return; }
+    const conn = session();
+    checkBinding(row, conn);
+    const { threads } = conn.client;
+    const threadId = row.thread_id;
+    const thread = await threads.get({ threadId });
+    checkCurrent(conn);
+    checkThread(row, thread);
+    if (active(thread) || thread.hasPendingInteraction) { return; }
+    const previous = await lastCompaction(threads, threadId);
+    if (previous) {
+      compactLater.delete(chatId);
+      if (previous.state !== 'failed') { return; }
+      if (!outbox.askedCompactions?.(row.library_id, threadId).has(previous.seq)) { compactFailed.add(chatId); }
+      const waiting = (await threads.queuedMessages.list({ threadId })).find(item => !hiddenReservation(item));
+      if (waiting) { await exclusive(chatId, () => handleBound({ op: 'queueSend', chatId, queuedId: waiting.id }, false)); }
+    } else if (compactLater.delete(chatId)) {
+      await startCompaction(chatId, false);
+    } else if (thread.status === 'idle' && !compactFailed.has(chatId) && await needsCompaction(threads, threadId)
+      && !(await threads.queuedMessages.list({ threadId })).some(item => !hiddenReservation(item))) {
+      await startCompaction(chatId, true).catch((error: unknown) => { compactFailed.add(chatId); throw error; });
+    }
   }
 
   async function stopSubmission(conn: BbChatSession, binding: BbChatBinding, requestId: string): Promise<BbChatResponse> {
@@ -1440,7 +1550,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
             }
             const history = await transferredHistory(row, conn, prepared);
             checkCurrent(conn);
-            const input = nativeInput(receiptId, saved.input.text, prepared, history);
+            const input = nativeInput(receiptId, saved.input.text, prepared, history, await rulesFor(row, threads));
             const profile = !planEditOnly(saved.input) ? await bindings.releaseProfile?.(row, receiptId) : undefined;
             checkCurrent(conn);
             if (profile !== undefined) { input.push({ type: 'text', visibility: 'agent-only', text: profile }); }
@@ -1477,12 +1587,16 @@ export function createBbChatService(options: BbChatServiceOptions) {
       const message = request.op === 'send' ? 'The chat engine could not complete the action. Your draft is still here.'
         : request.op === 'rename' ? 'Could not confirm the new chat name. Reopen the chat to check.'
         : request.op === 'configure' ? 'Could not confirm the model settings. Reopen the chat to check.'
+        : request.op === 'compact' ? 'Could not compact this chat. Try again.'
         : request.op === 'queue' ? 'Could not load pending messages. Try again.' : 'The chat engine could not complete this action.';
       return { kind: 'error', code: 'BB_CHAT_FAILED', message, retainRequestId };
     }
   }
   return {
     deliveryBusy,
+    settled: (chatId: string) => settled(chatId).catch((error: unknown) => {
+      options.warn?.('Could not look after a finished answer: ' + (error instanceof BbChatError ? error.code : 'unknown') + '.');
+    }),
     dispatch: (request: BbChatRequest, ready?: () => Promise<void>) => dispatch(request,false,ready),
     snapshotForContent: (request: BbChatRequest) => request.op === 'snapshot' ? dispatch(request, true)
       : Promise.resolve<BbChatResponse>({ kind: 'error', code: 'BB_CONTENT_UNAVAILABLE', message: 'This chat action needs a timeline.' }),

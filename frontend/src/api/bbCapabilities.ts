@@ -47,6 +47,8 @@ export interface BbUsage {
   total: BbTokenCounts | null;
   last: BbTokenCounts | null;
   context: { usedTokens: number; windowTokens: number } | null;
+  /** The chat was compacted and the agent has not reported its new size yet. */
+  compacted?: true;
 }
 
 export interface BbSkill {

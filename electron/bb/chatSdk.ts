@@ -84,8 +84,11 @@ export interface BbChatSdk {
     pin(input: ByThread): Promise<ChatSdkThread>;
     unpin(input: ByThread): Promise<ChatSdkThread>;
     markRead(input: ByThread): Promise<ChatSdkThread>;
-    events: { list(input: ByThread & { order: 'desc'; limit: number; afterSeq?: number; beforeSeq?: number;
-      types: ReadonlyArray<'system/thread/interrupted' | 'turn/started' | 'client/turn/requested' | 'turn/completed' | 'turn/input/accepted' | 'item/completed'> }): Promise<Array<ChatSdkEvent>> };
+    /** The agent swaps its earlier messages for a summary. BB refuses while a turn runs and for agents without it. */
+    compact?(input: ByThread): Promise<{ ok: true; progress: string }>;
+    events: { list(input: ByThread & { order: 'asc' | 'desc'; limit: number; afterSeq?: number; beforeSeq?: number;
+      types: ReadonlyArray<'system/thread/interrupted' | 'turn/started' | 'client/turn/requested' | 'turn/completed' | 'turn/input/accepted'
+        | 'item/completed' | 'thread/compacted' | 'thread/contextWindowUsage/updated'> }): Promise<Array<ChatSdkEvent>> };
     interactions?: { list(input: ByThread): Promise<Array<{ status: string }>> };
     queuedMessages: {
       list(input: ByThread): Promise<Array<ChatSdkQueueItem>>;

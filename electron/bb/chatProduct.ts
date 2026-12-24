@@ -17,11 +17,12 @@ import { earlierCursor, readBbChatPage, readTurnOutcomes } from './chatPages';
 import { conversationChain, historicalId, shareableMessageText } from './chatContinuation';
 import { hasBbChatSdk } from './chatSdk';
 import { BbChatError, createBbChatService } from './chatService';
+import { splitCompactions } from './chatCompaction';
 import { projectChatRows } from './chatTimeline';
 import { applyChatReceipts, readChatReceipts } from './chatReceipts';
 import { availableTokens } from './chatWatch';
 import type { BbAnswerPresentation, BbSourceRef } from './chatTimeline';
-import { hasLiveSkazMcpGrant, keepSkazMcpInstructions, removeSkazMcpGrant, skazMcpGrantChange, writeSkazMcpGrant } from './grants';
+import { hasLiveSkazMcpGrant, keepSkazMcpInstructions, removeSkazMcpGrant, skazMcpGrantChange, skazMcpInstructions, writeSkazMcpGrant } from './grants';
 import type { SkazMcpGrant } from './grants';
 
 interface ProductChatOptions {
@@ -280,7 +281,8 @@ export function createProductBbChatService(options: ProductChatOptions) {
         readChatReceipts(threads, threadId, page, new Map()),
       ]);
       const ready = new Set([...outcomes].flatMap(([id, state]) => state === 'done' ? [id] : []));
-      const publicRows = await projectChatRows(page.rows, { engine: null, model: null, live: false, threadId, turnOutcomes: outcomes,
+      const { rows } = splitCompactions(page.rows, receipts, threadId, false);
+      const publicRows = await projectChatRows(rows, { engine: null, model: null, live: false, threadId, turnOutcomes: outcomes,
         completedAnswerTurns: ready, inputBoundaries: receipts.boundaries, preserveSourceTokens: true, resolveSources: async () => [] });
       await applyChatReceipts(receipts,publicRows,other,bindings,()=>{
         if (session !== bootstrap.getSession()) {throw new BbChatError('BB_LIBRARY_CHANGED','The active library changed.');}
@@ -396,6 +398,7 @@ export function createProductBbChatService(options: ProductChatOptions) {
       }
       removeSkazMcpGrant(session.dataDir, binding.thread_id);
     },
+    rules(binding) { return skazMcpInstructions(requireSession().dataDir, binding.thread_id); },
     async hasPendingDecision(binding) {
       const session = requireSession();
       let offset = 0;

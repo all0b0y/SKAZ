@@ -14,6 +14,8 @@ import { Mentions, Mirror } from './Mentions'
 import { Auth, ChoiceLabel, Picker, usePicker } from './Picker'
 import { Plan, usePlan } from './Plan'
 import { selectionPrompt } from './selection'
+import { chatCommands } from './commands'
+import type { ChatCommand } from './commands'
 import { Slash, Tools } from './Tools'
 import { ToolSetup } from './ToolSetup'
 import { Attached } from './Attached'
@@ -24,7 +26,8 @@ import type { Flight } from './reference.js';
 import { blank, insertCommand, populated, useDraft } from './drafts'
 import type { Content, DraftStore, Marked } from './drafts'
 import type { Draft } from '../chats/model'
-import { useBeside, useNewDraftKey } from '../chats/beside'
+import { useBeside, useNewDraftKey, useOpenChat } from '../chats/beside'
+import { compactChat } from '../chats/compaction'
 import { buildInput, fieldRef, previewProblem, sourceWarning, unique, useSourcePreview } from './Sources'
 import { GO, modes, modeOrder, moveMode } from './paper'
 import { findMention, reconcile, refItem } from './references';
@@ -311,6 +314,17 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     undoInsert.current = {before:draft,after:next.value}
     setDraft(next.value)
   }
+  const openChat = useOpenChat()
+  const compacting = busy && !!chat?.compacting
+  const run = (command: ChatCommand) => {
+    close()
+    setDraft(old => ({...old,text:'',tokens:[]}))
+    if (command === '/new') {openChat();return}
+    if (!chat?.messages.length) {toast('The context is empty: the conversation has not started');return}
+    if (command === '/context') {cmp.current?.querySelector<HTMLButtonElement>('[data-act=usage]')?.click();return}
+    if (!chat.canCompact) {toast('This agent cannot compact a chat yet.');return}
+    if (!compacting) {void compactChat(chat.id)}
+  }
   const choose = (item:Item) => {
     if (!mention) {return}
     const at = mention.at
@@ -354,6 +368,8 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     palette.current = undefined
     const startedAt = Date.now()
     if (inflight.current || store.read().pending || example) {return}
+    const command = chat && !quick ? chatCommands.find(c => c.command === value.text.trim().toLowerCase()) : undefined
+    if (command) {run(command.command);return}
     if (!quick && value.refs.some(loadingFile)) {waitForFiles(value.text);return}
     waitForFiles(undefined)
     const broken = quick ? undefined : value.refs.find(failedFile)
@@ -407,7 +423,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
         if (store.read().pending !== sent) {return}
       }
       if (includePlan && !combined) {
-        await onSend({...request,input:emptyInput(plan.message),context:{},mode:busy ? 'steer' : 'auto',startedAt})
+        await onSend({...request,input:emptyInput(plan.message),context:{},mode:busy && !compacting ? 'steer' : 'auto',startedAt})
         plan.accepted()
       }
       if (message) {
@@ -586,8 +602,8 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
   const content = <>
     {!home && <>
       <div className="ch-dock__status" role="status">{plan.message ? <><Icon name="corner-down-left"/><span>
-        {hasText ? 'Enter sends your message with the plan changes' : 'Enter sends the plan changes'}{busy ? ' — the agent reads them after its current step' : ''}.</span></>
-        : busy && hasText && <><Icon name="corner-down-left"/><span>Enter queues it — the agent reads it after this answer.</span></>}</div>
+        {hasText ? 'Enter sends your message with the plan changes' : 'Enter sends the plan changes'}{compacting ? ' — the agent reads them after compacting' : busy ? ' — the agent reads them after its current step' : ''}.</span></>
+        : busy && hasText && <><Icon name="corner-down-left"/><span>Enter queues it — the agent reads it after {compacting ? 'compacting' : 'this answer'}.</span></>}</div>
       {queue}
       {draft.pin && <Pinbar pin={draft.pin} clear={clear} ask={ask}/>}
     </>}
@@ -640,7 +656,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       {!home && chat && currentPlan && <Plan key={(currentPlan.turnId ?? '') + (busy ? ':live' : ':ended')}
         plan={currentPlan} rows={plan.rows} set={plan.set} busy={busy} waiting={!!chat.waiting_for_user}
         stopped={!busy && ['cancelled','interrupted'].includes(chat.messages.at(-1)?.state ?? '')}/>}
-      {!home && chat && <Usage chatId={chat.id}/>}
+      {!home && chat && <Usage chatId={chat.id} canCompact={!!chat.canCompact} compacting={compacting}/>}
       {about && <div className="cmp__mentions"><span className="cmp-mention" data-about=""><Icon name="list-checks"/>{about.label}<small>{about.note}</small>
         <button type="button" aria-label={'Ask without ' + about.label} data-tip="Ask without it" onClick={() => {leave(about.key);field.current?.focus()}}><Icon name="x"/></button></span></div>}
       {!!draft.refs.length && <Attached refs={draft.refs} parts={parts} preview={preview} remove={removeAttachment}/>}
@@ -648,7 +664,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       {mirrored && <Mirror tokens={draft.tokens} text={draft.text} field={field} at={mention?.at} setAnchor={setAnchor}/>}
       <MessageField field={field} text={draft.text} expanded={!!mention} events={events}
         className={'cmp__field' + (mirrored ? ' m50-field' : '') + (draft.tokens.length ? ' m50-has' : '')}
-        placeholder={draft.pin ? 'Ask about the selection…' : about ? about.placeholder : home ? modes[focus.focus.mode].ph.replace(' · / for tools','') : 'Reply… · @ to reference · / for tools'}/>
+        placeholder={draft.pin ? 'Ask about the selection…' : about ? about.placeholder : home ? modes[focus.focus.mode].ph.replace(' · / for tools','') : 'Reply… · @ to reference · / for commands and tools'}/>
       <div className="cmp__bar">
         <button type="button" className="ib sm" data-act="attach" aria-expanded={open?.name === 'attach'} data-tip="Reference a material" aria-label="Reference a material" onClick={e => toggle('attach',e.currentTarget)}><Icon name="plus"/></button>
         <button type="button" ref={focusButton} className="cmp-focus" data-act="focus" aria-expanded={open?.name === 'focus'} data-narrowed={focus.focus.mode !== 'library' || !!focus.sources.length}
@@ -671,7 +687,8 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       }}/>}
       {open?.name === 'tools' && <Tools anchor={open.anchor} chatId={chat?.id} close={close} insert={insert}/>}
       {mention && anchor && <Mentions chatId={chat?.id} chain={chat?.chainIds} q={mention.q} anchor={anchor} field={mention.input} close={close} pick={choose}/>}
-      {slash && <Slash query={slash.q} anchor={slash.anchor} chatId={chat?.id} close={close} insert={insert} field={slash.input}/>}
+      {slash && <Slash query={slash.q} anchor={slash.anchor} chatId={chat?.id} close={close} insert={insert} field={slash.input}
+        own={chatCommands.flatMap(c => c.command === '/compact' && !chat?.canCompact ? [] : [c.command])} run={run}/>}
     </div>
   </>
   if (!home) {return content}

@@ -24,6 +24,9 @@ export interface ChatSendStore {
   cancelledRequests?(libraryId: string, threadId: string, chatId: string, queuedId?: string):
     Array<{requestId: string; pending: boolean}>;
   acknowledgeCancellation?(chatId: string, requestId: string): void;
+  /** Which compactions of a thread the user asked for. The engine records only that one ran. */
+  askedCompaction?(libraryId: string, threadId: string, seq: number): void;
+  askedCompactions?(libraryId: string, threadId: string): ReadonlySet<number>;
 }
 export interface ReleasedChatSend {
   requestId: string;
@@ -55,6 +58,9 @@ export function openBbChatOutbox(path: string): ChatSendStore & ChatActivationSt
     ) STRICT;
     CREATE TABLE IF NOT EXISTS activation_requests (
       chat_id TEXT PRIMARY KEY, request_id TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS asked_compactions (
+      library_id TEXT NOT NULL, thread_id TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(library_id, thread_id, seq)
     ) STRICT;`);
     const columns = db.prepare('PRAGMA table_info(pending_sends)').all();
     if (!columns.some((column) => column.name === 'library_id')) {
@@ -100,6 +106,8 @@ export function openBbChatOutbox(path: string): ChatSendStore & ChatActivationSt
   const pendingSync = db.prepare('SELECT op FROM pending_sync WHERE library_id = ? AND thread_id = ?');
   const beginSync = db.prepare('INSERT OR IGNORE INTO pending_sync VALUES (?, ?, ?)');
   const endSync = db.prepare('DELETE FROM pending_sync WHERE library_id = ? AND thread_id = ? AND op = ?');
+  const askCompaction = db.prepare('INSERT OR IGNORE INTO asked_compactions VALUES (?, ?, ?)');
+  const askedCompactions = db.prepare('SELECT seq FROM asked_compactions WHERE library_id = ? AND thread_id = ?');
   const saveActivation = db.prepare('INSERT OR IGNORE INTO activation_requests VALUES (?, ?)');
   const selectActivation = db.prepare('SELECT request_id FROM activation_requests WHERE chat_id = ?');
   const rotate = db.prepare('UPDATE activation_requests SET request_id = ? WHERE chat_id = ? AND request_id = ?');
@@ -154,6 +162,10 @@ export function openBbChatOutbox(path: string): ChatSendStore & ChatActivationSt
     },
     syncFlag(libraryId, threadId, op, pending) {
       (pending ? beginSync : endSync).run(libraryId, threadId, op);
+    },
+    askedCompaction(libraryId, threadId, seq) { askCompaction.run(libraryId, threadId, seq); },
+    askedCompactions(libraryId, threadId) {
+      return new Set(askedCompactions.all(libraryId, threadId).flatMap(({ seq }) => typeof seq === 'number' ? [seq] : []));
     },
     activationRequest(chatId) {
       saveActivation.run(chatId, randomUUID());

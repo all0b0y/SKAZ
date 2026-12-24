@@ -2,8 +2,8 @@ import {act, cleanup, fireEvent, render, renderHook, screen, waitFor} from '@tes
 import type {ReactNode} from 'react'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import type {Draft} from '../chats/model'
-import type {BbChatRequest, BbChatResponse, BbChatSnapshot, ChatFileResult, SavedChatFile} from '../types'
-import {invalidate, send, toast} from '../core'
+import type {BbChatMessage, BbChatRequest, BbChatResponse, BbChatSnapshot, ChatFileResult, SavedChatFile} from '../types'
+import {go, invalidate, send, toast} from '../core'
 import {draftStore, dropDraft} from './drafts'
 import {addFiles, restoreFile} from './files'
 import {Mentions} from './Mentions'
@@ -569,4 +569,36 @@ it('starts a new chat beside a test with the given words and its own draft', () 
   expect(field().value).toBe('Go through my mistakes')
   expect(beside.used).toHaveBeenCalledOnce()
   expect(draftStore('new').read().current.text).toBe('A draft of Chats')
+})
+
+it('runs a SKAZ command instead of sending it to the agent, and waits with a message while the chat is compacted', async () => {
+  const onSend = sender()
+  const message:BbChatMessage = {id:'a',role:'assistant',seq:1,engine:'opencode',model:null,created_at:'',state:'done',failure:null,parts:[],input:null,saved_page_id:null}
+  const talk:BbChatSnapshot = {...chat,messages:[message],canCompact:true}
+  const at = (value:BbChatSnapshot,busy=false) => <Composer home={false} busy={busy} chat={value} onSend={onSend} onStop={vi.fn()}/>
+  const view = render(at(talk))
+  type('/compact')
+  await act(async()=>{submit()})
+  expect(apiChat).toHaveBeenCalledWith({op:'compact',chatId:chat.id})
+  expect(field().value).toBe('')
+
+  view.rerender(at({...talk,state:'answering',compacting:true},true))
+  type('And at the poles?')
+  expect(screen.getByText('Enter queues it — the agent reads it after compacting.')).toBeTruthy()
+  type('/compact')
+  await act(async()=>{submit()})
+  expect(apiChat.mock.calls.filter(([request]) => request.op === 'compact')).toHaveLength(1)
+
+  view.rerender(at({...talk,canCompact:undefined}))
+  type('/compact')
+  await act(async()=>{submit()})
+  expect(toast).toHaveBeenLastCalledWith('This agent cannot compact a chat yet.')
+  view.rerender(at({...talk,messages:[]}))
+  type('/context')
+  await act(async()=>{submit()})
+  expect(toast).toHaveBeenLastCalledWith('The context is empty: the conversation has not started')
+  type('/new')
+  await act(async()=>{submit()})
+  expect(go).toHaveBeenLastCalledWith('chats',{})
+  expect(onSend).not.toHaveBeenCalled()
 })

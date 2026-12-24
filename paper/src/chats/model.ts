@@ -32,7 +32,7 @@ function displayChat(chat: BbChatSnapshot): BbChatSnapshot {
 export async function chatRequest(request: BbChatRequest) {
   const reply = await api.bbChat?.(request)
   if (!reply) {throw new Error('The chat service is unavailable.')}
-  if (reply.kind === 'error') {throw Object.assign(new Error(reply.message), { retain: reply.retainRequestId })}
+  if (reply.kind === 'error') {throw Object.assign(new Error(reply.message), { retain: reply.retainRequestId, code: reply.code })}
   if (reply.kind === 'legacy' && request.op !== 'snapshot') {throw new Error('This conversation is read-only.')}
   return reply
 }

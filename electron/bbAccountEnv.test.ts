@@ -72,6 +72,12 @@ it.skipIf(process.platform === 'win32')('keeps Hermes web tools disabled before 
   expect(policy.platform_toolsets.acp).toEqual(['no_mcp']);
   expect(policy.agent.coding_context).toBe('off');
   expect(policy.agent.disabled_toolsets).toEqual(expect.arrayContaining(['web','search','browser','x_search']));
+  expect(policy.compression).toEqual({threshold:0.8});
+  // A policy from an earlier SKAZ gets the same limit and keeps the chosen model.
+  const {compression:_added, ...older} = policy;
+  writeFileSync(file,JSON.stringify({...older, model:{model:'example'}}));
+  await prepareAccountTools(root, bin);
+  expect(JSON.parse(readFileSync(file,'utf8'))).toEqual({...policy, model:{model:'example'}});
   const full = JSON.stringify({...policy, model:{model:'example'},fallback_providers:[]});
   writeFileSync(file,full);
   await prepareAccountTools(root, bin);

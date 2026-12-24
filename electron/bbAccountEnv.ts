@@ -6,7 +6,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { record } from './bb/capabilityValues';
 import { hasErrorCode } from './bbRuntimePolicy';
 import { openCodeEnv, prepareOpenCodeService } from './bbOpenCodeService';
-import { sharedAgents } from './bbSharedLogins';
+import { HERMES_COMPRESSION, sharedAgents } from './bbSharedLogins';
 export { stopOpenCodeService } from './bbOpenCodeService';
 
 type Agent = 'codex' | 'acp-hermes-agent' | 'acp-opencode';
@@ -64,13 +64,19 @@ async function prepareHermesPolicy(directory:string):Promise<boolean> {
   if (!(await lstat(directory)).isDirectory()) {return false;}
   const file = join(directory,'config.yaml');
   const tools = ['web','search','browser','x_search','youtube'];
-  const policy = {platform_toolsets:{acp:['no_mcp']}, agent:{coding_context:'off',disabled_toolsets:tools}};
+  const policy = {platform_toolsets:{acp:['no_mcp']}, agent:{coding_context:'off',disabled_toolsets:tools}, compression:HERMES_COMPRESSION};
   try {
     await writeFile(file,JSON.stringify(policy),{mode:0o600,flag:'wx'});
   } catch (error) {
     if (!hasErrorCode(error,'EEXIST') || !(await lstat(file)).isFile()) {return false;}
     // SKAZ writes JSON (a subset of YAML). Preserve the selected model and its fallbacks.
-    const agent = record(record(JSON.parse(await readFile(file,'utf8')))?.agent);
+    const saved = record(JSON.parse(await readFile(file,'utf8')));
+    const agent = record(saved?.agent);
+    if (saved && !saved.compression) {
+      const next = file + '.' + randomUUID() + '.tmp';
+      await writeFile(next,JSON.stringify({...saved,compression:HERMES_COMPRESSION}),{mode:0o600,flag:'wx'});
+      await rename(next,file);
+    }
     const disabled = agent?.disabled_toolsets;
     return agent?.coding_context === 'off' && Array.isArray(disabled)
       && tools.every(tool => disabled.includes(tool));

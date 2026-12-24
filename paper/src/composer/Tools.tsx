@@ -1,6 +1,8 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, get, go, Icon, invalidate, Popover, report, send, useData } from '../core'
 import { AnimalLoader } from '../shared/AnimalLoader'
+import { chatCommands } from './commands'
+import type { ChatCommand } from './commands'
 import { KeyHint } from './KeyHint'
 import { animateDetails, fitHeight } from './reference.js'
 import type { BbSkill, KbExternalItem, KbToolsSettings } from '../types'
@@ -47,21 +49,28 @@ function useTools(chatId?: string) {
   return { rows, loading:sources.loading || skills.loading, error:sources.error ?? skills.error }
 }
 
-export function Slash({ anchor, close, chatId, query, insert, field }: Options & {query: string, field: HTMLTextAreaElement}) {
+export function Slash({ anchor, close, chatId, query, insert, field, own, run }: Options & {
+  query: string, field: HTMLTextAreaElement, own: ReadonlyArray<ChatCommand>, run: (command: ChatCommand) => void
+}) {
   const { rows, loading, error } = useTools(chatId)
-  const commands = rows.filter(r => canUse(r) && r.command?.toLowerCase().startsWith('/' + query.toLowerCase()))
+  const typed = (command: string) => command.toLowerCase().startsWith('/' + query.toLowerCase())
+  const skazCommands = chatCommands.filter(c => own.includes(c.command) && typed(c.command))
+  const skills = rows.flatMap(r => canUse(r) && r.command && typed(r.command) && !chatCommands.some(c => c.command === r.command)
+    ? [{command:r.command, key:r.key, note:r.name + ' · ' + r.description}] : [])
+  const commands = [...skazCommands.map(c => ({command:c.command, take:() => run(c.command)})),
+    ...skills.map(s => ({command:s.command, take:() => insert(s.command)}))]
   const [selected, set] = useState(0)
   const current = Math.min(selected, Math.max(0, commands.length-1))
   const list = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const event = (e: KeyboardEvent) => {
       if (e.isComposing || !['Enter','Tab','ArrowDown','ArrowUp'].includes(e.key)) {return}
-      const command = commands[current]?.command
-      if (!command && !loading) {return}
+      const chosen = commands[current]
+      if (!chosen && !loading) {return}
       e.preventDefault()
       e.stopPropagation()
-      if (!command) {return}
-      if (e.key === 'Enter' || e.key === 'Tab') {insert(command)}
+      if (!chosen) {return}
+      if (e.key === 'Enter' || e.key === 'Tab') {chosen.take()}
       else {
         const i = (current + (e.key === 'ArrowDown' ? 1 : -1) + commands.length) % commands.length
         set(i)
@@ -71,15 +80,19 @@ export function Slash({ anchor, close, chatId, query, insert, field }: Options &
     field.addEventListener('keydown', event)
     return () => field.removeEventListener('keydown', event)
   })
+  const row = (command: string, i: number, icon: string, note: string) =>
+    <button type="button" key={command + i} className={'mi' + (i === current ? ' is-hl' : '')} role="option" aria-selected={i === current}
+      data-act="slash-pick" data-cmd={command} onMouseDown={e => e.preventDefault()} onClick={() => commands[i]?.take()}>
+      <Icon name={icon}/><span className="t"><mark>/{query}</mark>{command.slice(query.length + 1)}
+        <small>{note}</small></span>{i === current && <KeyHint label="Enter" decorative/>}</button>
   return <Popover anchor={anchor} side="top" className="slw" onClose={close}>
-    <div ref={list} className="sl" role="listbox" aria-label="Skill commands">
-      <div className="pop__sec">Skills</div>
-      {commands.length ? commands.map((s,i) =>
-        <button type="button" key={s.key} className={'mi' + (i === current ? ' is-hl' : '')} role="option" aria-selected={i === current}
-          data-act="slash-pick" data-cmd={s.command} onMouseDown={e => e.preventDefault()} onClick={() => s.command && insert(s.command)}>
-          <Icon name="wand-sparkles"/><span className="t"><mark>/{query}</mark>{s.command?.slice(query.length + 1)}
-            <small>{s.name} · {s.description}</small></span>{i === current && <KeyHint label="Enter" decorative/>}</button>)
-        : <div className="mi" aria-disabled="true"><span className="t">{error?.message ?? (loading
+    <div ref={list} className="sl" role="listbox" aria-label="Commands and skills">
+      {!!skazCommands.length && <div className="pop__sec">Commands</div>}
+      {skazCommands.map((c,i) => row(c.command, i, c.icon, c.note))}
+      {(!!skills.length || !skazCommands.length || loading || error) && <div className="pop__sec">Skills</div>}
+      {skills.map((s,i) => row(s.command, skazCommands.length + i, 'wand-sparkles', s.note))}
+      {!skills.length && (!skazCommands.length || loading || error) &&
+        <div className="mi" aria-disabled="true"><span className="t">{error?.message ?? (loading
           ? <span role="status"><AnimalLoader size="icon"/> Loading…</span>
           : chatId ? query ? 'No command starts with that' : 'No commands for this agent. Find installed skills in Tools.' : 'Agent commands are available in an active chat.')}</span></div>}
     </div>

@@ -70,7 +70,7 @@ it.each([false, true])('CH-18 uses the same skill availability in Tools and slas
   expect(insert).toHaveBeenCalledTimes(enabled ? 1 : 0)
   screen.unmount()
   const field = document.createElement('textarea')
-  const slash = render(<Slash {...props} field={field} query=""/>)
+  const slash = render(<Slash {...props} field={field} query="" own={[]} run={vi.fn()}/>)
   expect(!!slash.queryByRole('option')).toBe(enabled)
   if (enabled) {
     const option = slash.getByRole('option')
@@ -78,6 +78,30 @@ it.each([false, true])('CH-18 uses the same skill availability in Tools and slas
   }
   fireEvent.keyDown(field,{key:'Enter'})
   expect(insert).toHaveBeenCalledTimes(enabled ? 2 : 0)
+})
+
+it('offers SKAZ’s commands before the skills and runs them instead of typing them', () => {
+  session.bb = [{id:'compare',scope:'plugin',name:'Compare',description:'Two papers',enabled:true,command:'/compare',providers:[]},
+    {id:'own',scope:'plugin',name:'Other compact',enabled:true,command:'/compact',providers:[]}]
+  const insert = vi.fn()
+  const run = vi.fn()
+  Element.prototype.scrollIntoView = vi.fn()
+  const field = document.createElement('textarea')
+  const slash = render(<Slash anchor={document.body} chatId="chat" insert={insert} close={vi.fn()} field={field} query="com"
+    own={['/compact','/context','/new']} run={run}/>)
+  expect(slash.getAllByRole('option').map(option => option.dataset.cmd)).toEqual(['/compact','/compare'])
+  expect(Array.from(slash.container.querySelectorAll('.pop__sec'),section => section.textContent)).toEqual(['Commands','Skills'])
+  fireEvent.keyDown(field,{key:'Enter'})
+  expect(run.mock.calls).toEqual([['/compact']])
+  fireEvent.keyDown(field,{key:'ArrowDown'})
+  fireEvent.keyDown(field,{key:'Enter'})
+  expect(insert.mock.calls).toEqual([['/compare']])
+  slash.unmount()
+  session.bb = []
+  const alone = render(<Slash anchor={document.body} chatId="chat" insert={insert} close={vi.fn()} field={field} query=""
+    own={['/context','/new']} run={run}/>)
+  expect(alone.getAllByRole('option').map(option => option.dataset.cmd)).toEqual(['/context','/new'])
+  expect(alone.queryByText('Skills')).toBeNull()
 })
 
 it('combines one SKAZ setting while keeping independent provider skills read-only and distinct', () => {

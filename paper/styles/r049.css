@@ -56,6 +56,14 @@
 .cx-edge:hover .cx-edge__t, .cx-edge[aria-expanded=true] .cx-edge__t, .cx-edge:focus-visible .cx-edge__t { top: 3.5px; height: 7px; }
 .cx-edge[data-level=high] .cx-edge__t, .cx-edge[data-level=full] .cx-edge__t { box-shadow: 0 0 0 1px var(--kb-text); }
 .ch-dock[data-compact=true] .cx-edge { display: none; }
+.cx-limit { position: absolute; left: 80%; top: 3px; width: 2px; height: 8px; margin-left: -1px; border-radius: 2px; background: var(--kb-muted); box-shadow: 0 0 0 1.5px var(--kb-bg); pointer-events: none; }
+.cx-big__w { position: relative; display: block; }
+.cx-big__w .cx-limit { top: -3px; height: 20px; box-shadow: 0 0 0 1.5px var(--kb-over); }
+:is(.cx-edge, .cx-pop)[data-pack] i[data-k=chat] { animation: cx-pack 900ms ease-in-out infinite alternate; }
+@keyframes cx-pack { to { opacity: .45; } }
+:is([data-motion=calm], [data-motion=off]) :is(.cx-edge, .cx-pop)[data-pack] i[data-k=chat] { animation: none; }
+@media (prefers-reduced-motion: reduce) { :is(.cx-edge, .cx-pop)[data-pack] i[data-k=chat] { animation: none; } }
+.us__pack { width: 100%; justify-content: center; margin-top: 8px; }
 /* the panel */
 .pop.cxw { width: 340px; padding: 14px 14px 10px; }
 .cx-pop__h { display: flex; flex-direction: column; gap: 2px; }

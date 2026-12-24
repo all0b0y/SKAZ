@@ -43,6 +43,25 @@
 :is([data-motion=calm],[data-motion=off]) .turn :is(.th__fold,.th .chev,.msg__acts) {transition:none}
 .ch .ch-continuation {display:flex;align-items:center;gap:12px;margin:28px 0 10px;color:var(--kb-muted);font-size:13px}
 .ch .ch-continuation::before,.ch .ch-continuation::after {content:"";height:1px;flex:1;background:color-mix(in oklab,var(--kb-text) 13%,transparent)}
+/* Where the agent's memory of the conversation was shortened. */
+.ch .cpk {margin:26px 0 10px}
+.ch .cpk__h {display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:4px 0;border-radius:8px;color:var(--kb-muted);font-size:13px;line-height:1.4;--is:14px}
+.ch .cpk__h::before,.ch .cpk__h::after {content:"";height:1px;flex:1;background:color-mix(in oklab,var(--kb-text) 13%,transparent)}
+.ch button.cpk__h:hover {color:var(--kb-text)}
+.ch button.cpk__h:focus-visible {outline:2px solid var(--kb-accent);outline-offset:2px}
+.ch .cpk__h > .i {transition:rotate .16s ease}
+.ch .cpk__h[aria-expanded=true] > .i {rotate:180deg}
+.ch .cpk__c {display:grid;grid-template-columns:repeat(7,4px);gap:1px;flex:none}
+.ch .cpk__c i {width:4px;height:4px;border-radius:.8px;background:currentColor;opacity:var(--o)}
+.ch .cpk:is([data-state=failed],[data-state=stopped],[data-state=skipped]) .cpk__c {display:none}
+.ch .cpk__b {margin:8px auto 0;max-width:52ch;color:var(--kb-muted-strong);font-size:13.5px;line-height:1.5;text-align:center;overflow-wrap:anywhere}
+.ch .cpk[data-state=running] .cpk__h {color:var(--kb-muted-strong)}
+.ch .cpk[data-state=running] .cpk__h::before,.ch .cpk[data-state=running] .cpk__h::after {opacity:0}
+.ch .cpk[data-state=running] .cpk__c {margin:0 44px}
+.ch .cpk[data-state=running] .cpk__c i {animation:cpk 1.25s calc(var(--w) * .5) var(--ease) infinite}
+@keyframes cpk {0% {translate:var(--x) var(--y);opacity:0} 25% {opacity:.5} 70%,88% {translate:0 0;opacity:1} 100% {opacity:0}}
+:is([data-motion=calm],[data-motion=off]) .ch .cpk .cpk__c i {animation:none}
+@media (prefers-reduced-motion:reduce) {.ch .cpk .cpk__c i {animation:none}}
 .ch:has(.ch-dock button[aria-label="Stop"]) .th .work-stop {display:none}
 .ch .th .work-stop {vertical-align:baseline}
 .study-consent {padding:14px 20px;margin:12px 0;background:var(--kb-side);box-shadow:inset 0 0 0 1px var(--kb-line-strong);border-radius:calc(18px * var(--sqk));corner-shape:squircle;color:var(--kb-text)}

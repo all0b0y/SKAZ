@@ -16,7 +16,7 @@ const inProgress = new Set(['starting','running','active','stopping']);
  * Only previously verified local chat identities can cross IPC. Events never supply content. */
 export function createChatActivity(bootstrap: {
   getSession(): Session | undefined; onSessionChanged(callback: () => void): () => void;
-}, invalidate: PaperChatListener) {
+}, invalidate: PaperChatListener, settled?: (chatId: string) => void) {
   // The user may leave after the initial idle snapshot, before BB accepts the send.
   const known = new Map<string, { id:string; waiting:boolean; running:boolean }>();
   const pending = new Set<string>();
@@ -42,7 +42,12 @@ export function createChatActivity(bootstrap: {
       // Completion and the transition to idle normally arrive as separate events.
       timer ??= setTimeout(() => {
         timer = undefined;
-        if (valid()) {for (const key of pending) {invalidate(key, undefined, ['background']);}}
+        if (valid()) {
+          for (const key of pending) {invalidate(key, undefined, ['background']);}
+          for (const chat of known.values()) {
+            if (settled && pending.has(chat.id) && !chat.running && !chat.waiting) {settled(chat.id);}
+          }
+        }
         pending.clear();
       }, 100);
     }

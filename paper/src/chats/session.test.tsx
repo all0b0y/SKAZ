@@ -8,7 +8,7 @@ import Chats, {SideChat} from './index'
 
 type Session = {pending?:Pending; frozen:boolean; onStop:()=>void; onSend:(draft:Draft)=>Promise<void>}
 const mock = vi.hoisted(() => ({
-  go:vi.fn(), invalidate:vi.fn(), report:vi.fn(), reload:vi.fn(), route:'chat',
+  go:vi.fn(), invalidate:vi.fn(), report:vi.fn(), reload:vi.fn(), notify:vi.fn(), route:'chat',
   send:vi.fn<(op:BbChatRequest) => Promise<BbChatResponse>>(),
   last:undefined as Session | undefined, error:null as Error | null,
   response:undefined as Conversation | Extract<BbChatResponse,{kind:'redirect'}> | undefined,
@@ -16,7 +16,7 @@ const mock = vi.hoisted(() => ({
 vi.mock('../core', () => ({
   api:{bbChat:mock.send}, go:mock.go, invalidate:mock.invalidate, report:mock.report,
   useRoute:()=>({p:{c:mock.route}}), useIncrementalData:()=>({data:mock.response,error:mock.error,reload:mock.reload}),
-  Icon:()=>null, notifyResult:vi.fn(), mark:vi.fn(), toast:vi.fn(),
+  Icon:()=>null, notifyResult:mock.notify, mark:vi.fn(), toast:vi.fn(),
 }))
 vi.mock('../shared/visibility', () => ({isPageHidden:()=>true}))
 vi.mock('./activity', () => ({useTurnHandoff:()=>false}))
@@ -191,4 +191,17 @@ it('starts over when the chat kept for a test is gone, but not when a chat in us
   const {open, view} = side('used')
   expect(open).not.toHaveBeenCalled()
   expect(view.getByRole('alert').textContent).toContain('This chat no longer exists.')
+})
+
+it('announces a finished answer but not a finished compaction', () => {
+  const at = (state:'idle'|'answering',compacting?:true) => {const value = chat(); mock.response = {...value,chat:{...value.chat,state,compacting}}}
+  at('answering')
+  const view = render(<Chats/>)
+  at('answering',true)
+  view.rerender(<Chats/>)
+  expect(mock.notify).toHaveBeenCalledOnce()
+  at('idle')
+  view.rerender(<Chats/>)
+  expect(mock.notify).toHaveBeenCalledOnce()
+  expect(mock.invalidate).toHaveBeenCalledWith('chats:usage:chat')
 })

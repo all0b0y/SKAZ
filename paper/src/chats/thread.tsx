@@ -11,6 +11,7 @@ import { productsByTurn, UNASSIGNED_TURN, UnassignedOperations } from './undo'
 import { useBeside } from './beside'
 import { ChangeDialog, ExportDialog, Overview } from './dialogs'
 import { FindBar, useHistory } from './history'
+import { Compaction, compactionsOf } from './compaction'
 import { archiveConversation, asTurns, chatRequest, engineNames, turnOrigin } from './model';
 import type { Conversation, Draft, Entry } from './model';
 import type { LiveText } from './stream'
@@ -37,12 +38,13 @@ function ProviderBoundary({engine, model}: Pick<BbChatMessage,'engine'|'model'>)
 // progress timestamps must not recreate its callbacks, queue, or text field.
 const ChatComposer = memo(function ChatComposer({chat, busy, onSend, onStop}: DockProps) {
   return <Composer chat={chat} home={false} busy={busy} onStop={onStop}
-    queue={<Queue key={chat.id} id={chat.id} idle={!busy} />} onSend={onSend} />
+    queue={<Queue key={chat.id} id={chat.id} idle={!busy} compacting={!!chat.compacting} />} onSend={onSend} />
 }, (previous, next) => {
   const a = previous.chat
   const b = next.chat
   return previous.busy === next.busy && previous.onStop === next.onStop && previous.onSend === next.onSend &&
     a.id === b.id && a.engine === b.engine && a.model === b.model && a.effort === b.effort &&
+    a.compacting === b.compacting && a.canCompact === b.canCompact &&
     a.waiting_for_user === b.waiting_for_user && a.plan?.sourceSeq === b.plan?.sourceSeq && a.plan?.updated_at === b.plan?.updated_at &&
     a.plan?.turnId === b.plan?.turnId && a.plan?.ended === b.plan?.ended &&
     (previous.busy || a.messages.at(-1)?.state === b.messages.at(-1)?.state)
@@ -182,20 +184,21 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
             papers={papers.get(turn.id)} plan={latest ? chat.plan : undefined} retryFailed={latest && !!retryMessageId}
             legacy={conversation.source === 'archive'}
             onStop={latest && writable ? onStop : undefined}
-            writable={writable} live={latest && answering ? live : undefined} frozen={latest && frozen} waiting={latest && waiting}
+            writable={writable} live={latest && answering && !chat.compacting ? live : undefined} frozen={latest && frozen} waiting={latest && waiting}
             questions={questions.get(turn.answers.at(-1)?.id ?? '')}
             followUp={latest && writable && !locked ? followUp : undefined}
             sendMessage={latest && writable ? sendMessage : undefined}
             pendingDecisions={latest && writable ? decisions : undefined}
             decisions={hasDecisions ? { ...decisions, product: product ?? [] } : undefined}
             retry={latest && writable && !locked && retryMessageId ? () => void retry() : undefined} />
+          {compactionsOf(turn).map(item => <Compaction key={item.id} item={item} />)}
           </Fragment>
         })}
         <UnassignedOperations items={products.get(UNASSIGNED_TURN) ?? []} chatId={id} writable={writable}
           resolved={decisions.resolved.filter(item => !item.part.messageId)} />
         {awaitingFirstTurn && <ProviderBoundary engine={chat.engine} model={chat.model} />}
         {pending && <PendingTurn pending={pending} frozen={frozen} onStop={onStop} />}
-        {(!last || awaitingFirstTurn) && !pending && answering && <TurnView turn={{ id: 'initial', answers: [] }} index={count} last writable chatId={id} engine={chat.engine}
+        {(!last || awaitingFirstTurn) && !pending && answering && !chat.compacting && <TurnView turn={{ id: 'initial', answers: [] }} index={count} last writable chatId={id} engine={chat.engine}
           onStop={onStop} plan={chat.plan}
           live={live} frozen={frozen} waiting={waiting} pendingDecisions={decisions} decisions={decisions} sendMessage={sendMessage} />}
         {(waiting || (writable && chat.waiting_for_user)) && error && <button type="button" className="btn line sm" onClick={() => invalidate('chats')}>Retry · {error.message}</button>}

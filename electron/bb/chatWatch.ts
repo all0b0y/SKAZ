@@ -85,6 +85,12 @@ function eventClock(value: unknown, threadId: string) {
   return { type: value.type, at: value.createdAt, turn: value.scope.turnId };
 }
 
+/** The reported size belongs to the messages the agent is about to drop. */
+export function forgetWindow(client: ChatOwner, threadId: string) {
+  const known = clocks.get(client)?.get(threadId);
+  if (known) { known.window = undefined; }
+}
+
 export function availableTokens(client: ChatOwner, threadId: string, provider: Provider, model?: string | null) {
   const info = clocks.get(client)?.get(threadId)?.window;
   return info && info.provider === provider && info.model === (model ?? null) ? info.remaining : undefined;

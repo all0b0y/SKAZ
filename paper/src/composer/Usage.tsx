@@ -3,11 +3,12 @@ import { api, get, Icon, Popover, useData } from '../core'
 import { ROWS, num, kfmt as short, pct as percent, level as severity, label as contextLabel, state as contextState, enter } from './reference.js'
 import type { KbChatContextParts } from '../types'
 import { useOpenChat } from '../chats/beside'
+import { compactChat } from '../chats/compaction'
 
 const names = {materials:'Passages from materials',wiki:'Wiki pages',web:'Web search results',skills:'Skills and instructions'}
 const count = (n: number | null | undefined) => typeof n !== 'number' ? '—' : num.format(n)
 
-export const Usage = memo(function Usage({ chatId }: { chatId:string }) {
+export const Usage = memo(function Usage({ chatId, canCompact = false, compacting = false }: { chatId:string, canCompact?:boolean, compacting?:boolean }) {
   const [anchor, open] = useState<HTMLElement | null>(null)
   const [details, expand] = useState(false)
   const openChat = useOpenChat()
@@ -24,18 +25,22 @@ export const Usage = memo(function Usage({ chatId }: { chatId:string }) {
   const pct = size > 0 ? Math.min(100, percent(usage)) : 0
   const free = Math.max(0, size-used)
   const level = severity(pct)
-  const label = size ? contextLabel(usage) : 'Context'
-  const state = data.error?.message ?? (size ? contextState(usage) : 'Context size not reported')
+  // A chat that can be compacted never needs the advice to start a new one.
+  const full = canCompact && pct >= 80
+  const label = !size ? 'Context' : full ? `Context ${pct}% full. Almost full` : contextLabel(usage)
+  const state = data.error?.message ?? (compacting ? 'Compacting earlier messages…' : size ? full ? 'Almost full' : contextState(usage)
+    : data.data?.compacted ? 'Compacted. The new size comes with the next answer' : 'Context size not reported')
   const pop = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => { if (anchor) {enter(pop.current)} }, [anchor])
   const track = (cls: string) => <span className={cls}><i data-k="chat" style={{width:pct + '%'}}/></span>
+  const mark = canCompact && !!size && <em className="cx-limit" aria-hidden="true"/>
   return <>
-    <button type="button" className="cx-edge" data-act="usage" aria-expanded={!!anchor} data-level={level} aria-label={label} aria-haspopup="dialog"
-      onClick={e => {expand(false); open(anchor ? null : e.currentTarget)}}>{track('cx-edge__t')}</button>
+    <button type="button" className="cx-edge" data-act="usage" aria-expanded={!!anchor} data-level={level} data-pack={compacting || undefined} aria-label={label} aria-haspopup="dialog"
+      onClick={e => {expand(false); open(anchor ? null : e.currentTarget)}}>{track('cx-edge__t')}{mark}</button>
     {anchor && <Popover className="usw cxw cxw--edge" anchor={anchor} side="top" align="end" label="Context" onClose={() => open(null)}>
-      <div ref={pop} className="us cx-pop" data-style="edge" data-level={level}>
+      <div ref={pop} className="us cx-pop" data-style="edge" data-level={level} data-pack={compacting || undefined}>
         <div className="cx-pop__h"><b>Context</b><span>{state}</span></div>
-        {measured && <div className="cx-big" role="img" aria-label={label}>{track('cx-big__t')}
+        {measured && <div className="cx-big" role="img" aria-label={label}><span className="cx-big__w">{track('cx-big__t')}{mark}</span>
           <span className="cx-big__s"><span>0</span><span>{short(size)} tokens</span></span></div>}
         <ul className="cx-legend">
           {measured && <li data-k="chat"><i/><span>This chat</span><b>{short(used)}</b></li>}
@@ -43,7 +48,12 @@ export const Usage = memo(function Usage({ chatId }: { chatId:string }) {
             <i/><span>{names[p.kind]}</span><b>{short(p.characters)} chars</b></li>)}
           {measured && <li data-k="free"><i/><span>Free</span><b>{short(free)}</b></li>}
         </ul>
-        {pct >= 80 && <p className="us__warn">Start fresh and keep this chat. <button type="button" data-act="new-chat"
+        {canCompact && <>
+          <p className="us__note">{size || data.data?.compacted ? 'At 80% it compacts itself, between answers.' : 'It compacts itself at about 80%.'} The messages stay on the page.</p>
+          <button type="button" className="btn line sm us__pack" data-act="compact" disabled={compacting}
+            onClick={() => {open(null);void compactChat(chatId)}}><Icon name="shrink"/>{compacting ? 'Compacting…' : 'Compact now'}</button>
+        </>}
+        {!canCompact && pct >= 80 && <p className="us__warn">Start fresh and keep this chat. <button type="button" data-act="new-chat"
           onClick={() => {open(null);openChat()}}>New chat</button></p>}
         <button type="button" className="us__more" data-act="usage-more" aria-expanded={details} onClick={() => expand(!details)}>
           {details ? 'Hide details' : 'Details'}<Icon name="chevron-down"/></button>

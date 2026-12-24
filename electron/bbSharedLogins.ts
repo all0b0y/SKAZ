@@ -87,6 +87,9 @@ async function owns(path: string, profile: string) {
   try { return record(JSON.parse(await readFile(join(path, OWNER), 'utf8')))?.profile === profile; } catch { return false; }
 }
 
+/** Hermes compacts by itself from half of a large window on. SKAZ does it at 80%, between answers. */
+export const HERMES_COMPRESSION = { threshold: 0.8 };
+
 // The managed policy already limits the tools. Repeat the limits in the profile: a gateway of the
 // user's own that serves every profile does not read SKAZ's policy folder.
 async function limitTools(path: string) {
@@ -95,6 +98,7 @@ async function limitTools(path: string) {
   const limits = {
     platform_toolsets: { acp: ['no_mcp'] },
     agent: { coding_context: 'off', disabled_toolsets: ['web', 'search', 'browser', 'x_search', 'youtube'] },
+    compression: HERMES_COMPRESSION,
   };
   const lines = Object.entries(limits).filter(([key]) => !new RegExp('^' + key + ':', 'mu').test(text))
     .map(([key, value]) => key + ': ' + JSON.stringify(value) + '\n');

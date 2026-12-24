@@ -134,6 +134,12 @@ export function hasLiveSkazMcpGrant(dataDir: string, threadId: string): boolean 
   return Boolean(existing && typeof existing.expiresAtMs === 'number' && existing.expiresAtMs > Date.now());
 }
 
+/** The session rules this thread's agent works with. */
+export function skazMcpInstructions(dataDir: string, threadId: string): string | undefined {
+  const file = grantPath(dataDir, threadId, false);
+  return (file ? readRecord(file) : null)?.instructions;
+}
+
 /**
  * The grant to write while the provider session keeps running: the new access data with the rules that session
  * started with, so the change is still detected (and the session restarted) once it is idle.

@@ -30,7 +30,8 @@ interface FeatureOptions {
 }
 
 export function startBbFeatures({ bootstrap, backend, profileDirectory, expectedId, invalidate, consumeTarget, onAccountsChanged, warn }: FeatureOptions) {
-  const activity = createChatActivity(bootstrap, (...change) => { invalidate(...change); history.wake(); });
+  const activity = createChatActivity(bootstrap, (...change) => { invalidate(...change); history.wake(); },
+    (chatId) => { void chats.settled(chatId); });
   const chats = createProductBbChatService({
     bootstrap, backend, warn, observe:activity.observe, journalPath: path.join(profileDirectory, 'bb-chat-outbox.sqlite'),
   });
