@@ -1,11 +1,10 @@
-"""What an Explore agent can call: look into topics, read a paper, keep the dossier of its own topic.
+"""What an Explore agent can call: look into topics, and for a specialist read a paper and keep its dossier.
 
 Papers and dossiers are data for the agent. Only the specialist writes, and only into its own dossier; every
 line it changes can be brought back by the user.
 """
 from __future__ import annotations
 
-from collections import OrderedDict
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, Self
 
@@ -25,8 +24,8 @@ from ..api.schemas_topics import (
     KbTopicPapersShow,
 )
 from ..errors import KnowledgeError
-from ..science.protocols import ScienceConsentRequired, ScienceDailyLimit, ScienceStop
-from .reading import FULL_TEXT_KINDS, is_real_abstract
+from .paper_texts import PaperTexts
+from .reading import is_real_abstract
 from .topics import TopicDesk
 
 if TYPE_CHECKING:
@@ -35,13 +34,10 @@ if TYPE_CHECKING:
 TOPICS = "skaz_topics"
 TOPIC_PAPER = "skaz_topic_paper"
 TOPIC_NOTE = "skaz_topic_note"
-READ_TOOLS = frozenset({TOPICS, TOPIC_PAPER})
 
 PAPERS_AT_ONCE = 25
 #: Characters of a paper in one reading. The next part comes with ``offset``.
 TEXT_CHARS = 24_000
-#: Full texts kept in memory, so reading on does not download the paper again.
-KEPT_TEXTS = 8
 
 
 class TopicsArgs(_Args):
@@ -123,13 +119,13 @@ def paper_line(paper: KbFinding) -> dict[str, Any]:
 
 
 class ExploreTools:
-    def __init__(self, desk: TopicDesk, ref: Callable[[str], RunRef | None],
+    def __init__(self, desk: TopicDesk, texts: PaperTexts, ref: Callable[[str], RunRef | None],
                  own_topic: Callable[[str], str | None]) -> None:
         self.desk = desk
+        self.texts = texts
         self._ref = ref
         #: chat id → the topic whose specialist this chat is, or ``None``.
         self._own_topic = own_topic
-        self._texts: OrderedDict[str, tuple[str, str | None]] = OrderedDict()
 
     def tools(self) -> tuple[SkazTool, ...]:
         return (
@@ -194,7 +190,7 @@ class ExploreTools:
         if paper.material_id is not None:
             return {**card, "read": "abstract" if abstract else "nothing", "abstract": abstract,
                     "note": "The paper is in the user's Materials: read it with skaz_read_material."}
-        full, why = (None, None) if args.abstract_only else await self._full_text(work.id)
+        full, why = (None, None) if args.abstract_only else await self.texts.full(work.id)
         if full is None:
             return {**card, "read": "abstract" if abstract else "nothing", "abstract": abstract,
                     **({"note": why} if why else {})}
@@ -203,30 +199,6 @@ class ExploreTools:
         end = args.offset + len(part)
         return {**card, "read": "full text", "text_source": url, "text": part, "characters": len(text),
                 **({"next_offset": end} if end < len(text) else {})}
-
-    async def _full_text(self, work_id: str) -> tuple[tuple[str, str | None] | None, str | None]:
-        """The text, or why there is only the abstract."""
-        if work_id in self._texts:
-            self._texts.move_to_end(work_id)
-            return self._texts[work_id], None
-        closed = "The user has not allowed the paper catalogues, so only the abstract is here."
-        science = self.desk.funnel.science
-        if science is None or not await self.desk.funnel.science_enabled():
-            return None, closed
-        try:
-            text = await science.read_text(work_id)
-        except ScienceConsentRequired:
-            return None, closed
-        except ScienceDailyLimit:
-            return None, "The daily limit of the catalogue is used up, so only the abstract is here."
-        except (ScienceStop, KnowledgeError):
-            return None, "The full text could not be opened now. This is the abstract."
-        if text.kind not in FULL_TEXT_KINDS or not text.text.strip():
-            return None, "There is no free full text. This is the abstract."
-        self._texts[work_id] = text.text, text.source_url
-        if len(self._texts) > KEPT_TEXTS:
-            self._texts.popitem(last=False)
-        return self._texts[work_id], None
 
     async def _note(self, context: ToolContext | None, args: TopicNoteArgs) -> dict[str, Any]:
         ref = await disk_call(self._active, context)

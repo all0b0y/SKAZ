@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { go, Icon } from '../core';
-import { Face } from '../shared/face/Face';
+import { Face, FaceSpot } from '../shared/face/Face';
 import type { KbTopic } from '../types';
 import type { MenuAt } from './TopicMenu';
 import { daysSince, lastTouched, splitTopics } from './topics';
@@ -28,10 +28,11 @@ export function TopicList({ topics, archived, current, glad, menu }: Props) {
   const news = topics?.filter(topic => topic.counts.new && !fresh.has(topic.id)) ?? [];
   if (news.length) {keep(new Set([...fresh, ...news.map(topic => topic.id)]));}
   const { open, quiet } = splitTopics(topics ?? [], fresh);
-  const row = (topic: KbTopic) => <button type="button" key={topic.id} className="sd-row x-tr" data-topic={topic.id} aria-current={current === topic.id || undefined}
-    onClick={() => go('explore', { t: topic.id })} onContextMenu={event => { event.preventDefault(); menu({ topic, anchor: event.currentTarget }); }}>
+  const row = (topic: KbTopic) => <div className="fc-own" key={topic.id} onContextMenu={event => { event.preventDefault(); menu({ topic, anchor: event.currentTarget }); }}>
+    <button type="button" className="sd-row x-tr" data-topic={topic.id} aria-current={current === topic.id || undefined} onClick={() => go('explore', { t: topic.id })}>
     <Face look={topic.face} size={24} mood={topic.state === 'searching' ? 'search' : glad.has(topic.id) ? 'happy' : topic.archived ? 'sleep' : 'idle'} live={topic.state === 'searching'}/>
-    <span className="t">{topic.title}</span>{note(topic)}</button>;
+    <span className="t">{topic.title}</span>{note(topic)}</button>
+    <FaceSpot topicId={topic.id} name={topic.title}/></div>;
   const found = words ? [...open, ...quiet].filter(matches) : open;
   const old = archived.filter(topic => !words || matches(topic));
   return <>

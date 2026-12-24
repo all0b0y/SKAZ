@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { get, Icon, useData } from '../core';
 import { Face, useMainFace } from '../shared/face/Face';
+import { chooseFace } from '../shared/face/looks';
 import type { Mood } from '../shared/face/looks';
 import type { KbAreaMap, KbMentions, KbTopic } from '../types';
-import { FaceDialog } from './FaceDialog';
 import { Guests } from './GuestCanvas';
 import { useTyping } from './Perched';
 import { Numbers } from './Numbers';
@@ -30,7 +30,6 @@ export function Entrance({ composer, topics, mood, start, shown }: Props) {
   const look = useMainFace();
   const face = useRef<HTMLButtonElement>(null);
   const [typingHost, typing] = useTyping();
-  const [choosing, choose] = useState(false);
   const [, hide] = useState(0);
   const overview = useOverview();
   const hints = useHints().filter(hint => !declined.has(hint.q)).slice(0, 3);
@@ -38,7 +37,7 @@ export function Entrance({ composer, topics, mood, start, shown }: Props) {
   return <div className="pg x-start"><div className="pg-in">
     <section className="x-hero">
       <Guests face={face} field={typingHost}/>
-      <button type="button" ref={face} className="x-hero__f" aria-label="Change the character" title="Change the character" onClick={() => choose(true)}>
+      <button type="button" ref={face} className="x-hero__f" aria-label="Change the character" title="Change the character" onClick={() => chooseFace()}>
         <Face look={look} size={168} born mood={mood === 'idle' && typing ? 'listen' : mood}/></button>
       <div className="x-hero__c" ref={typingHost}>{composer}</div>
       {!!hints.length && <ul className="x-hints" aria-label="Suggestions">{hints.map(hint => <li key={hint.q}>
@@ -48,5 +47,5 @@ export function Entrance({ composer, topics, mood, start, shown }: Props) {
     </section>
     {!!topics?.length && overview.data && <Numbers topics={topics} overview={overview.data}/>}
     {overview.error && <p role="alert">{overview.error.message} <button type="button" className="btn line sm" onClick={overview.reload}>Retry</button></p>}
-  </div>{choosing && <FaceDialog look={look} close={() => choose(false)}/>}</div>;
+  </div></div>;
 }

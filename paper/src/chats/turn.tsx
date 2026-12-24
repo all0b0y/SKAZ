@@ -7,6 +7,7 @@ import { PlanHistory } from '../composer/Plan'
 import { Fragment, memo, useId, useMemo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Icon, mark, openReader, report } from '../core'
+import { useBeside } from './beside'
 import { lastWorkAt, useClockTick, useWorkStatus } from './activity'
 import type { WorkTiming } from './activity'
 import type { BbChatMessage, BbChatSnapshot, KbMessageInput, KbMessagePart, KbWebLink } from '../types'
@@ -117,6 +118,10 @@ const TOOL_ICON: ReadonlyArray<[string, string]> = [
   ['skaz_topics', 'compass'],
   ['skaz_topic_paper', 'file-text'],
   ['skaz_topic_note', 'file-pen'],
+  ['skaz_topic_action', 'list-checks'],
+  ['skaz_ask_specialist', 'message-circle'],
+  ['skaz_open_topic', 'arrow-right'],
+  ['skaz_agent_chat', 'eye'],
   ['skaz_list_materials', 'file-text'],
   ['skaz_list_folders', 'folder'],
   ['skaz_recent_speech', 'mic'],
@@ -342,8 +347,10 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
 }
 
 function Question({ message }: { message: BbChatMessage }) {
+  const noteOf = useBeside()?.note
   const unavailable = 'bbInputUnavailable' in message && message.bbInputUnavailable === true
   const text = unavailable ? '' : textOf(message)
+  const note = text ? noteOf?.(text) : undefined
   const copyValue = unavailable ? '' : copyTextOfQuestion(message)
   const mentions = message.input?.mentions ?? []
   const content: Array<ReactNode> = []
@@ -357,6 +364,7 @@ function Question({ message }: { message: BbChatMessage }) {
       data-type={ref.type === 'page' ? 'wiki' : ref.type} onClick={() => linkTo(ref)}>{label}</button>)
     offset = at + label.length
   }
+  if (note) {return <div data-message-id={message.id}>{note}</div>}
   return <div className="msg msg--user" data-message-id={message.id}>
     <div className="prompt-bubble">
     {unavailable && <div role="status">Message details are unavailable. Reload this chat to retry.</div>}
@@ -398,6 +406,8 @@ function Attachments({input,parts,names}: {names?:BbChatMessage['bbFiles']; inpu
 type TurnProps = {
   pendingDecisions?: Decisions
   papers?: Array<{id:string; found:number}>
+  /** What SKAZ did for this message. */
+  steps?: ReactNode
   onStop?: () => void
   plan?: BbChatSnapshot['plan']; retryFailed?: boolean
   questions?: ReadonlyArray<PaperQuestion>; followUp?: FollowUp; sendMessage?: FollowUp
@@ -418,7 +428,7 @@ function RepeatQuestion({input, send}: {input:string; send:FollowUp}) {
   </button>
 }
 
-export const TurnView = memo(function TurnView({ papers, turn, index, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, pendingDecisions, retry, retryFailed, questions, followUp, sendMessage, onStop, plan }: TurnProps) {
+export const TurnView = memo(function TurnView({ papers, steps: done, turn, index, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, pendingDecisions, retry, retryFailed, questions, followUp, sendMessage, onStop, plan }: TurnProps) {
   const steps = turn.answers.flatMap(row => stepsFor(row, !!live))
   const finals = useMemo(() => turn.answers.map(finalMessage),[turn.answers])
   const answer = finals.at(-1)
@@ -571,6 +581,7 @@ export const TurnView = memo(function TurnView({ papers, turn, index, last, chat
     style={last ? undefined : { contentVisibility: 'auto', containIntrinsicSize: 'auto 280px' }}>
     {question && <Question message={question} />}
     {writable && question && <ToolSetup text={textOf(question)} sent/>}
+    {done}
     <div className="msg msg--asst" data-message-id={answer?.id}>
       {hidden ? <div className="stopped" role="status">{ru()
         ? 'Ответ скрыт. Изменился доступ или недоступны исходные данные.'
@@ -608,6 +619,7 @@ export const TurnView = memo(function TurnView({ papers, turn, index, last, chat
 export type Pending = { input?: KbMessageInput; text: string; begin: number; started: number; shownMs?: number; previous?: string; agent?: string; sending?: boolean }
 
 export function PendingTurn({ pending, frozen, onStop }: { pending: Pending; frozen?: boolean; onStop?: () => void }) {
+  const note = useBeside()?.note?.(pending.text)
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => {
       if (pending.shownMs !== undefined || isPageHidden()) {return}
@@ -617,7 +629,7 @@ export function PendingTurn({ pending, frozen, onStop }: { pending: Pending; fro
     return () => cancelAnimationFrame(frame)
   }, [pending])
   return <article className="turn is-last is-live">
-    <div className="msg msg--user"><div className="prompt-bubble"><p className="q">{pending.text}</p><Attachments input={pending.input}/><Quotes input={pending.input}/></div></div>
+    {note ?? <div className="msg msg--user"><div className="prompt-bubble"><p className="q">{pending.text}</p><Attachments input={pending.input}/><Quotes input={pending.input}/></div></div>}
     <div className="msg msg--asst">{frozen
       ? <span className="th__label" role="status"><WorkMark/> {ru() ? 'Останавливаю…' : 'Stopping…'}</span>
       : <Trace started={pending.started} agent={pending.agent} sending={pending.sending ?? false} live steps={[]} onStop={onStop} />}</div>

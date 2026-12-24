@@ -91,6 +91,10 @@ function read(): FaceLook {
     return isLook(saved) ? { shape: saved.shape, color: saved.color, eyes: saved.eyes } : first;
   } catch { return first; }
 }
+declare global { interface WindowEventMap { 'paper:face': CustomEvent<{ topicId?: string }> } }
+/** Opens the look of a topic's specialist, or without a topic that of the agent. Explore shows the dialog, so it has to be open. */
+export function chooseFace(topicId?: string) { window.dispatchEvent(new CustomEvent('paper:face', { detail: { topicId } })); }
+
 let main = read();
 const listeners = new Set<() => void>();
 export const mainFace = {

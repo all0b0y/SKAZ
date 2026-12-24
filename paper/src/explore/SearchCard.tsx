@@ -17,7 +17,12 @@ const kept = (n: number) => n === 1 ? 'one was new to you' : n + ' were new to y
 /** A search that works or waits is followed step by step. A finished one is told by its numbers. */
 function useProgress(search: KbSearch) {
   const live = running(search) || search.state === 'paused' || search.state === 'error';
-  const { data, error, reload } = useData(live ? 'explore:run:' + search.id : null, () => get<KbFunnelRun>(runPath(search.id)));
+  const run = useFollowedRun(live ? search.id : undefined, running(search));
+  return live ? run : undefined;
+}
+/** `expected`: the page still believes that it runs, so its end is news for the topics. */
+export function useFollowedRun(id: string | undefined, expected = false) {
+  const { data, error, reload } = useData(id ? 'explore:run:' + id : null, () => get<KbFunnelRun>(runPath(id ?? '')));
   const found = data?.counters.new;
   const before = useRef(found);
   useEffect(() => {
@@ -25,14 +30,14 @@ function useProgress(search: KbSearch) {
     if (found && before.current !== undefined && before.current !== found) {invalidate('explore:topic-papers:');}
     before.current = found;
   }, [found]);
-  const over = data && !running(data) && running(search);
+  const over = data && !running(data) && expected;
   useEffect(() => {
     if (over) {refreshTopics(); return;}
     if (!data || !running(data) || error) {return;}
     const timer = setTimeout(reload, 1500);
     return () => clearTimeout(timer);
   }, [data, error, over, reload]);
-  return live ? data : undefined;
+  return data;
 }
 
 /** The first line about a paper: what is new in it for this library, else what it is about. */

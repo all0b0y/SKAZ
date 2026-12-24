@@ -1,5 +1,6 @@
 import type { Page } from 'playwright';
 import { studyTest as test, expect } from './fixture';
+import { installExploreChats, seedCalls } from './exploreChat';
 import { openFoundByChats } from './navigate';
 import { CHANNELS } from '../../electron/channels';
 import type { BridgeRequest, KbFindings, KbTopicPage, KbTopics } from '../src/types';
@@ -185,6 +186,151 @@ test('the agent and a topic get their own characters and keep them', async ({ pa
   await dialog.getByRole('group', { name: 'Eyes' }).getByRole('button').nth(3).click();
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect.poll(async () => (await pageOf(page, 'Blue light')).topic.face.eyes).toBe('big');
+});
+
+test('a small character opens its own look, and the rest of its row still opens the topic', async ({ page }) => {
+  await openExplore(page);
+  const dialog = page.getByRole('dialog');
+  const shape = async (n: number) => {
+    await dialog.getByRole('group', { name: 'Shape' }).getByRole('button').nth(n).click();
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  const face = async (title: string) => (await pageOf(page, title)).topic.face.shape;
+  const other = await face('Leaf shape');
+  await page.getByRole('button', { name: 'Change the character of «Blue light»' }).click();
+  await expect(dialog).toContainText('Character of «Blue light»');
+  await shape(5);
+  await expect.poll(() => face('Blue light')).toBe('clover');
+  // Nothing was opened, and the other topic kept its look.
+  await expect(page.locator('.x-hero')).toBeVisible();
+  expect(await face('Leaf shape')).toBe(other);
+  const main = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('ace')).map(key => localStorage.getItem(key)).join(' '));
+  const before = await main();
+  await page.locator('.x-title').getByRole('button', { name: 'Change the character' }).click();
+  await expect(dialog).toContainText('Your agent’s character');
+  await shape(5);
+  expect(await main()).toMatch(/clover/);
+  expect(await main()).not.toBe(before);
+  await page.locator('.sb-nav .fc-spot').click();
+  await shape(3);
+  expect(await main()).not.toMatch(/clover/);
+  await openTopic(page, 'Blue light');
+  await page.locator('.x-perch').getByRole('button').click();
+  await expect(dialog).toContainText('Character of «Blue light»');
+  await shape(2);
+  await expect.poll(() => face('Blue light')).not.toBe('clover');
+  // From another section the icon is only the way to Explore.
+  await page.locator('[data-rail=wiki]').click();
+  await expect(page.locator('.sb-nav .fc-spot')).toHaveCount(0);
+});
+
+const turnWith = (page: Page, text: string) => page.locator('.turn').filter({ hasText: text });
+test('what the agent did stands under each message, is saved, undone and leads to the topic', async ({ app, page, dir }) => {
+  const main = await installExploreChats(app, page);
+  const start = Date.now() - 100_000;
+  await seedCalls(dir, 'steps', main, start);
+  await app.evaluate((_electron, at) => ['What about evenings?', 'And in the morning?', 'Pin it and look for more', 'Where did we stop?']
+    .forEach((text, i) => globalThis.exploreChats.ask(text, at + i * 10_000)), start);
+  await page.locator('[data-rail=explore]').click();
+  const first = turnWith(page, 'What about evenings?');
+  const card = first.locator('.x-call');
+  await expect(card).toHaveCount(1);
+  await expect(card).toContainText('Answered by a copy of Blue light. The copy is gone, the topic didn’t change.');
+  await expect(card.getByRole('region', { name: 'From the papers' })).toContainText('Evening light moved sleep by 38 minutes.');
+  await expect(card.getByRole('region', { name: 'SKAZ’s inference' })).toContainText('proves nothing');
+  // Only the passage that was not found is marked, and an abstract is not passed off as the paper.
+  await expect(card.getByText('SKAZ did not find this passage')).toHaveCount(1);
+  await expect(card).toContainText('Read only as an abstract: «Observing Blue light»');
+  await expect(card.locator('[data-act=x-discuss]')).toHaveText('Go to the topic');
+  await expect(turnWith(page, 'And in the morning?').locator('[data-act=x-discuss]')).toHaveText('Question 3 in a row · go to the topic');
+
+  const notes = async () => (await pageOf(page, 'Blue light')).notes.map(note => [note.kind, note.author]);
+  expect(await notes()).toEqual([]);
+  await card.locator('[data-act=x-save]').click();
+  await expect(card).toContainText('In the dossier');
+  expect(await notes()).toEqual([['saved', 'user']]);
+  await card.locator('[data-act=x-undo]').click();
+  await expect(card.locator('[data-act=x-save]')).toBeVisible();
+  expect(await notes()).toEqual([]);
+
+  const third = turnWith(page, 'Pin it and look for more');
+  const pinned = third.locator('.x-act').filter({ hasText: 'Pinned «Leaf shape»' });
+  await pinned.locator('[data-act=x-undo]').click();
+  await expect(pinned).toContainText('undone');
+  await expect(pinned.locator('[data-act=x-undo]')).toHaveCount(0);
+  // The agent cannot open the catalogues by itself. Without the permission nothing starts.
+  await third.locator('[data-act=x-allow]').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Search for «melatonin in the evening»');
+  await dialog.getByText('Cancel').click();
+  await expect(third.locator('[data-act=x-allow]')).toBeVisible();
+
+  const search = third.locator('.x-call[data-kind=search]');
+  await expect(search).toContainText('Created the topic «Leaf shape» and gave the task to its specialist');
+  await expect(search.locator('[data-act=x-go]')).toHaveText('Discuss in the topic');
+
+  const last = turnWith(page, 'Where did we stop?');
+  await expect(last.getByRole('button', { name: 'Leaf shape' })).toBeVisible();
+  await last.getByRole('button', { name: 'Go to «Blue light»' }).click();
+  // The specialist gets the note and begins. It does not look like the user's own words.
+  const note = page.locator('.tp-chat .x-note');
+  await expect(note).toContainText('We stopped at evening light.');
+  await expect(page.locator('.tp-chat .prompt-bubble')).toHaveCount(0);
+  await expect(page.locator('.tp-chat .turn')).toHaveCount(1);
+  await note.getByRole('button', { name: 'Correct the note' }).click();
+  await note.getByLabel('Note for the specialist').fill('We stopped at mornings.');
+  await note.getByLabel('Note for the specialist').press('Enter');
+  await expect(note).toHaveCount(2);
+  await expect(note.last()).toContainText('We stopped at mornings.');
+  const said = await app.evaluate(() => globalThis.exploreChats.said);
+  expect(said.map(one => one.text)).toEqual(['We stopped at evening light.', 'We stopped at mornings.']);
+  expect(new Set(said.map(one => one.chatId)).size).toBe(1);
+  expect(said[0]?.chatId).not.toBe(main);
+  // Back at the agent the way is told, and nobody is moved a second time.
+  await page.locator('.x-back').click();
+  await expect(turnWith(page, 'Where did we stop?')).toContainText('Moved to the topic Blue light');
+  await expect(page.locator('.tp')).toHaveCount(0);
+  // Undo takes the search back, and the topic that began with it.
+  await search.locator('[data-act=x-undo]').click();
+  await expect(topics(page)).toHaveCount(1);
+  await expect(third).toContainText('Search for «Leaf shape» · undone');
+  await page.getByRole('button', { name: 'Clean window' }).click();
+  await expect(page.locator('.x-hero')).toBeVisible();
+  await expect(page.locator('.x-call')).toHaveCount(0);
+  await expect(topics(page)).toHaveCount(1);
+});
+
+test('a copy answers while the agent waits, and the screen follows a move the user asked for', async ({ app, page, dir }) => {
+  const main = await installExploreChats(app, page);
+  await page.locator('[data-rail=explore]').click();
+  await expect(page.locator('.x-hero')).toBeVisible();
+  const start = Date.now();
+  await seedCalls(dir, 'asking', main, start);
+  await app.evaluate((_electron, at) => globalThis.exploreChats.ask('What about evenings?', at, 'mcp__skaz__skaz_ask_specialist'), start - 1000);
+  const card = page.locator('.x-call[data-kind=ask]');
+  await expect(card).toContainText('A copy of Blue light is reading the papers of the topic…');
+  // The agent has not moved on yet: the answer of the copy is shown as soon as it is there.
+  await seedCalls(dir, 'answered', main, start);
+  await expect(card).toContainText('Evening light moved sleep by 38 minutes.');
+  await seedCalls(dir, 'go', main, Date.now());
+  await app.evaluate(() => {
+    globalThis.exploreChats.step('mcp__skaz__skaz_open_topic', 'done');
+    globalThis.exploreChats.finish('Its specialist goes on there.');
+  });
+  await expect(page.locator('.tp-chat .x-note')).toContainText('Begin with evening light.');
+  await expect.poll(() => app.evaluate(() => globalThis.exploreChats.said.map(one => one.text))).toEqual(['Begin with evening light.']);
+});
+
+test('a question from the left menu goes to the agent, twice when it is asked twice', async ({ app, page }) => {
+  const main = await installExploreChats(app, page);
+  for (const times of [1, 2]) {
+    await page.locator('[data-rail=wiki]').click();
+    await page.getByRole('textbox', { name: 'Ask Explore' }).fill('Where did we stop?');
+    await page.getByRole('textbox', { name: 'Ask Explore' }).press('Enter');
+    await expect(page.locator('.prompt-bubble')).toHaveCount(times);
+    await expect.poll(() => app.evaluate(() => globalThis.exploreChats.said)).toEqual(Array.from({ length: times }, () => ({ chatId: main, text: 'Where did we stop?' })));
+  }
 });
 
 test('with the panel folded the topics open from the top bar, and a narrow window shows one side at a time', async ({ page }) => {

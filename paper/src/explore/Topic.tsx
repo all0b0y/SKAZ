@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { askHere, BesideContext } from '../chats/beside';
 import type { Beside, Card } from '../chats/beside';
 import { OwnChat } from '../chats';
-import { go, Icon, Popover, report, send } from '../core';
+import { go, Icon, Popover, report, send, useLook } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
 import { Face, useMainFace } from '../shared/face/Face';
+import { tint } from '../shared/face/looks';
 import type { Mood } from '../shared/face/looks';
 import { isPageHidden } from '../shared/visibility';
 import type { KbTopicPage } from '../types';
+import { callCards, HandNote } from './Calls';
+import { useCalls, useHandoffs } from './callData';
 import type { Allow } from './consent';
 import { findingPath, isAdded, isAside, isOpen, useDecide } from './decide';
 import { DossierPane } from './DossierPane';
@@ -17,6 +20,7 @@ import type { Pane } from './panes';
 import { PaperPane } from './PaperPane';
 import { Perched } from './Perched';
 import { useQuestion } from './questions';
+import { reveal, wasLed } from './reveal';
 import { SearchCard } from './SearchCard';
 import type { MenuAt } from './TopicMenu';
 import { daysSince, lastTouched, refreshTopics, useTopic, useTopicChat, useTopicPapers } from './topics';
@@ -63,6 +67,8 @@ function Loaded({ page, glad, allow, start, busy, menu, menuOpen }: Props) {
   const items = useMemo(() => papers.data ?? [], [papers.data]);
   const decide = useDecide(allow);
   const ask = useQuestion(topic);
+  const { calls, stepped } = useCalls(chat.id);
+  const { notes: handed, hand } = useHandoffs(topic.id);
   const look = useMainFace();
   const frame = useRef<HTMLDivElement>(null);
   const [pane, setPane] = useState(() => paneOf(topic.id));
@@ -70,6 +76,11 @@ function Loaded({ page, glad, allow, start, busy, menu, menuOpen }: Props) {
   const [list, showList] = useState<HTMLElement>();
   const [opened] = useState(() => ({ at: Date.now(), away: daysSince(lastTouched(topic)) >= 1 && notes.length > 0 }));
   useSeen(papers.data);
+  const { theme, motion } = useLook();
+  const colour = tint(topic.face.color, theme === 'dark');
+  useLayoutEffect(() => {
+    if (wasLed(topic.id) && motion === 'full' && frame.current) {return reveal(frame.current, colour);}
+  }, [topic.id, motion, colour]);
 
   const show = useCallback((next: Pane | null) => { keepPane(topic.id, next); setPane(next); }, [topic.id]);
   const open = useCallback((id: string) => { showList(undefined); show({ kind: 'paper', id }); }, [show]);
@@ -97,14 +108,17 @@ function Loaded({ page, glad, allow, start, busy, menu, menuOpen }: Props) {
   const mood: Mood = topic.state === 'searching' ? 'search' : glad ? 'happy' : 'idle';
   const cards: Array<Card> = searches.map(search => ({ key: search.id, at: Date.parse(search.created_at),
     node: <SearchCard search={search} items={items} current={paper?.work.id} decide={decide} allow={allow} open={open}/> }));
+  cards.push(...callCards(calls?.filter(call => call.kind === 'peek'), [topic], allow));
   cards.sort((a, b) => a.at - b.at);
-  if (opened.away) {cards.push({ key: 'recap', at: opened.at, node: <Recap page={page} ask={ask}/> });}
+  // With a note the specialist itself begins.
+  if (opened.away && !handed?.some(item => Date.parse(item.created_at) > opened.at - 60_000)) {cards.push({ key: 'recap', at: opened.at, node: <Recap page={page} ask={ask}/> });}
   const names = useMemo(() => paperNames(items), [items]);
   const beside: Beside = {
     focus: used, used: () => engage(true), open: id => { if (id) {chat.moved(id);} },
     placeholder: 'Ask about this topic…', context: paper && { open_paper_id: paper.work.id }, cards, without: WITHOUT,
+    stepped, hand, note: text => { const from = handed?.find(item => item.texts.includes(text)); return from && <HandNote key={text} topicId={topic.id} note={from} text={text}/>; },
     papers: { names, open }, find: { usual: topic.ask || topic.title, busy, start }, dossier: () => show({ kind: 'dossier' }),
-    perch: doing => <Perched look={topic.face} doing={doing} mood={mood}/>,
+    perch: doing => <Perched look={topic.face} topicId={topic.id} doing={doing} mood={mood}/>,
   };
   return <div className="tp" ref={frame}><div className="tp-in" data-pane={paper ? 'paper' : pane?.kind === 'dossier' ? 'dossier' : undefined}>
     <div className="tp-chat">

@@ -76,6 +76,7 @@ from .knowledge.wiki.service import WikiService
 from .knowledge.wiring import McpGrants, wire_fixes_offer, wire_speech, wire_wiki
 from .knowledge.wiring import wire as wire_knowledge
 from .live_store import LiveStore
+from .native_io import disk_call
 from .native_stream import NativeStream
 from .schemas import CLOUD_PROVIDERS, Settings, Task
 from .secrets import FileSecretStore, SecretStore
@@ -386,15 +387,38 @@ class Runtime:
 
     def _wire_explore_topics(self) -> None:
         """Topics of Explore and what their two agents may do in a chat."""
+        from .knowledge.explore.actions import AgentActions
         from .knowledge.explore.agent_tools import ExploreTools
+        from .knowledge.explore.calls import CallStore
         from .knowledge.explore.discuss import chat_engine
+        from .knowledge.explore.main_tools import MainTools
+        from .knowledge.explore.paper_texts import PaperTexts
+        from .knowledge.explore.specialist_copy import SpecialistCopy
         from .knowledge.explore.topics import TopicDesk
         from .knowledge.mcp.bb_explore import ExploreTurns, own_topic
 
         self.kb_topics = TopicDesk(self.kb_explore, engine=lambda: chat_engine(self.kb_chats))
-        self.kb_explore_turns = ExploreTurns(self.kb_topics)
-        self.kb_bb_mcp.register_explore_tools(ExploreTools(
-            self.kb_topics, self.kb_bb_mcp.product_ref, lambda chat_id: own_topic(self.kb, chat_id)).tools())
+        texts = PaperTexts(self.kb_explore)
+        calls = CallStore(self.kb.db)
+        calls.recover()
+        self.kb_calls = AgentActions(
+            self.kb_topics, calls,
+            SpecialistCopy(self.kb_topics, texts, lambda: self.kb_background_agents), self._remove_material)
+        self.kb_explore_turns = ExploreTurns(self.kb_topics, calls)
+
+        def topic_of(chat_id: str) -> str | None:
+            return own_topic(self.kb, chat_id)
+
+        mcp = self.kb_bb_mcp
+        mcp.register_explore_tools((
+            *ExploreTools(self.kb_topics, texts, mcp.product_ref, topic_of).tools(),
+            *MainTools(self.kb_calls, mcp.turn_ref, mcp.turn_request, topic_of).tools()))
+
+    async def _remove_material(self, material_id: str) -> None:
+        """As the user deletes it in Materials: a running import stops first."""
+        await disk_call(self.kb_wiki.check_deletable, material_id)
+        await self.kb_speech.release_deleted(material_id)
+        await disk_call(self.kb_wiki.delete_material, material_id)
 
     def _site_is_blocked(self, chat_id: str, url: str) -> bool:
         rules = self.kb_web.current(chat_id) if self.kb_web.current is not None else None

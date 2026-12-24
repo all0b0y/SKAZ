@@ -13,7 +13,7 @@ import { ChangeDialog, ExportDialog, Overview } from './dialogs'
 import { FindBar, useHistory } from './history'
 import { Compaction, compactionsOf } from './compaction'
 import { archiveConversation, asTurns, chatRequest, engineNames, turnOrigin } from './model';
-import type { Conversation, Draft, Entry } from './model';
+import type { Conversation, Draft, Entry, Turn } from './model';
 import type { LiveText } from './stream'
 import { PendingTurn, TurnView } from './turn';
 import type { Pending } from './turn';
@@ -49,6 +49,12 @@ const ChatComposer = memo(function ChatComposer({chat, busy, onSend, onStop}: Do
     a.plan?.turnId === b.plan?.turnId && a.plan?.ended === b.plan?.ended &&
     (previous.busy || a.messages.at(-1)?.state === b.messages.at(-1)?.state)
 })
+
+/** Which of SKAZ's own tools the last answer has used, and how far each of them is. */
+function ownSteps(turn: Turn | undefined, live: boolean) {
+  return turn?.answers.flatMap(row => row.parts.flatMap(part =>
+    part.type === 'tool' && part.name.includes('skaz_') ? [part.name + ':' + (part.status === 'running' && !live ? 'stopped' : part.status)] : [])).join(' ') ?? ''
+}
 
 export default function Thread({ conversation, entry, live, pending, frozen, onSend, onStop }: Props) {
   const { chat, archived, retryMessageId } = conversation
@@ -121,6 +127,9 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
     } catch (error_) { report(error_) } finally { setWorking(false) }
   }
   const last = turns.at(-1)
+  const stepped = beside?.stepped
+  const steps = stepped ? ownSteps(last, answering) : ''
+  useEffect(() => { stepped?.(steps) }, [stepped, steps])
   const awaitingFirstTurn = last && !!turnOrigin(last) && turnOrigin(last) !== id
   async function retry() {
     if (locked || !writable || !retryMessageId || delivering.current) {return}
@@ -137,10 +146,16 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
   const times = turns.map(turn => Date.parse(turn.question?.created_at ?? turn.answers[0]?.created_at ?? ''))
   // While earlier messages are not loaded, neither is the place of an earlier card.
   const cards = beside?.cards?.filter(card => !history.hasOlder || !(card.at < (times[0] ?? 0)))
-  const cardsAt = (index: number) => cards?.filter(card => {
+  const cardsAt = (index: number, inside = false) => cards?.filter(card => {
+    // A step of an answer waits until its own message is on the page.
+    if (inside !== !!card.inside || (inside && pending && card.at >= pending.started)) {return false}
     const later = times.findIndex(time => card.at < time)
     return (later === -1 ? count : later) === index
   }).map(card => <Fragment key={card.key}>{card.node}</Fragment>)
+  const stepsAt = (index: number) => {
+    const found = cardsAt(index + 1, true)
+    return found?.length ? found : undefined
+  }
   const open = (name: 'export' | 'rename' | 'delete') => { setMenu(undefined); setDialog(name) }
   const controls = <>
     <button type="button" className="ib" data-tip="More" data-tip-pos="below" aria-label="More" aria-haspopup="menu"
@@ -188,7 +203,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
           return <Fragment key={owner + '/' + turn.id}>
           {cardsAt(index)}
           {boundary && <ProviderBoundary engine={engine} model={model} />}
-          <TurnView turn={turn} index={index} last={latest} chatId={id} engine={engine ?? chat.engine}
+          <TurnView turn={turn} index={index} steps={stepsAt(index)} last={latest} chatId={id} engine={engine ?? chat.engine}
             papers={papers.get(turn.id)} plan={latest ? chat.plan : undefined} retryFailed={latest && !!retryMessageId}
             legacy={conversation.source === 'archive'}
             onStop={latest && writable ? onStop : undefined}

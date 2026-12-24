@@ -161,7 +161,7 @@ def test_searches_made_before_topics_become_topics() -> None:
         apply_schemas(db)
         db.executescript(
             "DROP INDEX explore_runs_topic; ALTER TABLE explore_runs DROP COLUMN topic_id;"
-            "DROP TABLE explore_notes; DROP TABLE explore_topics;"
+            "DROP TABLE explore_calls; DROP TABLE explore_notes; DROP TABLE explore_topics;"
         )
         _old_run(db, "one", "2026-01-01T00:00:00Z", query="long context", title="Long context in LLMs")
         _old_run(db, "again", "2026-02-01T00:00:00Z", query="Long Context")
@@ -175,7 +175,7 @@ def test_searches_made_before_topics_become_topics() -> None:
         for _ in range(2):  # an upgrade that was cut before its version row runs again
             db.execute("UPDATE schema_versions SET version = 4 WHERE name = 'explore'")
             apply_schemas(db)
-            assert applied_versions(db)["explore"] == 5
+            assert applied_versions(db)["explore"] == 6
             rows = db.execute("SELECT id, title, ask, created_at FROM explore_topics ORDER BY created_at")
             topics = {row[0]: tuple(row[1:]) for row in rows}
             assert list(topics.values()) == [

@@ -57,7 +57,7 @@ def make_judge(kb: KnowledgeService, registry: Callable[[], BackgroundLookup]) -
                 raise KnowledgeError("The chat of this test is gone.")
             engine_id, model, effort = chat.engine, chat.model, chat.effort
         engine = await registry().require_known(engine_id)
-        model, effort = _offered(registry(), engine_id, model, background_effort(engine_id, effort))
+        model, effort = offered(registry(), engine_id, model, background_effort(engine_id, effort))
         turn = AgentTurn(
             run_id=f"judge-{uuid.uuid4().hex[:12]}",
             messages=(TurnMessage("user", call.data),),
@@ -78,8 +78,8 @@ def make_judge(kb: KnowledgeService, registry: Callable[[], BackgroundLookup]) -
     return judge
 
 
-def _offered(registry: BackgroundLookup, engine: str, model: str | None,
-             effort: str | None) -> tuple[str | None, str | None]:
+def offered(registry: BackgroundLookup, engine: str, model: str | None,
+            effort: str | None) -> tuple[str | None, str | None]:
     """A remembered model or effort the agent no longer lists falls back to the agent's default.
 
     Only the last listing already at hand is read: an agent that lists nothing (SKAZ's own OpenCode

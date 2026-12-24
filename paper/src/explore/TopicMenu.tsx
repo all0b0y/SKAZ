@@ -2,12 +2,12 @@ import { useState } from 'react';
 import { Dialog, go, Icon, Popover, RenameBar, report, toast } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
 import { Face } from '../shared/face/Face';
+import { chooseFace } from '../shared/face/looks';
 import type { KbTopic } from '../types';
-import { FaceDialog } from './FaceDialog';
 import { archiveTopic, changeTopic, deleteTopic, mergeTopic, sortTopics } from './topics';
 
 export type MenuAt = { topic: KbTopic; anchor: HTMLElement };
-type Step = 'rename' | 'face' | 'merge' | 'delete';
+type Step = 'rename' | 'merge' | 'delete';
 
 /** Everything that can be done with a topic. What cannot be taken back is asked about first. */
 export function TopicMenu({ at, topics, current, close }: { at: MenuAt; topics: ReadonlyArray<KbTopic>; current: boolean; close: () => void }) {
@@ -17,7 +17,6 @@ export function TopicMenu({ at, topics, current, close }: { at: MenuAt; topics: 
   if (step === 'rename') {
     return <RenameBar title="Rename topic" value={topic.title} maxLength={120} onClose={close} onSave={async title => { await changeTopic(topic.id, { title }); }}/>;
   }
-  if (step === 'face') {return <FaceDialog topic={topic} look={topic.face} close={close}/>;}
   if (step === 'merge') {return <Merge topic={topic} others={sortTopics(topics).filter(row => row.id !== topic.id)} current={current} close={close}/>;}
   if (step === 'delete') {return <Remove topic={topic} leave={leave} close={close}/>;}
   const act = (work: () => Promise<KbTopic | void>) => { close(); void work().catch(report); };
@@ -25,7 +24,7 @@ export function TopicMenu({ at, topics, current, close }: { at: MenuAt; topics: 
     {!topic.archived && <button type="button" className="mi" role="menuitem" onClick={() => act(() => changeTopic(topic.id, { pinned: !topic.pinned }))}>
       <Icon name="pin"/><span className="t">{topic.pinned ? 'Unpin' : 'Pin'}</span></button>}
     <button type="button" className="mi" role="menuitem" onClick={() => show('rename')}><Icon name="pencil"/><span className="t">Rename</span></button>
-    <button type="button" className="mi" role="menuitem" onClick={() => show('face')}><Icon name="sparkles"/><span className="t">Character</span></button>
+    <button type="button" className="mi" role="menuitem" onClick={() => { close(); chooseFace(topic.id); }}><Icon name="sparkles"/><span className="t">Character</span></button>
     {!topic.archived && topics.length > 1 && <button type="button" className="mi" role="menuitem" onClick={() => show('merge')}><Icon name="layers"/><span className="t">Merge into another topic</span></button>}
     <div className="hr"/>
     <button type="button" className="mi" role="menuitem" onClick={() => act(() => archiveTopic(topic, leave))}>

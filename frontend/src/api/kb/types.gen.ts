@@ -521,6 +521,26 @@ export interface KbBranchParent {
   seq: number;
 }
 
+export interface KbCallAnswer {
+  from_papers: Array<KbCallStatement>;
+  conclusion?: string;
+  missing?: string;
+  read?: Array<KbCallRead>;
+}
+
+export interface KbCallRead {
+  paper: KbTopicPaperRef;
+  full_text: boolean;
+}
+
+/** What a paper says. ``checked``: SKAZ found the quoted passage in the text the copy was given. */
+export interface KbCallStatement {
+  text: string;
+  paper: KbTopicPaperRef;
+  quote?: string;
+  checked?: boolean;
+}
+
 /** A checked canvas: its components in reading order, ``root`` first, plus optional initial data model. */
 export interface KbCanvasBlock {
   kind: "canvas";
@@ -1482,6 +1502,31 @@ export interface KbExcludedFragment {
   location: KbFragmentLocation;
   text_hash: string;
   detected_at: string;
+}
+
+export interface KbExploreCall {
+  id: string;
+  chat_id: string;
+  kind: "ask" | "open" | "search" | "add" | "pin" | "unpin" | "archive" | "restore" | "peek";
+  state: "running" | "waiting" | "done" | "failed" | "undone";
+  topic_id: string | null;
+  topic_title: string;
+  text?: string;
+  created_at: string;
+  answer?: KbCallAnswer | null;
+  in_a_row?: number;
+  saved?: boolean;
+  go?: boolean;
+  others?: Array<string>;
+  run_id?: string | null;
+  new_topic?: boolean;
+  paper?: KbTopicPaperRef | null;
+  material_id?: string | null;
+  can_undo?: boolean;
+}
+
+export interface KbExploreCalls {
+  items: Array<KbExploreCall>;
 }
 
 /** How many papers of a topic each step kept, over all its searches. */
@@ -4111,6 +4156,27 @@ export interface KbTopicFace {
   eyes: "dot" | "tall" | "wide" | "big" | "near";
 }
 
+/** A note from the main agent to the specialist. ``texts``: every wording, the newest last. */
+export interface KbTopicHandoff {
+  id: string;
+  texts: Array<string>;
+  waiting: boolean;
+  created_at: string;
+}
+
+export interface KbTopicHandoffCreate {
+  text: string;
+  chat_id: string;
+}
+
+export interface KbTopicHandoffTaken {
+  text: string;
+}
+
+export interface KbTopicHandoffs {
+  items: Array<KbTopicHandoff>;
+}
+
 /** The background job that gives wiki materials their topic (EX2). ``not_ready``: no wiki engine to ask. */
 export interface KbTopicLabelling {
   state: "idle" | "running" | "paused" | "not_ready";
@@ -4145,6 +4211,10 @@ export interface KbTopicNoteCreate {
   kind: "known" | "unclear" | "saved";
   text: string;
   work_ids?: Array<string>;
+}
+
+export interface KbTopicNoteToSpecialist {
+  text: string;
 }
 
 export interface KbTopicPage {
@@ -5059,6 +5129,48 @@ export interface KbEndpoints {
     response: KbAcknowledged;
     status: 200;
   };
+  "GET /kb/explore/calls": {
+    path: Record<string, never>;
+    query: { chat_id: string };
+    body: never;
+    response: KbExploreCalls;
+    status: 200;
+  };
+  "PUT /kb/explore/calls/{call_id}/note": {
+    path: { call_id: string };
+    query: Record<string, never>;
+    body: KbTopicNoteToSpecialist;
+    response: KbExploreCall;
+    status: 200;
+  };
+  "POST /kb/explore/calls/{call_id}/run": {
+    path: { call_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbExploreCall;
+    status: 200;
+  };
+  "POST /kb/explore/calls/{call_id}/save": {
+    path: { call_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbExploreCall;
+    status: 200;
+  };
+  "POST /kb/explore/calls/{call_id}/take": {
+    path: { call_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbTopicHandoffTaken;
+    status: 200;
+  };
+  "POST /kb/explore/calls/{call_id}/undo": {
+    path: { call_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbExploreCall;
+    status: 200;
+  };
   "POST /kb/explore/chat": {
     path: Record<string, never>;
     query: Record<string, never>;
@@ -5309,6 +5421,20 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbTopicChat;
+    status: 200;
+  };
+  "GET /kb/explore/topics/{topic_id}/handoffs": {
+    path: { topic_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbTopicHandoffs;
+    status: 200;
+  };
+  "POST /kb/explore/topics/{topic_id}/handoffs": {
+    path: { topic_id: string };
+    query: Record<string, never>;
+    body: KbTopicHandoffCreate;
+    response: KbExploreCall;
     status: 200;
   };
   "POST /kb/explore/topics/{topic_id}/merge": {

@@ -501,6 +501,21 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     if (busy || sending || !contextReady) {setDraft(old => populated(old) ? old : {...blank,text});field.current?.focus();return}
     void send({...blank,text},true)
   }
+  // Words said elsewhere are sent when the field is ready. When nothing can be sent, they wait in it.
+  const hand = beside?.hand
+  const handed = useRef<string>()
+  const settled = focus.ready && !focus.loading && !picker.loading && !picker.models.loading && !sending
+  const say = useRef((_text: string) => {})
+  useLayoutEffect(() => {
+    say.current = text => { if (contextReady) {void send({...blank,text},true)} else {setDraft(old => populated(old) ? old : {...blank,text})} }
+  })
+  useEffect(() => {
+    // The same words can be said again once the first were taken.
+    if (!hand) {handed.current = undefined;return}
+    if (!settled || handed.current === hand.key) {return}
+    handed.current = hand.key
+    void hand.take().then(text => { if (text) {say.current(text)} }, report)
+  }, [hand, settled])
   const quickAsk = useRef(ask)
   const quickText = useRef(askNow)
   const closePopup = useRef(close)

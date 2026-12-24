@@ -43,7 +43,7 @@ from ..skills import SKILL_READER
 from ..study.tools import BB_STUDY_TOOL_NAMES
 from .bb_bindings import _ENGINES, BbBindingConflict, BbChatBindings, ResolvedBinding
 from .bb_calculation import CALCULATE, calculation_tool
-from .bb_explore import MAIN_TOOLS, SPECIALIST_TOOLS, explore_scope
+from .bb_explore import EXPLORE_TOOLS, MAIN_TOOLS, SPECIALIST_TOOLS, explore_scope
 from .bb_files import READ_FILE, read_file_tool
 from .bb_history import CHAT_HISTORY, chat_history_tool, history_enabled
 from .bb_me import BbMeEdits
@@ -191,7 +191,7 @@ class BbChatMcp:
 
     def register_explore_tools(self, tools: tuple[SkazTool, ...]) -> None:
         names = frozenset(tool.name for tool in tools)
-        if names != SPECIALIST_TOOLS - frozenset(TOOL_NAMES):
+        if names != EXPLORE_TOOLS:
             raise ValueError("The Explore tool set does not match the reviewed tools.")
         self.server.registry.add(tools)
         self._explore_tools = names

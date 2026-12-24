@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { useLook } from '../../core';
 import { mountFace } from './engine';
-import { angles, eyeColour, eyeSizes, mainFace, outline, profileOf, rgb, tint } from './looks';
+import { angles, chooseFace, eyeColour, eyeSizes, mainFace, outline, profileOf, rgb, tint } from './looks';
 import type { FaceLook, Mood } from './looks';
 import './face.css';
 
@@ -36,6 +36,13 @@ export const Face = memo(function Face({ look, size, mood = 'idle', live, born, 
   useEffect(() => painter.current?.update(latest.current), [look, mood, theme, motion]);
   return <span ref={host} className={('fc ' + className).trim()} data-mood={mood} style={{ width: size, height: size }} aria-hidden="true"/>;
 });
+
+/** Lies over the small character of a row, so that the character can be changed right there. The rest of the row keeps its own action.
+ * It is for the pointer: with the keyboard the same is in the topic's menu and in the title bar. */
+export function FaceSpot({ topicId, name }: { topicId?: string; name?: string }) {
+  return <button type="button" className="fc-spot" tabIndex={-1} aria-label={name ? 'Change the character of «' + name + '»' : 'Change the character'} title="Change the character"
+    onClick={() => chooseFace(topicId)}/>;
+}
 
 /** A look as a still picture, for the pickers. */
 export function Portrait({ look, size }: { look: FaceLook; size: number }) {

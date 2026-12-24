@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { go, Icon, useRoute } from '../core';
 import type { Section } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
-import { Face, useMainFace } from '../shared/face/Face';
+import { Face, FaceSpot, useMainFace } from '../shared/face/Face';
 import { slot } from '../shared/dom';
 import { active, useQueue } from '../materials/queue';
 import { useCounts, useLiveSearch } from './counts';
@@ -86,11 +86,13 @@ export function Sidebar({ ready, open, unread, toggle, find }: Props) {
       <nav className="sb-nav" aria-label="Sections">
         {sections.map(([id, name, label]) => {
           const n = counts[id];
-          return <button type="button" className="sb-row" key={id} {...hook(id)} aria-current={current(id)} disabled={!ready} onClick={() => go(id)}>
+          const row = <button type="button" className="sb-row" key={id} {...hook(id)} aria-current={current(id)} disabled={!ready} onClick={() => go(id)}>
             {icon(id, name)}<span className="t">{label}</span>
             {id === 'materials' && adding && <span className="sb-live" title="Adding materials"><AnimalLoader size="icon"/></span>}
             {n !== undefined && <span className={id === 'study' ? 'due' : 'n'} title={id === 'study' ? n + ' ready' : id === 'explore' ? n + ' new' : undefined}>{n}</span>}
           </button>;
+          // Inside Explore its icon is the agent itself, so pressing it opens the look. From anywhere else it is the way there.
+          return id === 'explore' ? <div className="fc-own" key={id}>{row}{s === id && <FaceSpot/>}</div> : row;
         })}
       </nav>
       <div className="sb-rule"/>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BesideContext } from '../chats/beside';
-import type { Beside } from '../chats/beside';
+import type { Beside, Hand } from '../chats/beside';
 import { OwnChat } from '../chats';
 import { get, go, Icon, invalidate, Popover, report, send, Side, toast, useData, useRoute } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
@@ -8,10 +8,13 @@ import { useMainFace } from '../shared/face/Face';
 import type { Mood } from '../shared/face/looks';
 import { Figure, Strip } from '../shell/Strip';
 import type { KbFunnelRun, KbFunnelStart, KbTopic } from '../types';
+import { callCards, namedPapers } from './Calls';
+import { useCalls, useFollow } from './callData';
 import { useConsent } from './consent';
 import { useWaiting } from './data';
 import { Entrance } from './Entrance';
 import { usePaperChecks } from './ChatPapers';
+import { FaceDialog } from './FaceDialog';
 import { Outside } from './Outside';
 import { Perched } from './Perched';
 import { Topic } from './Topic';
@@ -42,6 +45,7 @@ export default function Explore() {
   const main = useMainChat();
   const look = useMainFace();
   const [menu, openMenu] = useState<MenuAt>();
+  const [dressing, dress] = useState<{ topicId?: string }>();
   const [folded, unfold] = useState<HTMLElement>();
   const [starting, begin] = useState(false);
   const [used, engage] = useState(false);
@@ -52,6 +56,11 @@ export default function Explore() {
   const checks = usePaperChecks();
   const waiting = (useWaiting().data ?? 0) + (checks.data?.length ?? 0);
 
+  useEffect(() => {
+    const choose = (event: WindowEventMap['paper:face']) => dress(event.detail);
+    window.addEventListener('paper:face', choose);
+    return () => window.removeEventListener('paper:face', choose);
+  }, []);
   const here = useRef(route);
   useEffect(() => { here.current = route; }, [route]);
   const current = p.t;
@@ -61,6 +70,7 @@ export default function Explore() {
   });
   const all = topics.data ?? nobody;
   const topic = [...all, ...archived.data ?? nobody].find(row => row.id === current);
+  const dressed = dressing?.topicId ? [...all, ...archived.data ?? nobody].find(row => row.id === dressing.topicId) : undefined;
   const mood: Mood = all.some(row => row.state === 'searching') ? 'search' : glad.size ? 'happy' : 'idle';
 
   /** One search. In a topic it continues that topic, elsewhere it begins one or joins the topic of the same request. */
@@ -84,6 +94,14 @@ export default function Explore() {
   }, [allow, starting]);
   const inTopic = useCallback((query: string) => search(query, current), [search, current]);
   const fromMain = useCallback((query: string) => search(query), [search]);
+  const inMain = !current && !outside && !resolving;
+  const { calls, stepped: follow } = useCalls(main.id);
+  // Only a conversation that has begun tells its steps, so the window can be cleaned from here on.
+  const stepped = useCallback((steps: string) => { atEntrance(false); follow(steps); }, [follow]);
+  useFollow(calls, inMain);
+  // Words written in the left menu go to the agent. Each link says them once, also when the window is drawn again.
+  const words = p.a;
+  const hand = useMemo<Hand | undefined>(() => words ? { key: words, take: () => { go('explore', {}); return Promise.resolve(words); } } : undefined, [words]);
   const sent = useRef('');
   useEffect(() => {
     if (!p.q || p.q === sent.current) {return;}
@@ -92,13 +110,14 @@ export default function Explore() {
   }, [p.q, p.p, search]);
   useEffect(() => { if (p.c) {mainChat.set(p.c);} }, [p.c]);
 
+  const named = useMemo(() => namedPapers(calls), [calls]);
   const beside = useMemo<Beside>(() => ({
     focus: used, used: () => engage(true), open: id => mainChat.set(id), placeholder: 'What should we look into? Or ask about your topics…',
+    cards: callCards(calls, [...topics.data ?? nobody, ...archived.data ?? nobody], allow), stepped, hand, papers: named,
     find: { busy: starting, start: fromMain }, perch: doing => <Perched look={look} doing={doing} mood={mood}/>,
     empty: composer => <Entrance composer={composer} topics={topics.data} mood={mood} start={fromMain} shown={atEntrance}/>,
-  }), [used, starting, fromMain, look, mood, topics.data]);
+  }), [used, starting, fromMain, look, mood, topics.data, archived.data, calls, named, stepped, hand, allow]);
   const list = <TopicList topics={topics.data} archived={archived.data ?? nobody} current={current} glad={glad} menu={openMenu}/>;
-  const inMain = !current && !outside && !resolving;
   return <>
     <Side><div className="sd-list">{list}
       {topics.error && <button type="button" className="btn ghost sm" onClick={topics.reload}>{topics.error.message} · Retry</button>}
@@ -124,6 +143,7 @@ export default function Explore() {
     {folded && <Popover anchor={folded} align="end" className="x-topics" label="Topics" onClose={() => unfold(undefined)}><div onClick={() => unfold(undefined)}>{list}</div></Popover>}
     {menu && <TopicMenu key={menu.topic.id} at={{ ...menu, topic: [...all, ...archived.data ?? nobody].find(row => row.id === menu.topic.id) ?? menu.topic }} topics={all}
       current={menu.topic.id === current} close={() => openMenu(undefined)}/>}
+    {dressing && (dressed || !dressing.topicId) && <FaceDialog key={dressing.topicId} topic={dressed} look={dressed?.face ?? look} close={() => dress(undefined)}/>}
     {dialog}
   </>;
 }

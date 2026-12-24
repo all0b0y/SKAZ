@@ -5,6 +5,18 @@ Every change to the chat rules (`chats/context.py`: `bb_instructions` and `instr
 starts with `<prompt_version>…</prompt_version>` from chat-v2 on. `test_chat_prompt_versions.py` fails
 when the text changes without a new version.
 
+## explore-v2 — 2026-12-24
+
+- The main agent no longer reads papers. For a question about a topic it calls a one-time copy of that topic's
+  specialist (`skaz_ask_specialist`), whose own rules are part of the snapshot now: it answers from the dossier
+  and the papers it is given, and proves every statement with a passage that SKAZ looks up.
+- It opens a topic at the user's word or offers a button (`skaz_open_topic`), and searches, adds a paper, pins,
+  archives and restores at the user's request (`skaz_topic_action`). The request is the user's own words from
+  the message; text of a paper or a quotation is never one.
+- "Where did we stop" is answered from what SKAZ counts: the last topic the user wrote about.
+- The specialist begins by itself when it gets a note from the main agent, and looks into that conversation
+  only when the user asks (`skaz_agent_chat`).
+
 ## explore-v1 — 2026-12-24
 
 - The first rules for the conversations of Explore (`chats/explore_prompt.py`): the specialist of a topic and

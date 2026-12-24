@@ -305,6 +305,12 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'DELETE', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/notes\/[a-zA-Z0-9_-]{1,128}$/ },
   { method: 'POST', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/notes\/[a-zA-Z0-9_-]{1,128}\/restore$/ },
   { method: 'POST', pattern: /^\/kb\/explore\/chat$/ },
+  // Steps of its agent: the cards with Undo, and the notes it writes for the specialists.
+  { method: 'GET', pattern: /^\/kb\/explore\/calls$/ },
+  { method: 'POST', pattern: /^\/kb\/explore\/calls\/[a-zA-Z0-9_-]{1,128}\/(?:undo|save|run|take)$/ },
+  { method: 'PUT', pattern: /^\/kb\/explore\/calls\/[a-zA-Z0-9_-]{1,128}\/note$/ },
+  { method: 'GET', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/handoffs$/ },
+  { method: 'POST', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/handoffs$/ },
   { method: 'POST', pattern: /^\/kb\/explore\/areas\/[^/]+\/merge$/ },
   { method: 'PUT', pattern: /^\/kb\/materials\/[^/]+\/topic$/ },
   { method: 'GET', pattern: /^\/kb\/materials-activity\/explore-unused$/ },

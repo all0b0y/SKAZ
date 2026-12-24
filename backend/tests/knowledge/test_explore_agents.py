@@ -216,11 +216,12 @@ async def test_the_web_apps_files_and_wiki_edits_are_closed_to_both(env: Any, to
         for tool, arguments in CLOSED.items():
             text, refused = await talk.call(tool, **arguments)
             assert refused and "not available for this run" in text, tool
-    assert {"skaz_search", "skaz_read_page", "skaz_read_material", "skaz_topics", "skaz_topic_paper",
-            "skaz_calculate", "skaz_ask_user"} <= held["specialist"] & held["main"]
-    # Only the specialist writes a dossier, only the main agent looks into other conversations.
-    assert held["specialist"] - held["main"] == {"skaz_topic_note"}
-    assert held["main"] - held["specialist"] == {"skaz_chat_history"}
+    assert {"skaz_search", "skaz_read_page", "skaz_read_material", "skaz_topics", "skaz_calculate",
+            "skaz_ask_user"} <= held["specialist"] & held["main"]
+    # The specialist reads papers and keeps the dossier. The main agent asks a copy and acts on request.
+    assert held["specialist"] - held["main"] == {"skaz_topic_paper", "skaz_topic_note", "skaz_agent_chat"}
+    assert held["main"] - held["specialist"] == {"skaz_chat_history", "skaz_ask_specialist",
+                                                 "skaz_open_topic", "skaz_topic_action"}
 
 
 async def test_an_ordinary_chat_has_no_topic_tools(env: Any, topic: dict[str, Any]) -> None:

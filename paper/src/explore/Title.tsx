@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { useLook } from '../core';
 import { Face, useMainFace } from '../shared/face/Face';
+import { chooseFace } from '../shared/face/looks';
 import type { Mood } from '../shared/face/looks';
 import { cells } from '../shell/Mark';
 import './title.css';
@@ -35,6 +36,6 @@ export function ExploreName({ mood, back }: { mood: Mood; back?: () => void }) {
   return <span className="x-title">
     {back ? <button type="button" aria-label="Explore" onClick={back}>{pixels}</button>
       : <h1><button type="button" aria-label="Explore" onClick={scatter}>{pixels}</button></h1>}
-    <Face look={look} size={26} mood={mood} live/>
+    <button type="button" aria-label="Change the character" title="Change the character" onClick={() => chooseFace()}><Face look={look} size={26} mood={mood} live/></button>
   </span>;
 }

@@ -207,12 +207,19 @@ def _quoted(text: str, start: int) -> bool:
     return bool(guillemets) or curly or low or straight
 
 
-def _refusal(text: str, start: int, end: int) -> str | None:
+def quoted_words(text: str, start: int) -> str | None:
+    """Why the words at ``start`` are a quotation and not the user speaking; ``None``: they are not one."""
     line_start = text.rfind("\n", 0, start) + 1
     if text[line_start:].lstrip().startswith(">") or text[:start].count("```") % 2:
         return "These words are quoted or in a code block, not the user's own statement."
     if text[line_start:start].count("`") % 2 or _quoted(text, start):
         return "These words are inside quotation marks: the user is quoting someone, not stating it."
+    return None
+
+
+def _refusal(text: str, start: int, end: int) -> str | None:
+    if (quoted := quoted_words(text, start)) is not None:
+        return quoted
     sentence = max(text.rfind(mark, 0, start) for mark in ".!?\n") + 1
     before, words = text[sentence:start], text[start:end]
     if _REPORTED_BEFORE.search(before) or _REPORTED_INSIDE.search(words):

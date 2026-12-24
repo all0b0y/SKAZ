@@ -8,6 +8,8 @@ author, year), so it does not return under another id, even after the search tha
 
 v5: topics. A search belongs to a topic, a topic has one conversation and a dossier of notes, and every
 earlier search from the Explore page becomes a topic (``explore.topic_rules``).
+
+v6: ``explore_calls``: whom the main agent called, what it asked or did for the user, and what came back.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from ...explore.topic_rules import adopt_searches
 from ...science.ids import paper_trace
 
 NAME = "explore"
-VERSION = 5
+VERSION = 6
 
 _TOPICS = """
 CREATE TABLE IF NOT EXISTS explore_topics (
@@ -56,10 +58,27 @@ CREATE TABLE IF NOT EXISTS explore_notes (
 CREATE INDEX IF NOT EXISTS explore_notes_topic ON explore_notes(topic_id, ended_at);
 CREATE INDEX IF NOT EXISTS explore_notes_replaces ON explore_notes(replaces);
 """
+_CALLS = """
+-- What the main agent remembers: whom it asked, what it did for the user and what it got. The topic itself
+-- is not told about a one-time question, so this table is the only place that has it.
+CREATE TABLE IF NOT EXISTS explore_calls (
+    id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+    -- The user's message it was done for.
+    request_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('ask','open','search','add','pin','unpin','archive','restore','peek')),
+    state TEXT NOT NULL CHECK(state IN ('running','waiting','done','failed','undone')),
+    topic_id TEXT REFERENCES explore_topics(id) ON DELETE SET NULL,
+    details_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(details_json)),
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS explore_calls_chat ON explore_calls(chat_id, created_at);
+CREATE INDEX IF NOT EXISTS explore_calls_topic ON explore_calls(topic_id);
+"""
 _RUN_TOPIC = "topic_id TEXT REFERENCES explore_topics(id) ON DELETE SET NULL"
 _RUN_TOPIC_INDEX = "CREATE INDEX IF NOT EXISTS explore_runs_topic ON explore_runs(topic_id);"
 
-SQL = _TOPICS + f"""
+SQL = _TOPICS + _CALLS + f"""
 CREATE TABLE IF NOT EXISTS explore_jobs (
     id TEXT PRIMARY KEY,
     owner TEXT NOT NULL CHECK(owner IN ('explore','research','links','weekly','repeats')),
@@ -178,4 +197,8 @@ def _v5(connection: sqlite3.Connection) -> None:
     adopt_searches(connection)
 
 
-UPGRADES: dict[int, Callable[[sqlite3.Connection], None]] = {2: _v2, 3: _v3, 4: _v4, 5: _v5}
+def _v6(connection: sqlite3.Connection) -> None:
+    connection.executescript(_CALLS)
+
+
+UPGRADES: dict[int, Callable[[sqlite3.Connection], None]] = {2: _v2, 3: _v3, 4: _v4, 5: _v5, 6: _v6}

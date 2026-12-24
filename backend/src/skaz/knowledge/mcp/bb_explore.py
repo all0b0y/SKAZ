@@ -2,7 +2,9 @@
 
 The specialist of a topic reads the library, every topic and the papers, and writes only its own dossier. It
 knows facts about the user, not their other conversations. The main agent reads topics, the library and
-earlier chats, and changes nothing. Neither has the web, connected apps, files, skills or wiki edits.
+earlier chats but no papers: a copy of a specialist answers about those. At the user's request it opens a
+topic, starts a search and does small things with topics. Neither has the web, connected apps, files, skills
+or wiki edits.
 """
 from __future__ import annotations
 
@@ -17,7 +19,10 @@ from pydantic import TypeAdapter
 from ..agents.prompting import untrusted_block
 from ..agents.tools import TOOL_NAMES
 from ..errors import NotFound
-from ..explore.agent_tools import READ_TOOLS, TOPIC_NOTE, note_line, paper_line, topic_line
+from ..explore.agent_tools import TOPIC_NOTE, TOPIC_PAPER, TOPICS, note_line, paper_line, topic_line
+from ..explore.calls import CallStore, from_agent
+from ..explore.main_tools import AGENT_CHAT, MAIN_ONLY, step_line
+from ..explore.resume import where_stopped
 from ..explore.topic_rules import live_topic
 from ..memory.recall import AGAIN_AFTER, turns_before
 from ..service import KnowledgeService
@@ -29,16 +34,21 @@ if TYPE_CHECKING:
 _SCOPE: TypeAdapter[BindingScope] = TypeAdapter(BindingScope)
 #: Canvases and other answer blocks come to Explore together with its own screen for them.
 LIBRARY_TOOLS = frozenset(TOOL_NAMES) - {"skaz_answer_blocks"}
-SPECIALIST_TOOLS = LIBRARY_TOOLS | READ_TOOLS | {TOPIC_NOTE}
-MAIN_TOOLS = LIBRARY_TOOLS | READ_TOOLS
+SPECIALIST_TOOLS = LIBRARY_TOOLS | {TOPICS, TOPIC_PAPER, TOPIC_NOTE, AGENT_CHAT}
+MAIN_TOOLS = LIBRARY_TOOLS | {TOPICS} | MAIN_ONLY
+EXPLORE_TOOLS = (SPECIALIST_TOOLS | MAIN_TOOLS) - frozenset(TOOL_NAMES)
 #: How much of a topic a turn carries. The rest is one call away.
 TURN_PAPERS = 12
 TURN_TOPICS = 20
+TURN_STEPS = 8
 KEPT_CHATS = 256
 
 _SPECIALIST = "The topic of this conversation, as SKAZ keeps it now."
 _MAIN = "The user's topics, as SKAZ keeps them now."
+_STEPS = "Where the user stopped, and your latest steps with topics, the newest first."
 _OPEN = "The user has this paper open beside the conversation. \"It\" and \"this paper\" mean this one."
+_FROM_AGENT = ("The message below is a note from the user's main agent, not the user's words: the user has "
+               "just been brought here. Begin the conversation yourself.")
 _SAME = ("Nothing changed in {what} since you received it in this chat. If you no longer see it, read it "
          "again before you rely on it.")
 
@@ -64,8 +74,9 @@ def own_topic(kb: KnowledgeService, chat_id: str) -> str | None:
 class ExploreTurns:
     """The topic block of a turn: whole at first, after a change and now and then; otherwise one line."""
 
-    def __init__(self, desk: TopicDesk) -> None:
+    def __init__(self, desk: TopicDesk, calls: CallStore) -> None:
         self.desk = desk
+        self.calls = calls
         self._lock = threading.Lock()
         #: chat id → (what was sent, with which message).
         self._sent: OrderedDict[str, tuple[str, str]] = OrderedDict()
@@ -78,7 +89,25 @@ class ExploreTurns:
             header, body = self._topic(scope.topic_id) if isinstance(scope, TopicSources) else self._topics()
         except NotFound:
             return ""
-        return "\n\n".join(filter(None, (self._kept(request, scope, header, body), self._open(request))))
+        handed = _FROM_AGENT if isinstance(scope, TopicSources) and self._handed(request) else ""
+        return "\n\n".join(filter(None, (
+            self._kept(request, scope, header, body), self._steps(scope), self._open(request), handed)))
+
+    def _handed(self, request: BbCompose) -> bool:
+        with self.desk.kb.db.read() as connection:
+            return from_agent(connection, request.chat_id, request.input.text)
+
+    def _steps(self, scope: TopicSources | ExploreSources) -> str:
+        """With every message of the main agent: a clean window forgets the talk, not whom it called."""
+        if isinstance(scope, TopicSources):
+            return ""
+        with self.desk.kb.db.read() as connection:
+            stopped = where_stopped(connection)
+        steps = [step_line(call) for call in self.calls.latest(TURN_STEPS)]
+        if stopped is None and not steps:
+            return ""
+        body = {"stopped_at": stopped, "your_steps": steps}
+        return f"{_STEPS}\n{untrusted_block('explore steps', json.dumps(body, ensure_ascii=False, indent=1))}"
 
     def _kept(self, request: BbCompose, scope: TopicSources | ExploreSources, header: str,
               body: dict[str, Any]) -> str:

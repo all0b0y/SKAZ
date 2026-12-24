@@ -91,6 +91,8 @@ button.x-dot:hover { scale: 1.28; }
 
 /* a topic: the conversation on the left, a paper or the dossier on the right */
 .x-perch { position: relative; z-index: 2; justify-self: center; width: min(var(--dock-w, 800px), 100%); height: 50px; margin-bottom: -8px; padding-left: 22px; pointer-events: none !important; }
+.x-perch button { padding: 0; line-height: 0; border-radius: 24px; pointer-events: auto; transition: scale 160ms var(--ease); }
+.x-perch button:active { scale: .97; }
 .ch-dock[data-compact=true] .x-perch { display: none; }
 .tp { position: absolute; inset: 0; container-type: inline-size; }
 .tp-in { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -225,3 +227,48 @@ form.x-says__e { margin-top: 8px; padding-left: 16px; }
 .x-pg .x-grp__h { gap: 6px; padding-bottom: 4px; }
 
 @media (max-width: 900px) { .sm-bento.x-bn, .x-fcd { grid-template-columns: minmax(0, 1fr); } }
+
+/* what the agent did, under the message it was done for */
+.turn > :is(.x-call, .x-act, .x-btns--way) { margin: 14px 0 18px; }
+.turn > .x-act:has(+ .x-act) { margin-bottom: 4px; }
+.turn > [data-message-id] > .x-note { margin: 14px 0 18px; }
+.x-ghost { display: flex; align-items: center; gap: 12px; min-height: 42px; color: var(--kb-muted-strong); font-size: 13.5px; line-height: 1.45; }
+.x-ghost b { color: var(--kb-text); font-weight: 560; }
+.x-act { display: flex; align-items: center; gap: 9px; min-height: 28px; color: var(--kb-muted-strong); font-size: 13.5px; line-height: 1.45; --is: 15px; }
+.x-act > :is(.i, .btn) { flex: none; }
+.x-act > .i { color: var(--kb-muted); }
+.x-act > span { min-width: 0; overflow-wrap: anywhere; }
+.x-act--off { color: var(--kb-muted); }
+.turn > .x-act + .x-act { margin-top: 0; }
+.x-lnk { padding: 0; color: var(--kb-text); font: inherit; font-weight: 560; text-align: left; text-decoration: underline; text-decoration-color: var(--kb-line-strong); text-underline-offset: 3px; }
+.x-said { display: grid; gap: 14px; margin-top: 10px; }
+.x-said p { margin: 4px 0 0; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; text-wrap: pretty; }
+.x-said :is(p, small).x-said__n { margin: 0; color: var(--kb-muted-strong); font-size: 13px; line-height: 1.5; }
+.x-said small.x-said__n { display: block; }
+.x-infer { position: relative; padding-left: 14px; color: var(--kb-muted-strong); }
+.x-infer::before { content: ''; position: absolute; inset: 3px auto 3px 0; width: 2px; border-radius: 2px; background: var(--kb-line-strong); }
+.x-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; --is: 14px; }
+.x-btns .fc { margin-left: -4px; }
+.x-runc { display: flex; align-items: center; gap: 14px; margin-top: 10px; padding: 12px 14px; border-radius: calc(18px * var(--sqk)); corner-shape: squircle; background: var(--kb-pane); box-shadow: var(--edge-line); }
+.x-runc__b { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.x-runc__b b { overflow: hidden; font-size: 14.5px; font-weight: 580; text-overflow: ellipsis; white-space: nowrap; }
+.x-runc__b small { color: var(--kb-muted-strong); font-size: 13px; line-height: 1.45; }
+.x-runc .btn { flex: none; }
+.x-runc__p { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; max-width: 300px; margin-top: 6px; }
+.x-runc__p i { height: 4px; border-radius: 4px; background: var(--kb-line-strong); }
+.x-runc__p i[data-state=done] { background: var(--kb-muted); }
+.x-runc__p i[data-state=now] { background: var(--kb-text); }
+
+/* a note of the main agent for the specialist: it comes from the side the agent is on */
+.x-note { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px 14px; border-radius: calc(18px * var(--sqk)); corner-shape: squircle; background: var(--kb-pane); box-shadow: var(--edge-line); --is: 16px; animation: x-note-in 420ms var(--ease); }
+.x-note > .i { flex: none; margin-top: 1px; color: var(--kb-muted); }
+.x-note > div { flex: 1; min-width: 0; }
+.x-note p { margin: 4px 0 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.x-note textarea { width: 100%; margin-top: 6px; padding: 8px 10px; border: 0; outline: 0; border-radius: 10px; background: var(--kb-bg); box-shadow: inset 0 0 0 1px var(--kb-line-strong); color: var(--kb-text); font-family: inherit; font-size: 14px; line-height: 1.5; resize: none; field-sizing: content; }
+.x-note .x-btns { margin-top: 8px; }
+@keyframes x-note-in { from { opacity: 0; translate: -46px 0; } }
+[data-motion=calm] .x-note { animation: none; }
+@media (prefers-reduced-motion: reduce) { .x-note { animation: none; } }
+
+/* the page of a topic opens from cells when the agent leads there */
+.x-cells { position: absolute; z-index: 5; inset: 0; width: 100%; height: 100%; color: var(--kb-bg); image-rendering: pixelated; pointer-events: none; }

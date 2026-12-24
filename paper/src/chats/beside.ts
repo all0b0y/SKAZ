@@ -11,7 +11,9 @@ export interface About {
   selection?: KbSelection
 }
 /** Something that happened in the conversation besides messages, such as a search. It stands among the turns by its time. */
-export interface Card { key: string; at: number; node: ReactNode }
+export interface Card { key: string; at: number; node: ReactNode
+  /** It belongs to the message before it and stands above the answer. */
+  inside?: boolean }
 /** Looking for papers is SKAZ's own work, so it starts from a button and a command and not from a message. */
 export interface Find {
   /** What to look for when the field is empty. */
@@ -19,6 +21,8 @@ export interface Find {
   busy: boolean
   start: (query: string) => Promise<boolean>
 }
+/** Words said elsewhere, such as in the left menu, or written by the user's agent. They are sent once, when the field is ready. */
+export interface Hand { key: string; take: () => Promise<string | undefined> }
 export type Doing = 'idle' | 'think' | 'ask' | 'pack'
 /** A chat shown in a place of its own instead of the Chats section: beside a test, or in Explore. */
 export interface Beside {
@@ -38,6 +42,11 @@ export interface Beside {
   /** The page before the first message. It gets the message field to place. */
   empty?: (composer: ReactNode) => ReactNode
   find?: Find
+  hand?: Hand
+  /** A message that is not the user's own words. It gets a look of its own. */
+  note?: (text: string) => ReactNode | undefined
+  /** Told with every step of the answer on screen: the names of SKAZ's own tools with their states. */
+  stepped?: (steps: string) => void
   /** Opens the dossier of the topic on screen. */
   dossier?: () => void
   /** Commands that make no sense here. */

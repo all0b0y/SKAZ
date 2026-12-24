@@ -15,7 +15,7 @@ async function palette(page:Page) {
 
 test('rail, title bar, command shortcuts, keyboard focus and recovery [perf:P04]', async ({page})=>{
   const frame=page.locator('.kb-app');
-  const graph = page.locator('[data-rail=wiki] + [data-rail=graph]:has(+ [data-rail=explore])');
+  const graph = page.locator('[data-rail=wiki] + [data-rail=graph]:has(+ .fc-own > [data-rail=explore])');
   await expect(graph).toHaveAccessibleName('Graph');
   await expect(graph.locator('use').first()).toHaveAttribute('href','#i-graph');
   await expect(page.locator('symbol#i-graph')).toHaveCount(1);

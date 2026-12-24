@@ -19,7 +19,8 @@ log = logging.getLogger(__name__)
 def tool_kind(name: str) -> ContextKind | None:
     if name in {"skaz_read_page", "skaz_wiki_index"}:
         return "wiki"
-    if name in LIBRARY_READS or name in {"skaz_read_file", "skaz_topics", "skaz_topic_paper"}:
+    if name in LIBRARY_READS or name in {"skaz_read_file", "skaz_topics", "skaz_topic_paper",
+                                         "skaz_ask_specialist"}:
         return "materials"
     if name in {"skaz_web_search", "skaz_web_read", "skaz_science_search"}:
         return "web"
