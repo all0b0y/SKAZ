@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 OPENALEX_PREFIX = "https://openalex.org/"
@@ -119,6 +119,70 @@ def arxiv_of_work_id(work_id: str) -> str | None:
 
 def crossref_work_id(doi: str) -> str:
     return "doi-" + hashlib.sha256(doi.lower().encode()).hexdigest()[:24]
+
+
+def plain_title(text: str) -> str:
+    """Letters and digits only: catalogues differ in case, spaces and punctuation."""
+    return "".join(char for char in text.casefold() if char.isalnum())
+
+
+def zenodo_number(doi: str | None) -> int:
+    prefix = "10.5281/zenodo."
+    bare = normalize_doi(doi) or ""
+    tail = bare.removeprefix(prefix) if bare.startswith(prefix) else ""
+    return int(tail) if tail.isdigit() else 0
+
+
+def edition_keys(
+    title: str,
+    authors: Sequence[str],
+    *,
+    doi: str | None,
+    arxiv_id: str | None,
+    publication_type: str | None,
+    year: int | None,
+) -> frozenset[str]:
+    """Editions of one work share a key: the same long title together with the first author, a Zenodo
+    record, or (preprints) the year. A short title says too little and gives no key."""
+    name = plain_title(title)
+    if len(name) < 20:
+        return frozenset()
+    keys = set()
+    if authors and (first := plain_title(authors[0])):
+        keys.add(f"title:{name}|author:{first}")
+    if zenodo_number(doi):
+        keys.add(f"title:{name}|zenodo")
+    if year is not None and (arxiv_id or publication_type in ("preprint", "posted-content")):
+        keys.add(f"title:{name}|preprint:{year}")
+    return frozenset(keys)
+
+
+def work_keys(work: Mapping[str, Any]) -> frozenset[str]:
+    """What identifies a paper in any catalogue; two works that share a key are one paper.
+
+    ``work`` is a ``KbScienceWork`` as JSON, or the few of its fields kept for a removed paper."""
+    doi, arxiv_id = work.get("doi"), work.get("arxiv_id")
+    keys = {f"id:{work['id']}"}
+    if bare := normalize_doi(doi):
+        keys.add(f"doi:{bare}")
+    keys.update(f"arxiv:{found[0].lower()}" for value in (doi, arxiv_id) if (found := split_arxiv(value)))
+    return edition_keys(
+        work.get("title") or "",
+        work.get("authors") or (),
+        doi=doi,
+        arxiv_id=arxiv_id,
+        publication_type=work.get("publication_type"),
+        year=mapping(work.get("publication")).get("year"),
+    ).union(keys)
+
+
+def paper_trace(work: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields ``work_keys`` reads: enough to know a removed paper again, and no more."""
+    return {
+        **{name: work.get(name) for name in ("id", "doi", "arxiv_id", "title", "publication_type")},
+        "authors": list(work.get("authors") or ())[:1],
+        "publication": {"year": mapping(work.get("publication")).get("year")},
+    }
 
 
 def taxonomy_id(value: str) -> str | None:

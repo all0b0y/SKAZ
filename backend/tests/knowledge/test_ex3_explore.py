@@ -9,7 +9,7 @@ import pytest
 from skaz.knowledge.api.contract_routes import ContractFailure
 from skaz.knowledge.api.schemas_explore import KbFinding, KbFunnelStart, KbSearchRename
 from skaz.knowledge.api.schemas_explore_common import KbPublicationUpdate
-from skaz.knowledge.api.schemas_science import KbScienceText
+from skaz.knowledge.api.schemas_science import KbScienceText, KbScienceWork
 from skaz.knowledge.errors import NotFound
 from skaz.knowledge.freshness.store import FreshnessStore
 from skaz.knowledge.library.library import EXPLORE_FOLDER_ID
@@ -48,6 +48,86 @@ async def test_opening_and_not_for_me_change_the_state_and_the_count(parts: Simp
     # A later search never offers the same works again (found before), opened or dismissed.
     again = await run_to_end(parts, KbFunnelStart(query="agents again", channels=["search"]))
     assert await page(parts, again.id) == []
+
+
+LONG_TITLE = "Routing between experts changes how agents plan"
+
+
+def paper(n: int, **facts: object) -> KbScienceWork:
+    """A work with only the given identity; ``n`` gives it a catalogue id of its own."""
+    return work(n, topics=["T1"]).model_copy(update={"title": f"Title {n}", "authors": [], **facts})
+
+
+#: One paper as two catalogues list it: another id, and only one fact in common.
+SAME_PAPER = {
+    "doi": ({"doi": "10.1234/Routing"}, {"doi": "https://doi.org/10.1234/routing"}),
+    "arxiv": ({"arxiv_id": "2401.01234", "doi": "10.1234/journal"}, {"arxiv_id": "2401.01234v3"}),
+    "arxiv_doi": ({"arxiv_id": "2401.01234"}, {"doi": "10.48550/arXiv.2401.01234"}),
+    "title_and_author": (
+        {"title": LONG_TITLE, "authors": ["Ann Lee", "Bo Chen"], "doi": "10.1234/preprint"},
+        {"title": LONG_TITLE.upper() + ".", "authors": ["Ann Lee"], "doi": "10.9999/journal"},
+    ),
+}
+
+
+@pytest.mark.parametrize("facts", SAME_PAPER.values(), ids=SAME_PAPER)
+async def test_a_removed_paper_does_not_return_under_another_id(
+    parts: SimpleNamespace, facts: tuple[dict[str, object], dict[str, object]]
+) -> None:
+    parts.science.search_works = [paper(1, **facts[0])]
+    first = await run_to_end(parts, KbFunnelStart(query="agents", channels=["search"]))
+    (removed,) = await page(parts, first.id)
+    await parts.funnel.dismiss(removed.id)
+    # What was removed is remembered without the search that found it.
+    await parts.funnel.delete_search(first.id)
+
+    parts.science.search_works = [paper(2, **facts[1]), paper(3)]
+    assert [f.work.id for f in await search(parts, "agents again")] == ["work-3"]
+
+
+async def test_a_restored_paper_may_be_offered_again_under_another_id(parts: SimpleNamespace) -> None:
+    parts.science.search_works = [paper(1, doi="10.1234/routing")]
+    first = await run_to_end(parts, KbFunnelStart(query="agents", channels=["search"]))
+    (found,) = await page(parts, first.id)
+    await parts.funnel.dismiss(found.id)
+    await parts.funnel.restore(found.id)
+    # Still found before, so the same scope does not repeat it while that search is kept.
+    parts.science.search_works = [paper(2, doi="10.1234/routing")]
+    assert await search(parts, "agents again") == []
+    await parts.funnel.delete_search(first.id)
+    assert [f.work.id for f in await search(parts, "agents once more")] == ["work-2"]
+
+
+async def test_not_for_me_covers_every_listing_of_the_paper(parts: SimpleNamespace) -> None:
+    # The second listing is tied to the third only through the first one.
+    parts.science.search_works = [
+        paper(1, doi="10.1234/routing", arxiv_id="2401.01234"),
+        paper(2, doi="10.1234/routing"),
+        paper(3, arxiv_id="2401.01234"),
+        paper(4),
+    ]
+    run = await run_to_end(parts, KbFunnelStart(query="agents", channels=["search"]))
+    by_work = {f.work.id: f for f in await page(parts, run.id)}
+    assert len(by_work) == 4
+    await parts.funnel.dismiss(by_work["work-2"].id)
+    assert [f.work.id for f in await page(parts, run.id)] == ["work-4"]
+    assert (await parts.funnel.searches()).items[0].unseen == 1
+    await parts.funnel.restore(by_work["work-3"].id)
+    assert {f.work.id for f in await page(parts, run.id)} == set(by_work)
+
+
+async def test_a_different_paper_with_a_similar_card_is_still_offered(parts: SimpleNamespace) -> None:
+    parts.science.search_works = [
+        paper(1, title=LONG_TITLE, authors=["Ann Lee"]),
+        paper(2, title="Editorial", authors=["Ann Lee"]),
+    ]
+    for found in await search(parts):
+        await parts.funnel.dismiss(found.id)
+    parts.science.search_works = [
+        paper(3, title=LONG_TITLE, authors=["Someone Else"]),
+        paper(4, title="Editorial", authors=["Ann Lee"]),
+    ]
+    assert {f.work.id for f in await search(parts, "agents again")} == {"work-3", "work-4"}
 
 
 async def test_open_copy_is_checked_and_a_paper_without_text_is_dropped(parts: SimpleNamespace) -> None:

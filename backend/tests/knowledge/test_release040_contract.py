@@ -124,8 +124,8 @@ def test_schema_append_is_idempotent_and_preserves_existing_database(existing: b
     apply_schemas(connection)
     versions = applied_versions(connection)
     # EX2 step 0: areas v2 (own topics), EX3 S4: areas v3 (why a topic has no OpenAlex label);
-    # Explore v3 indexes publication corrections across searches.
-    expected = {"areas": 3, "explore": 3, "freshness": 2}
+    # Explore v3 indexes publication corrections across searches, v4 keeps what a removed paper is known by.
+    expected = {"areas": 3, "explore": 4, "freshness": 2}
     assert connection.execute("PRAGMA index_info(explore_findings_work)").fetchone()[2] == "work_id"
     assert all(versions[area] == expected.get(area, 1) for area in AREAS)
     if existing:
@@ -155,8 +155,42 @@ def test_publication_correction_index_upgrades_v2_and_retries_an_interrupted_upg
         for _ in range(2):
             db.execute("UPDATE schema_versions SET version=2 WHERE name='explore'")
             apply_schemas(db)
-            assert applied_versions(db)["explore"] == 3
+            assert applied_versions(db)["explore"] == 4
             assert db.execute("PRAGMA index_info(explore_findings_work)").fetchone()[2] == "work_id"
+
+
+def test_papers_removed_before_v4_keep_their_identity_and_the_upgrade_can_repeat() -> None:
+    work = {
+        "id": "W1", "doi": "10.1234/x", "arxiv_id": None, "title": "A paper", "abstract": "Long text",
+        "authors": ["Ann Lee", "Bo Chen"], "publication": {"year": 2024}, "publication_type": "article",
+    }
+    with sqlite3.connect(":memory:") as db:
+        apply_schemas(db)
+        db.execute("ALTER TABLE explore_work_states DROP COLUMN paper_json")
+        db.execute(
+            "INSERT INTO explore_jobs(id, owner, state, stage, budget_json, counters_json, created_at,"
+            " updated_at) VALUES ('job','explore','done','novelty','{}','{}','now','now')"
+        )
+        db.execute("INSERT INTO explore_runs VALUES ('job',NULL,NULL,'{}')")
+        for work_id in ("W1", "W2"):
+            db.execute(
+                "INSERT INTO explore_findings VALUES (?,'job',NULL,NULL,?,'search','new','','[]',?,NULL,"
+                "'now')",
+                (f"finding-{work_id}", work_id, json.dumps({"work": {**work, "id": work_id}})),
+            )
+        # W1 removed, W2 only opened, W3 removed and its search deleted since.
+        db.executemany(
+            "INSERT INTO explore_work_states VALUES (?,'now',?)", [("W1", "now"), ("W2", None), ("W3", "now")]
+        )
+        for _ in range(2):
+            db.execute("UPDATE schema_versions SET version=3 WHERE name='explore'")
+            apply_schemas(db)
+            saved = dict(db.execute("SELECT work_id, paper_json FROM explore_work_states").fetchall())
+            assert saved["W2"] is None and saved["W3"] is None
+            assert json.loads(saved["W1"]) == {
+                "id": "W1", "doi": "10.1234/x", "arxiv_id": None, "title": "A paper", "authors": ["Ann Lee"],
+                "publication": {"year": 2024}, "publication_type": "article",
+            }
 
 
 def test_checkpoint_work_is_unique_and_read_marks_are_one_per_target() -> None:

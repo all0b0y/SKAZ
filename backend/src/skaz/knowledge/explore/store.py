@@ -6,12 +6,14 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import starmap
 from typing import Any
 
 from ..api.schemas_explore import KbFindingOrigin
 from ..api.schemas_explore_common import KbPublicationDate
 from ..errors import NotFound
 from ..ids import new_id, utc_now_ms
+from ..science.ids import paper_trace, work_keys
 from ..store.database import KnowledgeDatabase
 
 _ORIGIN_KIND = """
@@ -32,6 +34,11 @@ _FOR_YOU = """
 def _marks(values: Sequence[str]) -> str:
     """``?`` placeholders for an ``IN`` list; an empty scope matches nothing."""
     return ",".join("?" for _ in values) or "NULL"
+
+
+def _paper(work_id: str, saved: str | None) -> dict[str, Any]:
+    """A work as ``work_keys`` reads it; one dismissed before schema v4 may have left only its id."""
+    return {**(json.loads(saved) if saved else {}), "id": work_id}
 
 
 @dataclass(frozen=True)
@@ -313,17 +320,17 @@ class ExploreStore:
             row = connection.execute("SELECT * FROM explore_findings WHERE id = ?", (finding_id,)).fetchone()
         return None if row is None else _finding(row)
 
-    def found_work_ids(self, work_ids: Sequence[str], *, task_id: str | None) -> set[str]:
-        """Works an earlier run of the same scope (this task, or Explore itself) already made findings."""
-        if not work_ids:
-            return set()
-        marks = ",".join("?" for _ in work_ids)
+    def known_papers(self, *, task_id: str | None) -> set[str]:
+        """``work_keys`` of the papers a run must not offer: found earlier in the same scope (this task, or
+        Explore itself), or dismissed anywhere."""
         with self.db.read() as connection:
-            rows = connection.execute(
-                f"SELECT DISTINCT work_id FROM explore_findings WHERE work_id IN ({marks}) AND task_id IS ?",
-                (*work_ids, task_id),
+            found = connection.execute(
+                "SELECT work_id, json_extract(details_json, '$.work') FROM explore_findings"
+                " WHERE task_id IS ?",
+                (task_id,),
             ).fetchall()
-        return {str(row[0]) for row in rows}
+            dismissed = self._traces(connection, "dismissed_at IS NOT NULL")
+        return set().union(*(work_keys(paper) for paper in [*starmap(_paper, found), *dismissed.values()]))
 
     def run_findings(self, run_id: str, *, for_you: bool = False) -> list[FindingRow]:
         rank = _FOR_YOU if for_you else ""
@@ -457,17 +464,41 @@ class ExploreStore:
             )
 
     def set_dismissed(self, work_id: str, dismissed: bool) -> None:
+        """For the paper, not one listing of it: every id it was found under changes together."""
         now = utc_now_ms()
         with self.db.write() as connection:
-            connection.execute(
-                "INSERT INTO explore_work_states(work_id, seen_at, dismissed_at) VALUES (?, ?, ?)"
-                " ON CONFLICT(work_id) DO UPDATE SET seen_at = coalesce(seen_at, excluded.seen_at),"
-                " dismissed_at = excluded.dismissed_at",
-                (work_id, now, now if dismissed else None),
+            papers = self._same_paper(connection, work_id)
+            connection.executemany(
+                "INSERT INTO explore_work_states(work_id, seen_at, dismissed_at, paper_json)"
+                " VALUES (?, ?, ?, ?) ON CONFLICT(work_id) DO UPDATE SET"
+                " seen_at = coalesce(seen_at, excluded.seen_at),"
+                " dismissed_at = excluded.dismissed_at, paper_json = excluded.paper_json",
+                [
+                    (wid, now, now if dismissed else None, json.dumps(trace, ensure_ascii=False))
+                    for wid, trace in papers.items()
+                ],
             )
 
-    def dismissed_work_ids(self, work_ids: Sequence[str]) -> set[str]:
-        return {wid for wid, (_, dismissed) in self.work_states(work_ids).items() if dismissed}
+    @staticmethod
+    def _traces(connection: sqlite3.Connection, where: str) -> dict[str, dict[str, Any]]:
+        rows = connection.execute(f"SELECT work_id, paper_json FROM explore_work_states WHERE {where}")
+        return {str(row[0]): _paper(*row) for row in rows}
+
+    def _same_paper(self, connection: sqlite3.Connection, work_id: str) -> dict[str, dict[str, Any]]:
+        """``work_id`` and every other known id of that paper, also through a listing that ties two."""
+        known = {work_id: _paper(work_id, None), **self._traces(connection, "paper_json IS NOT NULL")}
+        for row in connection.execute(
+            "SELECT work_id, json_extract(details_json, '$.work') FROM explore_findings GROUP BY work_id"
+        ):
+            known[str(row[0])] = paper_trace(_paper(*row))
+        keys = {wid: work_keys(trace) for wid, trace in known.items()}
+        same = {work_id: known[work_id]}
+        shared = set(keys.pop(work_id))
+        while tied := [wid for wid, own in keys.items() if not shared.isdisjoint(own)]:
+            for wid in tied:
+                same[wid] = known[wid]
+                shared |= keys.pop(wid)
+        return same
 
     def clear_stale_importing(self) -> None:
         with self.db.write() as connection:

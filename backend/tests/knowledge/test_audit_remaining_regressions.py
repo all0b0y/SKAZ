@@ -225,12 +225,12 @@ async def test_explore_findings_pagination_skips_dismissed(
     store.add_finding(
         run_id=job.id, task_id=None, area_id=None, work_id="W-new",
         channel="search", label="new", reason="New", theses=[],
-        details={"work": _work("W-new", "Keep").model_dump(mode="json")},
+        details={"work": _work("W-new", "Keep", "10.1000/keep").model_dump(mode="json")},
     )
     store.add_finding(
         run_id=job.id, task_id=None, area_id=None, work_id="W-dis",
         channel="search", label="new", reason="New", theses=[],
-        details={"work": _work("W-dis", "Dismiss").model_dump(mode="json")},
+        details={"work": _work("W-dis", "Dismiss", "10.1000/dismiss").model_dump(mode="json")},
     )
     store.set_dismissed("W-dis", True)
     rows, more, _, _ = store.findings(

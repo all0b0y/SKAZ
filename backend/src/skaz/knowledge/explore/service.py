@@ -83,6 +83,7 @@ from ..freshness.protocols import PublicationDates
 from ..freshness.store import FreshnessStore
 from ..ids import utc_now_ms
 from ..permissions.search_rules import ActiveRules
+from ..science.ids import work_keys
 from ..science.protocols import (
     ScienceClient,
     ScienceConsentRequired,
@@ -1041,8 +1042,7 @@ class ExploreFunnel:
         pending = [cid for cid in collected if cid not in ruled]
         if not pending:
             return
-        found_before = self.store.found_work_ids(pending, task_id=run.task_id)
-        dismissed = self.store.dismissed_work_ids(pending)
+        known = self.store.known_papers(task_id=run.task_id)
         explicit = run.request.get("dates") is not None
         window = _window(run.request)
         today = date.fromisoformat(str(run.request.get("today") or self._today().isoformat()))
@@ -1054,7 +1054,7 @@ class ExploreFunnel:
             reason: str | None = None
             if data.get("override"):
                 pass  # The user's explicit override is carried by a Check novelty click.
-            elif cid in found_before or cid in dismissed:
+            elif not known.isdisjoint(work_keys(data["work"])):
                 reason = "found_before"
             elif (material_id := in_library(self.kb, work)) is not None:
                 reason = "in_library"

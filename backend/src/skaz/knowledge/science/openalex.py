@@ -15,14 +15,17 @@ from typing import Any
 from ..api.schemas_explore_common import KbPublicationDate
 from ..api.schemas_science import KbPaidAccess, KbScienceLocation, KbScienceSearch, KbScienceWork
 from .ids import (
+    edition_keys,
     is_openalex_work,
     is_topic_id,
     mapping,
     normalize_doi,
+    plain_title,
     scope_filter,
     short_openalex,
     split_arxiv,
     taxonomy_id,
+    zenodo_number,
 )
 from .protocols import TaxonomyNode
 
@@ -164,25 +167,14 @@ def locations_of(data: Mapping[str, Any], work_id: str, arxiv_id: str | None) ->
     return found
 
 
-def _normalized(text: str) -> str:
-    return "".join(char for char in text.casefold() if char.isalnum())
-
-
-def _zenodo_number(work: KbScienceWork) -> int:
-    doi = normalize_doi(work.doi)
-    prefix = "10.5281/zenodo."
-    tail = doi.removeprefix(prefix) if doi and doi.startswith(prefix) else ""
-    return int(tail) if tail.isdigit() else 0
-
-
-def _same_version(a: KbScienceWork, b: KbScienceWork) -> bool:
-    first_a = _normalized(a.authors[0]) if a.authors else ""
-    first_b = _normalized(b.authors[0]) if b.authors else ""
-    preprints = all(w.arxiv_id or w.publication_type in ("preprint", "posted-content") for w in (a, b))
-    return bool(
-        (first_a and first_a == first_b)
-        or (_zenodo_number(a) and _zenodo_number(b))
-        or (preprints and a.publication.year is not None and a.publication.year == b.publication.year)
+def _editions(work: KbScienceWork) -> frozenset[str]:
+    return edition_keys(
+        work.title,
+        work.authors,
+        doi=work.doi,
+        arxiv_id=work.arxiv_id,
+        publication_type=work.publication_type,
+        year=work.publication.year,
     )
 
 
@@ -194,7 +186,7 @@ def _version_rank(work: KbScienceWork) -> tuple[int, int, int, int, int]:
     real = len(abstract.strip()) >= 80 and not abstract.casefold().startswith(
         ("research article:", "preprint:", "article:")
     )
-    return published, _zenodo_number(work), work.cited_by_count, int(real), len(work.locations)
+    return published, zenodo_number(work.doi), work.cited_by_count, int(real), len(work.locations)
 
 
 def deduplicate_works(works: Sequence[KbScienceWork]) -> list[KbScienceWork]:
@@ -202,9 +194,9 @@ def deduplicate_works(works: Sequence[KbScienceWork]) -> list[KbScienceWork]:
     found: list[KbScienceWork] = []
     titles: dict[str, list[int]] = {}
     for work in works:
-        title = _normalized(work.title)
-        candidates = titles.get(title, []) if len(title) >= 20 else []
-        index = next((i for i in candidates if _same_version(found[i], work)), None)
+        title = plain_title(work.title)
+        editions = _editions(work)
+        index = next((i for i in titles.get(title, ()) if editions & _editions(found[i])), None)
         if index is None:
             titles.setdefault(title, []).append(len(found))
             found.append(work)

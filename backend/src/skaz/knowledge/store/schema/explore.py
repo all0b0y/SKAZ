@@ -2,15 +2,21 @@
 
 v2 (EX3, Explore v2): ``explore_work_states`` keeps what the user did with a work across searches — opened
 (Seen) or «Not for me» (Dismissed) — by its science work id, so a second search shows it as already seen.
+
+v4: a dismissed work also keeps what names it in other catalogues (``paper_json``: DOI, arXiv id, title, first
+author, year), so it does not return under another id, even after the search that found it is deleted.
 """
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable
 
+from ...science.ids import paper_trace
+
 NAME = "explore"
-VERSION = 3
+VERSION = 4
 
 SQL = """
 CREATE TABLE IF NOT EXISTS explore_jobs (
@@ -82,7 +88,8 @@ CREATE TABLE IF NOT EXISTS explore_readings (
 CREATE TABLE IF NOT EXISTS explore_work_states (
     work_id TEXT PRIMARY KEY,
     seen_at TEXT,
-    dismissed_at TEXT
+    dismissed_at TEXT,
+    paper_json TEXT
 );
 """
 
@@ -100,4 +107,23 @@ def _v3(connection: sqlite3.Connection) -> None:
     connection.execute("CREATE INDEX IF NOT EXISTS explore_findings_work ON explore_findings(work_id)")
 
 
-UPGRADES: dict[int, Callable[[sqlite3.Connection], None]] = {2: _v2, 3: _v3}
+def _v4(connection: sqlite3.Connection) -> None:
+    """Works dismissed before v4 take their identity from a finding, while one is still kept."""
+    if "paper_json" not in {row[1] for row in connection.execute("PRAGMA table_info(explore_work_states)")}:
+        connection.execute("ALTER TABLE explore_work_states ADD COLUMN paper_json TEXT")
+    rows = connection.execute(
+        "SELECT s.work_id, json_extract(f.details_json, '$.work') FROM explore_work_states s"
+        " JOIN explore_findings f ON f.work_id = s.work_id"
+        " WHERE s.dismissed_at IS NOT NULL AND s.paper_json IS NULL GROUP BY s.work_id"
+    ).fetchall()
+    connection.executemany(
+        "UPDATE explore_work_states SET paper_json = ? WHERE work_id = ?",
+        [
+            (json.dumps(paper_trace(json.loads(work)), ensure_ascii=False), work_id)
+            for work_id, work in rows
+            if work
+        ],
+    )
+
+
+UPGRADES: dict[int, Callable[[sqlite3.Connection], None]] = {2: _v2, 3: _v3, 4: _v4}
