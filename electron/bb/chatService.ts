@@ -233,8 +233,8 @@ function mustSupportInput(request: BbChatSend, composer: boolean): void {
   if (!composer && (request.input.attachments.length > 0 || request.input.selection)) {
     fail('BB_INPUT_UNAVAILABLE', 'Attachments and selections cannot be sent in this chat yet. Your draft is still here.');
   }
-  const { open_material_id, open_page_id, open_study_id } = request.context;
-  const contextIsScope = !open_page_id && !open_study_id && (!open_material_id
+  const { open_material_id, open_page_id, open_study_id, open_paper_id } = request.context;
+  const contextIsScope = !open_page_id && !open_study_id && !open_paper_id && (!open_material_id
     || (!request.scope || ((request.scope.kind === 'session' || request.scope.kind === 'material') && request.scope.material_id === open_material_id)));
   if (!composer && (request.input.mentions.length || request.input.quotes.length || !contextIsScope)) {
     fail('BB_CONTEXT_UNAVAILABLE', 'This chat cannot include the selected references yet. Your draft is still here.');
@@ -1037,6 +1037,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     if (text?.type === 'text') { summary.last_preview = text.text.slice(0, 180); }
     return { kind: 'snapshot', source: 'bb', archived: row.archived_at_ms !== null, older: timeline.timelinePage.olderCursor,
       retryMessageId: retry?.messageId,
+      ...(IN_EXPLORE.has(row.scope.kind) && { explore: row.scope.kind === 'topic' ? { topicId: row.scope.topic_id } : {} }),
       chat: { ...summary, messages, cursor: timeline.maxSeq, ...(latest && canCompact(row.provider_id) && { canCompact: true }),
         ...(compactingNow && { compacting: true }), ...(latest && plan && !messages.some(m=>m.bbAssistant?.withheld && m.bbAssistant.turnId===plan.turnId) && { plan }) } };
   }

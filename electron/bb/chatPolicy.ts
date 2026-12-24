@@ -73,7 +73,7 @@ function selection(value: unknown): boolean {
 }
 
 function context(value: unknown): boolean {
-  return record(value) && fields(value, ['open_page_id', 'open_material_id', 'open_study_id'])
+  return record(value) && fields(value, ['open_page_id', 'open_material_id', 'open_study_id', 'open_paper_id'])
     && Object.values(value).every(optionalId);
 }
 

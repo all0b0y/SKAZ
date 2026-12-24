@@ -88,6 +88,17 @@ it('separates publication data from progress and retains year options on repeate
   fireEvent.click(screen.getByText('Apply'));
   expect(screen.getByRole('switch',{name:/Include materials/}).getAttribute('aria-checked')).toBe('false');
 });
+it('offers to look for missing dates only where the year filter lets undated materials in',async()=>{
+  const publication={year:null,date:null,precision:'unknown',origin:'unknown',evidence_url:null};
+  vi.mocked(send).mockResolvedValue({materials:[],unknown_date:[{publication}],unknown_count:1,next_cursor:null});
+  await show();
+  expect(send).not.toHaveBeenCalled();
+  act(()=>go('materials',{year_from:2000,year_to:2025}));
+  expect(await screen.findByText('Find dates')).toBeTruthy();
+  expect(screen.getByText(/^1 material has no date/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('switch',{name:/Include materials/}));
+  expect(screen.queryByText('Find dates')).toBeNull();
+});
 it('updates the entire loaded range on cache invalidation',async()=>{
   let more!:()=>void;
   vi.stubGlobal('IntersectionObserver',class {

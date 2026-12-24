@@ -9,6 +9,7 @@ from ..api.contract_routes import ContractFailure
 from ..api.schemas_explore import KbFinding
 from ..api.schemas_explore_common import KbAcknowledged
 from ..api.schemas_topics import (
+    KbExploreOverview,
     KbTopic,
     KbTopicChat,
     KbTopicMerge,
@@ -47,6 +48,10 @@ class TopicDesk:
     async def topics(self, archived: bool = False) -> KbTopics:
         self.funnel.ensure_ready()
         return KbTopics(items=await disk_call(self.store.topics, archived=archived))
+
+    async def overview(self) -> KbExploreOverview:
+        self.funnel.ensure_ready()
+        return await disk_call(self.store.overview)
 
     async def topic(self, topic_id: str) -> KbTopicPage:
         self.funnel.ensure_ready()

@@ -51,7 +51,8 @@ SK.item = (id) => {
     const s = STUDY.get(id);
     return { id, type: 'study', title: s.title, icon: STUDY_KIND[s.kind][0], kind: STUDY_KIND[s.kind][1], meta: s.kind === 'deck' ? `${s.cards} cards${s.due ? ` · ${s.due} due` : ''}` : `${s.cards} questions`, go: ['study', s.kind === 'test' ? {test:id} : {d:id}], obj: s };
   }
-  if (D.chats[id]) { const c = D.chats[id]; return { id, type: 'chat', title: c.title, icon: 'message-circle', kind: 'Chat', meta: '', go: ['chats', { c: id }], obj: c }; }
+  if (D.chats[id]) { const c = D.chats[id]; return { id, type: 'chat', title: c.title, icon: c.place ? 'compass' : 'message-circle', kind: c.place ? 'Explore' : 'Chat', meta: '',
+    go: c.place ? ['explore', c.topic_id ? { t: c.topic_id } : { c: id }] : ['chats', { c: id }], obj: c }; }
   return null;
 };
   const SCOPES = [['all', 'All'], ['materials', 'Materials'], ['wiki', 'Wiki'], ['study', 'Study'], ['chats', 'Chats'], ['settings', 'Settings']];
@@ -62,7 +63,7 @@ SK.item = (id) => {
     for (const m of D.materials) {ix.push({ g: 'materials', id: m.id, t: m.title, s: [m.by.split(',')[0], m.year].filter(Boolean).join(" · ") || SK.MAT_KIND[m.kind][1], icon: SK.MAT_KIND[m.kind][0], hay: `${m.title} ${m.by} ${m.venue} ${esc(m.year)}` });}
     for (const p of D.wiki) {ix.push({ g: 'wiki', id: p.id, t: p.title, s: SK.WIKI_KIND[p.kind][1], icon: SK.WIKI_KIND[p.kind][0], hay: `${p.title} ${p.summary}` });}
     for (const s of D.study) {ix.push({ g: 'study', id: s.id, t: s.title, s: SK.STUDY_KIND[s.kind][1], icon: SK.STUDY_KIND[s.kind][0], hay: s.title });}
-    for (const [id, c] of Object.entries(D.chats)) {ix.push({ g: 'chats', id, t: c.title, s: c.answers ? plural(c.answers, 'answer', 'answers') : 'Empty', icon: 'message-circle', hay: `${c.title} ${c.last || ''}` });}
+    for (const [id, c] of Object.entries(D.chats)) {ix.push({ g: 'chats', id, t: c.title, s: `${c.place ? 'Explore · ' : ''}${c.answers ? plural(c.answers, 'answer', 'answers') : 'Empty'}`, icon: c.place ? 'compass' : 'message-circle', hay: `${c.title} ${c.last || ''}` });}
     for (const r of SK.settingsRows || []) {ix.push({ g: 'settings', id: r.id, t: r.label, s: r.sectionLabel, icon: 'settings', hay: `${r.label} ${r.hint || ''} ${r.group} ${r.sectionLabel} ${r.keywords || ''}`, row: r });}
     return ix;
   }

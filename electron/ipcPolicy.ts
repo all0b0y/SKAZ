@@ -293,6 +293,18 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'POST', pattern: /^\/kb\/explore\/findings\/[^/]+\/(?:seen|dismiss|restore|materials|discuss)$/ },
   // EX2: own topics (sort, merge, move a material), the "Will search" plan and the funnel on view.
   { method: 'POST', pattern: /^\/kb\/explore\/topics\/sort$/ },
+  // Explore as an agent with topics: the entrance, one topic with its papers and dossier, and the two kinds of
+  // conversation. A conversation is only prepared here; its messages go through the chat service.
+  { method: 'GET', pattern: /^\/kb\/explore\/overview$/ },
+  { method: 'GET', pattern: /^\/kb\/explore\/topics$/ },
+  { method: 'GET', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}(?:\/papers)?$/ },
+  { method: 'PUT', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}$/ },
+  { method: 'DELETE', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}$/ },
+  { method: 'POST', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/(?:merge|chat|notes)$/ },
+  { method: 'PUT', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/notes\/[a-zA-Z0-9_-]{1,128}$/ },
+  { method: 'DELETE', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/notes\/[a-zA-Z0-9_-]{1,128}$/ },
+  { method: 'POST', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/notes\/[a-zA-Z0-9_-]{1,128}\/restore$/ },
+  { method: 'POST', pattern: /^\/kb\/explore\/chat$/ },
   { method: 'POST', pattern: /^\/kb\/explore\/areas\/[^/]+\/merge$/ },
   { method: 'PUT', pattern: /^\/kb\/materials\/[^/]+\/topic$/ },
   { method: 'GET', pattern: /^\/kb\/materials-activity\/explore-unused$/ },

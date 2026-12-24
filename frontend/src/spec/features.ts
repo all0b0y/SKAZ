@@ -151,7 +151,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
     needs: [r('GET /kb/materials'), r('GET /kb/folders'), r('GET /kb/folders/totals'), r('GET /kb/library'), PREF,
       r('GET /kb/jobs'), r('POST /kb/library/retry'),
       paper('GET /kb/paper/materials'), paper('GET /kb/paper/materials/stats'),
-      r('GET /kb/materials/publication-counts'), r('POST /kb/materials/by-publication'),
+      r('GET /kb/materials/publication-counts'), r('POST /kb/materials/by-publication'), r('POST /kb/materials/publication-index'),
       r('PATCH /kb/folders/{folder_id}'), r('DELETE /kb/folders/{folder_id}')] },
   { id: 'materials.actions', screen: 'materials', does: 'Ask about, open the original of, re-read, retry or remove a material',
     acts: ['mt-ask', 'mt-open-source', 'mt-ocr', 'mt-retry', 'mt-remove'], mockup: 's=materials&sel=m-ebb',
@@ -309,7 +309,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
   // explore ----------------------------------------------------------------------------------------------------
   { id: 'explore.search', screen: 'explore', does: 'Search beyond the library, keep what fits, skip, ask about a finding',
     acts: ['x-run', 'x-try', 'x-sel', 'x-show', 'x-add', 'x-skip', 'x-ask', 'x-external'], mockup: 's=explore',
-    needs: [r('POST /kb/materials/by-publication'), legacy('GET /kb/explore/searches'), r('POST /kb/explore/runs'), r('GET /kb/explore/runs/{run_id}'), r('GET /kb/explore/runs/{run_id}/candidates'),
+    needs: [legacy('GET /kb/explore/searches'), r('POST /kb/explore/runs'), r('GET /kb/explore/runs/{run_id}'), r('GET /kb/explore/runs/{run_id}/candidates'),
       legacy('POST /kb/explore/runs/{run_id}/candidates/{candidate_id}/fits'), r('GET /kb/explore/findings'),
       r('POST /kb/explore/findings/{finding_id}/materials'), r('POST /kb/explore/findings/{finding_id}/dismiss'),
       r('POST /kb/explore/findings/{finding_id}/discuss'),
@@ -317,7 +317,11 @@ export const FEATURES: ReadonlyArray<Feature> = [
       r('POST /kb/explore/runs/{run_id}/pause'), r('POST /kb/explore/runs/{run_id}/continue'),
       paper('GET /kb/paper/explore/searches'), r('POST /kb/explore/findings/{finding_id}/seen'),
       r('POST /kb/explore/findings/{finding_id}/restore'), r('PUT /kb/explore/findings/{finding_id}/publication'),
-      r('POST /kb/materials/publication-index'), r('GET /kb/explore/map')] },
+      r('GET /kb/explore/map'), r('GET /kb/explore/overview'), r('POST /kb/explore/chat'),
+      r('GET /kb/explore/topics'), r('GET /kb/explore/topics/{topic_id}'), r('PUT /kb/explore/topics/{topic_id}'), r('DELETE /kb/explore/topics/{topic_id}'),
+      r('GET /kb/explore/topics/{topic_id}/papers'), r('POST /kb/explore/topics/{topic_id}/chat'), r('POST /kb/explore/topics/{topic_id}/merge'),
+      r('POST /kb/explore/topics/{topic_id}/notes'), r('PUT /kb/explore/topics/{topic_id}/notes/{note_id}'),
+      r('DELETE /kb/explore/topics/{topic_id}/notes/{note_id}'), r('POST /kb/explore/topics/{topic_id}/notes/{note_id}/restore')] },
 
   // notifications ----------------------------------------------------------------------------------------------
   { id: 'notifications.feed', screen: 'notifications', does: 'Read, resolve and dismiss notifications; open what they are about',

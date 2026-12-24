@@ -53,11 +53,12 @@ class Talk:
         assert bound.status_code == 200, bound.text
         return bound.json()
 
-    async def ask(self, text: str, *, send: bool = True) -> str:
+    async def ask(self, text: str, *, send: bool = True, paper: str | None = None) -> str:
         """Compose and dispatch one message. Returns what the agent receives with it."""
         self.turn += 1
         request_id = f"request-{self.turn}"
-        composed = await self.post("compose", request_id=request_id, input={"text": text})
+        composed = await self.post("compose", request_id=request_id, input={
+            "text": text, "context": {"open_paper_id": paper}})
         assert composed.status_code == 200, composed.text
         if send:
             active = await self.post("activate", request_id=f"run-{self.turn}", replace_active=True,
@@ -182,6 +183,18 @@ async def test_a_topic_is_deleted_after_its_conversation(env: Any, topic: dict[s
     assert (await env.client.get(f"{CONTROL}/adoption/{shell}")).status_code == 404
 
 
+async def test_the_common_search_leads_to_explore(env: Any, topic: dict[str, Any]) -> None:
+    talk = await specialist(env, topic["id"])
+    await talk.ask("Which routing is cheapest?")
+    chat_id = talk.fields["chat_id"]
+    found = (await env.client.get("/kb/paper/search", params={"q": topic["title"]})).json()["chats"]
+    row = next(row for row in found if row["id"] == chat_id)
+    assert (row["place"], row["topic_id"]) == ("topic", topic["id"])
+    # A hint or an @ reference offers ordinary chats only.
+    offered = (await env.client.get("/kb/paper/mentions", params={"q": topic["title"]})).json()["chats"]
+    assert chat_id not in {row["id"] for row in offered}
+
+
 async def test_the_main_agent_starts_clean_every_time(env: Any, topic: dict[str, Any]) -> None:
     first = (await env.client.post("/kb/explore/chat")).json()["chat_id"]
     assert (await env.client.post("/kb/explore/chat")).json()["chat_id"] == first  # nothing said there yet
@@ -246,6 +259,18 @@ async def test_the_topic_comes_whole_once_and_again_after_a_change(env: Any, top
     await env.client.post(f"/kb/explore/topics/{topic['id']}/notes",
                           json={"kind": "unclear", "text": "Which benchmark is fair?"})
     assert "Which benchmark is fair?" in await talk.ask("And now?")
+
+
+async def test_the_open_paper_goes_with_every_message(env: Any, topic: dict[str, Any]) -> None:
+    talk = await specialist(env, topic["id"])
+    papers = (await env.client.get(f"/kb/explore/topics/{topic['id']}/papers")).json()["items"]
+    paper = papers[0]["work"]
+    assert "open beside" not in await talk.ask("Where did we stop?")
+    for question in ("What is it about?", "And what does it prove?"):
+        text = await talk.ask(question, paper=paper["id"])
+        assert "Nothing changed in the topic" in text and "open beside the conversation" in text
+        assert paper["title"] in text[text.index("open beside"):]
+    assert "open beside" not in await talk.ask("Thanks", paper="gone")
 
 
 async def test_the_main_agent_gets_the_list_of_topics(env: Any, topic: dict[str, Any]) -> None:

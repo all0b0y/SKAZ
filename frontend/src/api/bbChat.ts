@@ -144,7 +144,9 @@ export interface BbChatQueueItem { id: string; text: string; createdAt: number }
 export type BbChatResponse =
   | { kind: 'sendCancelled' }
   | { kind: 'snapshot'; source: 'bb' | 'archive'; chat: BbChatSnapshot; older: BbChatCursor | null; archived: boolean;
-    retryMessageId?: string }
+    retryMessageId?: string;
+    /** The conversation belongs to Explore: to the topic, or to the main agent when there is none. */
+    explore?: { topicId?: string } }
   | { kind: 'list'; chats: Array<KbChatSummary>; boundChatIds: Array<string>; total?: number; incompleteSearch?: boolean }
   | { kind: 'continuation'; version: string; text: string }
   | BbSourcePreview

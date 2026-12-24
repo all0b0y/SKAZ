@@ -2,9 +2,9 @@ import { mkdir, readdir, realpath, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ElectronApplication, Locator, Page } from 'playwright';
 import { CHANNELS } from '../../electron/channels';
-import type { BridgeRequest, KbCorrection, KbFindings, KbNotificationFeed, KbNotifyRules } from '../src/types';
+import type { BridgeRequest, KbCorrection, KbNotificationFeed, KbNotifyRules, KbTopicChat, KbTopicPage, KbTopicPapers, KbTopics } from '../src/types';
 import { expect, studyTest as test } from './fixture';
-import { openSettings, showMap, showPapers } from './navigate';
+import { openSettings } from './navigate';
 
 async function open(page: Page, section: 'study' | 'explore' | 'notifications') {
   await page.locator('[data-rail=' + section + ']').click();
@@ -12,6 +12,7 @@ async function open(page: Page, section: 'study' | 'explore' | 'notifications') 
     await expect(page.locator('.sm-table tr.row')).toHaveCount(2);
     await expect(page.locator('.sm-tests')).toContainText('Garden quiz');
   } else if (section === 'explore') {
+    await page.locator('.sd-list').getByRole('button', {name:'Found by chats'}).click();
     await expect(page.locator('.x-row')).toHaveCount(3);
   } else {
     await expect(page.locator('.nb-queue')).toContainText('Compare two notes');
@@ -168,12 +169,20 @@ test('quiz multiline draft survives navigation and skipped answers can be discus
   await expect(page.locator('.turn .msg--user')).toHaveCount(0);
 });
 
-test('Explore opens a ring with Space, copies a range, gates bulk Add and undoes bulk dismissal', async ({page, app}) => {
+const read = <T, >(page:Page, path:string, method:'GET'|'POST' = 'GET') => page.evaluate(async input => {
+  const reply = await window.skaz.request<T>(input);
+  if (!reply.ok) {throw new Error(reply.detail);}
+  return reply.data;
+}, {method,path});
+
+test('Explore opens a paper from the keyboard, copies a range, gates bulk Add and undoes bulk dismissal', async ({page, app}) => {
   const copied = await captureCopy(app);
   await open(page, 'explore');
-  await showMap(page);
-  await page.locator('.x54-c circle.find').first().press('Space');
-  await expect(page.locator('.x-row.is-open')).toContainText('Observing Blue light');
+  const titles = await page.locator('.x-row__t b').allInnerTexts();
+  expect(new Set(titles)).toEqual(new Set(['Observing Dry seeds','Observing Meadow grass','Observing Spring flowers']));
+  const [first = '', second = '', third = ''] = titles;
+  await page.locator('.x-row__main').first().press('Enter');
+  await expect(page.locator('.x-row.is-open')).toContainText(first);
   // Capture the renderer intent, never launch the OS browser or follow the fixture DOI.
   await page.evaluate(() => {
     window.open = (url, target, features) => {
@@ -186,14 +195,13 @@ test('Explore opens a ring with Space, copies a range, gates bulk Add and undoes
     const data:object = window;
     return 'paperDoi' in data ? data.paperDoi : undefined;
   }))
-    .toEqual(['https://doi.org/10.0000/fixture.0','_blank','noopener,noreferrer']);
-  await showPapers(page);
+    .toEqual([expect.stringMatching(/^https:\/\/doi\.org\/10\.0000\/fixture\.\d$/),'_blank','noopener,noreferrer']);
   const rows = page.locator('.x-row__main');
   const actions = page.getByRole('toolbar', {name:'Selection actions'});
   await rows.first().press('Shift+ArrowDown');
   await expect(rows.nth(1)).toBeFocused();
   await rows.nth(1).press('ControlOrMeta+c');
-  await expect.poll(copied).toEqual(['Observing Blue light','Observing Spring flowers']);
+  await expect.poll(copied).toEqual([first,second].sort());
   const science = await page.evaluate(async () => {
     const reply = await window.skaz.request<{enabled:boolean}>({method:'GET',path:'/kb/settings/science'});
     if (!reply.ok) {throw new Error(reply.detail);}
@@ -202,11 +210,11 @@ test('Explore opens a ring with Space, copies a range, gates bulk Add and undoes
   expect(science).toBe(false);
   await actions.getByRole('button', {name:'Add'}).click();
   const consent = page.getByRole('dialog');
-  await expect(consent).toContainText('Observing Blue light, Observing Spring flowers');
+  await expect(consent).toContainText(first + ', ' + second);
   await consent.getByText('Cancel').click();
   await actions.getByText('Not now').click();
   await expect(rows).toHaveCount(1);
-  await expect(rows).toContainText('Observing Leaf shape');
+  await expect(rows).toContainText(third);
   await page.locator('.toast').getByText('Undo').click();
   await expect(rows).toHaveCount(3);
   await rows.last().press('ArrowUp');
@@ -217,28 +225,26 @@ test('Explore opens a ring with Space, copies a range, gates bulk Add and undoes
   await expect(rows).toHaveCount(3);
 });
 
-test('offline Explore consent, retry, checkpoint continuation and deduplicated bulk Add', async ({page,app}) => {
+test('offline Explore consent, a paused search in its topic, continuation and Add', async ({page,app}) => {
   await open(page, 'explore');
-  const findings = await page.evaluate(async () => {
-    const reply = await window.skaz.request<KbFindings>({method:'GET',path:'/kb/explore/findings',query:{limit:36}});
-    if (!reply.ok) {throw new Error(reply.detail);}
-    return reply.data;
-  });
-  // As in explore.spec.ts, replace the entire backend channel in just this process.
-  // Consent, search and import are all local receipts. No fallthrough to a live provider.
+  // A real topic with its real conversation. The search itself never leaves this process.
+  const topic = (await read<KbTopics>(page, '/kb/explore/topics')).items.find(item => item.title === 'Blue light');
+  if (!topic) {throw new Error('Missing seeded topic');}
+  const at = '/kb/explore/topics/' + topic.id;
+  const sample = {page:await read<KbTopicPage>(page, at), papers:(await read<KbTopicPapers>(page, at + '/papers')).items,
+    chat:await read<KbTopicChat>(page, at + '/chat', 'POST'), main:await read<KbTopicChat>(page, '/kb/explore/chat', 'POST')};
+  const chats = await Promise.all([sample.chat, sample.main].map(async ({chat_id}) => [chat_id, await read<{id:string}>(page, '/kb/chats/' + chat_id)] as const));
   const text = 'Offline plant observations';
-  await app.evaluate(({ipcMain}, {channel,findings,text}) => {
+  await app.evaluate(({ipcMain}, {channel,sample,chats,text}) => {
     const calls: Array<unknown> = [];
     Object.assign(globalThis, {paperOfflineCalls:calls});
-    let enabled = false, retried = false, resumed = false;
-    const run = {id:'offline-run',query:text,owner:'explore',stage:'decision',plan:[],decision_choices:[],decision_provider:null,
-      counters:{checked:4,after_rules:4,decided:0,on_topic:0,novelty_checked:0,new:0,covered:0},
+    let enabled = false, started = false, retried = false, resumed = false;
+    const at = '/kb/explore/topics/' + sample.page.topic.id;
+    const run = {id:'offline-run',query:text,owner:'explore',topic_id:sample.page.topic.id,stage:'decision',plan:[],decision_choices:[],decision_provider:null,
+      counters:{checked:4,after_rules:4,decided:0,on_topic:0,novelty_checked:0,new:0,covered:0,no_text:0},
       checkpoint:{id:'offline-checkpoint',revision:7,stage:'decision',cursor:null,completed_ids:[],pending_ids:[],saved_at:''}};
     const now = () => resumed ? {...run,state:'done',stop_reason:'completed',checkpoint:null} : {...run,state:'paused',stop_reason:'agent_required'};
-    const group = findings.groups.find(g => g.findings.length);
-    const first = group?.findings[0];
-    if (!group || !first) {throw new Error('Empty fixture findings');}
-    group.findings.push({...first,id:'offline-duplicate'});
+    const topic = () => ({...sample.page.topic,title:text,ask:text,state:resumed ? 'idle' : 'paused'});
     const success = {ok:true,status:200};
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, (_event, input:BridgeRequest) => {
@@ -251,26 +257,32 @@ test('offline Explore consent, retry, checkpoint continuation and deduplicated b
       }
       if (method === 'POST' && path === '/kb/explore/runs' && enabled) {
         calls.push({path,body});
+        started = true;
         return {...success,data:now()};
       }
-      if (method === 'GET' && path === '/kb/paper/explore/searches') {
-        return {...success,data:{items:[{id:run.id,query:text,state:now().state,checkpoint_id:run.checkpoint.id,checkpoint_revision:7}],next_id:null}};
+      if (method === 'GET' && path === '/kb/explore/runs/offline-run') {return {...success,data:now()};}
+      if (path === '/kb/explore/topics') {return {...success,data:{items:started && !input.query?.archived ? [topic()] : []}};}
+      if (path === at) {
+        return {...success,data:{...sample.page,topic:topic(),searches:sample.page.searches.map(search => ({...search,id:run.id,query:text,
+          state:now().state,found:4,fit:1,new:1}))}};
       }
-      if (method === 'GET' && path === '/kb/explore/runs/offline-run') {
-        return {...success,data:now()};
-      }
-      if (method === 'GET' && path === '/kb/explore/findings') {
-        if (!retried && input.query?.run_id) {
+      if (path === at + '/chat') {return {...success,data:sample.chat};}
+      if (path === '/kb/explore/chat') {return {...success,data:sample.main};}
+      const chat = chats.find(([id]) => path === '/kb/chats/' + id);
+      if (chat) {return {...success,data:chat[1]};}
+      if (path === at + '/papers') {
+        if (!retried) {
           retried = true;
           return {ok:false,status:503,detail:'Offline results interrupted'};
         }
-        return {...success,data:findings};
+        return {...success,data:{items:resumed ? sample.papers.map(paper => ({...paper,run_id:run.id})) : [],next_cursor:null}};
       }
       if (method === 'POST' && path === '/kb/explore/runs/offline-run/continue') {
         calls.push({path,body});
         resumed = true;
         return {...success,data:now()};
       }
+      if (method === 'POST' && /^\/kb\/explore\/findings\/[^/]+\/seen$/.test(path)) {return {...success,data:null};}
       if (method === 'POST' && /^\/kb\/explore\/findings\/[^/]+\/materials$/.test(path) && resumed) {
         calls.push({path});
         return {...success,data:{material_id:'offline-receipt',content:'link_only',importing:false}};
@@ -278,46 +290,43 @@ test('offline Explore consent, retry, checkpoint continuation and deduplicated b
       if (method === 'GET' && path === '/kb/materials/offline-receipt') {
         return {ok:false,status:404,detail:'Offline receipt no longer available'};
       }
-      if (path === '/kb/materials/by-publication') {return {...success,data:{materials:[],unknown_date:[],unknown_count:0,next_cursor:null}};}
       if (path === '/kb/paper/notifications') {return {...success,data:{items:[],cursor:0,unread:0,requires_action:0}};}
       return {ok:false,status:404,detail:'Outside the offline Explore fixture'};
     });
-  }, {channel:CHANNELS.request,findings,text});
+  }, {channel:CHANNELS.request,sample,chats,text});
   const calls = () => app.evaluate(() => {
     const data:object = globalThis;
     return 'paperOfflineCalls' in data ? data.paperOfflineCalls : undefined;
   });
-  await page.getByRole('searchbox').fill(text);
-  await page.locator('.x-search').getByRole('button',{name:'Search',exact:true}).click();
+  await page.locator('[data-rail=wiki]').click();
+  await page.locator('[data-rail=explore]').click();
+  await page.locator('.x-hero textarea.cmp__field').fill(text);
+  await page.locator('[data-act=x-find]').click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText(text);
   expect(await calls()).toEqual([]);
   await dialog.getByText('Allow and continue').click();
-  await expect(page.locator('.toast')).toContainText('Search paused');
-  await page.locator('.x-list').getByText('Retry').click();
-  await expect(page.locator('.x-row')).toHaveCount(4);
-  // The search is a thread now: its goal, the step it stopped at and a way to go on.
-  await expect(page.locator('.x-goal')).toHaveText(text);
-  await expect(page.locator('.x-steps [aria-current=step]')).toContainText('Checking which papers fit');
-  await expect(page.locator('.sd-list .sd-row').filter({hasText:text})).toContainText('Paused');
-  await page.locator('[data-act=x-continue]').click();
-  await expect(page.locator('.x-work summary')).toHaveText('Looked through 4 papers');
+  // The search opens its topic: what it was asked, why it stopped and a way to go on.
+  await expect(page.locator('.tb-crumb')).toContainText(text);
+  await page.locator('.tp-fail').getByText('Retry').click();
+  await expect(page.locator('.tp-fail')).toHaveCount(0);
+  const search = page.locator('.x-find');
+  await expect(search.locator('.x-find__h')).toContainText(text);
+  await expect(search).toContainText('Search paused');
+  await expect(page.locator('.sd-list .x-tr').filter({hasText:text})).toContainText('Paused');
+  await search.locator('[data-act=x-continue]').click();
+  await expect(search).toContainText('Looked through 4 papers, 1 on topic, one was new to you.');
+  await expect(search.locator('.x-main')).toContainText('Observing Blue light');
   const posted = [
     {path:'/kb/settings/science',body:{enabled:true,consent:'topics_dois_ids'}},
     {path:'/kb/explore/runs',body:{query:text,channels:['search']}},
     {path:'/kb/explore/runs/offline-run/continue',body:{checkpoint_id:'offline-checkpoint',revision:7}},
   ];
   await expect.poll(calls).toEqual(posted);
-  const duplicate = page.locator('.x-row[data-id=offline-duplicate]');
-  const sameTitle = await duplicate.locator('.x-row__t b').innerText();
-  const pair = page.locator('.x-row').filter({hasText:sameTitle});
-  await expect(pair).toHaveCount(2);
-  const id = await pair.first().getAttribute('data-id');
-  if (!id) {throw new Error('Missing selected finding');}
-  await pair.first().locator('.x-row__main').click({modifiers:['ControlOrMeta']});
-  await pair.last().locator('.x-row__main').click({modifiers:['ControlOrMeta']});
-  await page.getByRole('toolbar', {name:'Selection actions'}).getByText('Add').click();
-  await expect(pair.locator('.x-row__acts')).toHaveText(['Added · link only','Added · link only']);
+  const id = await search.locator('.x-main').getAttribute('data-id');
+  if (!id) {throw new Error('Missing finding');}
+  await search.locator('.x-main [data-act=x-add]').click();
+  await expect(page.locator('.toast').filter({hasText:'is in Materials'})).toBeVisible();
   expect(await calls()).toEqual([...posted,{path:'/kb/explore/findings/' + id + '/materials'}]);
   await page.locator('.toast').getByRole('button',{name:'Open'}).click();
   await expect(page.locator('[data-rail=materials]')).toHaveAttribute('aria-current','page');

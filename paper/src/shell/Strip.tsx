@@ -2,15 +2,19 @@ import { useEffect, useState } from 'react';
 import type { PropsWithChildren, ReactNode } from 'react';
 import { go, Icon, Titlebar } from '../core';
 import type { Section } from '../core';
+import { ExploreName } from '../explore/Title';
+import type { Mood } from '../shared/face/looks';
 
 const names = {
   materials: ['library', 'Materials'], wiki: ['book-open', 'Wiki'], graph: ['graph', 'Graph'],
-  explore: ['compass', 'Explore'], study: ['layers', 'Study'], notifications: ['bell', 'Notifications'],
+  study: ['layers', 'Study'], notifications: ['bell', 'Notifications'],
   settings: ['settings', 'Settings'],
-} as const satisfies Record<Exclude<Section, 'chats'>, readonly [string, string]>;
+} as const satisfies Record<Exclude<Section, 'chats' | 'explore'>, readonly [string, string]>;
 
 type Props = PropsWithChildren<{
-  section: keyof typeof names;
+  section: keyof typeof names | 'explore';
+  /** What Explore's agent is doing. Its character stands in the bar in place of an icon. */
+  mood?: Mood;
   /** What is open inside the section. Without it the section itself is the page. */
   now?: ReactNode;
   /** Where the section's name leads while something inside it is open. A page with a heading of its own
@@ -25,12 +29,13 @@ type Props = PropsWithChildren<{
 }>;
 
 /** The bar above the sheet: where you are, the page's numbers and its one action. A page has no second title. */
-export function Strip({ section, now, up, path, late, meta, children }: Props) {
-  const [icon, title] = names[section];
+export function Strip({ section, mood = 'idle', now, up, path, late, meta, children }: Props) {
+  const [icon, title] = section === 'explore' ? [] : names[section];
   return <Titlebar>
     <div className="tb-crumb">
-      <Icon name={icon}/>
-      {now === undefined && !up ? <h1>{title}</h1>
+      {icon && <Icon name={icon}/>}
+      {section === 'explore' ? <ExploreName mood={mood} back={now === undefined && !up ? undefined : up ?? (() => go(section))}/>
+        : now === undefined && !up ? <h1>{title}</h1>
         : <button type="button" onClick={up ?? (() => go(section))}>{title}</button>}
       {now !== undefined && <><Icon name="chevron-right" className="gt"/><h1>{now}</h1></>}
       {path && <><Icon name="chevron-right" className="gt"/><span>{path}</span></>}

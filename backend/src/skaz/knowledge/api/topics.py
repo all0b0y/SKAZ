@@ -9,6 +9,7 @@ from ..explore.topics import TopicDesk
 from .contract_routes import ERROR_RESPONSES, ContractRoute, service_for
 from .schemas_explore_common import KbAcknowledged
 from .schemas_topics import (
+    KbExploreOverview,
     KbTopic,
     KbTopicChat,
     KbTopicMerge,
@@ -37,6 +38,12 @@ EntityPath = Annotated[str, Path(min_length=1, max_length=128, pattern=r"^[a-zA-
 @router.get("/topics", response_model=KbTopics)
 async def list_topics(topics: Topics, archived: bool = False) -> KbTopics:
     return await topics.topics(archived)
+
+
+@router.get("/overview", response_model=KbExploreOverview)
+async def explore_overview(topics: Topics) -> KbExploreOverview:
+    """The papers behind the charts on the entrance, and what each step of the searches kept."""
+    return await topics.overview()
 
 
 @router.get("/topics/{topic_id}", response_model=KbTopicPage)

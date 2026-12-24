@@ -3,7 +3,7 @@ import { Icon } from '../core'
 import type { KbScienceWork } from '../types'
 
 // Before a finding has a checked read_url, use the same source order as Explore's _read_url.
-function external(work:KbScienceWork, readUrl?:string|null) {
+export function external(work:KbScienceWork, readUrl?:string|null) {
   const url = readUrl ?? work.locations.find(item => item.kind === 'arxiv_html')?.url
     ?? work.locations.find(item => item.kind === 'open_page' && item.open_access)?.url
     ?? (work.arxiv_id ? 'https://arxiv.org/abs/' + work.arxiv_id : undefined)

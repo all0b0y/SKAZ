@@ -65,6 +65,10 @@ export async function readConversation(chatId: string): Promise<Conversation | E
   return { kind: 'snapshot', source: 'archive', chat: displayChat(chat), older: null, archived: !!chat.archived }
 }
 
+/** Only the library knows it for sure: a conversation also fails to open while an agent is starting. */
+export const isDeleted = (chatId: string) => get(chatPath(chatId)).then(() => false,
+  (error: unknown) => !!error && typeof error === 'object' && 'status' in error && error.status === 404)
+
 // Keep fragment boundaries, Study notes and agent changes identical to export.
 export function mergePages(older: Array<BbChatMessage>, current: Array<BbChatMessage>) {
   return older.length ? mergeBbChatMessages(older, current) : current

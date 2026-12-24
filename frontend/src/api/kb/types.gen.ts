@@ -1484,10 +1484,34 @@ export interface KbExcludedFragment {
   detected_at: string;
 }
 
+/** How many papers of a topic each step kept, over all its searches. */
+export interface KbExploreFunnel {
+  topic_id: string;
+  found: number;
+  on_topic: number;
+  compared: number;
+  shown: number;
+}
+
+export interface KbExploreOverview {
+  papers: Array<KbExploreShown>;
+  funnel: Array<KbExploreFunnel>;
+}
+
 export interface KbExplorePageRef {
   page_id: string;
   title: string;
   block_id?: string | null;
+}
+
+/** One paper of the overview: enough for a dot on a chart and a way to open it. */
+export interface KbExploreShown {
+  work_id: string;
+  topic_id: string;
+  title: string;
+  year: number | null;
+  found_at: string;
+  state: "added" | "shown" | "dismissed" | "compared";
 }
 
 export interface KbExportItem {
@@ -1821,6 +1845,7 @@ export interface KbFunnelRun {
   query: string;
   channels: Array<"continues" | "branches" | "search">;
   active_area_ids: Array<string>;
+  topic_id?: string | null;
 }
 
 export interface KbFunnelStart {
@@ -2734,6 +2759,7 @@ export interface KbOpenContext {
   open_page_id?: string | null;
   open_material_id?: string | null;
   open_study_id?: string | null;
+  open_paper_id?: string | null;
 }
 
 export interface KbOrigin {
@@ -5122,6 +5148,13 @@ export interface KbEndpoints {
     query: { parent_id?: string | null; include_hidden?: boolean };
     body: never;
     response: KbAreaMap;
+    status: 200;
+  };
+  "GET /kb/explore/overview": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: KbExploreOverview;
     status: 200;
   };
   "POST /kb/explore/plan": {

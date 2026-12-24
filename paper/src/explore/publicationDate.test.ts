@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { KbPublicationDate } from '../types';
-import { publicationEvidence, publicationLabel, publicationPath, publicationYear } from './publicationDate';
+import { canCheck, publicationEvidence, publicationLabel, publicationPath, publicationYear } from './publicationDate';
 
 const unknown: KbPublicationDate = {origin:'unknown',year:null,date:null,precision:'unknown',evidence_url:null};
 
@@ -37,4 +37,13 @@ describe('Publication dates in Explore and Materials', () => {
     expect(publicationPath(undefined,'result')).toBe('/kb/explore/findings/result/publication');
     expect(publicationPath()).toBeNull();
   });
+});
+
+it('looks for a missing date again after a month, unless the user said there is none', () => {
+  const now = Date.parse('2026-01-31T12:00:00Z');
+  expect(canCheck(unknown, now)).toBe(true);
+  expect(canCheck({...unknown,checked_at:'2026-01-01T12:00:00Z'}, now)).toBe(true);
+  expect(canCheck({...unknown,checked_at:'2026-01-01T12:00:01Z'}, now)).toBe(false);
+  expect(canCheck({...unknown,origin:'user'}, now)).toBe(false);
+  expect(canCheck({...unknown,year:2020}, now)).toBe(false);
 });

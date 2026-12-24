@@ -3,5 +3,9 @@ export const chatCommands = [
   {command:'/compact', icon:'shrink', note:'Free up the context'},
   {command:'/context', icon:'gauge', note:'See what takes up room'},
   {command:'/new', icon:'square-pen', note:'Start with a clean window'},
+  {command:'/find', icon:'search', note:'Find papers: /find and what to look for'},
+  {command:'/dossier', icon:'book-open', note:'What this topic has established'},
 ] as const
+/** Takes the words after it, so choosing it leaves the field open for them. */
+export const FIND = '/find'
 export type ChatCommand = typeof chatCommands[number]['command']

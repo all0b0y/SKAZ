@@ -9,9 +9,11 @@ export async function openSettings(page: Page) {
 export const newChat = (page: Page) => page.locator('.kb-sb__top .sb-new').click();
 /** The panel shows the newest chats. The whole history and its search open on request. */
 export const showAllChats = (page: Page) => page.getByRole('button', { name: 'All chats' }).click();
-/** Explore draws the chart in a view of its own. */
-export const showMap = (page: Page) => page.locator('[data-xv=map]').click();
-export const showPapers = (page: Page) => page.locator('[data-xv=list]').click();
+/** The list of papers that chats found, beside the topics of Explore. */
+export async function openFoundByChats(page: Page) {
+  await page.locator('[data-rail=explore]').click();
+  await page.locator('.sd-list').getByRole('button', { name: 'Found by chats' }).click();
+}
 
 /** An item of the chat's own menu, at its top right corner. */
 export async function chatMenu(page: Page, item: 'Chat overview' | 'Find in chat' | 'Export' | 'Rename') {

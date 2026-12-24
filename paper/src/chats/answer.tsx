@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { Formatted, go, Icon, invalidate, openReader, report, send } from '../core'
 import { compactWebNotices, finalAnswerText, knowledgeLabel, markAt, unavailableWeb, withoutMarks } from '../shared/liveMarkdown'
 import type { BbChatMessage, KbAnswerBlockPart, KbCitation, KbMessagePart, KbPagePart, KbWebLink, KbWikiFixPart } from '../types'
+import { useBeside } from './beside'
 import { chatPath, engineNames } from './model'
 import { citationRows, citedLocations, groupCitations, locationLabel, sameLocation } from './citations'
 import type { CitationGroup } from './citations'
@@ -13,6 +14,7 @@ import { RecoveredCanvas } from './canvas'
 import { splitCanvas } from './canvas/messages'
 import { CanvasMessage, useCanvasLanguage } from './canvas/state'
 import { canvasTurnId } from '../../../frontend/src/api/bbCanvas'
+import { withPapers } from '../explore/names'
 import { studyRoute, studyStart } from '../study/route'
 import type { Evidence } from './blocks/types'
 import { ClosedQuestion } from './question'
@@ -206,6 +208,7 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
   message: BbChatMessage; chatId: string; writable: boolean; followUp?: FollowUp; streaming?: boolean
 }) {
   const cite = useContext(Citation)
+  const papers = useBeside()?.papers
   const path = chatPath(chatId) + '/messages/' + encodeURIComponent(message.id)
   const root = useRef<HTMLDivElement>(null)
   const parts = message.parts
@@ -219,8 +222,9 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
   const put = (node: ReactNode) => { text += markAt(marks.push(node) - 1) }
   const flush = () => {
     if (text.trim()) {
-      const shown = compactWebNotices(text).replaceAll(unavailableWeb, () =>
+      const plain = compactWebNotices(text).replaceAll(unavailableWeb, () =>
         markAt(marks.push(<span className="mut">Web source unavailable</span>) - 1))
+      const shown = papers ? withPapers(plain, marks, papers) : plain
       body.push(<Formatted key={'t-' + body.length} text={shown} marks={marks} chatId={writable ? chatId : undefined} />)
     }
     text = ''

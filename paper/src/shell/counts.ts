@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { get, useData } from '../core';
 import type { Section } from '../core';
 import type { Stats as Materials } from '../materials/catalog';
-import type { KbFindings, KbFunnelRun, KbStudyOverview } from '../types';
+import type { KbFunnelRun, KbStudyOverview } from '../types';
 import type { Stats as Wiki } from '../wiki/data';
-import { running } from '../explore/data';
+import { running, topicsOf } from '../explore/data';
 import type { Recent } from '../explore/data';
 
 /** The first screen paints before anything asks for the numbers beside the sections. */
@@ -24,19 +24,19 @@ export function useCounts(ready: boolean, section: Section): Counts {
   const on = useSettled(ready);
   const materials = useData(on ? 'materials:paper:stats' : null, () => get<Materials>('/kb/paper/materials/stats'), true);
   const wiki = useData(on ? 'wiki:stats' : null, () => get<Wiki>('/kb/wiki/paper/stats'), true);
-  const found = useData(on ? 'explore:results:count' : null, () => get<KbFindings>('/kb/explore/findings', { limit: 1 }), true);
+  const topics = useData(on ? 'explore:topics' : null, () => topicsOf(), true);
   const study = useData(on ? 'study:overview' : null, () => get<KbStudyOverview>('/kb/study/overview'), true);
   // An agent or another program can change the library without a word to this window. Opening a section reads
   // its number again, before the page subscribes to the same request.
   const reloads = useRef<Partial<Record<Section, () => void>>>({});
   useLayoutEffect(() => {
-    reloads.current = { materials: materials.reload, wiki: wiki.reload, explore: found.reload, study: study.reload };
-  }, [materials.reload, wiki.reload, found.reload, study.reload]);
+    reloads.current = { materials: materials.reload, wiki: wiki.reload, explore: topics.reload, study: study.reload };
+  }, [materials.reload, wiki.reload, topics.reload, study.reload]);
   useLayoutEffect(() => reloads.current[section]?.(), [section]);
   return {
     materials: materials.data?.total,
     wiki: wiki.data && Object.values(wiki.data.counts).reduce((sum, n) => sum + n, 0),
-    explore: found.data?.origin_counts?.all || undefined,
+    explore: topics.data?.reduce((sum, topic) => sum + topic.counts.new, 0) || undefined,
     study: study.data?.ready || undefined,
   };
 }

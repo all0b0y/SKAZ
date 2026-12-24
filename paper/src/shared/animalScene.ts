@@ -1,41 +1,11 @@
 import {sprite} from '../composer/zoo'
 import {poses} from './animalMotion'
 import type {Animal,LoaderSize} from './animalMotion'
+import {crane,craneInk} from './crane'
 import {isPageHidden} from './visibility'
 
-// A resting red-crowned crane. The flying sprite in the composer is a top view.
-const crane = [
-  '                 rrr',
-  '                wrrrk',
-  '               swkkkkoooo',
-  '               wkkkkooooooooo',
-  '               wkk    ooo',
-  '               swk',
-  '                wkk',
-  '                swkk',
-  '                 wkk',
-  '                 wkk',
-  '                swkk',
-  '        sssss  swwk',
-  '      sswwwwwsswwkk',
-  '     swwwwwwwwwwwk',
-  '    gwwwwwwwwwwwws',
-  '   kgswwwwwwwwwss',
-  '  kkggsswwwwsssg',
-  ' kkkgkgssssssgg',
-  'kkkgk  gggggg',
-  'kk k    k   k',
-  'k       k   k',
-  '        k   k',
-  '        g   g',
-  '        k   k',
-  '        g   g',
-  '        g   g',
-  '        kgg kgg',
-]
-
-const daylight = new Map(Object.entries({r:'#e04a3f',w:'#e4e4da',s:'#adb9c5',k:'#303647',g:'#616d7b',o:'#b37c40'}))
-const night = new Map(Object.entries({r:'#e04a3f',w:'#f6f3e8',s:'#bdc4cb',k:'#858fa1',g:'#a1abba',o:'#e9b777'}))
+const daylight = new Map<string,string>(Object.entries(craneInk.light))
+const night = new Map<string,string>(Object.entries(craneInk.dark))
 function standingCrane(ctx:CanvasRenderingContext2D,dark:boolean,t:number) {
   const ink = dark ? night : daylight
   ctx.fillStyle = dark?'#88aec8':'#84a7b9'

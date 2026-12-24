@@ -110,7 +110,7 @@ test('agent skills, keyboard selection, details and slash completion', async ({p
   await expect(message).toHaveValue(/^\/study[-\w]* $/)
   await expect(message).toBeFocused()
   await message.fill('/stu')
-  const skill = page.getByRole('listbox',{name:'Skill commands'}).getByRole('option')
+  const skill = page.getByRole('listbox',{name:'Commands and skills'}).getByRole('option')
   await expect(skill).toContainText('Study guide')
   await message.press('ArrowUp')
   await message.press('Tab')

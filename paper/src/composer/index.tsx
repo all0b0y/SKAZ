@@ -14,7 +14,7 @@ import { Mentions, Mirror } from './Mentions'
 import { Auth, ChoiceLabel, Picker, usePicker } from './Picker'
 import { Plan, usePlan } from './Plan'
 import { selectionPrompt } from './selection'
-import { chatCommands } from './commands'
+import { chatCommands, FIND } from './commands'
 import type { ChatCommand } from './commands'
 import { Slash, Tools } from './Tools'
 import { ToolSetup } from './ToolSetup'
@@ -37,6 +37,7 @@ interface Props { home: boolean, chat?: BbChatSnapshot, adoptable?: boolean, bus
 declare global {
   interface WindowEventMap {
     'paper:prompt': CustomEvent<{text:string}>
+    'paper:ask': CustomEvent<{text:string}>
     'paper:pin': CustomEvent<Marked>
     'paper:attach': CustomEvent<{chatId:string,items:Array<{id:string,title:string}>,quote?:string}>
   }
@@ -205,7 +206,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
   const beside = useBeside()
   const p = beside ? nowhere : route.p
   const [left,leave] = useState<string>()
-  const about = beside && beside.about.key !== left ? beside.about : undefined
+  const about = beside?.about && beside.about.key !== left ? beside.about : undefined
   const field = useRef<HTMLTextAreaElement>(null)
   const cmp = useRef<HTMLDivElement>(null)
   const focusButton = useRef<HTMLButtonElement>(null)
@@ -262,9 +263,10 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
   const parts = buildInput(draft,about?.selection)
   // One question goes as a selection. The whole test goes as what is open.
   const openStudy = (study?:Item) => study ? {open_study_id:study.id} : about && !about.selection ? {open_study_id:about.studyId} : {}
+  const openNow = (study?:Item) => ({...beside?.context,...openStudy(study)})
   const hasSources = !!(parts.files.length || parts.references.length || parts.input.quotes.length)
   const preview = useSourcePreview(hasSources && !parts.limit && contextReady ? {
-    op:'previewSources',chatId:chat?.id,input:parts.input,context:openStudy(parts.study),
+    op:'previewSources',chatId:chat?.id,input:parts.input,context:openNow(parts.study),
     providerId:picker.providerId,model:picker.model,reasoning:picker.effort,
     ...(!chat && {scope:{kind:'all'},searchRules:focus.rules}),
   } : undefined, hasSources && chat ? JSON.stringify(focus.rules) : '')
@@ -316,14 +318,32 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
   }
   const openChat = useOpenChat()
   const compacting = busy && !!chat?.compacting
+  const offered = (command: ChatCommand) => !beside?.without?.includes(command) &&
+    (command !== '/compact' || !!chat?.canCompact) && (command !== FIND || !!beside?.find) && (command !== '/dossier' || !!beside?.dossier)
   const run = (command: ChatCommand) => {
     close()
     setDraft(old => ({...old,text:'',tokens:[]}))
     if (command === '/new') {openChat();return}
+    if (command === '/dossier') {beside?.dossier?.();return}
+    if (command === FIND) {
+      setDraft(old => ({...old,text:FIND + ' '}))
+      caret.current = FIND.length + 1
+      return
+    }
     if (!chat?.messages.length) {toast('The context is empty: the conversation has not started');return}
     if (command === '/context') {cmp.current?.querySelector<HTMLButtonElement>('[data-act=usage]')?.click();return}
     if (!chat.canCompact) {toast('This agent cannot compact a chat yet.');return}
     if (!compacting) {void compactChat(chat.id)}
+  }
+  const finder = beside?.find
+  /** The words of the field go to a search instead of the agent. They stay in it when the search did not start. */
+  const findPapers = async (words: string) => {
+    const query = words.trim() || finder?.usual
+    if (!finder || finder.busy) {return}
+    if (!query) {field.current?.focus();toast('Write what to look for');return}
+    const value = store.read().current
+    close()
+    if (await finder.start(query) && store.read().current === value) {setDraft({...blank,refs:value.refs})}
   }
   const choose = (item:Item) => {
     if (!mention) {return}
@@ -369,7 +389,9 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     const startedAt = Date.now()
     if (inflight.current || store.read().pending || example) {return}
     const command = chat && !quick ? chatCommands.find(c => c.command === value.text.trim().toLowerCase()) : undefined
-    if (command) {run(command.command);return}
+    if (command && (command.command === '/compact' ? !beside?.without?.includes('/compact') : command.command !== FIND && offered(command.command))) {run(command.command);return}
+    const words = value.text.trim()
+    if (!quick && finder && (words === FIND || words.startsWith(FIND + ' '))) {void findPapers(words.slice(FIND.length));return}
     if (!quick && value.refs.some(loadingFile)) {waitForFiles(value.text);return}
     waitForFiles(undefined)
     const broken = quick ? undefined : value.refs.find(failedFile)
@@ -397,7 +419,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     if (limit) {return toast(limit)}
     const request: Draft = {
       providerId:picker.providerId, model:picker.model, reasoning:picker.effort, input,
-      context:quick ? {} : openStudy(study),
+      context:quick ? {...beside?.context} : openNow(study),
       ...(!chat && {scope:{kind:'all'},searchRules:focus.rules}),
     }
     const combined = includePlan && message && !busy
@@ -474,9 +496,15 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     const text = selectionPrompt(chat, selection, language.data)
     void send({...blank,pin,text},true,selection)
   }
+  // A question asked with a button of the page. The draft in the field stays as it is.
+  const askNow = (text: string) => {
+    if (busy || sending || !contextReady) {setDraft(old => populated(old) ? old : {...blank,text});field.current?.focus();return}
+    void send({...blank,text},true)
+  }
   const quickAsk = useRef(ask)
+  const quickText = useRef(askNow)
   const closePopup = useRef(close)
-  useLayoutEffect(() => {quickAsk.current = ask;closePopup.current = close})
+  useLayoutEffect(() => {quickAsk.current = ask;quickText.current = askNow;closePopup.current = close})
   useEffect(() => {
     const signal = new AbortController()
     const opts = {signal:signal.signal}
@@ -488,6 +516,9 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       setDraft({...blank,text})
       field.current?.focus()
       closePopup.current()
+    },opts)
+    window.addEventListener('paper:ask',event => {
+      if (event.detail?.text) {quickText.current(event.detail.text)}
     },opts)
     window.addEventListener('paper:focus',() => {
       if (focusButton.current) {panel({name:'focus',anchor:focusButton.current})}
@@ -656,7 +687,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       {!home && chat && currentPlan && <Plan key={(currentPlan.turnId ?? '') + (busy ? ':live' : ':ended')}
         plan={currentPlan} rows={plan.rows} set={plan.set} busy={busy} waiting={!!chat.waiting_for_user}
         stopped={!busy && ['cancelled','interrupted'].includes(chat.messages.at(-1)?.state ?? '')}/>}
-      {!home && chat && <Usage chatId={chat.id} canCompact={!!chat.canCompact} compacting={compacting}/>}
+      {!home && !!chat?.messages.length && <Usage chatId={chat.id} canCompact={!!chat.canCompact} compacting={compacting}/>}
       {about && <div className="cmp__mentions"><span className="cmp-mention" data-about=""><Icon name="list-checks"/>{about.label}<small>{about.note}</small>
         <button type="button" aria-label={'Ask without ' + about.label} data-tip="Ask without it" onClick={() => {leave(about.key);field.current?.focus()}}><Icon name="x"/></button></span></div>}
       {!!draft.refs.length && <Attached refs={draft.refs} parts={parts} preview={preview} remove={removeAttachment}/>}
@@ -664,7 +695,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       {mirrored && <Mirror tokens={draft.tokens} text={draft.text} field={field} at={mention?.at} setAnchor={setAnchor}/>}
       <MessageField field={field} text={draft.text} expanded={!!mention} events={events}
         className={'cmp__field' + (mirrored ? ' m50-field' : '') + (draft.tokens.length ? ' m50-has' : '')}
-        placeholder={draft.pin ? 'Ask about the selection…' : about ? about.placeholder : home ? modes[focus.focus.mode].ph.replace(' · / for tools','') : 'Reply… · @ to reference · / for commands and tools'}/>
+        placeholder={draft.pin ? 'Ask about the selection…' : about ? about.placeholder : home ? modes[focus.focus.mode].ph.replace(' · / for tools','') : beside?.placeholder ?? 'Reply… · @ to reference · / for commands and tools'}/>
       <div className="cmp__bar">
         <button type="button" className="ib sm" data-act="attach" aria-expanded={open?.name === 'attach'} data-tip="Reference a material" aria-label="Reference a material" onClick={e => toggle('attach',e.currentTarget)}><Icon name="plus"/></button>
         <button type="button" ref={focusButton} className="cmp-focus" data-act="focus" aria-expanded={open?.name === 'focus'} data-narrowed={focus.focus.mode !== 'library' || !!focus.sources.length}
@@ -672,6 +703,8 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
           <Icon name="focus"/><span>{focus.label}</span></button>
         <button type="button" className="cmp-skills" data-act="skills" aria-expanded={open?.name === 'tools'} aria-haspopup="dialog" onClick={e => toggle('tools',e.currentTarget)}><Icon name="wrench"/><span>Tools</span></button>
         <span className="sp"/>
+        {finder && <button type="button" className="cmp-skills cmp-find" data-act="x-find" disabled={finder.busy}
+          data-tip={hasText || finder.usual ? 'Look in science catalogues' : 'Write what to look for'} onClick={() => void findPapers(draft.text)}><Icon name="search"/><span>Find papers</span></button>}
         {!home && latest('bar')}
         <button type="button" className="pk-btn" data-act="picker" aria-expanded={open?.name === 'picker'} aria-haspopup="dialog" aria-label="Agent, model and reasoning" data-tip={picker.via} onClick={e => toggle('picker',e.currentTarget)}>
           <ChoiceLabel picker={picker}/></button>
@@ -688,7 +721,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       {open?.name === 'tools' && <Tools anchor={open.anchor} chatId={chat?.id} close={close} insert={insert}/>}
       {mention && anchor && <Mentions chatId={chat?.id} chain={chat?.chainIds} q={mention.q} anchor={anchor} field={mention.input} close={close} pick={choose}/>}
       {slash && <Slash query={slash.q} anchor={slash.anchor} chatId={chat?.id} close={close} insert={insert} field={slash.input}
-        own={chatCommands.flatMap(c => c.command === '/compact' && !chat?.canCompact ? [] : [c.command])} run={run}/>}
+        own={chatCommands.flatMap(c => offered(c.command) ? [c.command] : [])} run={run}/>}
     </div>
   </>
   if (!home) {return content}

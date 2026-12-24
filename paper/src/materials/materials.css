@@ -45,3 +45,11 @@
   .mt50w[data-pane="1"] { grid-template-columns: minmax(0,1fr) 256px; }
   .mt50w .m50p__in { width: 256px; padding-inline: 14px; }
 }
+
+/* looking for the dates that are missing */
+.x54-job { display: flex; align-items: center; gap: 12px; padding: 12px 0; border: solid var(--kb-line); border-width: 1px 0; font-size: 14px; }
+.x54-job span { flex: 1; }
+.x54-job small { color: var(--kb-muted); font-size: 13px; }
+.x54-job progress { width: 120px; height: 3px; appearance: none; border: 0; background: var(--kb-line-strong); border-radius: 2px; overflow: hidden; }
+.x54-job progress::-webkit-progress-bar { background: transparent; }
+.x54-job progress::-webkit-progress-value { background: var(--kb-text); }

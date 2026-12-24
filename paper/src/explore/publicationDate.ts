@@ -47,3 +47,10 @@ export function publicationPath(materialId?:string,findingId?:string) {
   if (materialId) {return '/kb/materials/' + encodeURIComponent(materialId) + '/publication';}
   return findingId ? '/kb/explore/findings/' + encodeURIComponent(findingId) + '/publication' : null;
 }
+
+/** Whether another look for a date makes sense: none is known, the user did not say so, and the last look was a month ago. */
+export function canCheck(date: KbPublicationDate, now: number) {
+  if (date.year !== null || date.origin === 'user') {return false}
+  const last = Date.parse(date.checked_at ?? '')
+  return !Number.isFinite(last) || now - last >= 30 * 86_400_000
+}

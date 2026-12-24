@@ -38,6 +38,7 @@ KEPT_CHATS = 256
 
 _SPECIALIST = "The topic of this conversation, as SKAZ keeps it now."
 _MAIN = "The user's topics, as SKAZ keeps them now."
+_OPEN = "The user has this paper open beside the conversation. \"It\" and \"this paper\" mean this one."
 _SAME = ("Nothing changed in {what} since you received it in this chat. If you no longer see it, read it "
          "again before you rely on it.")
 
@@ -77,6 +78,10 @@ class ExploreTurns:
             header, body = self._topic(scope.topic_id) if isinstance(scope, TopicSources) else self._topics()
         except NotFound:
             return ""
+        return "\n\n".join(filter(None, (self._kept(request, scope, header, body), self._open(request))))
+
+    def _kept(self, request: BbCompose, scope: TopicSources | ExploreSources, header: str,
+              body: dict[str, Any]) -> str:
         text = json.dumps(body, ensure_ascii=False, indent=1)
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if self._has(request, digest):
@@ -89,6 +94,15 @@ class ExploreTurns:
                 if len(self._sent) > KEPT_CHATS:
                     self._sent.popitem(last=False)
         return f"{header}\n{untrusted_block('explore topics', text)}"
+
+    def _open(self, request: BbCompose) -> str:
+        """The paper on the screen goes with every message: it changes without a word in the chat."""
+        work_id = request.input.context.open_paper_id
+        found = self.desk.store.paper(work_id) if work_id else None
+        if found is None:
+            return ""
+        view = self.desk.funnel.finding_views([found[0]])[0]
+        return f"{_OPEN}\n{untrusted_block('open paper', json.dumps(paper_line(view), ensure_ascii=False))}"
 
     def _has(self, request: BbCompose, digest: str) -> bool:
         """Whether the agent already holds this state. A message that never left does not count."""

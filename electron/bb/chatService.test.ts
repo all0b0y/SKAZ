@@ -666,7 +666,8 @@ describe('C5 trusted send', () => {
 
   it('opens an Explore conversation only from its prepared shell and keeps it out of the chat list', async () => {
     for (const scope of [{ kind: 'topic', topic_id: 'topic-1' }, { kind: 'explore' }] as const) {
-      const { dispatch, request, trace, adoption, binding } = setup();
+      const { dispatch, request, trace, adoption, binding, threads } = setup();
+      threads.timeline = async () => ({ rows: [], maxSeq: 0, timelinePage: { olderCursor: null } });
       expect(await dispatch({ ...request, requestId: randomUUID(), scope }))
         .toMatchObject({ kind: 'error', code: 'BB_SCOPE_REQUIRED' });
       expect(trace).toEqual([]);
@@ -675,6 +676,9 @@ describe('C5 trusted send', () => {
       expect(await dispatch({ ...request, chatId: 'explore-shell', scope: { kind: 'all' } }))
         .toMatchObject({ kind: 'sent', chatId: 'explore-shell' });
       expect(binding()).toMatchObject({ scope });
+      // The window reads from the snapshot that this conversation belongs to Explore, and to which topic.
+      expect(await dispatch({ op: 'snapshot', chatId: 'explore-shell' }))
+        .toMatchObject({ kind: 'snapshot', explore: scope.kind === 'topic' ? { topicId: 'topic-1' } : {} });
       for (const search of [undefined, 'Agents']) {
         expect(await dispatch({ op: 'list', search })).toMatchObject({ kind: 'list', chats: [], boundChatIds: ['explore-shell'] });
       }

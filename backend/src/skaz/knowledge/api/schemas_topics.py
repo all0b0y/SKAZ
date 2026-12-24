@@ -68,6 +68,35 @@ class KbTopics(BaseModel):
     items: list[KbTopic]
 
 
+class KbExploreShown(BaseModel):
+    """One paper of the overview: enough for a dot on a chart and a way to open it."""
+
+    work_id: KbEntityId
+    topic_id: KbEntityId
+    title: str
+    year: int | None
+    #: When a search first brought it.
+    found_at: datetime
+    #: ``compared``: read against the wiki and not shown, because the wiki already has it.
+    state: Literal["added", "shown", "dismissed", "compared"]
+
+
+class KbExploreFunnel(BaseModel):
+    """How many papers of a topic each step kept, over all its searches."""
+
+    topic_id: KbEntityId
+    found: KbCount
+    on_topic: KbCount
+    compared: KbCount
+    shown: KbCount
+
+
+class KbExploreOverview(BaseModel):
+    #: Newest first. Archived topics are left out.
+    papers: list[KbExploreShown]
+    funnel: list[KbExploreFunnel]
+
+
 class KbTopicPaperRef(BaseModel):
     """The name stays with the note, also when the search that found the paper is deleted."""
 

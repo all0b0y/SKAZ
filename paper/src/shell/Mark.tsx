@@ -17,7 +17,7 @@ function grain(n: number) {
   return x - Math.floor(x);
 }
 type Cell = { x: number; y: number; tone: number; drift: string };
-function cells(bitmap: ReadonlyArray<string>, left: number, seed: number) {
+export function cells(bitmap: ReadonlyArray<string>, left: number, seed: number) {
   const found: Array<Cell> = [];
   bitmap.forEach((line, y) => Array.from(line).forEach((mark, x) => {
     if (mark !== '#') {return;}

@@ -66,6 +66,8 @@ async def test_a_search_opens_a_topic_and_the_same_request_continues_it(
     topic = await only(topics)
     assert (topic.title, topic.ask, topic.state) == ("KV-cache compression", "KV-cache compression", "idle")
     assert (topic.counts.searches, topic.counts.papers, topic.counts.new) == (1, 2, 2)
+    # The window opens the topic of a search it has just started.
+    assert (await parts.funnel.run(first)).topic_id == topic.id
 
     second = await search(parts, "  kv cache   COMPRESSION? ", 1, 2, 3)
     topic = await only(topics)
@@ -296,3 +298,26 @@ async def test_the_dossier_can_be_written_changed_and_brought_back(
     assert note.papers[0].title == "Work 1"
     with pytest.raises(NotFound):
         await topics.remove_note(topic.id, "note-none")
+
+
+async def test_the_overview_has_every_paper_and_what_each_step_kept(
+    parts: SimpleNamespace, topics: TopicDesk
+) -> None:
+    await search(parts, "agents", 1, 2, 3)
+    topic = await only(topics)
+    found = {paper.work.id: paper for paper in (await topics.papers(topic.id)).items}
+    await add(parts, found["work-1"])
+    await parts.funnel.dismiss(found["work-2"].id)
+    with parts.funnel.store.db.write() as connection:
+        # The wiki already had the third one, so it was compared and never shown.
+        connection.execute("UPDATE explore_findings SET label = 'covered' WHERE work_id = 'work-3'")
+    overview = await topics.overview()
+    assert {paper.work_id: paper.state for paper in overview.papers} == {
+        "work-1": "added", "work-2": "dismissed", "work-3": "compared"}
+    assert all(paper.year and paper.topic_id == topic.id for paper in overview.papers)
+    (steps,) = overview.funnel
+    assert steps.topic_id == topic.id and steps.found >= steps.on_topic >= steps.compared >= steps.shown
+    assert steps.shown == 2
+
+    await topics.update(topic.id, KbTopicUpdate(archived=True))
+    assert await topics.overview() == type(overview)(papers=[], funnel=[])

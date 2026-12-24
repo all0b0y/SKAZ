@@ -4,17 +4,17 @@ import type {BbChatRequest, BbChatResponse} from '../types'
 import type {Conversation, Draft} from './model'
 import type {Pending} from './turn'
 import {BesideContext} from './beside'
-import Chats, {SideChat} from './index'
+import Chats, {OwnChat, SideChat} from './index'
 
 type Session = {pending?:Pending; frozen:boolean; onStop:()=>void; onSend:(draft:Draft)=>Promise<void>}
 const mock = vi.hoisted(() => ({
-  go:vi.fn(), invalidate:vi.fn(), report:vi.fn(), reload:vi.fn(), notify:vi.fn(), route:'chat',
+  get:vi.fn<(path:string) => Promise<object>>(), go:vi.fn(), invalidate:vi.fn(), report:vi.fn(), reload:vi.fn(), notify:vi.fn(), route:'chat',
   send:vi.fn<(op:BbChatRequest) => Promise<BbChatResponse>>(),
   last:undefined as Session | undefined, error:null as Error | null,
   response:undefined as Conversation | Extract<BbChatResponse,{kind:'redirect'}> | undefined,
 }))
 vi.mock('../core', () => ({
-  api:{bbChat:mock.send}, go:mock.go, invalidate:mock.invalidate, report:mock.report,
+  api:{bbChat:mock.send}, get:mock.get, go:mock.go, invalidate:mock.invalidate, report:mock.report,
   useRoute:()=>({p:{c:mock.route}}), useIncrementalData:()=>({data:mock.response,error:mock.error,reload:mock.reload}),
   Icon:()=>null, notifyResult:mock.notify, mark:vi.fn(), toast:vi.fn(),
 }))
@@ -25,6 +25,7 @@ vi.mock('./catalog', () => ({default:()=>null}))
 vi.mock('./turn', () => ({PendingTurn:()=>null}))
 vi.mock('../composer', () => ({default:(props:Session)=>{mock.last=props; return null}}))
 vi.mock('./thread', () => ({default:(props:Session)=>{mock.last=props; return null}}))
+vi.stubGlobal('ResizeObserver', class {observe(){} disconnect(){}})
 
 const draft: Draft = {input:{text:'',mentions:[],attachments:['file'],quotes:[]},context:{},startedAt:22}
 function chat():Conversation {
@@ -204,4 +205,20 @@ it('announces a finished answer but not a finished compaction', () => {
   view.rerender(<Chats/>)
   expect(mock.notify).toHaveBeenCalledOnce()
   expect(mock.invalidate).toHaveBeenCalledWith('chats:usage:chat')
+})
+
+it('replaces the conversation a page remembers only when it is deleted, and keeps it through an outage', async () => {
+  mock.response = undefined
+  mock.error = new Error('The agent is starting.')
+  const gone = vi.fn()
+  mock.get.mockResolvedValueOnce({id:'chat'})
+  const view = render(<OwnChat id="chat" moved={vi.fn()} gone={gone}/>)
+  expect(view.getByRole('alert').textContent).toBe('The agent is starting.')
+  await waitFor(() => expect(mock.get).toHaveBeenCalledWith('/kb/chats/chat'))
+  view.getByRole('button',{name:'Retry'}).click()
+  expect(mock.reload).toHaveBeenCalledTimes(1)
+  expect(gone).not.toHaveBeenCalled()
+  mock.get.mockRejectedValueOnce(Object.assign(new Error('No such chat'),{status:404}))
+  view.rerender(<OwnChat id="deleted" moved={vi.fn()} gone={gone}/>)
+  await waitFor(() => expect(gone).toHaveBeenCalledTimes(1))
 })

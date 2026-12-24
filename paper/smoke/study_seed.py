@@ -48,9 +48,11 @@ def findings(kb: KnowledgeService, page_id: str) -> None:
         {"kind": "search"},
         {"kind": "chat", "chat_id": chat_id},
         {"kind": "wiki_gap", "page_id": page_id, "gap": "one_source"},
+        {"kind": "chat", "chat_id": chat_id},
+        {"kind": "chat", "chat_id": chat_id},
     ]
     for i, origin in enumerate(origins):
-        query = ["Blue light", "Spring flowers", "Leaf shape"][i]
+        query = ["Blue light", "Spring flowers", "Leaf shape", "Meadow grass", "Dry seeds"][i]
         job = jobs.create("explore", query, "ready", budget)
         store.create_run(job.id, area_id=None, task_id=None, request={"origin": origin, "query": query})
         jobs.stop(job.id, "completed")
@@ -68,7 +70,7 @@ def findings(kb: KnowledgeService, page_id: str) -> None:
             "abstract": f"Field notes about {query}.",
             "topic_ids": [],
             "publication": {
-                "year": (1859, 2008, 2018)[i],
+                "year": (1859, 2008, 2018, 1994, 2021)[i],
                 "date": None,
                 "precision": "year",
                 "origin": "openalex",

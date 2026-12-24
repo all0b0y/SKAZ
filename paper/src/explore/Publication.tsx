@@ -71,7 +71,7 @@ function Editor({publication,materialId,findingId,path,createdAt,onClose}: Optio
       const next = await send<Update['response']>('PUT',path,body);
       window.dispatchEvent(new CustomEvent<PublicationChange>('paper:publication',
         {detail:{materialId,findingId,publication:next}}));
-      if (materialId) {invalidate('materials:explore:radar:');}
+      if (materialId) {invalidate('materials:undated');}
       if (materialId && (s !== 'materials' || !active.current)) {
         invalidate('materials:paper:list:');
         invalidate('materials:paper:focus:' + materialId);

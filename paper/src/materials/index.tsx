@@ -14,6 +14,7 @@ import type { Counts, Material, Page, Stats } from './catalog';
 import { KINDS as kinds, SORTS as sorts, statuses } from './reference';
 import { HalftoneSymbol } from './Halftone';
 import { EditDialog, Picker } from './Controls';
+import { UndatedMaterials } from './FindDates';
 import type { Edit } from './Controls';
 import { Inspector, Row, Shelf } from './Views';
 import { PublicationPopover } from '../explore/Publication';
@@ -260,6 +261,7 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag, onCounts}
               <button type="button" data-act="m50-view" data-v="shelf" aria-pressed={shelf} aria-label="Shelf" data-tip="Shelf" onClick={() => update({mv: 'shelf'})}><Icon name="layout-grid"/></button>
             </div>
           </div>
+          {range && include && <UndatedMaterials/>}
           {counts.error && <p role="alert" className="t-meta">Couldn’t count materials without a date.{' '}
             <button type="button" className="lnk" onClick={counts.reload}>Try again</button></p>}
           <div id="mt-table" hidden={shelf} onClick={event=>{

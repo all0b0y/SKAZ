@@ -202,7 +202,7 @@ test('built-in tool details carry the switch to Settings and slash Enter complet
   await page.locator('[data-rail=chats]').click()
   await openNotes(page)
   await field.fill('/stu')
-  const command = page.getByRole('listbox',{name:'Skill commands'}).getByRole('option')
+  const command = page.getByRole('listbox',{name:'Commands and skills'}).getByRole('option')
   await expect(command).toContainText('Study guide')
   await field.press('ArrowDown')
   await expect(command).toHaveAttribute('aria-selected','true')

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { go, Icon, useRoute } from '../core';
 import type { Section } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
+import { Face, useMainFace } from '../shared/face/Face';
 import { slot } from '../shared/dom';
 import { active, useQueue } from '../materials/queue';
 import { useCounts, useLiveSearch } from './counts';
@@ -40,6 +41,10 @@ export function Sidebar({ ready, open, unread, toggle, find }: Props) {
   }));
   const counts = useCounts(ready, s);
   const live = useLiveSearch(ready, s !== 'explore');
+  const look = useMainFace();
+  // The agent's character is the icon of its section.
+  const icon = (id: Section, name: string) => id !== 'explore' ? <Icon name={name}/>
+    : <Face look={look} size={26} live mood={live && live.search.state !== 'paused' ? 'search' : 'idle'}/>;
   const waiting = useWaiting();
   const adding = useQueue().some(active);
   // The chat to come back to from another section.
@@ -57,10 +62,10 @@ export function Sidebar({ ready, open, unread, toggle, find }: Props) {
   const hook = (id: Section) => open ? { 'data-rail': id } : {};
   const current = (id: Section) => s === id ? 'page' as const : undefined;
   const news = unread ? 'Notifications, ' + unread + ' new' : 'Notifications';
-  const mini = (id: Section, icon: string, label: string, hint?: ReactNode, extra?: ReactNode, open_ = () => go(id)) =>
+  const mini = (id: Section, name: string, label: string, hint?: ReactNode, extra?: ReactNode, open_ = () => go(id)) =>
     <button type="button" className="kb-rail__item" key={id} data-rail={id} aria-label={label} aria-current={current(id)} disabled={!ready} onClick={open_}>
-      <Icon name={icon}/>{extra}
-      <span className="kb-rail__label" aria-hidden="true"><Icon name={icon}/>{label}{hint && <span className="kb-rail__hint">{hint}</span>}</span>
+      {icon(id, name)}{extra}
+      <span className="kb-rail__label" aria-hidden="true">{id === 'explore' ? <Face look={look} size={22}/> : <Icon name={name}/>}{label}{hint && <span className="kb-rail__hint">{hint}</span>}</span>
     </button>;
   return <>
     {createPortal(<>
@@ -79,12 +84,12 @@ export function Sidebar({ ready, open, unread, toggle, find }: Props) {
         <Icon name="square-pen"/>New chat<kbd aria-hidden="true">{keys('N')}</kbd>
       </button>
       <nav className="sb-nav" aria-label="Sections">
-        {sections.map(([id, icon, label]) => {
+        {sections.map(([id, name, label]) => {
           const n = counts[id];
           return <button type="button" className="sb-row" key={id} {...hook(id)} aria-current={current(id)} disabled={!ready} onClick={() => go(id)}>
-            <Icon name={icon}/><span className="t">{label}</span>
+            {icon(id, name)}<span className="t">{label}</span>
             {id === 'materials' && adding && <span className="sb-live" title="Adding materials"><AnimalLoader size="icon"/></span>}
-            {n !== undefined && <span className={id === 'study' ? 'due' : 'n'} title={id === 'study' ? n + ' ready' : id === 'explore' ? n + ' waiting' : undefined}>{n}</span>}
+            {n !== undefined && <span className={id === 'study' ? 'due' : 'n'} title={id === 'study' ? n + ' ready' : id === 'explore' ? n + ' new' : undefined}>{n}</span>}
           </button>;
         })}
       </nav>
@@ -105,8 +110,8 @@ export function Sidebar({ ready, open, unread, toggle, find }: Props) {
           <span className="kb-rail__label" aria-hidden="true"><Icon name="search"/>Search or ask<span className="kb-rail__hint">{keys('K')}</span></span></button>
         <span className="sb-rule"/>
         {mini('chats', 'message-circle', 'Chats', undefined, waiting && <span className="kb-wait"/>, () => go('chats', { c: lastChat }))}
-        {sections.map(([id, icon, label]) => mini(id, icon, label, id === 'study' && counts.study ? counts.study + ' ready' : counts[id],
-          (id === 'materials' ? adding : id === 'explore' && live && live.search.state !== 'paused') && <span className="sb-live"><AnimalLoader size="icon"/></span>))}
+        {sections.map(([id, name, label]) => mini(id, name, label, id === 'study' && counts.study ? counts.study + ' ready' : counts[id],
+          (id === 'materials' && adding) && <span className="sb-live"><AnimalLoader size="icon"/></span>))}
         {mini('notifications', 'bell', 'Notifications', unread ? unread + ' new' : undefined, unread > 0 && <span className="kb-badge"/>)}
         <span className="kb-rail__sp"/>
         {mini('settings', 'settings', 'Settings', keys(','))}

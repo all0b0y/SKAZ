@@ -9,6 +9,9 @@ from datetime import datetime
 from typing import Any
 
 from ..api.schemas_topics import (
+    KbExploreFunnel,
+    KbExploreOverview,
+    KbExploreShown,
     KbTopic,
     KbTopicCounts,
     KbTopicFace,
@@ -25,6 +28,8 @@ from .topic_rules import live_topic, rename_topic
 
 #: A dossier is one page. Lines above this are merged or removed first.
 MAX_NOTES = 60
+#: Papers behind the charts of the entrance. Older ones would not change what the charts say.
+MAX_OVERVIEW = 1_500
 #: Findings that count as papers of a topic: fresh for the wiki and with something to read.
 _SHOWN = "f.label != 'covered' AND coalesce(json_extract(f.details_json, '$.no_text'), 0) = 0"
 _ADDED = ("EXISTS (SELECT 1 FROM explore_findings a JOIN materials m ON m.id = a.material_id"
@@ -110,6 +115,41 @@ class TopicStore:
                  for row in rows if archived is None or archived == (row["archived_at"] is not None)]
         items.sort(key=lambda item: (item.pinned, item.active_at, item.created_at), reverse=True)
         return items
+
+    def overview(self) -> KbExploreOverview:
+        """What the entrance of Explore draws: every paper once per topic, and what each step kept."""
+        live = "t.merged_into IS NULL AND t.archived_at IS NULL"
+        with self.db.read() as connection:
+            papers = connection.execute(f"""
+                SELECT r.topic_id, f.work_id, min(f.created_at) AS found_at, max({_SHOWN}) AS shown,
+                       max({_ADDED}) AS added, max(s.dismissed_at IS NOT NULL) AS dismissed,
+                       json_extract(f.details_json, '$.work.title') AS title,
+                       json_extract(f.details_json, '$.work.publication.year') AS year
+                FROM explore_findings f JOIN explore_runs r ON r.id = f.run_id
+                JOIN explore_topics t ON t.id = r.topic_id
+                LEFT JOIN explore_work_states s ON s.work_id = f.work_id
+                WHERE {live} GROUP BY r.topic_id, f.work_id ORDER BY found_at DESC, f.work_id LIMIT ?
+                """, (MAX_OVERVIEW,)).fetchall()
+            shown = dict(connection.execute(
+                f"SELECT topic_id, count(*) FROM ({_PAPERS}) GROUP BY topic_id").fetchall())
+            steps = connection.execute(f"""
+                SELECT t.id, sum(coalesce(json_extract(j.counters_json, '$.checked'), 0)) AS found,
+                       sum(coalesce(json_extract(j.counters_json, '$.on_topic'), 0)) AS on_topic,
+                       sum(coalesce(json_extract(j.counters_json, '$.novelty_checked'), 0)) AS compared
+                FROM explore_topics t JOIN explore_runs r ON r.topic_id = t.id
+                JOIN explore_jobs j ON j.id = r.id WHERE {live} GROUP BY t.id
+                """).fetchall()
+        return KbExploreOverview(
+            papers=[KbExploreShown(
+                work_id=row["work_id"], topic_id=row["topic_id"], title=row["title"] or "Untitled",
+                year=row["year"], found_at=row["found_at"],
+                state="added" if row["added"] else "compared" if not row["shown"]
+                else "dismissed" if row["dismissed"] else "shown",
+            ) for row in papers],
+            funnel=[KbExploreFunnel(topic_id=row["id"], found=row["found"], on_topic=row["on_topic"],
+                                    compared=row["compared"], shown=shown.get(row["id"], 0))
+                    for row in steps],
+        )
 
     def topic(self, topic_id: str) -> KbTopic:
         live = self.resolve(topic_id)

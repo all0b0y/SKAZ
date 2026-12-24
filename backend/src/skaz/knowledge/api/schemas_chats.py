@@ -417,6 +417,8 @@ class KbOpenContext(_Request):
     open_material_id: str | None = Field(default=None, max_length=200)
     #: The deck or test block open now ("Agent sees", W2): the agent is told its card or question.
     open_study_id: str | None = Field(default=None, max_length=200)
+    #: The paper open beside a conversation of Explore, by its work id. Ordinary chats ignore it.
+    open_paper_id: str | None = Field(default=None, max_length=200)
 
 
 class KbSendTarget(_Request):

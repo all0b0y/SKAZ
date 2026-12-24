@@ -30,6 +30,15 @@ router = APIRouter(prefix="/kb/paper", tags=["paper"], include_in_schema=False)
 _VISIBLE = """t.id<>? AND NOT EXISTS(SELECT 1 FROM chat_archive a WHERE a.chat_id=t.id)
               AND NOT EXISTS(SELECT 1 FROM bb_chat_bindings b
                              WHERE b.chat_id=t.id AND b.archived_at_ms IS NOT NULL)"""
+#: Conversations of Explore are found by their words but opened there, not in Chats.
+_PLACE = """(SELECT json_extract(b.scope,'$.kind') FROM bb_chat_bindings b WHERE b.chat_id=t.id
+              AND json_extract(b.scope,'$.kind') IN ('topic','explore')) AS place,
+            (SELECT coalesce(x.merged_into,x.id) FROM bb_chat_bindings b JOIN explore_topics x
+              ON x.id=json_extract(b.scope,'$.topic_id') WHERE b.chat_id=t.id) AS topic_id"""
+_ORDINARY = """ AND NOT EXISTS(SELECT 1 FROM bb_chat_bindings b WHERE b.chat_id=t.id
+              AND json_extract(b.scope,'$.kind') IN ('topic','explore'))
+            AND NOT EXISTS(SELECT 1 FROM bb_chat_adoptions a WHERE a.chat_id=t.id
+              AND json_extract(a.scope,'$.kind') IN ('topic','explore'))"""
 
 
 class Mentions(KbMentions):
@@ -64,7 +73,8 @@ def _chat_titles(db: sqlite3.Connection, query: str, limit: int, *, messages: bo
         matches |= {r[0] for r in db.execute(
             "SELECT DISTINCT e.chat_id FROM chat_exchange_fts f JOIN chat_exchanges e ON e.id=f.rowid "
             "WHERE f.chat_exchange_fts MATCH ?", (expression,))}
-    rows = db.execute(f"SELECT t.id,t.title FROM chat_threads t WHERE {_VISIBLE} "
+    rows = db.execute(f"SELECT t.id,t.title FROM chat_threads t WHERE {_VISIBLE}"
+                      f"{'' if messages else _ORDINARY} "
                       "ORDER BY t.pinned DESC,t.updated_at DESC,t.id", (WIKI_STUDY_CHAT_ID,))
     found = []
     for row in rows:
@@ -161,8 +171,8 @@ def _search(kb: KnowledgeService, query: str, limit: int) -> dict[str, Any]:
               FROM json_each(?) j JOIN pages p ON p.id=j.value ORDER BY j.key
         """, (json.dumps(study_ids),)).fetchall()
         chat_ids = [r["id"] for r in _chat_titles(db, query, limit, messages=True)]
-        chats = db.execute("""
-            SELECT t.id,t.title,t.updated_at,
+        chats = db.execute(f"""
+            SELECT t.id,t.title,t.updated_at,{_PLACE},
                    (SELECT count(*) FROM chat_messages m WHERE m.chat_id=t.id AND role='assistant') answers,
                    (SELECT substr(json_extract(m.input,'$.text'),1,280) FROM chat_messages m
                     WHERE m.chat_id=t.id AND role='user' AND json_valid(m.input)

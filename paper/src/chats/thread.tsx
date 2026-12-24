@@ -53,7 +53,7 @@ const ChatComposer = memo(function ChatComposer({chat, busy, onSend, onStop}: Do
 export default function Thread({ conversation, entry, live, pending, frozen, onSend, onStop }: Props) {
   const { chat, archived, retryMessageId } = conversation
   const writable = !archived && conversation.source === 'bb'
-  const beside = !!useBeside()
+  const beside = useBeside()
   const [find, setFind] = useState(false)
   const [scan, setScan] = useState(false)
   const [overview, setOverview] = useState(false)
@@ -134,6 +134,13 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
     } catch (error_) { report(error_) } finally { delivering.current = false; setWorking(false) }
   }
   const count = turns.length
+  const times = turns.map(turn => Date.parse(turn.question?.created_at ?? turn.answers[0]?.created_at ?? ''))
+  // While earlier messages are not loaded, neither is the place of an earlier card.
+  const cards = beside?.cards?.filter(card => !history.hasOlder || !(card.at < (times[0] ?? 0)))
+  const cardsAt = (index: number) => cards?.filter(card => {
+    const later = times.findIndex(time => card.at < time)
+    return (later === -1 ? count : later) === index
+  }).map(card => <Fragment key={card.key}>{card.node}</Fragment>)
   const open = (name: 'export' | 'rename' | 'delete') => { setMenu(undefined); setDialog(name) }
   const controls = <>
     <button type="button" className="ib" data-tip="More" data-tip-pos="below" aria-label="More" aria-haspopup="menu"
@@ -179,6 +186,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
           const product = products.get(turn.id)
           const hasDecisions = latest || product || decisions.resolved.some(r => turn.answers.some(m => m.id === r.part.messageId))
           return <Fragment key={owner + '/' + turn.id}>
+          {cardsAt(index)}
           {boundary && <ProviderBoundary engine={engine} model={model} />}
           <TurnView turn={turn} index={index} last={latest} chatId={id} engine={engine ?? chat.engine}
             papers={papers.get(turn.id)} plan={latest ? chat.plan : undefined} retryFailed={latest && !!retryMessageId}
@@ -194,6 +202,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
           {compactionsOf(turn).map(item => <Compaction key={item.id} item={item} />)}
           </Fragment>
         })}
+        {cardsAt(count)}
         <UnassignedOperations items={products.get(UNASSIGNED_TURN) ?? []} chatId={id} writable={writable}
           resolved={decisions.resolved.filter(item => !item.part.messageId)} />
         {awaitingFirstTurn && <ProviderBoundary engine={chat.engine} model={chat.model} />}
@@ -214,6 +223,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         if ([...e.currentTarget.querySelectorAll('.cmp-latest')].some(button => e.nativeEvent.composedPath().includes(button))) {history.jump()}
         else if (writable) {e.currentTarget.dataset.compact = 'false'}
       }}>
+      {beside?.perch?.(chat.compacting ? 'pack' : waiting || chat.waiting_for_user ? 'ask' : answering || pending ? 'think' : 'idle')}
       {archived ? <div className="arch">
         <Icon name="archive" /><span className="t"><b>This chat is archived</b><small>It stays in search. Restore it to keep asking.</small></span>
         <button type="button" className="btn ghost sm" onClick={() => setDialog('delete')}>Delete</button>

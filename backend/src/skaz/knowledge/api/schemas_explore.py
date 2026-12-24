@@ -121,6 +121,8 @@ class KbFunnelRun(KbExploreJob):
     query: str
     channels: list[KbFindingChannel]
     active_area_ids: list[KbEntityId]
+    #: The topic the search belongs to. A search of an ordinary chat has none.
+    topic_id: KbEntityId | None = None
 
 
 class KbThesis(BaseModel):

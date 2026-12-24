@@ -453,6 +453,8 @@
 .a50-auth b { font-size: 13px; }
 .a50-auth small { font-size: 12px; color: var(--kb-muted-strong); }
 .a50-auth[data-where=composer] { margin: 0 auto 8px; max-width: 100%; }
+/* Over a conversation the text must not show through. */
+.ch-dock .a50-auth { width: min(var(--dock-w), 100%); background: linear-gradient(var(--kb-warn-soft), var(--kb-warn-soft)), var(--kb-bg); }
 /* providers */
 .dialog.p50w { width: min(520px, calc(100vw - 32px)); padding: 0; }
 .p50 { display: grid; gap: 12px; padding: 18px 20px 16px; max-height: min(640px, calc(100vh - 80px)); overflow: auto; }

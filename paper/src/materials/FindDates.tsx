@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { invalidate, report, send } from '../core'
+import { invalidate, report, send, useData } from '../core'
 import { AnimalLoader } from '../shared/AnimalLoader'
-import type { KbPublicationIndexBatch } from '../types'
+import { canCheck } from '../explore/publicationDate'
+import type { KbDatedMaterials, KbPublicationIndexBatch } from '../types'
 
 type Counts = { pending: number; unknown: number }
 type Progress = { checked: number; total: number; found: number; finished?: Counts }
@@ -18,7 +19,28 @@ function pause(signal: AbortSignal) {
   })
 }
 
-export function FindDates({ stats, see }: { stats?: Counts; see: () => void }) {
+// A year before every publication: the answer holds only the materials without a date.
+const nothing = { from_date: '0001-01-01', to_date: '0001-01-01', unknown: 'separate' } as const
+async function undated(): Promise<Counts> {
+  let cursor: string | null = null
+  let unknown: number
+  let pending = 0
+  const seen = new Set<string>()
+  do {
+    const page: KbDatedMaterials = await send('POST', '/kb/materials/by-publication', { dates: nothing, limit: 100, ...(cursor && { cursor }) })
+    unknown = page.unknown_count
+    pending += page.unknown_date.filter(item => canCheck(item.publication, Date.now())).length
+    cursor = page.next_cursor && !seen.has(page.next_cursor) ? page.next_cursor : null
+    if (cursor) {seen.add(cursor)}
+  } while (cursor)
+  return { unknown, pending }
+}
+/** Offered beside the filter by year, where a missing date matters. */
+export function UndatedMaterials() {
+  return <FindDates stats={useData('materials:undated', undated).data}/>
+}
+
+export function FindDates({ stats }: { stats?: Counts }) {
   const pending = stats?.pending ?? 0
   const [job, setJob] = useState<Progress>()
   const active = useRef<AbortController>()
@@ -57,7 +79,7 @@ export function FindDates({ stats, see }: { stats?: Counts; see: () => void }) {
         if (task.signal.aborted) {setJob(undefined)}
         active.current = undefined
       }
-      invalidate('materials:explore:radar:')
+      invalidate('materials:undated')
       invalidate('materials:paper:')
       invalidate('materials:reader:')
     }
@@ -78,7 +100,6 @@ export function FindDates({ stats, see }: { stats?: Counts; see: () => void }) {
       <span>Found {job.found} {job.found === 1 ? 'date' : 'dates'}<br />
         <small>{unknown > 0 && (unknown === 1 ? '1 material stays' : unknown + ' materials stay') + ' without one. '}Nothing more to do.</small>
       </span>
-      {unknown > 0 && <button type="button" className="btn ghost sm" onClick={see}>See them</button>}
     </div>
   }
   return pending ? <div className="x54-job">

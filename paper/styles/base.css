@@ -123,6 +123,7 @@ kbd, .kbd { font: 500 11px/1 var(--kb-font-mono); color: var(--kb-muted); paddin
 [data-tip-pos=right]:hover::after, [data-tip-pos=right]:focus-visible::after { left: calc(100% + 8px); bottom: auto; top: 50%; transform: translateY(-50%); }
 [data-tip-pos=left]:hover::after, [data-tip-pos=left]:focus-visible::after, [data-tip-pos=left].tip-on::after { left: auto; right: calc(100% + 8px); bottom: auto; top: 50%; transform: translateY(-50%); }
 [data-tip].tip-on::after { animation: none; }
+[data-tip][aria-expanded=true]::after { display: none; }
 @keyframes tip-in { from { opacity: 0; } }
 
 /* ---------------------------------------------------------------- popovers, menus */

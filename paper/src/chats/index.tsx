@@ -1,14 +1,15 @@
 import { isPageHidden } from '../shared/visibility';
 import { AnimalLoader } from '../shared/AnimalLoader'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Composer from '../composer'
 import { api, go, Icon, invalidate, mark, notifyResult, report, send, toast, useIncrementalData, useRoute } from '../core'
 import type { PaperChatChange } from '../../../electron/paperContract'
 import { useTurnHandoff } from './activity'
 import { useBeside, useOpenChat } from './beside'
 import Catalog from './catalog'
-import { chatPath, chatRequest, chatTitle, engineNames, readConversation } from './model';
+import { chatPath, chatRequest, chatTitle, engineNames, isDeleted, readConversation } from './model';
 import type { Conversation, Draft, Entry } from './model';
+import { OnlyCards } from './OnlyCards';
 import { LiveText } from './stream'
 import { beginTurnTiming } from './turnTiming'
 import Thread from './thread'
@@ -77,7 +78,7 @@ function Session({ id, conversation, entry, error, reload }: {
 }) {
   const [live] = useState(() => new LiveText())
   const openChat = useOpenChat()
-  const beside = !!useBeside()
+  const beside = useBeside()
   const [pending, setPending] = useState<Sending | undefined>(() => id && handoff?.id === id ? handoff.pending : undefined)
   const [frozen, setFrozen] = useState(false)
   const mounted = useRef(true)
@@ -248,16 +249,16 @@ function Session({ id, conversation, entry, error, reload }: {
       live={live} pending={pending && !received && !chat?.waiting_for_user ? pending : undefined} />
   }
   if (id && !conversation && !pending) {return <AnimalLoader size="page" label="Loading chat…"/>}
+  const composer = <Composer home={!beside} chat={chat} adoptable={conversation?.source === 'adoptable'} busy={false} onSend={submit} onStop={handleStop} />
+  const cards = beside?.cards?.map(card => <Fragment key={card.key}>{card.node}</Fragment>)
   return <>
     <div style={{ display: pending ? 'none' : 'contents' }}>
-      {beside ? <div className="ch"><div className="ch-scroll"/><div className="ch-dock">
-        <Composer home={false} chat={chat} adoptable={conversation?.source === 'adoptable'} busy={false} onSend={submit} onStop={handleStop} />
-      </div></div> :
-        <Composer home chat={chat} adoptable={conversation?.source === 'adoptable'} busy={false} onSend={submit} onStop={handleStop} />}
+      {!beside ? composer : beside.empty ? beside.empty(composer) : <OnlyCards cards={beside.cards}>{beside.perch?.('idle')}{composer}</OnlyCards>}
     </div>
     {pending && <div className="ch">
-      <div className="ch-scroll"><div className="ch-col"><PendingTurn pending={pending} frozen={frozen} /></div></div>
+      <div className="ch-scroll"><div className="ch-col">{cards}<PendingTurn pending={pending} frozen={frozen} /></div></div>
       <div className="ch-dock">
+        {beside?.perch?.('think')}
         <button type="button" className="btn line sm" disabled={frozen} onClick={handleStop}><Icon name="square" />{frozen ? 'Stopping…' : 'Stop'}</button>
       </div>
     </div>}
@@ -305,10 +306,30 @@ export default function Chats() {
   const { p } = useRoute()
   const id = p.c
   const state = useConversation(id, useOpenChat())
+  // A link from memory, a notification or a wiki page can lead to a conversation that lives in Explore.
+  const elsewhere = state.conversation?.explore
+  useEffect(() => {
+    if (elsewhere) {go('explore', elsewhere.topicId ? { t: elsewhere.topicId } : { c: id })}
+  }, [elsewhere, id])
+  if (elsewhere) {return null}
   return <>
     <Catalog current={state.entry} routeId={id ?? ''} />
     <Session key={id ?? 'home'} id={id} {...state} />
   </>
+}
+
+/** A conversation that belongs to a place of its own: the window of Explore's agent or one of its topics. */
+export function OwnChat({ id, moved, gone }: { id: string; moved: (nextId: string) => void; gone?: () => void }) {
+  const { conversation, entry, error, reload } = useConversation(id, moved)
+  // The window may remember a conversation that was deleted since. Any other failure keeps it and is shown with Retry.
+  const failed = !!error && !conversation
+  useEffect(() => {
+    if (!failed || !gone) {return}
+    let live = true
+    void isDeleted(id).then(deleted => { if (live && deleted) {gone()} })
+    return () => { live = false }
+  }, [failed, gone, id])
+  return <Session key={id} id={id} conversation={conversation} entry={entry} error={error} reload={reload} />
 }
 
 /** The same chat without the section around it. It stands beside a test, inside a BesideContext. */

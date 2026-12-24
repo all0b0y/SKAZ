@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { get, go, invalidate, report, send, toast, useData } from '../core';
-import type { KbContinue, KbFinding, KbFindings, KbFunnelRun, KbSearch } from '../types';
+import type { KbContinue, KbFinding, KbFindings, KbFunnelRun, KbSearch, KbTopics } from '../types';
+
+/** The sidebar counts new papers by the same list that Explore shows. */
+export const topicsOf = async (archived = false) => (await get<KbTopics>('/kb/explore/topics', { archived })).items;
 
 export type Group = 'search' | 'chat' | 'wiki' | 'library';
 export const running = ({state}: Pick<KbSearch,'state'>) => state === 'running' || state === 'queued';
@@ -86,10 +89,10 @@ const afterResults = (page:KbFindings) => page.next_cursor;
 const afterSearches = (page:RecentPage) => page.next_id;
 const searchRows = (page:RecentPage) => page.items;
 
-/** Papers waiting for a decision: all of them, or those of one search. Off keeps the hook without a request. */
-export function useFindings(run?:string, off = false) {
+/** Papers waiting for a decision: all of them, or those of one search. */
+export function useFindings(run?:string) {
   const load = useMemo(() => loadFrom(run),[run]);
-  const page = usePages(off ? null : 'explore:results' + (run ? ':' + run : ''), load, collect, afterResults);
+  const page = usePages('explore:results' + (run ? ':' + run : ''), load, collect, afterResults);
   const [totals, setTotals] = useState<{first:KbFindings; counts:KbFindings['origin_counts']}>();
   const revision = useRef(0);
   const counts = totals?.first === page.data ? totals?.counts ?? page.data?.origin_counts : page.data?.origin_counts;
@@ -136,6 +139,11 @@ export function useFindings(run?:string, off = false) {
   }
   return {...page, counts, all, recount};
 }
+
+const waiting = 'explore:results:count';
+/** How many papers found by chats wait for a decision. Only the totals are asked for. */
+export const useWaiting = () => useData(waiting, async () => (await get<KbFindings>('/kb/explore/findings', {limit:1})).origin_counts?.chat ?? 0);
+export const recountWaiting = () => invalidate(waiting);
 
 /** Why a search stopped before its end, in words that say what helps. */
 export function stopHint(reason: KbFunnelRun['stop_reason']) {

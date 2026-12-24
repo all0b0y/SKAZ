@@ -1,10 +1,9 @@
-import { get, go, invalidate, report, send, useData } from '../core';
+import { go, invalidate, report, send } from '../core';
 import type { useFinder } from '../core';
-import type { KbAreaMap, KbDiscussion, KbFinding, KbMentions } from '../types';
+import type { KbDiscussion, KbFinding } from '../types';
+import { findingPath } from './decide';
 import { ArticleDetail } from './ArticleDetail';
 import { Publication } from './Publication';
-
-export const findingPath = (f: KbFinding) => '/kb/explore/findings/' + encodeURIComponent(f.id);
 
 async function ask(f: KbFinding) {
   try {
@@ -37,18 +36,5 @@ export function Paper({item, open, added, busy, add, skip, row}: {
         <span className="sp"/>
         <button type="button" className="btn ghost sm" data-act="x-ask" data-id={item.id} onClick={() => void ask(item)}>Ask about it</button>
     </ArticleDetail>}</div></div>
-  </div>;
-}
-
-export function Suggestions({run}: {run:(text:string)=>void}) {
-  const map = useData('explore:map', () => get<KbAreaMap>('/kb/explore/map'));
-  const hints = useData('explore:hints', () => get<KbMentions>('/kb/paper/mentions', {limit:4}));
-  const suggestions = [
-    ...(map.data?.worth_closing ?? []).slice(0, 1).map(a => ({q:a.name, from:a.gap_reason || 'from your wiki'})),
-    ...(hints.data?.chats ?? []).slice(0, 1).map(c => ({q:c.title, from:'your chat «' + c.title + '»'})),
-    ...(hints.data?.pages ?? []).filter(p => p.kind === 'concept').map(p => ({q:p.title, from:'from your wiki'})),
-  ].filter(x => x.q.length <= 300).slice(0, 3);
-  return <div className="x-try">{!!suggestions.length && <span className="x-try__k">Try</span>}
-    {suggestions.map((t, i) => <button type="button" className="x-try__b" key={i} data-act="x-try" onClick={() => run(t.q)}><b>{t.q}</b><small>{t.from}</small></button>)}
   </div>;
 }

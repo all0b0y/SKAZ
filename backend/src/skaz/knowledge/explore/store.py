@@ -48,6 +48,12 @@ class RunRow:
     area_id: str | None
     task_id: str | None
     request: Mapping[str, Any]
+    topic_id: str | None = None
+
+
+def _run(row: sqlite3.Row, request: Mapping[str, Any] | None = None) -> RunRow:
+    return RunRow(row["id"], row["area_id"], row["task_id"], request or json.loads(row["request_json"]),
+                  row["topic_id"])
 
 
 @dataclass(frozen=True)
@@ -170,7 +176,7 @@ class ExploreStore:
             row = connection.execute("SELECT * FROM explore_runs WHERE id = ?", (run_id,)).fetchone()
         if row is None:
             return None
-        return RunRow(row["id"], row["area_id"], row["task_id"], json.loads(row["request_json"]))
+        return _run(row)
 
     def update_run_request(self, run_id: str, changes: Mapping[str, Any]) -> RunRow | None:
         with self.db.write() as connection:
@@ -182,7 +188,7 @@ class ExploreStore:
                 "UPDATE explore_runs SET request_json = ? WHERE id = ?",
                 (json.dumps(request, ensure_ascii=False), run_id),
             )
-        return RunRow(row["id"], row["area_id"], row["task_id"], request)
+        return _run(row, request)
 
     def runs(self, run_ids: Sequence[str]) -> dict[str, RunRow]:
         if not run_ids:
@@ -192,10 +198,7 @@ class ExploreStore:
             rows = connection.execute(
                 f"SELECT * FROM explore_runs WHERE id IN ({marks})", tuple(run_ids)
             ).fetchall()
-        return {
-            row["id"]: RunRow(row["id"], row["area_id"], row["task_id"], json.loads(row["request_json"]))
-            for row in rows
-        }
+        return {row["id"]: _run(row) for row in rows}
 
     def task_runs(self, task_ids: Sequence[str]) -> dict[str, str]:
         """task id → its newest run id (the job whose state the group heading shows)."""
@@ -543,9 +546,7 @@ class ExploreStore:
                 "SELECT r.* FROM explore_runs r JOIN explore_jobs j ON j.id = r.id"
                 " WHERE j.owner IN ('explore','weekly') ORDER BY j.created_at DESC, r.rowid DESC"
             ).fetchall()
-        return [
-            RunRow(row["id"], row["area_id"], row["task_id"], json.loads(row["request_json"])) for row in rows
-        ]
+        return [_run(row) for row in rows]
 
     def unseen_counts(self, run_ids: Sequence[str]) -> dict[str, int]:
         """run id → its findings the user has not opened, dismissed or added (the «+N» of a search)."""

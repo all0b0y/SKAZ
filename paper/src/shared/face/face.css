@@ -1,0 +1,8 @@
+.fc { display: inline-block; flex: none; line-height: 0; }
+.fc svg { display: block; overflow: visible; }
+.fc-shade { fill: var(--kb-text); opacity: .07; }
+/* As wide as the other icons of the panel, so the names stay in one line. */
+.sb-row > .fc { margin: -4px; }
+.kb-rail__item > .fc { margin: -4px; }
+.kb-rail__label .fc { margin: -2px; }
+.sb-find__f > .fc { margin: -2px; }
