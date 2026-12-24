@@ -15,6 +15,7 @@ from ..errors import NotFound
 from ..ids import new_id, utc_now_ms
 from ..science.ids import paper_trace, work_keys
 from ..store.database import KnowledgeDatabase
+from .topic_rules import drop_if_empty, follow_run_name, live_topic, place_run
 
 _ORIGIN_KIND = """
     CASE WHEN j.owner = 'weekly' THEN 'library'
@@ -141,13 +142,28 @@ class ExploreStore:
         return result
 
     def create_run(
-        self, job_id: str, *, area_id: str | None, task_id: str | None, request: Mapping[str, Any]
+        self, job_id: str, *, area_id: str | None, task_id: str | None, request: Mapping[str, Any],
+        topic_id: str | None = None,
     ) -> None:
+        """Saved together with its topic: the given one, or the one ``topic_rules`` finds or opens."""
         with self.db.write() as connection:
             connection.execute(
                 "INSERT INTO explore_runs(id, area_id, task_id, request_json) VALUES (?, ?, ?, ?)",
                 (job_id, area_id, task_id, json.dumps(dict(request), ensure_ascii=False)),
             )
+            place_run(connection, job_id, topic_id)
+
+    def has_topic(self, topic_id: str) -> bool:
+        with self.db.read() as connection:
+            return live_topic(connection, topic_id) is not None
+
+    def delete_run(self, run_id: str) -> None:
+        """The search, its findings, and its topic when nothing else is left in it."""
+        with self.db.write() as connection:
+            row = connection.execute("SELECT topic_id FROM explore_runs WHERE id = ?", (run_id,)).fetchone()
+            connection.execute("DELETE FROM explore_jobs WHERE id = ?", (run_id,))
+            if row is not None and row[0] is not None:
+                drop_if_empty(connection, row[0])
 
     def run(self, run_id: str) -> RunRow | None:
         with self.db.read() as connection:
@@ -557,11 +573,16 @@ class ExploreStore:
             ).fetchall()
         return {str(row[0]): int(row[1]) for row in rows}
 
-    def rename_run(self, run_id: str, name: str) -> None:
+    def rename_run(self, run_id: str, name: str, *, only_if: str | None = None) -> None:
+        """``only_if``: the name it must still have, so a name the user gave meanwhile wins."""
         with self.db.write() as connection:
+            row = connection.execute("SELECT title FROM explore_jobs WHERE id = ?", (run_id,)).fetchone()
+            if row is None or (only_if is not None and row[0] != only_if):
+                return
             connection.execute(
                 "UPDATE explore_jobs SET title = ?, updated_at = ? WHERE id = ?", (name, utc_now_ms(), run_id)
             )
+            follow_run_name(connection, run_id, row[0], name)
 
     @staticmethod
     def _scope(area_ids: Sequence[str] | None, task_id: str | None) -> tuple[str, list[str]]:

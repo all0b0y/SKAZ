@@ -74,6 +74,8 @@ class KbFunnelStart(KbContractRequest):
     #: EX2: the "Will search: …" line as the user left it (items removed/edited);
     #: ``None`` = the plan as built.
     plan: list[KbSearchPlanItem] | None = Field(default=None, max_length=8)
+    #: Continue this topic. ``None``: the topic of the same request, or a new one.
+    topic_id: KbEntityId | None = None
 
 
 class KbSearchPlanRequest(KbContractRequest):

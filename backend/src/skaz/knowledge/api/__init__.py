@@ -47,6 +47,7 @@ from . import (
     speech,
     study,
     study_library,
+    topics,
     web_search,
     wiki,
 )
@@ -93,6 +94,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     search_rules.router,
     science.router,
     explore.router,
+    topics.router,
     areas.router,
     freshness.router,
     maintenance.router,

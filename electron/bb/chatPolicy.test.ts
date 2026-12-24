@@ -18,6 +18,13 @@ describe('BB chat wire boundary', () => {
     expect(isBbChatRequest({ ...change, includeHistory: undefined })).toBe(false);
   });
 
+  it('accepts the conversations of Explore with exactly their own fields', () => {
+    expect(isBbChatRequest({ ...send, scope: { kind: 'topic', topic_id: 'topic-1' } })).toBe(true);
+    expect(isBbChatRequest({ ...send, scope: { kind: 'explore' } })).toBe(true);
+    expect(isBbChatRequest({ ...send, scope: { kind: 'topic' } })).toBe(false);
+    expect(isBbChatRequest({ ...send, scope: { kind: 'explore', topic_id: 'topic-1' } })).toBe(false);
+  });
+
   it('limits early cancellation to the send nonce and only targets a stopped chat by its ID', () => {
     const cancel = { op: 'cancelSend', requestId: send.requestId };
     expect(isBbChatRequest(cancel)).toBe(true);

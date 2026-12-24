@@ -349,6 +349,7 @@ class Runtime:
         self.kb_jobs, self.kb_explore = build_explore(self)
         self.kb_explore.science = self.kb_science
         self.kb_jobs.recover()
+        self._wire_explore_topics()
         self.kb_tools.add((science_search_tool(
             self.kb_science, self.kb_web, self.kb_search_rules, self.kb_chats.run_ref,
             on_results=self.kb_explore.from_chat),))
@@ -382,6 +383,18 @@ class Runtime:
             sources=self.kb_sources,
             ingest=self.kb_ingest,
         )
+
+    def _wire_explore_topics(self) -> None:
+        """Topics of Explore and what their two agents may do in a chat."""
+        from .knowledge.explore.agent_tools import ExploreTools
+        from .knowledge.explore.discuss import chat_engine
+        from .knowledge.explore.topics import TopicDesk
+        from .knowledge.mcp.bb_explore import ExploreTurns, own_topic
+
+        self.kb_topics = TopicDesk(self.kb_explore, engine=lambda: chat_engine(self.kb_chats))
+        self.kb_explore_turns = ExploreTurns(self.kb_topics)
+        self.kb_bb_mcp.register_explore_tools(ExploreTools(
+            self.kb_topics, self.kb_bb_mcp.product_ref, lambda chat_id: own_topic(self.kb, chat_id)).tools())
 
     def _site_is_blocked(self, chat_id: str, url: str) -> bool:
         rules = self.kb_web.current(chat_id) if self.kb_web.current is not None else None

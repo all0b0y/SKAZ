@@ -19,7 +19,7 @@ interface InputRecord {
   unknown; prefer?: unknown; providerId?: unknown; queuedId?: unknown; quotes?: unknown; reasoning?: unknown;
   requestId?: unknown; scope?: unknown; search?: unknown; searchRules?: unknown; seg?: unknown; selection?:
   unknown; source?: unknown; sources?: unknown; sources_only?: unknown; text?: unknown; text_only?: unknown;
-  title?: unknown; type?: unknown; web?: unknown; web_mode?: unknown; time_window?: unknown;
+  title?: unknown; topic_id?: unknown; type?: unknown; web?: unknown; web_mode?: unknown; time_window?: unknown;
 }
 const record = (value: unknown): value is InputRecord => typeof value === 'object' && value !== null && !Array.isArray(value);
 const fields = (value: InputRecord, keys: Array<string>) => Object.keys(value).every((key) => keys.includes(key));
@@ -32,10 +32,11 @@ const array = (value: unknown, predicate: (item: unknown) => boolean, max = 32) 
 function scope(value: unknown): boolean {
   if (!record(value)) { return false; }
   switch (value.kind) {
-    case 'all': return fields(value, ['kind']);
+    case 'all': case 'explore': return fields(value, ['kind']);
     case 'session': case 'material': return fields(value, ['kind', 'material_id']) && id(value.material_id);
     case 'group': return fields(value, ['kind', 'folder_id']) && id(value.folder_id);
     case 'finding': return fields(value, ['kind', 'finding_id']) && id(value.finding_id);
+    case 'topic': return fields(value, ['kind', 'topic_id']) && id(value.topic_id);
     default: return false;
   }
 }

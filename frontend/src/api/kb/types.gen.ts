@@ -1832,6 +1832,7 @@ export interface KbFunnelStart {
   candidate_ids?: Array<string>;
   all_topics?: boolean;
   plan?: Array<KbSearchPlanItem> | null;
+  topic_id?: string | null;
 }
 
 export interface KbGapItem {
@@ -4048,6 +4049,42 @@ export interface KbToolsSettings {
   skills: Array<KbExternalItem>;
 }
 
+export interface KbTopic {
+  id: string;
+  title: string;
+  past_titles: Array<string>;
+  ask: string;
+  face: KbTopicFace;
+  pinned: boolean;
+  archived: boolean;
+  chat_id: string | null;
+  state: "searching" | "paused" | "failed" | "idle";
+  counts: KbTopicCounts;
+  created_at: string;
+  active_at: string;
+  asked_at: string | null;
+}
+
+export interface KbTopicChat {
+  chat_id: string;
+}
+
+export interface KbTopicCounts {
+  searches: number;
+  found: number;
+  papers: number;
+  new: number;
+  seen: number;
+  added: number;
+  dismissed: number;
+}
+
+export interface KbTopicFace {
+  shape: "round" | "pebble" | "square" | "drop" | "hill" | "clover" | "flower" | "star";
+  color: "ink" | "clay" | "petrol" | "plum" | "moss" | "ochre" | "slate" | "rose";
+  eyes: "dot" | "tall" | "wide" | "big" | "near";
+}
+
 /** The background job that gives wiki materials their topic (EX2). ``not_ready``: no wiki engine to ask. */
 export interface KbTopicLabelling {
   state: "idle" | "running" | "paused" | "not_ready";
@@ -4056,6 +4093,63 @@ export interface KbTopicLabelling {
   total: number;
   reason_code: string | null;
   engine: string | null;
+}
+
+export interface KbTopicMerge {
+  into: string;
+}
+
+export interface KbTopicNote {
+  id: string;
+  kind: "known" | "unclear" | "saved";
+  text: string;
+  papers: Array<KbTopicPaperRef>;
+  author: "specialist" | "user" | "night";
+  replaces: string | null;
+  created_at: string;
+}
+
+export interface KbTopicNoteChange {
+  kind?: "known" | "unclear" | "saved" | null;
+  text?: string | null;
+  work_ids?: Array<string> | null;
+}
+
+export interface KbTopicNoteCreate {
+  kind: "known" | "unclear" | "saved";
+  text: string;
+  work_ids?: Array<string>;
+}
+
+export interface KbTopicPage {
+  topic: KbTopic;
+  notes: Array<KbTopicNote>;
+  searches: Array<KbSearch>;
+  chat_ids: Array<string>;
+}
+
+/** The name stays with the note, also when the search that found the paper is deleted. */
+export interface KbTopicPaperRef {
+  work_id: string;
+  title: string;
+  url?: string | null;
+}
+
+export interface KbTopicPapers {
+  items: Array<KbFinding>;
+  next_cursor: string | null;
+}
+
+export interface KbTopicUpdate {
+  title?: string | null;
+  ask?: string | null;
+  face?: KbTopicFace | null;
+  pinned?: boolean | null;
+  archived?: boolean | null;
+}
+
+export interface KbTopics {
+  items: Array<KbTopic>;
 }
 
 export interface KbTranslation {
@@ -4939,6 +5033,13 @@ export interface KbEndpoints {
     response: KbAcknowledged;
     status: 200;
   };
+  "POST /kb/explore/chat": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: KbTopicChat;
+    status: 200;
+  };
   "GET /kb/explore/findings": {
     path: Record<string, never>;
     query: { area_id?: string | null; task_id?: string | null; include_covered?: boolean; cursor?: string | null; limit?: number; run_id?: string | null; show?: "active" | "new" | "seen" | "dismissed"; free_only?: boolean; year_from?: number | null; year_to?: number | null; types?: Array<"preprint" | "peer_reviewed" | "review" | "other"> | null; sort?: "for_you" | "newest" | "cited" };
@@ -5135,11 +5236,88 @@ export interface KbEndpoints {
     response: KbSignals;
     status: 200;
   };
+  "GET /kb/explore/topics": {
+    path: Record<string, never>;
+    query: { archived?: boolean };
+    body: never;
+    response: KbTopics;
+    status: 200;
+  };
   "POST /kb/explore/topics/sort": {
     path: Record<string, never>;
     query: Record<string, never>;
     body: never;
     response: KbTopicLabelling;
+    status: 200;
+  };
+  "GET /kb/explore/topics/{topic_id}": {
+    path: { topic_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbTopicPage;
+    status: 200;
+  };
+  "PUT /kb/explore/topics/{topic_id}": {
+    path: { topic_id: string };
+    query: Record<string, never>;
+    body: KbTopicUpdate;
+    response: KbTopic;
+    status: 200;
+  };
+  "DELETE /kb/explore/topics/{topic_id}": {
+    path: { topic_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbAcknowledged;
+    status: 200;
+  };
+  "POST /kb/explore/topics/{topic_id}/chat": {
+    path: { topic_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbTopicChat;
+    status: 200;
+  };
+  "POST /kb/explore/topics/{topic_id}/merge": {
+    path: { topic_id: string };
+    query: Record<string, never>;
+    body: KbTopicMerge;
+    response: KbTopic;
+    status: 200;
+  };
+  "POST /kb/explore/topics/{topic_id}/notes": {
+    path: { topic_id: string };
+    query: Record<string, never>;
+    body: KbTopicNoteCreate;
+    response: KbTopicNote;
+    status: 200;
+  };
+  "PUT /kb/explore/topics/{topic_id}/notes/{note_id}": {
+    path: { topic_id: string; note_id: string };
+    query: Record<string, never>;
+    body: KbTopicNoteChange;
+    response: KbTopicNote;
+    status: 200;
+  };
+  "DELETE /kb/explore/topics/{topic_id}/notes/{note_id}": {
+    path: { topic_id: string; note_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbAcknowledged;
+    status: 200;
+  };
+  "POST /kb/explore/topics/{topic_id}/notes/{note_id}/restore": {
+    path: { topic_id: string; note_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbTopicNote;
+    status: 200;
+  };
+  "GET /kb/explore/topics/{topic_id}/papers": {
+    path: { topic_id: string };
+    query: { show?: "all" | "open" | "added" | "dismissed"; cursor?: string | null; limit?: number };
+    body: never;
+    response: KbTopicPapers;
     status: 200;
   };
   "POST /kb/export": {

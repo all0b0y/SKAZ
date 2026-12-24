@@ -664,6 +664,23 @@ describe('C5 trusted send', () => {
     expect(binding()).toMatchObject({ chat_id: approved.chatId, scope: approved.scope, title: approved.title });
   });
 
+  it('opens an Explore conversation only from its prepared shell and keeps it out of the chat list', async () => {
+    for (const scope of [{ kind: 'topic', topic_id: 'topic-1' }, { kind: 'explore' }] as const) {
+      const { dispatch, request, trace, adoption, binding } = setup();
+      expect(await dispatch({ ...request, requestId: randomUUID(), scope }))
+        .toMatchObject({ kind: 'error', code: 'BB_SCOPE_REQUIRED' });
+      expect(trace).toEqual([]);
+
+      adoption.row = { chatId: 'explore-shell', title: 'Agents', scope };
+      expect(await dispatch({ ...request, chatId: 'explore-shell', scope: { kind: 'all' } }))
+        .toMatchObject({ kind: 'sent', chatId: 'explore-shell' });
+      expect(binding()).toMatchObject({ scope });
+      for (const search of [undefined, 'Agents']) {
+        expect(await dispatch({ op: 'list', search })).toMatchObject({ kind: 'list', chats: [], boundChatIds: ['explore-shell'] });
+      }
+      expect(await dispatch({ op: 'list', limit: 10, offset: 0 })).toMatchObject({ chats: [], total: 0 });
+    }
+  });
 
   it('requires explicit provider selection before creating a new native chat', async () => {
     const { dispatch, request, trace } = setup();

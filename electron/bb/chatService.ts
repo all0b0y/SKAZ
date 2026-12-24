@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { bbQuestionTitle } from '../../frontend/src/api/bbChat';
-import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatSend } from '../../frontend/src/api/bbChat';
+import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatScope, BbChatSend } from '../../frontend/src/api/bbChat';
 import type { KbChatSummary, KbFailure } from '../../frontend/src/api/kb/types.gen';
 import type { BbChatBinding, BbChatBindings, PreparedInput } from './chatBindings';
 import type { AgentPlan } from '../../frontend/src/api/bbPlan';
@@ -45,6 +45,10 @@ export interface BbChatServiceOptions {
 export class BbChatError extends Error {
   constructor(readonly code: string, message: string) { super(message); }
 }
+/** Conversations that only Explore starts: the backend prepares them, the window cannot choose their scope. */
+const FROM_EXPLORE: ReadonlySet<BbChatScope['kind']> = new Set(['finding', 'topic', 'explore']);
+/** Explore shows these itself, so they are not in the list of chats. */
+const IN_EXPLORE: ReadonlySet<BbChatScope['kind']> = new Set(['topic', 'explore']);
 const fail = (code: string, message: string): never => { throw new BbChatError(code, message); };
 const pendingTitle = (chatId: string) => `SKAZ pending ${chatId}`;
 const reservation = (requestId: string) => `[SKAZ reserved request: ${requestId}]`;
@@ -571,8 +575,8 @@ export function createBbChatService(options: BbChatServiceOptions) {
     mustSupportInput(request, bindings.compose !== undefined);
     const scope = adoption?.scope ?? request.scope ?? (request.context.open_material_id
       ? { kind: 'material' as const, material_id: request.context.open_material_id } : null);
-    if (!bound && !adoption && scope?.kind === 'finding') {
-      fail('BB_SCOPE_REQUIRED', 'Open the finding from Explore before starting a discussion.');
+    if (!bound && !adoption && scope && FROM_EXPLORE.has(scope.kind)) {
+      fail('BB_SCOPE_REQUIRED', 'Open this conversation from Explore.');
     }
     if (bound && request.scope && JSON.stringify(request.scope) !== JSON.stringify(bound.scope)) {
       fail('BB_SCOPE_CHANGED', 'This chat is already using a different library scope.');
@@ -807,7 +811,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     if (!bound.length) { return { kind: 'list', chats: [], boundChatIds: [] }; }
     const conn = session();
     const byThread = new Map(bound.filter((row) => row.library_id === conn.libraryId && row.project_id === conn.projectId
-      && row.host_id === conn.hostId && (request.includeArchived || row.archived_at_ms === null)).map((row) => [row.thread_id, row]));
+      && row.host_id === conn.hostId && !IN_EXPLORE.has(row.scope.kind) && (request.includeArchived || row.archived_at_ms === null)).map((row) => [row.thread_id, row]));
     const leaves = new Map([...byThread.values()].map(row => [row.chat_id, row.continuation_leaf_id ?? row.chat_id]));
     const linked = [...leaves].some(([id, leaf]) => leaf !== id);
     const summaries = new Map<string, KbChatSummary>();

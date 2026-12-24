@@ -5,6 +5,14 @@ Every change to the chat rules (`chats/context.py`: `bb_instructions` and `instr
 starts with `<prompt_version>…</prompt_version>` from chat-v2 on. `test_chat_prompt_versions.py` fails
 when the text changes without a new version.
 
+## explore-v1 — 2026-12-24
+
+- The first rules for the conversations of Explore (`chats/explore_prompt.py`): the specialist of a topic and
+  the main agent. They have their own version, and the ordinary chat keeps chat-v12 word for word. Both are told
+  where a paper's text comes from and to say whether it was the full text or the abstract. Only the specialist
+  keeps a dossier. What neither can do yet (search the catalogues, act on a topic) is said plainly, so that
+  the agent does not promise it.
+
 ## chat-v12 — 2026-12-24
 
 - SKAZ has its own skills, and the prompt says so: a `<skills>` section explains what a skill is, lists

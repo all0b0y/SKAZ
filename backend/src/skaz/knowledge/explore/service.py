@@ -81,7 +81,6 @@ from ..decisions.protocol import ChoiceAnswer, ChoiceQuestion, DecisionLayer, Un
 from ..errors import KnowledgeError, NotFound
 from ..freshness.protocols import PublicationDates
 from ..freshness.store import FreshnessStore
-from ..ids import utc_now_ms
 from ..permissions.search_rules import ActiveRules
 from ..science.ids import work_keys
 from ..science.protocols import (
@@ -235,7 +234,7 @@ class ExploreFunnel:
         self._queued: set[str] = set()
     # -- readiness ------------------------------------------------------------------------------------
 
-    def _ensure_ready(self) -> None:
+    def ensure_ready(self) -> None:
         if self.kb.view().state == "not_configured":
             raise ContractFailure(503, "not_ready")
 
@@ -247,7 +246,7 @@ class ExploreFunnel:
     # -- ExploreService: runs -------------------------------------------------------
 
     async def plan(self, body: KbSearchPlanRequest) -> KbSearchPlan:
-        self._ensure_ready()
+        self.ensure_ready()
         return await disk_call(self.planner.build, body)
 
     async def candidates(
@@ -257,13 +256,13 @@ class ExploreFunnel:
         cursor: str | None = None,
         limit: int = 30,
     ) -> KbFunnelCandidates:
-        self._ensure_ready()
+        self.ensure_ready()
         return await disk_call(
             self._candidate_page, run_id, outcome, _offset(cursor), max(1, min(limit, 100))
         )
 
     async def mark_fits(self, run_id: str, candidate_id: str) -> KbFunnelCandidate:
-        self._ensure_ready()
+        self.ensure_ready()
         # No model is started here. A later Check novelty click takes this work from waiting().
         return await disk_call(self._mark_fits, run_id, candidate_id)
 
@@ -275,7 +274,7 @@ class ExploreFunnel:
         self, chat_id: str, search_id: str, query: str, works: Sequence[KbScienceWork]
     ) -> None:
         """Continue the approved chat search locally. Paid work requires a separate Continue."""
-        if not works or not await self._science_enabled():
+        if not works or not await self.science_enabled():
             return
         science_store = getattr(self._client(), "store", None)
         if science_store is not None:
@@ -286,11 +285,11 @@ class ExploreFunnel:
         )
 
     async def run(self, run_id: str) -> KbFunnelRun:
-        self._ensure_ready()
+        self.ensure_ready()
         return await disk_call(self._snapshot, run_id)
 
     async def pause(self, run_id: str) -> KbFunnelRun:
-        self._ensure_ready()
+        self.ensure_ready()
         job = await disk_call(self._job, run_id)
         if job.state not in ("running", "queued"):
             raise _Conflict("This run is not running.")
@@ -301,7 +300,7 @@ class ExploreFunnel:
         return await disk_call(self._snapshot, run_id)
 
     async def resume(self, run_id: str, body: KbContinue) -> KbFunnelRun:
-        self._ensure_ready()
+        self.ensure_ready()
         job = await disk_call(self._job, run_id)
         checkpoint = job.checkpoint
         if job.state != "paused" or checkpoint is None:
@@ -342,7 +341,7 @@ class ExploreFunnel:
         return await disk_call(self._snapshot, run_id)
 
     async def cancel(self, run_id: str) -> KbFunnelRun:
-        self._ensure_ready()
+        self.ensure_ready()
         job = await disk_call(self._job, run_id)
         if job.state in ("done", "cancelled", "error"):
             raise _Conflict("This run has already finished.")
@@ -352,7 +351,7 @@ class ExploreFunnel:
 
     async def jobs(self, active: bool = True) -> KbJobs:
         """Active jobs of every owner (Explore progress line, tray status), or the latest ones."""
-        self._ensure_ready()
+        self.ensure_ready()
         return await disk_call(self._summaries, active)
 
     async def waiting(self, run_id: str) -> list[str]:
@@ -386,7 +385,7 @@ class ExploreFunnel:
         types: Sequence[KbFindingsType] = (),
         sort: KbFindingsSort = "for_you",
     ) -> KbFindings:
-        self._ensure_ready()
+        self.ensure_ready()
         offset = _offset(cursor)
         if run_id is not None:
             view = FindingsView(show, free_only, year_from, year_to, tuple(types), sort)
@@ -398,25 +397,30 @@ class ExploreFunnel:
     # -- EX3: searches and what the user does with a finding ------------------------------------------
 
     async def searches(self) -> KbSearches:
-        self._ensure_ready()
+        self.ensure_ready()
         return await disk_call(self._searches)
 
     async def rename_search(self, run_id: str, body: KbSearchRename) -> KbSearch:
-        self._ensure_ready()
+        self.ensure_ready()
         await disk_call(self._explore_job, run_id)
         await disk_call(self.store.rename_run, run_id, body.name.strip())
         return await disk_call(self._search_of, run_id)
 
     async def delete_search(self, run_id: str) -> KbAcknowledged:
         """The search and its findings go; papers already added stay in Materials."""
-        self._ensure_ready()
+        self.ensure_ready()
         await disk_call(self._explore_job, run_id)
         await self._halt(run_id)
-        await disk_call(self.job_store.delete, run_id)
+        await disk_call(self.store.delete_run, run_id)
         return KbAcknowledged()
 
+    async def halt(self, run_ids: Sequence[str]) -> None:
+        """Stop these searches before their topic is deleted."""
+        for run_id in run_ids:
+            await self._halt(run_id)
+
     async def mark_seen(self, finding_id: str) -> KbFinding:
-        self._ensure_ready()
+        self.ensure_ready()
         row = await disk_call(self._finding_row, finding_id)
         await disk_call(self.store.mark_seen, row.work_id)
         return await self.finding(finding_id)
@@ -429,28 +433,28 @@ class ExploreFunnel:
         return await self._set_dismissed(finding_id, False)
 
     async def _set_dismissed(self, finding_id: str, dismissed: bool) -> KbFinding:
-        self._ensure_ready()
+        self.ensure_ready()
         row = await disk_call(self._finding_row, finding_id)
         await disk_call(self.store.set_dismissed, row.work_id, dismissed)
         return await self.finding(finding_id)
 
     async def add_to_materials(self, finding_id: str) -> KbFindingImported:
-        self._ensure_ready()
+        self.ensure_ready()
         finding = await self.finding(finding_id)
         return await self.reading.add_to_materials(finding, self._client())
 
     async def discuss(self, finding_id: str) -> KbDiscussion:
-        self._ensure_ready()
+        self.ensure_ready()
         finding = await self.finding(finding_id)
         return await self.reading.discuss(finding)
 
     async def finding(self, finding_id: str) -> KbFinding:
-        self._ensure_ready()
+        self.ensure_ready()
         row = await disk_call(self._finding_row, finding_id)
-        return (await disk_call(self._findings_of, [row]))[0]
+        return (await disk_call(self.finding_views, [row]))[0]
 
     async def set_finding_publication(self, finding_id: str, body: KbPublicationUpdate) -> KbPublicationDate:
-        self._ensure_ready()
+        self.ensure_ready()
         publication = body.publication()
         if not await disk_call(self.store.set_finding_publication, finding_id, publication):
             raise ContractFailure(409, "conflict")
@@ -514,13 +518,15 @@ class ExploreFunnel:
         free_only: bool,
         chat: _ChatCandidates | None = None,
     ) -> KbFunnelRun:
-        self._ensure_ready()
+        self.ensure_ready()
         self._client()
         area_path: Sequence[str] = ()
         if body.area_id is not None:
             area_path = await disk_call(self.directory.area_path, body.area_id)
             if not area_path:
                 raise NotFound("This area wasn't found.")
+        if body.topic_id is not None and not await disk_call(self.store.has_topic, body.topic_id):
+            raise NotFound("This topic wasn't found.")
         origin = {"kind": "search"}
         if chat is not None:
             origin = {"kind": "chat", "chat_id": chat.chat_id, "search_id": chat.search_id}
@@ -559,7 +565,7 @@ class ExploreFunnel:
             self.job_store.create, owner, name, "plan" if needs_query_plan else "collect", budget
         )
         request = {
-            **body.model_dump(mode="json", exclude={"origin"}),
+            **body.model_dump(mode="json", exclude={"origin", "topic_id"}),
             **({"origin": origin} if owner != "weekly" else {}),
             "query": query,
             "needs_query_plan": needs_query_plan,
@@ -574,10 +580,11 @@ class ExploreFunnel:
             await disk_call(self._save_chat_run, job.id, chat.works, request)
             self._spawn(job.id, pause_before_paid="needs_check")
             return await disk_call(self._snapshot, job.id)
-        await disk_call(self.store.create_run, job.id, area_id=body.area_id, task_id=task_id, request=request)
+        await disk_call(self.store.create_run, job.id, area_id=body.area_id, task_id=task_id, request=request,
+                        topic_id=body.topic_id)
         # Check before entering the slot queue as well: even a queued run must respect withdrawn consent.
-        if needs_query_plan and not await self._science_enabled():
-            await disk_call(self.job_store.delete, job.id)
+        if needs_query_plan and not await self.science_enabled():
+            await disk_call(self.store.delete_run, job.id)
             raise ContractFailure(403, "consent_required")
         gate: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self._gates[job.id] = gate
@@ -590,7 +597,7 @@ class ExploreFunnel:
         if gate.done() and gate.result() is False:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
-            await disk_call(self.job_store.delete, job.id)
+            await disk_call(self.store.delete_run, job.id)
             raise ContractFailure(403, "consent_required")
         gate.cancel()
         return await disk_call(self._snapshot, job.id)
@@ -758,7 +765,7 @@ class ExploreFunnel:
             gate.set_result(True)
         return result
 
-    async def _science_enabled(self) -> bool:
+    async def science_enabled(self) -> bool:
         # The real ScienceGateway exposes its consent store. Older ScienceClient doubles only implement
         # the protocol's requests, which still enforce their consent in _science().
         store = getattr(self._client(), "store", None)
@@ -804,7 +811,7 @@ class ExploreFunnel:
         if free_steps_only:  # restart recovery never starts this paid step without Continue
             await self._stop(run.id, "app_exit")
             raise _Halted()
-        if not await self._science_enabled():
+        if not await self.science_enabled():
             gate = self._gates.get(run.id)
             if gate is not None and not gate.done():
                 gate.set_result(False)
@@ -844,12 +851,7 @@ class ExploreFunnel:
         return updated
 
     def _rename_planned_run(self, run: RunRow, title: str) -> None:
-        # Compare and rename in one write so a user rename during the agent run always wins.
-        with self.kb.db.write() as connection:
-            connection.execute(
-                "UPDATE explore_jobs SET title=?, updated_at=? WHERE id=? AND title=?",
-                (title, utc_now_ms(), run.id, run.request.get("query_plan_title")),
-            )
+        self.store.rename_run(run.id, title, only_if=str(run.request.get("query_plan_title") or ""))
 
     # -- stage 1: collect --------------------------------------------------------------------------------
 
@@ -956,7 +958,7 @@ class ExploreFunnel:
             await disk_call(self._record_works, run.id, "search", results.works, [], done)
             _raise_partial(results)
         else:
-            if not await self._science_enabled():
+            if not await self.science_enabled():
                 gate = self._gates.get(run.id)
                 if gate is not None and not gate.done():
                     gate.set_result(False)
@@ -1510,7 +1512,7 @@ class ExploreFunnel:
             raise NotFound("This finding wasn't found.")
         return row
 
-    def _findings_of(self, rows: Sequence[FindingRow]) -> list[KbFinding]:
+    def finding_views(self, rows: Sequence[FindingRow]) -> list[KbFinding]:
         origins = self.store.origins(list(dict.fromkeys(row.run_id for row in rows)))
         existing_row_mids = {
             row.material_id: row.material_id
@@ -1586,7 +1588,7 @@ class ExploreFunnel:
             area_ids=area_ids, task_id=task_id, include_covered=include_covered, offset=offset, limit=limit,
             for_you=sort == "for_you",
         )
-        findings = self._findings_of(rows)
+        findings = self.finding_views(rows)
         task_ids = list(dict.fromkeys(row.task_id for row in rows if row.task_id is not None))
         task_runs = self.store.task_runs(task_ids)
         groups: dict[str | None, KbFindingGroup] = {}
@@ -1627,7 +1629,9 @@ class ExploreFunnel:
         return next(item for item in self._searches().items if item.id == run_id)
 
     def _searches(self) -> KbSearches:
-        runs = self.store.explore_runs()
+        return KbSearches(items=self.search_views(self.store.explore_runs()), parallel_limit=PARALLEL_LIMIT)
+
+    def search_views(self, runs: Sequence[RunRow]) -> list[KbSearch]:
         run_ids = [run.id for run in runs]
         unseen = self.store.unseen_counts(run_ids)
         origins = self.store.origins(run_ids)
@@ -1674,7 +1678,7 @@ class ExploreFunnel:
                     updated_at=job.updated_at,
                 )
             )
-        return KbSearches(items=items, parallel_limit=PARALLEL_LIMIT)
+        return items
 
     def _search_findings(self, run_id: str, view: FindingsView, offset: int, limit: int) -> KbFindings:
         self._explore_job(run_id)
@@ -1683,7 +1687,7 @@ class ExploreFunnel:
             for row in self.store.run_findings(run_id, for_you=view.sort == "for_you")
             if row.label != "covered" and not row.details.get("no_text")
         ]
-        findings = [finding for finding in self._findings_of(rows) if view.keeps(finding)]
+        findings = [finding for finding in self.finding_views(rows) if view.keeps(finding)]
         if view.sort == "newest":
             findings.sort(key=lambda finding: _neg_date(finding.work.publication))
         elif view.sort == "cited":

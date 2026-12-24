@@ -12,7 +12,11 @@ export type BbChatScope = { kind: 'all' }
   | { kind: 'session'; material_id: string }
   | { kind: 'material'; material_id: string }
   | { kind: 'group'; folder_id: string }
-  | { kind: 'finding'; finding_id: string };
+  | { kind: 'finding'; finding_id: string }
+  /** The specialist of one Explore topic. */
+  | { kind: 'topic'; topic_id: string }
+  /** The main agent of Explore. */
+  | { kind: 'explore' };
 export interface BbChatCursor { anchorSeq: number; anchorId: string; segmentId?: string }
 
 export interface BbChatMessageFragment {

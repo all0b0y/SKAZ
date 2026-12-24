@@ -43,6 +43,7 @@ from ..skills import SKILL_READER
 from ..study.tools import BB_STUDY_TOOL_NAMES
 from .bb_bindings import _ENGINES, BbBindingConflict, BbChatBindings, ResolvedBinding
 from .bb_calculation import CALCULATE, calculation_tool
+from .bb_explore import MAIN_TOOLS, SPECIALIST_TOOLS, explore_scope
 from .bb_files import READ_FILE, read_file_tool
 from .bb_history import CHAT_HISTORY, chat_history_tool, history_enabled
 from .bb_me import BbMeEdits
@@ -126,10 +127,11 @@ class BbChatMcp:
         self._question_tools: frozenset[str] = frozenset()
         self._study_tools: frozenset[str] = frozenset()
         self._external_tools: frozenset[str] = frozenset()
+        self._explore_tools: frozenset[str] = frozenset()
         self._on_forget: list[Callable[[str], None]] = []
         self._files_used = False
         #: Closes the user's data to an answer that installs or connects something.
-        self.setup = SetupMode(kb, turn=self.turn_ref, given=self._turn_input, earlier=self._earlier)
+        self.setup = SetupMode(kb, turn=self._setup_ref, given=self._turn_input, earlier=self._earlier)
         registry = ToolRegistry(kb)
         registry.add((PLAN, calculation_tool(self.turn_ref), read_file_tool(kb, self.turn_ref),
                       chat_history_tool(kb, self.wiki_ref)))
@@ -187,6 +189,13 @@ class BbChatMcp:
     def has_science_tool(self) -> bool:
         return "skaz_science_search" in self._web_tools
 
+    def register_explore_tools(self, tools: tuple[SkazTool, ...]) -> None:
+        names = frozenset(tool.name for tool in tools)
+        if names != SPECIALIST_TOOLS - frozenset(TOOL_NAMES):
+            raise ValueError("The Explore tool set does not match the reviewed tools.")
+        self.server.registry.add(tools)
+        self._explore_tools = names
+
     def register_ask_tool(self, tool: SkazTool) -> None:
         if tool.name != ASK_TOOL:
             raise ValueError("Unexpected BB question tool.")
@@ -217,6 +226,11 @@ class BbChatMcp:
                 "WHERE a.id = ? AND a.revoked = 0", (activation_id,),
             ).fetchone()
         return replace(ref, message_id=row["request_id"]) if row else None
+
+    def _setup_ref(self, activation_id: str) -> RunRef | None:
+        """Nothing is installed or connected from Explore, so its answers never close the library."""
+        ref = self.turn_ref(activation_id)
+        return ref if ref is not None and explore_scope(self.bindings.kb, ref.chat_id) is None else None
 
     def turn_request(self, ref: RunRef) -> str | None:
         given = self._turn_input(ref)
@@ -344,7 +358,29 @@ class BbChatMcp:
         )
         return activation_id, expires
 
-    def activate(self, request: BbActivate, *, instructions: Callable[[bool], str] | None = None) -> BbGrant:
+    def _granted(self, bound: ResolvedBinding) -> frozenset[str]:
+        """The tools of a chat. The server refuses every other name, whatever the agent asks for."""
+        kind = bound.binding.scope.kind
+        always = self._me_tools | self._question_tools | {CALCULATE}
+        if PLANNERS[bound.binding.provider_id] == PLAN.name:
+            always |= {PLAN.name}
+        history: frozenset[str] = frozenset()
+        if bound.sources is None and history_enabled(self.bindings.kb):
+            history = frozenset({CHAT_HISTORY})
+        if kind == "topic":
+            return always | SPECIALIST_TOOLS
+        if kind == "explore":
+            return always | MAIN_TOOLS | history
+        names = (always | frozenset(TOOL_NAMES) | {READ_FILE} | self._web_tools | self._wiki_fix_tools
+                 | self._study_tools | self._external_tools)
+        # The existing folder inventory is library-wide metadata. Restricted
+        # chats use the scoped material/wiki inventory instead.
+        if bound.sources is not None:
+            return names - {"skaz_list_folders"}
+        return names | self._wiki_tools | history
+
+    def activate(self, request: BbActivate, *,
+                 instructions: Callable[[ResolvedBinding], str] | None = None) -> BbGrant:
         now = self._clock_ms()
         with self._lock:
             with self.bindings.kb.db.write() as connection:
@@ -352,7 +388,7 @@ class BbChatMcp:
                 if bound.binding.continuation_leaf_id:
                     raise BbBindingConflict("BB_ACTIVATION_STALE")
                 activation_id, expires = self._obtain_activation(connection, request, bound, now)
-                prompt = instructions(bound.sources is None) if instructions else ""
+                prompt = instructions(bound) if instructions else ""
                 if request.dispatch_message_id is not None:
                     self._dispatch(connection, activation_id, request.dispatch_message_id, now, len(prompt))
                     # An actual Send now renews the grant. A retry keeps the stored deadline.
@@ -367,20 +403,7 @@ class BbChatMcp:
             live = self._sessions.get(activation_id)
             if live is None or self._tokens.resolve(live.grant) is None:
                 self.server.revoke_run(activation_id)
-                tool_names = (frozenset(TOOL_NAMES) | {CALCULATE, READ_FILE} | self._web_tools
-                              | self._me_tools | self._wiki_fix_tools | self._question_tools
-                              | self._study_tools | self._external_tools)
-                if PLANNERS[bound.binding.provider_id] == PLAN.name:
-                    tool_names |= {PLAN.name}
-                # The existing folder inventory is library-wide metadata. Restricted
-                # chats use the scoped material/wiki inventory instead.
-                if bound.sources is not None:
-                    tool_names -= {"skaz_list_folders"}
-                else:
-                    tool_names |= self._wiki_tools
-                    if history_enabled(self.bindings.kb):
-                        tool_names |= {CHAT_HISTORY}
-                token = self.server.issue_mcp_token(McpRunScope(activation_id, tool_names))
+                token = self.server.issue_mcp_token(McpRunScope(activation_id, self._granted(bound)))
                 thread = BbThread(**{name: getattr(request, name) for name in BbThread.model_fields})
                 live = _Session(thread, activation_id, expires, token, secrets.token_urlsafe(32))
             self._sessions[activation_id] = replace(

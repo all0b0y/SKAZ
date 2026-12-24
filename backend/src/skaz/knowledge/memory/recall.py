@@ -72,8 +72,9 @@ def _section(title: str, lines: Sequence[str]) -> list[str]:
 
 
 def memory_block(connection: sqlite3.Connection, library: str, today: str, question: str, *,
-                 whole: bool, chat_id: str = "", known: str = "") -> str:
-    """``whole``: with the lasting part. ``known``: the text of Me, not to be told twice."""
+                 whole: bool, chat_id: str = "", known: str = "", with_cases: bool = True) -> str:
+    """``whole``: with the lasting part. ``known``: the text of Me, not to be told twice. ``with_cases``: with
+    what was solved or discussed in other chats; without it only facts about the user."""
     parts: list[str] = []
     shown: set[tuple[str, int]] = set()
     if whole:
@@ -84,7 +85,7 @@ def memory_block(connection: sqlite3.Connection, library: str, today: str, quest
         habits = [fact for fact in facts if fact.kind == "habit"]
         rest = [fact for fact in facts if fact not in first and fact.kind != "habit"]
         solved = [one for one in episodes(connection, library, limit=200, where="e.outcome <> ''")
-                  if one.chat_id != chat_id]
+                  if one.chat_id != chat_id] if with_cases else []
         cases = _fill(map(case_line, solved), CASES_CHARS)
         room = BLOCK_CHARS - sum(len(line) + 1 for line in cases)
         for title, group in (("Asked for, or always important:", first),
@@ -101,7 +102,7 @@ def memory_block(connection: sqlite3.Connection, library: str, today: str, quest
         connection, library, [key for key in _hits(connection, "memory_fact_fts", wanted)[:20]
                               if ("fact", key) not in shown])]
     keys = [key for key in _hits(connection, "memory_episode_fts", wanted)[:20]
-            if ("episode", key) not in shown]
+            if ("episode", key) not in shown] if with_cases else []
     found = {one.id: one for one in episodes(
         connection, library, limit=20, where=f"e.id IN ({','.join(map(str, keys))})")} if keys else {}
     chats = [case_line(found[key]) for key in keys if key in found and found[key].chat_id != chat_id]

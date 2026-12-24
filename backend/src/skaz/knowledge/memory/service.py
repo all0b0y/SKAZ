@@ -80,8 +80,9 @@ class ChatMemory:
     def today(self) -> str:
         return f"{self._clock().astimezone():%Y-%m-%d}"
 
-    def block(self, chat_id: str, question: str, known: str = "") -> str:
-        """For one question; empty when the memory is off or has nothing. Never stops a question."""
+    def block(self, chat_id: str, question: str, known: str = "", *, cases: bool = True) -> str:
+        """For one question; empty when the memory is off or has nothing. Never stops a question.
+        ``cases``: also what other conversations were about."""
         library = self.library()
         if library is None or not self.enabled():
             return ""
@@ -89,7 +90,7 @@ class ChatMemory:
             with self.kb.db.read() as connection:
                 whole = turns_before(connection, chat_id) % AGAIN_AFTER == 0
                 return memory_block(connection, library, self.today(), question, whole=whole,
-                                    chat_id=chat_id, known=known)
+                                    chat_id=chat_id, known=known, with_cases=cases)
         except sqlite3.Error as error:
             log.warning("Memory was not read: %s", type(error).__name__)
             return ""

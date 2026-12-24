@@ -97,11 +97,14 @@ def chat_history_tool(kb: KnowledgeService, turn: Callable[[str], RunRef | None]
 
 
 def turn_memory(bindings: BbChatBindings, memory: ChatMemory, request: BbCompose, me: str | None) -> str:
-    """What SKAZ remembers, for one question. A chat with chosen sources gets nothing from other chats."""
+    """What SKAZ remembers, for one question. A chat with chosen sources gets nothing from other chats.
+    The specialist of a topic learns who the user is, not what was discussed elsewhere."""
     with bindings.kb.db.read() as connection:
-        if bindings.resolve(connection, request).sources is not None:
-            return ""
-    return memory.block(request.chat_id, request.input.text, known=me or "")
+        bound = bindings.resolve(connection, request)
+    if bound.sources is not None:
+        return ""
+    return memory.block(request.chat_id, request.input.text, known=me or "",
+                        cases=bound.binding.scope.kind != "topic")
 
 
 def _keep(bindings: BbChatBindings, chat_id: str, sources: SourceScope | None,

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from ..api.chats import to_input
 from ..api.schemas_chats import KbMessageInput, KbOpenContext, KbSend
 from ..chats.context import BB_REPLY_CHECK
+from ..chats.explore_prompt import EXPLORE_REPLY_CHECK
 from ..chats.history import record_question
 from ..chats.model import Message, TextPart
 from ..ids import material_timestamp
@@ -31,6 +32,7 @@ from .bb_models import (
     BbSourceInput,
     BbThread,
     BbTurnInputs,
+    BindingScope,
 )
 from .bb_sources import source_revision
 
@@ -245,6 +247,11 @@ def _saved_input(row: sqlite3.Row) -> KbSend:
     })
 
 
+def reply_check(scope: BindingScope) -> str:
+    """The last thing the agent reads with every message."""
+    return EXPLORE_REPLY_CHECK if scope.kind in ("topic", "explore") else BB_REPLY_CHECK
+
+
 def materialize_profile(bindings: BbChatBindings, thread: BbThread, receipt: str,
                         me: BbMeEdits | None) -> str:
     """Read only the verified receipt's original input and the current profile, never an old prompt."""
@@ -266,7 +273,7 @@ def materialize_profile(bindings: BbChatBindings, thread: BbThread, receipt: str
             (_digest(profile), epoch, row["id"]),
         )
         guard_dispatch(connection, bindings, thread.chat_id, receipt, bound.grant_revision, start=False)
-        return "\n\n".join(part for part in (profile, BB_REPLY_CHECK) if part)
+        return "\n\n".join(part for part in (profile, reply_check(bound.binding.scope)) if part)
 
 
 def _question(row: sqlite3.Row) -> Message:

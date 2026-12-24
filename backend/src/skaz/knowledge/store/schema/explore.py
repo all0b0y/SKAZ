@@ -5,6 +5,9 @@ v2 (EX3, Explore v2): ``explore_work_states`` keeps what the user did with a wor
 
 v4: a dismissed work also keeps what names it in other catalogues (``paper_json``: DOI, arXiv id, title, first
 author, year), so it does not return under another id, even after the search that found it is deleted.
+
+v5: topics. A search belongs to a topic, a topic has one conversation and a dossier of notes, and every
+earlier search from the Explore page becomes a topic (``explore.topic_rules``).
 """
 
 from __future__ import annotations
@@ -13,12 +16,50 @@ import json
 import sqlite3
 from collections.abc import Callable
 
+from ...explore.topic_rules import adopt_searches
 from ...science.ids import paper_trace
 
 NAME = "explore"
-VERSION = 4
+VERSION = 5
 
-SQL = """
+_TOPICS = """
+CREATE TABLE IF NOT EXISTS explore_topics (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    -- Earlier names, newest last. The user may ask for the topic by any of them.
+    past_titles_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(past_titles_json)),
+    -- What the user wanted to find out, in their words.
+    ask TEXT NOT NULL DEFAULT '',
+    face_json TEXT NOT NULL CHECK(json_valid(face_json)),
+    chat_id TEXT REFERENCES chat_threads(id) ON DELETE SET NULL,
+    pinned_at TEXT,
+    archived_at TEXT,
+    -- A merged topic stays as a signpost: its conversation still opens and leads to the other topic.
+    merged_into TEXT REFERENCES explore_topics(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS explore_topics_merged ON explore_topics(merged_into);
+-- The dossier. A line is never rewritten: a new version replaces it and the old one is ended.
+CREATE TABLE IF NOT EXISTS explore_notes (
+    id TEXT PRIMARY KEY,
+    topic_id TEXT NOT NULL REFERENCES explore_topics(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('known','unclear','saved')),
+    text TEXT NOT NULL,
+    -- Papers the line rests on: work id, title, link. They outlive a removed paper and its search.
+    papers_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(papers_json)),
+    author TEXT NOT NULL CHECK(author IN ('specialist','user','night')),
+    replaces TEXT REFERENCES explore_notes(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS explore_notes_topic ON explore_notes(topic_id, ended_at);
+CREATE INDEX IF NOT EXISTS explore_notes_replaces ON explore_notes(replaces);
+"""
+_RUN_TOPIC = "topic_id TEXT REFERENCES explore_topics(id) ON DELETE SET NULL"
+_RUN_TOPIC_INDEX = "CREATE INDEX IF NOT EXISTS explore_runs_topic ON explore_runs(topic_id);"
+
+SQL = _TOPICS + f"""
 CREATE TABLE IF NOT EXISTS explore_jobs (
     id TEXT PRIMARY KEY,
     owner TEXT NOT NULL CHECK(owner IN ('explore','research','links','weekly','repeats')),
@@ -56,8 +97,10 @@ CREATE TABLE IF NOT EXISTS explore_runs (
     id TEXT PRIMARY KEY REFERENCES explore_jobs(id) ON DELETE CASCADE,
     area_id TEXT,
     task_id TEXT,
-    request_json TEXT NOT NULL CHECK(json_valid(request_json))
+    request_json TEXT NOT NULL CHECK(json_valid(request_json)),
+    {_RUN_TOPIC}
 );
+{_RUN_TOPIC_INDEX}
 CREATE TABLE IF NOT EXISTS explore_findings (
     id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL REFERENCES explore_runs(id) ON DELETE CASCADE,
@@ -126,4 +169,13 @@ def _v4(connection: sqlite3.Connection) -> None:
     )
 
 
-UPGRADES: dict[int, Callable[[sqlite3.Connection], None]] = {2: _v2, 3: _v3, 4: _v4}
+def _v5(connection: sqlite3.Connection) -> None:
+    """Topics, and a topic for every search made before them. A repeat finds nothing left to do."""
+    connection.executescript(_TOPICS)
+    if "topic_id" not in {row[1] for row in connection.execute("PRAGMA table_info(explore_runs)")}:
+        connection.execute(f"ALTER TABLE explore_runs ADD COLUMN {_RUN_TOPIC}")
+    connection.executescript(_RUN_TOPIC_INDEX)
+    adopt_searches(connection)
+
+
+UPGRADES: dict[int, Callable[[sqlite3.Connection], None]] = {2: _v2, 3: _v3, 4: _v4, 5: _v5}

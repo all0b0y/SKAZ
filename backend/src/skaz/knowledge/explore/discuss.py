@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from ...native_io import disk_call
 from ..agents.engine import EngineId
@@ -23,6 +23,9 @@ from ..errors import NotFound
 from ..service import KnowledgeService
 from ..store.database import KnowledgeDatabase
 from .store import ExploreStore, FindingRow, _finding
+
+#: The agents the desktop chat works with, in the order they are offered.
+BB_ENGINES: tuple[EngineId, ...] = ("codex", "hermes", "opencode")
 
 
 def finding_for_chat(db: KnowledgeDatabase, chat_id: str) -> FindingRow | None:
@@ -193,6 +196,18 @@ def _begin_bb_discussion(kb: KnowledgeService, finding_id: str, title: str, engi
         return KbDiscussion(finding_id=finding_id, chat_id=shell.id, material_id=material_id)
 
 
+async def chat_engine(chats: Any) -> EngineId:
+    """The agent of a chat SKAZ opens: the user's default, else one that is ready, else installed."""
+    engine: EngineId = chats.registry.default()
+    if engine in BB_ENGINES:
+        return engine
+    views = {view.engine: view for view in await chats.registry.views()}
+    present = [views[candidate] for candidate in BB_ENGINES if candidate in views]
+    ready = [view.engine for view in present if view.state == "ready"]
+    installed = [view.engine for view in present if view.status.installed]
+    return cast(EngineId, next(iter([*ready, *installed]), BB_ENGINES[0]))
+
+
 async def discuss_finding(desk: Any, finding: KbFinding) -> KbDiscussion:
     """Open or return the Discuss chat for ``finding`` (FX-3 = A).
 
@@ -201,24 +216,8 @@ async def discuss_finding(desk: Any, finding: KbFinding) -> KbDiscussion:
     stored id no longer exists (the user deleted it) is created again.
     """
     if bb_desktop_mode():
-        engine = desk.chats.registry.default()
-        if engine not in ("codex", "hermes", "opencode"):
-            views = {v.engine: v for v in await desk.chats.registry.views()}
-            engine = (
-                next(
-                    (cand for cand in ("codex", "hermes", "opencode")
-                     if cand in views and views[cand].state == "ready"),
-                    None,
-                )
-                or next(
-                    (cand for cand in ("codex", "hermes", "opencode")
-                     if cand in views and views[cand].status.installed),
-                    "codex",
-                )
-            )
-        return await disk_call(
-            _begin_bb_discussion, desk.kb, finding.id, finding.work.title[:120], engine,
-        )
+        engine = await chat_engine(desk.chats)
+        return await disk_call(_begin_bb_discussion, desk.kb, finding.id, finding.work.title[:120], engine)
     store: ExploreStore = desk.store
     material_id = finding.material_id
     if material_id is None:

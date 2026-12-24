@@ -31,6 +31,7 @@ from ..permissions.source_scope import SourceScope, sources_note
 from ..sources.service import SourceService
 from ..study.service import StudyService
 from .bb_bindings import BbBindingConflict, BbChatBindings
+from .bb_explore import explore_scope
 from .bb_files import MAX_PICTURES, deliverable, file_sections, file_store, library_pictures
 from .bb_models import BbCompose, BbPreview, BindingScope
 from .bb_projection import project_answer
@@ -308,7 +309,8 @@ def _assemble(
 ) -> tuple[Composed, Preview]:
     kb = bindings.kb
     setup = ""
-    if isinstance(request, BbCompose) and not request.plan_change and is_setup(request.input):
+    if (isinstance(request, BbCompose) and not request.plan_change and is_setup(request.input)
+            and explore_scope(kb, request.chat_id) is None):
         kept, setup = without_library(request.input)
         # The stored message keeps what the user attached. Only this copy, for the agent, goes without it.
         request = request.model_copy(update={"answer": None, "input": kept.model_copy(update={

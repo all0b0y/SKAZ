@@ -15,12 +15,22 @@ from ..chats.model import Chat
 from ..chats.store import ChatRepository
 from ..errors import NotFound
 from ..explore.discuss import discuss_badge, discuss_state
+from ..explore.topic_rules import live_topic
 from ..ids import utc_now
 from ..permissions.search_rules import ChatRules, SearchRulesStore
 from ..permissions.source_scope import SourceScope, scope_of
 from ..service import KnowledgeService
 from .bb_adoptions import BbAdoption, active_library_id, pending_adoption
-from .bb_models import BbBind, BbBinding, BbSetScope, BbThread, BindingScope, ProviderId
+from .bb_models import (
+    FIXED_SCOPES,
+    BbBind,
+    BbBinding,
+    BbSetScope,
+    BbThread,
+    BindingScope,
+    ProviderId,
+    TopicSources,
+)
 
 _SCOPE = TypeAdapter(BindingScope)
 _ENGINES: dict[ProviderId, EngineId] = {
@@ -100,8 +110,19 @@ class BbChatBindings:
             raise BbBindingConflict("BB_BINDING_MISMATCH")
         return str(row[0])
 
+    def topic_of(self, scope: TopicSources) -> str:
+        """The topic of a conversation, also after it was merged into another one."""
+        with self.kb.db.read() as connection:
+            found = live_topic(connection, scope.topic_id)
+        if found is None:
+            raise BbBindingConflict("BB_SCOPE_REFERENCE_MISSING")
+        return found
+
     def _source_ids(self, scope: BindingScope, chat_id: str) -> tuple[frozenset[str], frozenset[str]] | None:
-        if scope.kind == "all":
+        if scope.kind == "all" or scope.kind == "explore":
+            return None
+        if scope.kind == "topic":
+            self.topic_of(scope)
             return None
         if scope.kind == "session" or scope.kind == "material":
             material = self.kb.material_repo.get(scope.material_id)
@@ -265,7 +286,7 @@ class BbChatBindings:
                     raise BbBindingConflict("BB_BINDING_MISMATCH")
             elif connection.execute("SELECT 1 FROM chat_threads WHERE id = ?", (request.chat_id,)).fetchone():
                 raise BbBindingConflict("BB_LEGACY_CHAT")
-            elif request.scope.kind == "finding" and not request.continuation:
+            elif request.scope.kind in FIXED_SCOPES and not request.continuation:
                 raise BbBindingConflict("BB_ADOPTION_REQUIRED")
             if connection.execute("SELECT 1 FROM bb_chat_bindings WHERE thread_id = ?",
                                   (request.thread_id,)).fetchone():
@@ -333,7 +354,7 @@ class BbChatBindings:
             if current.scope == request.scope:
                 self._source_ids(request.scope, request.chat_id)
                 return current
-            if current.scope.kind == "finding" or request.scope.kind == "finding":
+            if not FIXED_SCOPES.isdisjoint((current.scope.kind, request.scope.kind)):
                 raise BbBindingConflict("BB_SCOPE_FIXED")
             if current.scope_revision != request.expected_scope_revision:
                 raise BbBindingConflict("BB_SCOPE_CHANGED")

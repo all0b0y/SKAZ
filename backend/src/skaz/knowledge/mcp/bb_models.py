@@ -42,10 +42,26 @@ class FindingSources(_Input):
     finding_id: Identifier
 
 
+class TopicSources(_Input):
+    """The specialist of one Explore topic: reads the library and the topics, writes its own dossier."""
+
+    kind: Literal["topic"]
+    topic_id: Identifier
+
+
+class ExploreSources(_Input):
+    """The main agent of Explore: reads the library and every topic."""
+
+    kind: Literal["explore"]
+
+
 BindingScope = Annotated[
-    AllSources | SessionSources | GroupSources | MaterialSources | FindingSources,
+    AllSources | SessionSources | GroupSources | MaterialSources | FindingSources | TopicSources
+    | ExploreSources,
     Field(discriminator="kind"),
 ]
+#: Conversations SKAZ itself opens. Their kind never changes, and no other chat can become one.
+FIXED_SCOPES = frozenset({"finding", "topic", "explore"})
 
 
 class BbThread(_Input):

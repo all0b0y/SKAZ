@@ -27,9 +27,10 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "skaz"
 #: reads no «Я» text; the tools themselves refuse outside a chat answer. BB's exact MCP grant
 #: adapter names the consent tool; its chat-only approval handler performs the declared edit.
 #: bb_turns checks the current epoch at dispatch and teaches only on a confirmed, completed chat turn.
+#: The memory of past chats asks only whether «Я» is on: with it off, nothing is remembered either.
 READERS = {"knowledge/me", "knowledge/api/me.py", "knowledge/api/__init__.py", "knowledge/chats/service.py",
            "knowledge/chats/live.py", "knowledge/mcp/bb_me.py", "knowledge/mcp/bb_runtime.py",
-           "knowledge/mcp/bb_turns.py", "runtime.py"}
+           "knowledge/mcp/bb_turns.py", "knowledge/memory/switch.py", "runtime.py"}
 ME = "skaz.knowledge.me"
 
 

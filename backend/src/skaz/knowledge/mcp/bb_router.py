@@ -13,21 +13,24 @@ from ..agents.context_parts import ContextKind
 from ..api.deps import kb_call
 from ..api.schemas import KbCitation
 from ..api.schemas_chats import KbSavedAnalysis
-from ..chats.context import BB_REPLY_CHECK, bb_instructions
+from ..chats.context import bb_instructions
+from ..chats.explore_prompt import explore_instructions
 from ..ingest.settings import read_settings
 from ..memory.switch import memory_enabled
 from ..skills.settings import is_enabled
 from .bb_adoptions import BbAdoption
 from .bb_batch_export import router as batch_export_router
-from .bb_bindings import BbBindingConflict
+from .bb_bindings import BbBindingConflict, ResolvedBinding
 from .bb_capabilities import router as capabilities_router
 from .bb_chat_actions import BbChatExport, BbExportTranscript, export, save
 from .bb_citations import resolve_citations, visible_activity
 from .bb_compose import Preview, compose, preview
 from .bb_deletions import deletion_action, pending_deletions
+from .bb_explore import explore_scope
 from .bb_files import chat_file_ids, file_store, forget_files, save_to_library, thumbnail
 from .bb_history import fill_history, history_enabled, keep_answer, open_chats, turn_memory
 from .bb_models import (
+    AllSources,
     BbActivate,
     BbAddFile,
     BbBind,
@@ -56,7 +59,7 @@ from .bb_research import prepare
 from .bb_runtime import BbChatMcp, _wall_time_ms
 from .bb_setup_mode import is_setup
 from .bb_tool_grants import ToolAction, tool_grants
-from .bb_turns import TurnInputs, check_dispatch, complete_turn, remember_input, turn_inputs
+from .bb_turns import TurnInputs, check_dispatch, complete_turn, remember_input, reply_check, turn_inputs
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -227,8 +230,9 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
         sources=app.kb_sources,
     )
     notes, counts = composed.text, composed.counts
+    explore = await _control(explore_scope, runtime.bindings.kb, request.chat_id)
     # Nothing of the user's goes into an answer that installs a skill or connects an app.
-    setup = not request.plan_change and is_setup(request.input)
+    setup = not request.plan_change and explore is None and is_setup(request.input)
     study = None if setup else await _control(prepare, runtime.bindings, request)
     evidence = None
     source_chars: Counter[ContextKind] = Counter()
@@ -247,9 +251,12 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
         _clear_chat_refs(app_request, request.chat_id, keep_request_id=request.request_id)
     memory = "" if request.plan_change or setup else await _control(
         turn_memory, runtime.bindings, app.kb_memory, request, me)
+    topics = "" if explore is None or request.plan_change else await _control(
+        app.kb_explore_turns.block, request)
     # The delivery check stays the last thing the agent reads, after every per-turn note.
+    check = reply_check(explore or AllSources(kind="all"))
     text = "\n\n".join(part for part in (
-        notes, memory, *(() if deferred else (me, BB_REPLY_CHECK))) if part)
+        notes, topics, memory, *(() if deferred else (me, check))) if part)
     if request.request_id:
         # Measure the composed prompt once. The separate activity receipt is metadata,
         # and instructions (including a no-match notice) are not source excerpts.
@@ -331,9 +338,17 @@ async def activate(
     has_history = await _control(history_enabled, runtime.bindings.kb)
     has_memory = await _control(memory_enabled, runtime.bindings.kb)
 
-    def instructions(library_wide: bool) -> str:
+    def instructions(bound: ResolvedBinding) -> str:
+        library_wide = bound.sources is None
+        language = settings.language if settings.language_chosen else None
+        kind = bound.binding.scope.kind
+        if kind == "topic" or kind == "explore":
+            return explore_instructions(
+                "specialist" if kind == "topic" else "main", language, planner=PLANNERS[request.provider_id],
+                has_me=has_me, has_history=kind == "explore" and library_wide and has_history,
+                has_memory=library_wide and has_memory)
         return bb_instructions(
-            settings.language if settings.language_chosen else None,
+            language,
             allow_wiki_edits=library_wide,
             planner=PLANNERS[request.provider_id],
             has_folders=library_wide,

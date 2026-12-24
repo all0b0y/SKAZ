@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from typing import cast
+from typing import Annotated, cast
 
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter
 
 from ..agents.engine import EngineId
 from ..chats.model import Chat
@@ -14,10 +14,11 @@ from ..errors import KnowledgeError, LibraryUnavailable, NotFound
 from ..ids import new_id, utc_now
 from ..permissions.search_rules import ChatRules
 from ..service import KnowledgeService
-from .bb_models import FindingSources, ProviderId, SessionSources
+from .bb_models import ExploreSources, FindingSources, ProviderId, SessionSources, TopicSources
 
-AdoptionScope = SessionSources | FindingSources
-_SCOPE = TypeAdapter(AdoptionScope)
+AdoptionScope = Annotated[SessionSources | FindingSources | TopicSources | ExploreSources,
+                          Field(discriminator="kind")]
+_SCOPE: TypeAdapter[AdoptionScope] = TypeAdapter(AdoptionScope)
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,10 @@ def pending_adoption(connection: sqlite3.Connection, chat_id: str, library_id: s
         "SELECT 1 FROM explore_findings WHERE id = ? "
         "AND json_extract(details_json, '$.bb_discuss_chat_id') = ?",
         (scope.finding_id, chat_id),
+    ).fetchone() is None:
+        return None
+    if scope.kind == "topic" and connection.execute(
+        "SELECT 1 FROM explore_topics WHERE id = ? AND chat_id = ?", (scope.topic_id, chat_id),
     ).fetchone() is None:
         return None
     providers: dict[str, ProviderId] = {
