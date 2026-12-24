@@ -62,6 +62,7 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
       ['POST', '/kb/agents/codex/login'], ['POST', '/kb/agents/claude_code/check'],
       ['GET', '/kb/agents/install/t1'], ['POST', '/kb/agents/install/t1/cancel'],
       ['GET', '/kb/decisions'], ['PUT', '/kb/decisions/provider'], ['POST', '/kb/decisions/local/download'], ['POST', '/kb/decisions/local/cancel'],
+      ['GET', '/kb/decisions/cloud-models'], ['PUT', '/kb/decisions/local/model'], ['POST', '/kb/decisions/test'], ['DELETE', '/kb/decisions/local'],
       ['POST', '/kb/materials/file'], ['POST', '/kb/materials/link'], ['POST', '/kb/materials/text'], ['POST', '/kb/materials/web'],
       ['POST', '/kb/materials/m1/ingest'], ['POST', '/kb/imports'], ['POST', '/kb/links/classify'],
     ];
@@ -83,7 +84,7 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
     const refused: Array<[string, string]> = [
       ['PUT', '/kb/chats/c1'], ['DELETE', '/kb/chats'], ['POST', '/kb/chats/c1/messages/m1/delete'],
       ['PUT', '/kb/settings/keys/github'], ['GET', '/kb/settings/keys/soniox'], ['DELETE', '/kb/settings/keys/soniox'],
-      ['POST', '/kb/agents/other/install'], ['DELETE', '/kb/decisions/local'],
+      ['POST', '/kb/agents/other/install'], ['DELETE', '/kb/decisions/provider'], ['DELETE', '/kb/decisions/local/model'],
       ['POST', '/kb/materials/m1/excluded/x/restore'], ['POST', '/kb/dictation'], ['POST', '/kb/notifications/n1/delete'],
       ['GET', '/kb/chats/c1/events/x'], ['POST', '/kb/chats/../x/read'],
     ];
@@ -387,7 +388,7 @@ describe('Electron IPC policy — restored capabilities (F2)', () => {
       // Hermes signs out per provider (Accounts & keys v3).
       ['POST', '/kb/agents/hermes/logout'], ['GET', '/kb/agents/claude_code/logout'], ['GET', '/kb/agents/codex/logout'],
       ['DELETE', '/kb/settings/speech'], ['DELETE', '/kb/settings/speech/local-model/x'], ['POST', '/kb/settings/speech/local-model'],
-      ['DELETE', '/kb/decisions/local'],
+      ['DELETE', '/kb/decisions'],
     ] as const) {
       expect(validateBridgeRequest({ method, path }), `${method} ${path}`).not.toBeNull();
     }

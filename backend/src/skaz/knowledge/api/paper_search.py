@@ -17,6 +17,7 @@ from ..index.names import label_rows
 from ..index.recovery import alternatives
 from ..index.search import fts_query
 from ..index.search import search as search_index
+from ..memory.words import folded
 from ..service import KnowledgeService
 from ..sources.material_search import search_materials
 from ..store.schema.chats import WIKI_STUDY_CHAT_ID
@@ -51,13 +52,18 @@ def _titles(db: sqlite3.Connection, query: str, limit: int, *, study: bool = Fal
 
 
 def _chat_titles(db: sqlite3.Connection, query: str, limit: int, *, messages: bool) -> list[sqlite3.Row]:
-    expression = fts_query(query) if messages else None
     words = search_key(query).split()
     # Do not hand a SQLite connection a Python callback that would outlive this request.
+    # No limit here: the newest chats are chosen below, and only from those the user can see.
     matches = set()
-    if expression:
+    if messages and (expression := fts_query(query)):
         matches = {r[0] for r in db.execute(
-            "SELECT DISTINCT chat_id FROM chat_fts WHERE chat_fts MATCH ? LIMIT ?", (expression, limit + 1))}
+            "SELECT DISTINCT chat_id FROM chat_fts WHERE chat_fts MATCH ?", (expression,))}
+    # Newer chats keep their words here. The table above has only their titles.
+    if messages and (expression := fts_query(folded(query))):
+        matches |= {r[0] for r in db.execute(
+            "SELECT DISTINCT e.chat_id FROM chat_exchange_fts f JOIN chat_exchanges e ON e.id=f.rowid "
+            "WHERE f.chat_exchange_fts MATCH ?", (expression,))}
     rows = db.execute(f"SELECT t.id,t.title FROM chat_threads t WHERE {_VISIBLE} "
                       "ORDER BY t.pinned DESC,t.updated_at DESC,t.id", (WIKI_STUDY_CHAT_ID,))
     found = []

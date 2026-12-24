@@ -68,6 +68,7 @@ from .note_drafts import DraftJobs, KbSaveNote, publish
 from .overview import FolderOverviews
 from .page_ops import PageDeletePlan, execute_page_delete, plan_page_delete, rename_page
 from .pages_io import page_path, reindex, rewrite
+from .quality import count_deleted
 from .recheck import Recheck
 from .retract import retract_unquoted
 from .watch import INTERVAL_S, WikiWatcher
@@ -785,6 +786,8 @@ class WikiService:
         with self.ctx.write_lock:
             plan = plan_page_delete(self.kb, self.graph, page_id)
             execute_page_delete(self.kb, plan)
+            if plan.page.kind == "concept":
+                count_deleted(self.kb)
             if plan.page.kind not in STUDY_KINDS:  # Wiki/log.md is the wiki's chronicle
                 append_page_log(self.kb.require(), self.ingest.settings().language, plan.page.title)
             for listener in self.page_deleted:

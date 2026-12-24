@@ -335,6 +335,8 @@ class SkazTool:
     own_data: bool = False
     #: Async tools usually return app-owned control data; external page text needs the data boundary.
     untrusted_result: bool = False
+    #: The result is text of a file the user gave to the chat, not a web page.
+    user_file: bool = False
 
     @property
     def interactive(self) -> bool:
@@ -1155,6 +1157,20 @@ def _answer_blocks(_kb: KnowledgeService, args: AnswerBlocksArgs) -> dict[str, A
                           "ask for \"canvas\".")
     return result
 
+
+def block_catalog() -> dict[str, Any]:
+    """The canvas components and the self_check schema in one piece, for the skill that explains them."""
+    found: dict[str, Any] = canvas.catalog()
+    specs, _unknown = answer_blocks.known(OFFERED_BLOCKS)
+    return {
+        # The rules that come with it already show an example. The whole result stays below the
+        # 40 KB where some agents cut a tool result in the middle.
+        "canvas": {**found, "rules": list(CANVAS_RULES)},
+        "blocks": [{"name": spec.name, "schema": input_schema(spec.schema),
+                    "example": answer_blocks.example_fence(spec)} for spec in specs],
+        "block_rules": list(BLOCK_RULES[:4]),
+    }
+
 def _grep(kb: KnowledgeService, args: GrepArgs) -> dict[str, Any]:
     from .library_navigation import grep
 
@@ -1320,7 +1336,7 @@ class ToolRegistry:
         try:
             args = tool.args.model_validate(arguments if arguments is not None else {})
         except ValidationError as error:
-            return ToolOutcome(_describe(error), is_error=True)
+            return ToolOutcome(_describe(error) + _expected(tool, error), is_error=True)
         # A desktop activation can serve several consecutive messages. Capture identity
         # before any await so a late result cannot attach to the next message's notes.
         book = self.research.acquire(context.run_id) if context and name in TRACKED else None
@@ -1470,7 +1486,7 @@ class ToolRegistry:
         except Exception as error:
             log.error("Tool %s failed: %s", tool.name, type(error).__name__)
             return ToolOutcome("SKAZ could not do this right now.", is_error=True)
-        text = (render(tool.name, payload, web=True)
+        text = (render(tool.name, payload, web=not tool.user_file)
                 if tool.untrusted_result and payload.get("status") == "ok" else
                 json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
         if size(text) > tool.max_output_bytes:
@@ -1481,6 +1497,15 @@ class ToolRegistry:
             elif tool.name in EXTERNAL_SEARCHES:
                 book.observe_results(payload)
         return ToolOutcome(text, is_error=payload.get("status") == "error")
+
+
+def _expected(tool: SkazTool, error: ValidationError) -> str:
+    """The format, when the agent guessed it. Some agents load tool schemas late and call without them."""
+    if not any(item["type"] in ("missing", "extra_forbidden") or item["type"].endswith("_type")
+               for item in error.errors()):
+        return ""
+    schema = json.dumps(tool.input_schema, ensure_ascii=False, separators=(",", ":"))
+    return f"\nCall {tool.name} again with arguments in this format: {schema}"
 
 
 def _describe(error: ValidationError) -> str:

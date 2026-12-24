@@ -40,22 +40,22 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def chosen(settings: _Settings) -> StudyAgent | None:
-    """The Study model chosen in Settings; ``None``: as in chats."""
-    raw = settings.get(STUDY_AGENT_KEY)
+def chosen(settings: _Settings, key: str = STUDY_AGENT_KEY) -> StudyAgent | None:
+    """The Study model chosen in Settings; ``None``: as in chats. ``key``: the same choice of another job."""
+    raw = settings.get(key)
     if not isinstance(raw, dict) or raw.get("engine") not in ENGINE_IDS:
         return None
     return StudyAgent(cast(EngineId, raw["engine"]), _text(raw.get("model")), _text(raw.get("effort")))
 
 
-def choose(settings: _Settings, agent: StudyAgent | None) -> None:
-    settings.set(STUDY_AGENT_KEY, None if agent is None else
+def choose(settings: _Settings, agent: StudyAgent | None, key: str = STUDY_AGENT_KEY) -> None:
+    settings.set(key, None if agent is None else
                  {"engine": agent.engine, "model": agent.model, "effort": agent.effort})
 
 
-def study_agent(settings: _Settings) -> StudyAgent:
+def study_agent(settings: _Settings, key: str = STUDY_AGENT_KEY) -> StudyAgent:
     """The chosen Study model, else the chats' default agent with its last model and reasoning."""
-    own = chosen(settings)
+    own = chosen(settings, key)
     if own is not None:
         return own
     value = settings.get(DEFAULT_ENGINE_KEY)

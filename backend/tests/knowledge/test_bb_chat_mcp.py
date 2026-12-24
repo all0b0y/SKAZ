@@ -10,7 +10,6 @@ import httpx
 import pytest
 
 from skaz.knowledge.agents.library_reads import MAX_LIBRARY_READS
-from skaz.knowledge.answer_blocks import canvas
 from skaz.knowledge.chats.selection import diagram_id
 from skaz.knowledge.markdown.source import FragmentInput
 from skaz.knowledge.mcp.bb_models import BbActivate
@@ -325,7 +324,7 @@ async def test_compose_scopes_mentions_attachments_quotes_and_verified_selection
     assert "SECRET_OUTSIDE_CONTEXT" not in text and "Spoofed title" not in text
     assert (await _control(client, "compose", {**body, "answer": None})).status_code == 422
     denied = await _control(client, "compose", {**body, "input": {"text": "Look", "attachments": [other]}})
-    assert denied.status_code == 409 and denied.json()["detail"] == "BB_ATTACHMENT_UNAVAILABLE"
+    assert denied.status_code == 409 and denied.json()["detail"] == "BB_ATTACHMENT_FOCUS"
 
 
 async def test_bb_saved_projection_is_idempotent_and_export_checks_citations(
@@ -474,17 +473,18 @@ async def test_bb_activate_supplies_compact_session_instructions_and_compose_avo
         assert "only the SKAZ tools available for this turn and your planning tool" in instructions
         assert "skaz_plan" in instructions and "todowrite" not in instructions
         assert "no filesystem, shell, or unrestricted network access" in instructions
-    assert "<wiki_edits>" in full_instr and "<wiki_edits>" not in scoped_instr
+    # The rules of one kind of work are in SKAZ's own skills. A folder chat cannot change the wiki.
+    assert "\n- wiki: " in full_instr and "\n- wiki: " not in scoped_instr
     # Me rules only: Me itself never enters this plain grant file, it comes with each turn.
     assert "<me>" in full_instr and "skaz_me_edit" in full_instr
     # A folder chat holds no folder inventory, so its rules must not point at one.
     assert "skaz_list_folders" in full_instr and "skaz_list_folders" not in scoped_instr
     for dead_tag in ("<clarifying_questions>", "<me_response_policy>", "<block_examples>"):
         assert dead_tag not in full_instr
-    # A BB chat makes decks and tests: both chat kinds hold the study tools and their rules.
-    assert "<study>" in full_instr and "<study>" in scoped_instr
+    # A BB chat makes decks and tests: both chat kinds hold the study tools and learn where the rules are.
+    assert "\n- study: " in full_instr and "\n- study: " in scoped_instr
     # Block names and the read ceiling come from their registries, never a copy that can drift.
-    assert canvas.PROMPT_EXAMPLE in full_instr and f"{MAX_LIBRARY_READS} library calls" in full_instr
+    assert f"{MAX_LIBRARY_READS} library calls" in full_instr
     assert all("{" + name + "}" not in full_instr
                for name in ("canvas_choices", "canvas_example", "catalogs", "max_reads", "extra"))
     # Safety rules kept from the per-turn prompt this session prompt replaced.

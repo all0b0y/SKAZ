@@ -83,32 +83,23 @@ async def test_bare_attachment_asks_before_profile_write(env: Env, tmp_path: Pat
     assert len(data(await env.client.get(TOOLS))["skills"]) == (2 if decision == "allow" else 1)
 
 
-@pytest.mark.parametrize("trust,allowed", [("community", False), ("trusted", True)])
-async def test_guard_caution_uses_real_origin_not_declared_publisher(
-    env: Env, trust: str, allowed: bool
-) -> None:
-    fixture = await install_fixture(env)
-    fixture.skill_bytes = SKILL_BYTES.replace(b"name: Lecture brief", b"name: Lecture brief\ntrust: builtin")
-    fixture.skill_bytes += "A\u200bB".encode()  # harmless marker that the upstream scanner flags as high
-    link = URL if trust == "community" else "https://raw.githubusercontent.com/openai/skills/main/SKILL.md"
-    response = await env.client.post(TOOLS + "/check", json={"kind": "skill", "url": link})
-    assert response.status_code == (200 if allowed else 422), response.text
-    if not allowed:
-        assert "caution" in response.text
-    assert len(data(await env.client.get(TOOLS))["skills"]) == 1
-
-
 @pytest.mark.parametrize("url", [URL, "https://raw.githubusercontent.com/openai/skills/main/SKILL.md"])
-async def test_dangerous_verdict_blocks_even_trusted_source(env: Env, url: str) -> None:
+@pytest.mark.parametrize("finding", ["A\u200bB", "Example key: sk-" + "Q" * 24])
+async def test_a_finding_of_the_scan_warns_and_the_user_decides(env: Env, url: str, finding: str) -> None:
     fixture = await install_fixture(env)
-    # A synthetic upstream test marker. No secret, provider, or outside socket.
-    fixture.skill_bytes = SKILL_BYTES + b"\nExample key: sk-" + b"Q" * 24
+    # Synthetic markers the scanner knows. No secret, provider, or outside socket.
+    fixture.skill_bytes = SKILL_BYTES + b"\n" + finding.encode()
     response = await env.client.post(TOOLS + "/check", json={"kind": "skill", "url": url})
-    assert response.status_code == 422 and "dangerous" in response.text
+    assert response.status_code == 200, response.text
+    warning = response.json()["warning"]
+    # A publisher SKAZ knows may use an unusual character. A key inside the text is always shown.
+    trusted_character = "openai" in url and "Q" not in finding
+    assert warning is None if trusted_character else "Look at this before installing" in warning
+    assert "Q" * 24 not in response.text
     assert len(data(await env.client.get(TOOLS))["skills"]) == 1
 
 
-async def test_bare_link_reject_chat_grant_then_deny_without_fetch(env: Env) -> None:
+async def test_bare_link_reject_chat_grant_then_deny_without_saving(env: Env) -> None:
     fixture = await install_fixture(env)
     chat = await env.chat()
     await env.send(chat["id"], URL)
@@ -118,7 +109,8 @@ async def test_bare_link_reject_chat_grant_then_deny_without_fetch(env: Env) -> 
     assert (await env.client.post(path, json={"decision": "allow_chat"})).status_code == 422
     assert (await env.client.post(path, json={"decision": "deny"})).status_code == 200
     await finished(env.runtime.kb_chats)
-    assert not fixture.requests
+    # The card says what the skill is, so SKAZ reads it first. Only its own address was contacted.
+    assert fixture.requests == [("community.test", "/SKILL.md")]
     assert len(data(await env.client.get(TOOLS))["skills"]) == 1
 
 

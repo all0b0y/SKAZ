@@ -1705,6 +1705,19 @@ it('keeps the receipt outside provider text and sends only the independent resea
   expect(readReceipt([{...receiptReference(request.requestId),visibility:undefined}])).toBeUndefined();
 });
 
+it('puts attached pictures after the receipt and before the hidden text, which stays last', async () => {
+  const {dispatch, request, bindings, threads} = setup();
+  const release = vi.spyOn(threads.queuedMessages, 'update');
+  bindings.compose = async () => ({text:'verified context',pictures:['/data/one.png','/data/two.png']});
+  expect(await dispatch(request)).toMatchObject({kind:'sent'});
+  const input = release.mock.calls[0]?.[0].input ?? [];
+  const pictures = input.flatMap((block,i)=>block.type==='localImage'?[{i,path:block.path,visibility:block.visibility}]:[]);
+  expect(pictures.map(row=>[row.path,row.visibility])).toEqual([['/data/one.png','agent-only'],['/data/two.png','agent-only']]);
+  expect(readReceipt(input)).toBe(request.requestId);
+  expect(input.findIndex(block=>block.type==='text'&&block.text.includes('receipt'))).toBeLessThan(pictures[0]?.i ?? -1);
+  expect(input.at(-1)).toMatchObject({type:'text',visibility:'agent-only',text:'verified context'});
+});
+
 it('restores the original question from a durable receipt in the queue and after reconnecting',async()=>{
   const {dispatch,bindings,prompt,thread,events,threads,reconnect,setQueue,request}=conversationFixture();
   const id='receipt1';

@@ -23,7 +23,7 @@ function dueDate(iso?: string | null) {
   return date.toLocaleDateString('en-US', {month:'short', day:'numeric'});
 }
 
-type Start = { ids?:Array<string>; five?:boolean; test?:string; block?:string; practice?:boolean };
+type Start = { ids?:Array<string>; five?:boolean; test?:string; block?:string; practice?:boolean; chat?:string };
 
 async function fetchStudy({ids, test, block, practice, five}: Start) {
   let study = block ? await get<KbStudyPart>('/kb/study/' + block) :
@@ -61,7 +61,7 @@ export default function Study() {
   const {p} = useRoute();
   const look = useLook();
   const [dialog, create] = useState(false);
-  const [session, show] = useState<{block: KbStudyPart; five:boolean}>();
+  const [session, show] = useState<{block: KbStudyPart; five:boolean; chat?:string}>();
   const [busy, setBusy] = useState(false);
   const starting = useRef(false);
   const deckShelf = useShelf('decks');
@@ -87,7 +87,7 @@ export default function Study() {
     void fetchStudy(args).then(study => {
       if (!study.total) {toast('No cards or questions are ready.'); return;}
       if (p.d || p.review || p.test || p.block || p.cards || unclear) {go('study');}
-      show({block:study, five:!!args.five});
+      show({block:study, five:!!args.five, chat:args.chat});
     }).catch(report).finally(() => {
       starting.current = false;
       setBusy(false);
@@ -109,9 +109,9 @@ export default function Study() {
     if (session?.block.kind === 'test') {invalidate('study:shelf:tests');}
   }
   useEffect(() => {
-    if (p.review || p.test || p.block) {start({five:p.review === '5', test:p.test, block:p.block});}
+    if (p.review || p.test || p.block) {start({five:p.review === '5', test:p.test, block:p.block, chat:p.c});}
     else if (p.cards) {start({ids:[p.cards]});}
-  }, [p.review, p.test, p.block, p.cards, start]);
+  }, [p.review, p.test, p.block, p.cards, p.c, start]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (unclear || e.key !== 'Enter' || e.defaultPrevented || !stats?.ready || e.isComposing || e.repeat || session || p.d ||
@@ -199,7 +199,7 @@ export default function Study() {
         create(false); if (p.m || p.deck) {go('study');}
       }}/>}
       {session?.block.kind === 'deck' && <Review key={session.block.id} initial={session.block} five={session.five} close={close}/>}
-      {session?.block.kind === 'test' && <Quiz key={session.block.id} initial={session.block} onResult={() => invalidate('study:shelf:tests')} close={close}/>}
+      {session?.block.kind === 'test' && <Quiz key={session.block.id} initial={session.block} chat={session.chat} onResult={() => invalidate('study:shelf:tests')} close={close}/>}
     </Suspense>
   </>;
 }

@@ -1,5 +1,6 @@
 import { render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { markAt } from './liveMarkdown'
 import Rich from './rich'
 
 beforeEach(() => {
@@ -45,4 +46,14 @@ it('preserves currency values and ranges while still shielding real TeX delimite
   expect(inlines).toEqual(['x_1 + y_2', 'a_1 + b_1'])
   const blocks = [...container.querySelectorAll('.paper-math.block')].map(el => el.textContent)
   expect(blocks).toEqual(['c_1 = d_1'])
+})
+
+// An answer of 22 December: the second and third citations showed as empty brackets, only because it also had a formula.
+it('keeps every citation in an answer that has a formula', () => {
+  const marks = [1, 2, 3, 4].map(number => <sup key={number}>{number}</sup>)
+  const md = marks.map((_, index) => `Fact ${markAt(index)}.`).join('\n\n') + '\n\nOhm: $I = U/R$.'
+  const { container } = render(<Rich text={md} marks={marks} inline={false} />)
+  expect([...container.querySelectorAll('sup')].map(mark => mark.textContent)).toEqual(['1', '2', '3', '4'])
+  expect(container.querySelector('.paper-math')?.textContent).toBe('I = U/R')
+  expect(container.textContent).not.toMatch(/[⸨⸩\uE000-\uF8FF\uFDD0\uFDD1]/u)
 })

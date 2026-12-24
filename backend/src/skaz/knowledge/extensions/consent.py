@@ -33,6 +33,19 @@ def clean_text(text: str) -> str:
     return _URL.sub(lambda match: public_recipient(match[0]), text)
 
 
+def has_secret(text: str) -> bool:
+    return _VALUE.search(text) is not None
+
+
+def secret_name(name: str) -> bool:
+    return _SECRET.search(re.sub(r"[^a-zA-Z]", "", name)) is not None
+
+
+def shown_source(source: str) -> str:
+    """The whole address or command for a decision card: a part left out could be the part that matters."""
+    return _VALUE.sub(MASKED, source)
+
+
 def public_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {key: MASKED if _SECRET.search(re.sub(r"[^a-zA-Z]", "", key)) else public_value(item)

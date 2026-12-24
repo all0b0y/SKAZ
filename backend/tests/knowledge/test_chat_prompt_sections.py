@@ -15,6 +15,7 @@ from skaz.knowledge.me import MeSkill
 from skaz.knowledge.me.prompt import MeSnapshot, me_block
 from skaz.knowledge.permissions.search_rules import ActiveRules, rules_instructions
 from skaz.knowledge.skills import skill
+from skaz.knowledge.skills.own import own_skill
 from skaz.knowledge.skills.prompting import skills_block
 from tests.knowledge.test_chats_api import Env, env
 
@@ -154,7 +155,9 @@ def test_both_prompts_send_study_requests_to_the_study_tools_not_to_text() -> No
         assert "never imitate it in" in " ".join(prompt.split())
         assert "a test, an exam or a quiz" in " ".join(prompt.split())
     assert "never write test questions or cards as" in " ".join(desktop.split()).lower()
-    assert "Never write test questions or cards as Markdown" in " ".join(bb.split())
+    study = own_skill("study")
+    assert study is not None and "Never write test questions or cards as Markdown" in study.text
+    assert "the study skill FIRST" in " ".join(bb.split())
     assert "study tools, never written as text" in " ".join(BB_REPLY_CHECK.split())
     # The DeepSeek chat that wrote its test as text read the limit note as "stop with words".
     assert "skaz_study_make_test" in READ_LIMIT_NOTE

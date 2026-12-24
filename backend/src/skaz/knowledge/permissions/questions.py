@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from ...native_io import disk_call
 from ..errors import KnowledgeError, NotFound
@@ -35,6 +35,8 @@ MAX_OPTIONS = 4
 MAX_ANSWER = 10_000
 ANSWERED = "This question is already answered."
 STUDY_CONSENT = "q-study-"
+#: The plan of a test the agent wants to make (``study/plan.py``): approve, change in words or cancel.
+STUDY_PLAN = "q-plan-"
 
 
 class QuestionInvalid(KnowledgeError):
@@ -86,7 +88,8 @@ class QuestionBroker:
         return any(record.id in self._futures for record in self.store.pending_questions(chat_id=chat_id))
 
     async def ask(self, run: RunRef, question: str, options: Sequence[QuestionOption],
-                  *, wait_s: float | None = None, study_consent: bool = False) -> Reply:
+                  *, wait_s: float | None = None, study_consent: bool = False,
+                  plan: Mapping[str, Any] | None = None) -> Reply:
         text = " ".join(question.split())
         if not text:
             raise QuestionInvalid("The question is empty.")
@@ -97,10 +100,11 @@ class QuestionBroker:
         clean = tuple(sorted(clean, key=lambda option: not option.recommended))
         if wait_s is not None and len(clean) < 2:
             raise QuestionInvalid("Provide two to four non-empty choices.")
-        record = QuestionRecord(id=new_id("q-study" if study_consent else "q"),
+        record = QuestionRecord(id=new_id("q-study" if study_consent else "q-plan" if plan else "q"),
                                 chat_id=run.chat_id, message_id=run.message_id,
                                 run_id=run.run_id, engine=run.engine, question=text[:4_000], options=clean,
-                                status="pending", answer=None, created_at=self._clock(), answered_at=None)
+                                status="pending", answer=None, created_at=self._clock(), answered_at=None,
+                                detail=plan)
         future: asyncio.Future[Reply] = asyncio.get_running_loop().create_future()
         if not await disk_call(self.store.add_question, record, single=wait_s is not None):
             raise QuestionInvalid("The previous question is still open.")

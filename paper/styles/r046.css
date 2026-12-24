@@ -181,25 +181,6 @@
 .ai-sum { flex: 1; color: var(--kb-muted); font-size: 12.5px; }
 .ai-sum b { color: var(--kb-text); font-weight: 650; }
 
-/* ---------------------------------------------------------------- the corner card */
-.it-tray { position: absolute; right: 18px; bottom: 18px; z-index: 70; width: 340px; padding: 12px 12px 10px 16px; background: var(--kb-over);
-  border-radius: calc(var(--r-card) * var(--sqk)); corner-shape: squircle; box-shadow: var(--edge-ink); }
-.it-head { display: flex; align-items: center; gap: 8px; }
-.it-ht { flex: 1; min-width: 0; }
-.it-ht b { display: block; font-size: 13.5px; font-weight: 650; }
-.it-ht small { display: block; overflow: hidden; color: var(--kb-muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
-.it-pct { color: var(--kb-muted-strong); font-size: 12px; font-weight: 650; }
-.it-list { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
-.it-r { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; }
-.it-n { overflow: hidden; font-size: 12.5px; font-weight: 560; white-space: nowrap; text-overflow: ellipsis; }
-.it-s { color: var(--kb-muted); font-size: 12px; white-space: nowrap; }
-.it-dots { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; }
-.it-dots i { height: 4px; border-radius: 2px; background: var(--kb-line); transition: background-color 140ms; }
-.it-dots i.on { background: var(--kb-text); }
-.it-r.is-done .it-dots i { background: var(--kb-line-strong); }
-.it-r.is-done .it-n { color: var(--kb-muted-strong); }
-[data-motion=calm] .it-dots i { transition: none; }
-
 /* ---------------------------------------------------------------- Explore, search first */
 .x-search { display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 8px 0 18px; background: var(--kb-over);
   border-radius: calc(var(--r-field) * var(--sqk)); corner-shape: squircle; box-shadow: var(--edge-ink); }

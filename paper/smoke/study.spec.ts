@@ -18,7 +18,8 @@ test('overview, preview source chips, controls and archive', async ({ page }) =>
   const dialog = page.locator('.w51nd');
   await expect(dialog.getByText('Make 20 cards')).toBeDisabled();
   await dialog.getByRole('radio', { name: 'Test' }).click();
-  await expect(dialog.getByText('Make 20 questions')).toBeDisabled();
+  await expect(dialog.getByText('Make the test')).toBeDisabled();
+  await expect(dialog.getByRole('radiogroup', { name: 'How many' })).toHaveCount(0);
   await expect(dialog.getByRole('radiogroup', { name: 'Kind' })).toHaveCount(0);
   await expect(dialog.getByLabel(/For the agent/)).toBeVisible();
   await dialog.getByRole('radio', { name: 'Cards' }).click();
@@ -134,6 +135,40 @@ test('quiz handles choices, skipped answers, result, review and a real deck made
   await expect(page.locator('.tst-top')).not.toContainText('Garden quiz');
   await page.getByLabel('Close test').click();
   await expect(page.locator('.sd-list [data-act=sm-test]').filter({ hasText: 'Garden quiz' })).not.toHaveAttribute('aria-current', 'true');
+});
+
+test('a test keeps its place while a chat stands beside it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('.sm-tests').getByText('Garden quiz').click();
+  const quiz = page.locator('.rvw.tst'), chat = page.locator('.tst-chat'), field = chat.getByLabel('Message', { exact: true });
+  await page.locator('[data-act=tst-chat]').click();
+  await expect(field).toBeFocused();
+  await expect(chat.locator('.cmp-mention')).toContainText('Question 1');
+  await expect(chat.locator('.cmp-mention')).toContainText('hints until you answer');
+  const [left, right] = await Promise.all([quiz.locator('.tst-stage').boundingBox(), chat.boundingBox()]);
+  if (!left || !right) {throw new Error('Two columns expected');}
+  expect(left.x + left.width).toBeLessThanOrEqual(right.x + 1);
+
+  // Letters in the message are words, not answers.
+  await field.pressSequentially('a b');
+  await expect(page.locator('.tst-op[aria-checked=true]')).toHaveCount(0);
+  await page.getByRole('radio', { name: /Red/ }).click();
+  await page.locator('[data-act=tst-check]').click();
+  await expect(chat.locator('.cmp-mention')).toContainText('full explanation');
+  await page.getByLabel('Question 2', { exact: true }).click();
+  await expect(chat.locator('.cmp-mention')).toContainText('Question 2');
+  await expect(field).toHaveValue('a b');
+  await chat.getByLabel('Ask without Question 2').click();
+  await expect(chat.locator('.cmp-mention')).toHaveCount(0);
+
+  // With little room the chat covers the test and closing it brings the test back.
+  await page.setViewportSize({ width: 960, height: 700 });
+  await expect.poll(() => quiz.evaluate(test => (test.querySelector('.tst-chat')?.clientWidth ?? 0) / test.clientWidth)).toBe(1);
+  await chat.getByLabel('Close chat').click();
+  await expect(chat).toHaveCount(0);
+  await expect(page.locator('.tst-q')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(quiz).toHaveCount(0);
 });
 
 test('manual card entry and its persisted count', async ({page}) => {

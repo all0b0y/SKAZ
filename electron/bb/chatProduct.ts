@@ -193,7 +193,8 @@ export function createProductBbChatService(options: ProductChatOptions) {
     let answer: { message_id: string; text: string } | undefined;
     const selection = request.input.selection;
     const quote = request.input.quotes.find((item) => item.source === 'chat' && item.id === binding.chat_id);
-    const answerId = selection?.kind === 'study' ? undefined : selection?.message_id ?? quote?.message_id;
+    // An open test question is not a part of an answer. A quote beside it still is.
+    const answerId = selection && selection.kind !== 'study' ? selection.message_id : quote?.message_id;
     if (answerId) {
       const session = requireSession();
       if (!hasBbChatSdk(session.client)) { throw new BbChatError('BB_SDK_UNAVAILABLE', 'The chat engine is unavailable.'); }
@@ -461,13 +462,15 @@ export function createProductBbChatService(options: ProductChatOptions) {
       const planEdit = !input.selection && !input.mentions.length && !input.quotes.length
         && !input.attachments.length && planChangeNote(input.text);
       try {
-        const { text, question, evidence } = await backend.request<{ text: string; question?: string; evidence?: string }>('POST', `${BASE}/compose`, {
+        const { text, question, evidence, pictures } = await backend.request<{
+          text: string; question?: string; evidence?: string; pictures?: Array<string>;
+        }>('POST', `${BASE}/compose`, {
           available_tokens: client && hasBbChatSdk(client)
             ? availableTokens(client, binding.thread_id, binding.provider_id, request.model ?? binding.model) : undefined,
           ...tuple(binding), request_id: request.requestId, input: { ...request.input, context: request.context }, answer,
           ...(planEdit ? { plan_change: true } : { defer_profile: true }), chat_context: await contextForChats(request, binding),
         });
-        return question === undefined && evidence === undefined ? text : { text, question, evidence };
+        return question === undefined && evidence === undefined && !pictures?.length ? text : { text, question, evidence, pictures };
       } catch (error) {
         if (error instanceof BbBackendError && (error.code === 'BB_SOURCES_CHANGED' || error.code === 'BB_READER_CHANGED')) {
           throw new BbChatError(error.code, 'The selected material changed. Review it before sending.');
@@ -478,10 +481,14 @@ export function createProductBbChatService(options: ProductChatOptions) {
         if (error instanceof BbBackendError && error.code === 'BB_VISUAL_TEXT_UNAVAILABLE') {
           throw new BbChatError(error.code, 'The selected source has no available transcript for this agent. Your draft is still here.');
         }
+        if (error instanceof BbBackendError && error.code === 'BB_SELECTION_UNAVAILABLE' && request.input.selection?.kind === 'study') {
+          throw new BbChatError(error.code, 'This chat can’t use this test. Start a new chat beside it. Your draft is still here.');
+        }
         if (error instanceof BbBackendError && error.code && [
           'BB_MENTION_UNAVAILABLE', 'BB_QUOTE_UNAVAILABLE', 'BB_ATTACHMENT_UNAVAILABLE', 'BB_SELECTION_UNAVAILABLE',
           'BB_CONTEXT_LIMIT', 'BB_ME_CHANGED', 'BB_PAGE_MISSING', 'BB_PAGE_NO_TEXT', 'BB_SELECTION_LIMIT',
           'BB_REGION_NO_TEXT', 'BB_MOMENT_NO_TEXT', 'BB_FULL_TEXT_REQUIRED', 'BB_SOURCE_NO_TEXT',
+          'BB_ATTACHMENT_FOCUS', 'BB_FILE_MISSING', 'BB_PICTURE_LIMIT',
         ].includes(error.code)) {
           throw new BbChatError(error.code, 'The selected context changed. Review your sources and try again. Your draft is still here.');
         }

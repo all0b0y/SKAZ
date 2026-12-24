@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, protocol, session, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, powerSaveBlocker, protocol, session, shell, systemPreferences } from 'electron';
 import type { Tray } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +9,7 @@ import { mediaFile, serveMedia } from './mediaProtocol';
 import { createBrowserDriver } from './browserDriver';
 import { BbRuntime } from './bbRuntime';
 import { developmentQuit } from './bb/developmentQuit';
+import { bbActivity } from './bb/activity';
 import { BbBootstrap } from './bb/bootstrap';
 import { createBbBackend } from './bb/backend';
 import { invalidateSkazMcpGrants } from './bb/grants';
@@ -153,8 +154,14 @@ function bbIdleStopMs(): number {
   const minutes = Number(process.env.SKAZ_BB_IDLE_STOP_MIN ?? 15);
   return Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0;
 }
+/** Shown to someone who is there: a window left open on an unattended computer does not count. */
+function windowOnScreen(): boolean {
+  return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized())
+    && powerMonitor.getSystemIdleTime() * 1000 < bbIdleStopMs();
+}
 const bbBootstrap = new BbBootstrap({
   idleStopMs: bbIdleStopMs(),
+  onScreen: windowOnScreen,
   lazyStart: process.env.SKAZ_BB_LAZY_START === '1',
   stopRuntime: () => bb.stop(),
   onTiming: recordTimings,
@@ -336,7 +343,10 @@ function hardenSession(): void {
 
 function syncWindowVisibility(win: BrowserWindow): void {
   if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
-    win.webContents.send(CHANNELS.paperHidden, win.isMinimized() || !win.isVisible());
+    const hidden = win.isMinimized() || !win.isVisible();
+    win.webContents.send(CHANNELS.paperHidden, hidden);
+    // The idle time starts when the window goes away, not at the last message.
+    if (hidden) { bbActivity.touch('hidden'); } else { bbBootstrap.wake(); }
   }
 }
 

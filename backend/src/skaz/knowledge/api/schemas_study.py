@@ -7,10 +7,11 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..agents.engine import EngineId
 from ..study.checks import MAX_ITEMS
+from ..study.plan import MAX_ABOUT, MAX_TOPIC, MAX_TOPICS
 from .schemas import KbCitation
 from .schemas_explore_common import KbMaterialRef
 
@@ -28,6 +29,21 @@ class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class KbTestPlan(_Request):
+    """What a test will be about, shown and changed before its questions are written."""
+
+    about: str = Field(min_length=1, max_length=MAX_ABOUT)
+    topics: list[Annotated[str, Field(min_length=1, max_length=MAX_TOPIC)]] = Field(
+        min_length=1, max_length=MAX_TOPICS)
+    count: Annotated[int, Field(strict=True, ge=1, le=MAX_ITEMS)]
+    types: list[Literal["choice", "multi", "short", "open"]] = Field(min_length=1, max_length=4)
+
+
+class KbTestPlanView(BaseModel):
+    title: str
+    plan: KbTestPlan
+
+
 class KbDeckRequest(_Request):
     sources: list[str] = Field(min_length=1, max_length=MAX_ITEMS)
     count: Annotated[int, Field(strict=True, ge=1, le=MAX_ITEMS)] | None
@@ -37,6 +53,14 @@ class KbDeckRequest(_Request):
     make: Literal["deck", "test"] = "deck"
     #: The user's extra words for the agent ("focus on dates"); the evidence rules still apply.
     instruction: str | None = Field(default=None, max_length=1000)
+    #: A test's plan as the user left it; its number of questions replaces ``count``.
+    plan: KbTestPlan | None = None
+
+    @model_validator(mode="after")
+    def _plan_of_a_test(self) -> KbDeckRequest:
+        if self.plan is not None and self.make != "test":
+            raise ValueError("Only a test has a plan.")
+        return self
 
 
 class KbPreviewCard(BaseModel):

@@ -1,0 +1,298 @@
+"""The memory in the background: read chats that have paused, and once a day tidy what was kept."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import sqlite3
+import uuid
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
+from typing import Any, TypeVar
+
+from pydantic import BaseModel
+
+from ...native_io import disk_call
+from ..agents.background_registry import BackgroundLookup
+from ..agents.engine import AgentTurn, Failed, TurnMessage, background_effort, collect
+from ..errors import KnowledgeError
+from ..ingest.model import AnswerInvalid, parse_answer
+from ..logsafe import error_note
+from ..service import KnowledgeService
+from ..study.agent import StudyAgent, study_agent
+from . import dreaming, reading
+from .recall import AGAIN_AFTER, memory_block, turns_before
+from .store import UNDO_DAYS, Fact, current_facts, drop_erased, forget, forget_all, undo_night
+from .switch import SETTING, memory_enabled
+
+log = logging.getLogger(__name__)
+
+#: Settings → Defaults → Memory model. Nothing chosen: as in chats.
+AGENT_KEY = "memory.agent"
+#: How often SKAZ looks whether there is something to do. A look is one query.
+TICK_S = 300.0
+QUIET = timedelta(minutes=10)
+NIGHT_AFTER = timedelta(hours=20)
+#: After a failed call: the agent may be signed out or out of quota. Each further failure doubles it.
+PAUSE = timedelta(hours=1)
+LONGEST_PAUSE = timedelta(hours=8)
+#: The same messages are not sent again and again: after so many unusable answers only what the user asked
+#: is kept, and a night changes nothing.
+ATTEMPTS = 3
+TIMEOUT_S = 300.0
+
+#: In place of the number of a message, which is never negative.
+_NIGHT = -1
+
+M = TypeVar("M", bound=BaseModel)
+
+
+class MemoryUnavailable(KnowledgeError):
+    status_code = 409
+
+
+class ChatMemory:
+    def __init__(self, kb: KnowledgeService, engines: Callable[[], BackgroundLookup], *,
+                 clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+                 agent: Callable[[], StudyAgent] | None = None) -> None:
+        self.kb = kb
+        self._engines = engines
+        self._clock = clock
+        self._agent = agent or (lambda: study_agent(kb.settings, AGENT_KEY))
+        self._task: asyncio.Task[None] | None = None
+        self._busy = asyncio.Lock()
+        self._pause_until: datetime | None = None
+        self._failures = 0  # in a row, whatever the reason
+        #: What could not be used, and how often: the first message of a batch, or ``_NIGHT``.
+        self._unusable: tuple[int, int] = (0, 0)
+        self._tidied = ""
+        self._state = 0  # changes when the user erases or switches the memory
+        self.problem: str | None = None
+
+    # -- what the chat needs -----------------------------------------------------------------------
+
+    def enabled(self) -> bool:
+        return memory_enabled(self.kb)
+
+    def library(self) -> str | None:
+        return self.kb.view().library_id
+
+    def today(self) -> str:
+        return f"{self._clock().astimezone():%Y-%m-%d}"
+
+    def block(self, chat_id: str, question: str, known: str = "") -> str:
+        """For one question; empty when the memory is off or has nothing. Never stops a question."""
+        library = self.library()
+        if library is None or not self.enabled():
+            return ""
+        try:
+            with self.kb.db.read() as connection:
+                whole = turns_before(connection, chat_id) % AGAIN_AFTER == 0
+                return memory_block(connection, library, self.today(), question, whole=whole,
+                                    chat_id=chat_id, known=known)
+        except sqlite3.Error as error:
+            log.warning("Memory was not read: %s", type(error).__name__)
+            return ""
+
+    def waiting(self) -> int:
+        """Chats that are not read yet, for the settings page."""
+        library = self.library()
+        if library is None:
+            return 0
+        with self.kb.db.read() as connection:
+            return reading.waiting(connection, library)
+
+    # -- the user's hand ---------------------------------------------------------------------------
+
+    def retry(self) -> None:
+        """The user changed something that may have been the reason to wait."""
+        self._pause_until, self._failures = None, 0
+
+    def switch(self, enabled: bool) -> None:
+        self._state += 1
+        self.retry()
+        self.kb.settings.set(SETTING, enabled)
+
+    def forget(self, fact_id: int) -> bool:
+        self._state += 1  # an answer on its way was written from what is forgotten now
+        with self.kb.db.write() as connection:
+            return forget(connection, fact_id)
+
+    def forget_all(self) -> None:
+        self._state += 1
+        with self.kb.db.write() as connection:
+            forget_all(connection)
+
+    def undo(self, night_id: int) -> bool:
+        with self.kb.db.write() as connection:
+            return undo_night(connection, night_id, self._stamp(self._clock()))
+
+    # -- background --------------------------------------------------------------------------------
+
+    def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.create_task(self._loop(), name="kb-chat-memory")
+
+    async def aclose(self) -> None:
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    async def _loop(self) -> None:
+        while True:
+            await asyncio.sleep(TICK_S)
+            try:
+                await self.tick()
+            except Exception as error:  # the next look may succeed; a chat never depends on this
+                log.warning("Memory: %s", error_note(error))
+
+    @staticmethod
+    def _stamp(when: datetime) -> str:
+        return when.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    async def tick(self) -> str | None:
+        """One piece of work at most. Returns what was done."""
+        now = self._clock()
+        library = await disk_call(self.library)
+        if (library is None or not await disk_call(self.enabled)
+                or (self._pause_until is not None and now < self._pause_until)):
+            return None
+        async with self._busy:
+            try:
+                if await self.read_next(library, now):
+                    return "read"
+                if await disk_call(self._night_due, now):
+                    await self.dream(library, now)
+                    return "night"
+                await disk_call(self._tidy, now)
+            except Exception as error:
+                self.problem = ("The model did not answer in time." if isinstance(error, TimeoutError)
+                                else str(error) if isinstance(error, (KnowledgeError, AnswerInvalid))
+                                else "What was read could not be saved.")
+                self._pause_until = now + min(LONGEST_PAUSE, PAUSE * 2 ** min(self._failures, 6))
+                self._failures += 1
+                log.warning("Memory waits: %s", error_note(error))
+                return None
+        return None
+
+    def _tidy(self, now: datetime) -> None:
+        """An erased fact goes after its month, also when there is no night to go through."""
+        today = f"{now:%Y-%m-%d}"
+        if self._tidied != today:
+            with self.kb.db.write() as connection:
+                drop_erased(connection, self._stamp(now - timedelta(days=UNDO_DAYS)))
+            self._tidied = today
+
+    def _gave_up(self, work: int) -> bool:
+        return self._unusable[0] == work and self._unusable[1] >= ATTEMPTS
+
+    def _count_unusable(self, work: int) -> None:
+        self._unusable = (work, self._unusable[1] + 1 if self._unusable[0] == work else 1)
+
+    def _done(self) -> None:
+        self.problem, self._failures, self._unusable = None, 0, (0, 0)
+
+    def _unread(self, library: str, now: datetime) -> list[reading.Exchange]:
+        with self.kb.db.read() as connection:
+            return reading.unread(connection, library, self._stamp(now - QUIET))
+
+    async def read_next(self, library: str, now: datetime) -> int:
+        """Read one batch of paused chats. Returns how many messages it had."""
+        batch = await disk_call(self._unread, library, now)
+        if not batch:
+            return 0
+        today = f"{now.astimezone():%Y-%m-%d}"
+        state = self._state
+
+        def write(given: reading.Reading) -> None:
+            with self.kb.db.transaction() as connection:
+                # Deleted, erased or switched off while the model was reading: nothing comes back.
+                kept = connection.execute("SELECT count(*) FROM chat_exchanges WHERE id IN ("
+                                          f"{','.join(str(one.id) for one in batch)})").fetchone()[0]
+                if kept == len(batch) and state == self._state and self.enabled():
+                    reading.apply(connection, batch, given, library=library, today=today)
+                    dreaming.note_reading(connection)
+
+        if self._gave_up(batch[0].id):
+            await disk_call(write, reading.Reading(episodes=[], facts=[]))
+            self._done()
+            return len(batch)
+
+        def known() -> list[Fact]:
+            with self.kb.db.read() as connection:
+                return current_facts(connection, library, today)[:reading.KNOWN]
+
+        prompt = reading.prompt(batch, await disk_call(known), now.astimezone().date())
+        try:
+            await disk_call(write, await self._ask(reading.INSTRUCTIONS, prompt, reading.SCHEMA,
+                                                   reading.Reading))
+        except (KnowledgeError, TimeoutError):
+            raise  # the agent, not these messages
+        except Exception:
+            self._count_unusable(batch[0].id)
+            raise
+        self._done()
+        return len(batch)
+
+    def _night_due(self, now: datetime) -> bool:
+        with self.kb.db.read() as connection:
+            last = connection.execute("SELECT max(at) FROM memory_nights").fetchone()[0]
+            busy = connection.execute(
+                "SELECT 1 FROM chat_exchanges WHERE datetime(asked_at) > datetime(?) LIMIT 1",
+                (self._stamp(now - QUIET),)).fetchone()
+            return (busy is None and (last is None or last < self._stamp(now - NIGHT_AFTER))
+                    and dreaming.anything_new(connection))
+
+    async def dream(self, library: str, now: datetime) -> int | None:
+        """One night. Returns its number, or ``None`` when there was nothing to go through."""
+        today = f"{now.astimezone():%Y-%m-%d}"
+
+        state = self._state
+
+        def collected() -> Any:
+            with self.kb.db.read() as connection:
+                return dreaming.material(connection, library, today)
+
+        facts, past = await disk_call(collected)
+        if not facts and not past:
+            return None
+
+        def write(given: dreaming.Dream) -> int | None:
+            with self.kb.db.transaction() as connection:
+                if state != self._state or not self.enabled():
+                    return None
+                fresh, still = dreaming.material(connection, library, today)
+                return dreaming.apply(connection, fresh, still, given, now=now)
+
+        if self._gave_up(_NIGHT):
+            night = await disk_call(write, dreaming.Dream(same=[], replaced=[], erase=[], habits=[]))
+            self._done()
+            return night
+        try:
+            night = await disk_call(write, await self._ask(
+                dreaming.INSTRUCTIONS, dreaming.prompt(facts, past, today), dreaming.SCHEMA, dreaming.Dream))
+        except (KnowledgeError, TimeoutError):
+            raise
+        except Exception:
+            self._count_unusable(_NIGHT)
+            raise
+        self._done()
+        return night
+
+    async def _ask(self, instructions: str, prompt: str, schema: Mapping[str, Any], model: type[M]) -> M:
+        agent = await disk_call(self._agent)
+        engine = await self._engines().require_known(agent.engine)
+        turn = AgentTurn(run_id=f"memory-{uuid.uuid4().hex[:12]}", messages=(TurnMessage("user", prompt),),
+                         instructions=instructions, tools=None, model=agent.model,
+                         effort=background_effort(agent.engine, agent.effort), response_schema=schema)
+        try:
+            async with asyncio.timeout(TIMEOUT_S):
+                result = await collect(engine.run(turn))
+        except (TimeoutError, asyncio.CancelledError):
+            await engine.interrupt(turn.run_id)
+            raise
+        if isinstance(result.terminal, Failed):
+            raise MemoryUnavailable(result.terminal.message)
+        return parse_answer(result.text, model)

@@ -224,6 +224,11 @@ class KbPageRename(_Request):
     title: str = Field(min_length=1, max_length=200)
 
 
+class KbSourceKept(BaseModel):
+    id: str
+    title: str
+
+
 class KbPageVersion(BaseModel):
     version: int
     at: str
@@ -231,6 +236,9 @@ class KbPageVersion(BaseModel):
     summary: str
     added: list[str]
     removed: list[str]
+    #: The materials an agent's change came from. Empty for the user's edits and for versions written
+    #: before SKAZ kept this.
+    materials: list[KbSourceKept]
 
 
 class KbPageHistory(BaseModel):
@@ -243,11 +251,6 @@ class KbPageLinking(BaseModel):
     links: int
     #: How many of them are in the user's own words (they keep their text, lose the link).
     in_your_notes: int
-
-
-class KbSourceKept(BaseModel):
-    id: str
-    title: str
 
 
 class KbPageDeletePreview(BaseModel):

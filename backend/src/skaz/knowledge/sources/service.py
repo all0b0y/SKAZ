@@ -943,7 +943,17 @@ class SourceService:
         return self.kb.require().read_material(material_id, hint=record.rel_dir)
 
     def skill_attachment(self, material_id: str, *, max_bytes: int) -> bytes | None:
+        from ..chats.files import ChatFiles, is_chat_file
+
         """Read the imported SKILL.md original, bound to its intake digest."""
+        if is_chat_file(material_id):
+            store = ChatFiles(self.kb.data_dir)
+            file = store.get(material_id)
+            if file is None or file.name.casefold() != "skill.md":
+                return None
+            if file.size > max_bytes:
+                raise SourceRejected(f"SKILL.md is larger than {max_bytes // 1024} KB.")
+            return store.original(file)
         record = self.kb.material_repo.get(material_id)
         origin = record.origin if record else None
         if (not origin or origin.get("type") != "file"

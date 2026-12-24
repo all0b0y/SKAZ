@@ -5,11 +5,5 @@
 .ai-formats + button { flex: none; }
 .ai-t [data-act=ai-wiki-row] { display: inline-block; margin-left: 4px; }
 .ai-opts .switch[aria-checked=mixed]::after { transform: translateX(50%); }
-.it-tray { width: min(400px, 100% - 36px); }
-.it-tray .it-r { align-items: center; }
-.it-tray .it-s { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; white-space: normal; }
-.it-tray .ai-bad { overflow-wrap: anywhere; }
-.it-tray .it-r[data-stage=review] .ai-bad { color: var(--kb-muted-strong); }
-.it-tray .it-r.is-done .it-dots { display: none; }
-.it-restore.btn { position: absolute; right: 18px; bottom: 18px; z-index: 70; background: var(--kb-over); box-shadow: var(--edge-ink); }
-.it-failure { margin-top: 8px; font-size: 12.5px; color: var(--kb-muted-strong); }
+.m50b__o .m50b__a { grid-column: 3 / -1; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.m50b__o[data-stage=failed] small, .m50b__o[data-stage=rejected] small { color: var(--kb-text); white-space: normal; overflow-wrap: anywhere; }

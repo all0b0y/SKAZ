@@ -4,10 +4,11 @@ import { chatTitle } from '../chats/model'
 import { SCOPES, surname, trunc, TYPE_WORD } from './reference.js'
 import { get, useData } from '../core'
 import type { KbFolder, KbMentions, KbRef } from '../types'
+import type { FileState } from './files'
 
 interface MaterialMeta {kind:string, by?:string|null, year?:number|null}
 type Suggestions = KbMentions & { folders: Array<KbFolder>, material_meta?:Record<string,MaterialMeta> }
-export type RefKind = 'material' | 'wiki' | 'study' | 'folder' | 'chat'
+export type RefKind = 'material' | 'wiki' | 'study' | 'folder' | 'chat' | 'file'
 export interface Item {
   id: string
   type: RefKind
@@ -18,14 +19,16 @@ export interface Item {
   short?: string
   readerAnchor?: string
   attachment?: boolean
+  /** Given to this chat directly, outside the library. */
+  file?: FileState
   block?: boolean
 }
 export interface Token { item: Item, start: number, label: string }
 
 export const scopes = Object.fromEntries(SCOPES)
 export const scopeNames = SCOPES.map(([key]) => key)
-const labels = { material: 'Material', wiki: 'Wiki', study: 'Study', folder: 'Folder', chat: 'Chat' }
-const icons = { material: 'file-text', wiki: 'book-open', study: 'layers', folder: 'folder-open', chat: 'message-circle' }
+const labels = { material: 'Material', wiki: 'Wiki', study: 'Study', folder: 'Folder', chat: 'Chat', file: 'File' }
+const icons = { material: 'file-text', wiki: 'book-open', study: 'layers', folder: 'folder-open', chat: 'message-circle', file: 'file-text' }
 
 export function refItem(type: RefKind, id: string, title: string, sub?: string): Item {
   return { type, id, title, icon: icons[type], word: labels[type], sub: sub || labels[type] }

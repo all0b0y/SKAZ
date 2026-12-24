@@ -8,7 +8,7 @@ import { CHANNELS } from './channels';
 import { isTrustedFrame } from './ipcSender';
 import type { TurnTiming, WorkTiming } from './paperContract';
 
-const counts = /^Q02\.(?:codex|hermes|opencode)\.(?:input|cached|output|window|used|estused|left|estleft|blocks)$/;
+const counts = /^Q02\.(?:codex|hermes|opencode)\.(?:input|cached|output|window|used|estused|left|estleft|blocks|skills)$/;
 const resumed = /^P38\.(?:codex|hermes|opencode)\.cold$/;
 const stage = /^(?:P(?:0[1-9]|[12]\d|3[0-8]|31a)|read|write|shell|ready)(?:\.(?:codex|hermes|opencode|claude))?$/;
 function turnTiming(metric: string, raw: unknown, ms: number): TurnTiming | undefined {

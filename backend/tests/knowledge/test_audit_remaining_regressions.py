@@ -42,6 +42,7 @@ class _FakeDecisions:
         return [await self.ask(question) for question in questions]
 
 
+
 def test_concept_names_matches_inflections_and_english_stems(ready: KnowledgeService) -> None:
     from skaz.knowledge.index import indexer
     from tests.knowledge.test_index_scale import synthetic_scan
@@ -79,7 +80,7 @@ async def test_decide_locally_disambiguates_duplicate_candidate_titles() -> None
         Candidate("pg-2", "Kernel", (), "Operating system core"),
     ]
     decisions = _FakeDecisions(1)
-    result = await decide_locally(draft, candidates, decisions)
+    [result] = await decide_locally([(draft, candidates)], decisions)
     assert getattr(result, "page_id", None) == "pg-2"
     assert decisions.questions[0].options[0] != decisions.questions[0].options[1]
     assert "(#2)" in decisions.questions[0].options[1]

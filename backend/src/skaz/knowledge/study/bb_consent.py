@@ -1,4 +1,6 @@
-"""A test based on agent knowledge requires a click, scoped to one live BB receipt."""
+"""A test based on agent knowledge requires a click, scoped to one live BB receipt.
+
+The click is on its own card, or on the plan of the test when the plan says so (``plan.PlanTestArgs``)."""
 from __future__ import annotations
 
 import re
@@ -7,10 +9,11 @@ from typing import Literal
 
 from ...native_io import disk_call
 from ..permissions.ask_tool import BB_WAIT_S
-from ..permissions.questions import STUDY_CONSENT, QuestionBroker, Reply
+from ..permissions.questions import STUDY_CONSENT, STUDY_PLAN, QuestionBroker, Reply
 from ..permissions.store import QuestionOption, RunRef
 from ..store.database import KnowledgeDatabase
 from .bb_choice import pending_choice
+from .plan import CANCEL as PLAN_CANCEL
 
 _ALLOW = "Я согласен"
 _CANCEL = "Отмена"
@@ -26,10 +29,11 @@ def _decision(db: KnowledgeDatabase, ref: RunRef, *, consume: bool = False) -> D
             "SELECT t.id, t.used_test_consent, q.id AS question, q.status, q.answer, q.answered_at "
             "FROM bb_chat_turn_inputs t JOIN bb_chat_activations a ON t.chat_id = a.chat_id "
             "AND t.request_id = a.read_message_id LEFT JOIN agent_questions q ON q.run_id = a.id "
-            "AND q.chat_id = t.chat_id AND q.message_id = t.request_id AND q.id LIKE ? "
+            "AND q.chat_id = t.chat_id AND q.message_id = t.request_id AND (q.id LIKE ? OR (q.id LIKE ? "
+            "AND q.status = 'answered' AND q.answer != ? AND json_extract(q.detail, '$.knowledge') = 1)) "
             "WHERE a.id = ? AND a.revoked = 0 AND t.chat_id = ? AND t.request_id = ? "
             "AND t.dispatched_at IS NOT NULL AND t.answer_id IS NULL ORDER BY q.rowid DESC LIMIT 1",
-            (STUDY_CONSENT + "%", ref.run_id, ref.chat_id, ref.message_id),
+            (STUDY_CONSENT + "%", STUDY_PLAN + "%", PLAN_CANCEL, ref.run_id, ref.chat_id, ref.message_id),
         ).fetchone()
         if row is None or row["used_test_consent"]:
             return "unavailable"
@@ -37,7 +41,8 @@ def _decision(db: KnowledgeDatabase, ref: RunRef, *, consume: bool = False) -> D
             return "ask"
         if row["status"] == "answered" and row["answer"] == _CANCEL:
             return "declined"
-        if row["status"] != "answered" or row["answer"] != _ALLOW or not row["answered_at"]:
+        agreed = row["question"].startswith(STUDY_PLAN) or row["answer"] == _ALLOW
+        if row["status"] != "answered" or not agreed or not row["answered_at"]:
             return "unavailable"
         elapsed = datetime.now(UTC) - datetime.fromisoformat(row["answered_at"])
         if not timedelta() <= elapsed <= _TIMEOUT:

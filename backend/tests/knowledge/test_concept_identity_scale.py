@@ -149,7 +149,7 @@ async def test_two_drafts_matched_to_one_id_keep_both_contributions(ready: Knowl
 async def test_colliding_sanitised_titles_keep_independent_links_on_retry(ready: KnowledgeService) -> None:
     material = add_material(ready, "Физика", "Лекция")
     definition = block("from_source", "Беспорядок системы.", cite(1, "мера беспорядка системы"))
-    answer = concepts(concept("A/B", None, [definition]), concept("A:B", None, [definition]))
+    answer = concepts(concept("A|B", None, [definition]), concept("A:B", None, [definition]))
     wiki = ScriptedWiki(notes=[NOTES_OK] * 2, concepts=[answer, answer], matches=[0])
     ingest = service_for(ready, wiki)
     await run_ingest(ingest, material)

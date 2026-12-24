@@ -11,8 +11,8 @@ from .schemas import KbCitation
 
 KbJobState = Literal["queued", "running", "done", "failed", "cancelled", "interrupted", "paused"]
 KbJobStep = Literal["reading", "checking_recognition", "writing_notes", "concepts", "saving", "done",
-                    "checking_discrepancies", "finding_connections", "rechecking", "writing_overview",
-                    "exporting"]
+                    "checking_statements", "checking_discrepancies", "finding_connections", "rechecking",
+                    "writing_overview", "exporting"]
 KbJobKind = Literal["ingest", "refresh", "recheck", "connections", "folder_overview", "corrections",
                     "export", "deck"]
 KbEngineId = Literal["codex", "claude_code", "hermes", "opencode"]
@@ -37,6 +37,12 @@ class KbJobProgress(BaseModel):
     concepts_updated: int
     #: Notes sections written so far, counted while the answer streams (C1-f).
     notes_sections: int = 0
+    #: Statements compared with their source for meaning, and those it doesn't support (left out).
+    statements_checked: int = 0
+    statements_unsupported: int = 0
+    #: Concepts without a page: details added to a broader concept, and names the material doesn't explain.
+    concepts_joined: int = 0
+    concepts_not_explained: int = 0
 
 
 class KbWikiProcessingProfile(BaseModel):

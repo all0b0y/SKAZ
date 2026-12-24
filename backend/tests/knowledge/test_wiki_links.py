@@ -14,6 +14,7 @@ from skaz.knowledge.agents.fake import FakeEngine
 from skaz.knowledge.decisions.protocol import Answer, Question, YesNoAnswer
 from skaz.knowledge.markdown.page import parse_page
 from skaz.knowledge.service import KnowledgeService
+from skaz.knowledge.wiki.discrepancy import SideGone
 from skaz.knowledge.wiki.history import history, restore
 from skaz.knowledge.wiki.pages_io import page_path, reindex
 from skaz.knowledge.wiki.statements import page_statements
@@ -137,6 +138,26 @@ async def test_every_discrepancy_action_works(ready: KnowledgeService, action: s
         assert ids == [block.id for block in parse_page(before).blocks()]
     with pytest.raises(Exception, match="already resolved"):
         await case.service.feed.resolve(notice.id, "keep_both", None)
+
+
+async def test_a_disagreement_closes_with_its_deleted_material(ready: KnowledgeService) -> None:
+    """Its «X is right» would strike out the statement that is left, for a source that is gone."""
+    case = await two_sources(ready)
+    notice = discrepancy(ready)
+    case.service.delete_material(case.textbook)
+    assert next(item for item in ready.notifications(include_dismissed=True)
+                if item.id == notice.id).dismissed_at
+
+
+async def test_a_statement_edited_after_the_notice_is_not_struck_out(ready: KnowledgeService) -> None:
+    case = await two_sources(ready)
+    page_id = case.concept_id(ENTROPY)
+    notice = discrepancy(ready)
+    loser = notice.payload["sides"][0]["block_id"]
+    case.service.update_block(page_id, loser, "Здесь я всё исправил.")
+    with pytest.raises(SideGone):
+        await case.service.feed.resolve(notice.id, "prefer_1", None)
+    assert "~~" not in page_text(ready, page_id)
 
 
 @pytest.mark.parametrize("legacy", [False, True])

@@ -1,7 +1,7 @@
 import { AnimalLoader } from '../shared/AnimalLoader';
 import { diffParts } from './r053.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Dialog, get, Icon, invalidate, report, send, toast, useData } from '../core';
+import { Dialog, get, go, Icon, invalidate, report, send, toast, useData } from '../core';
 import { plural, STUDY_KIND } from '../reference/core';
 import type { KbBlock, KbPage, KbPageDeletePreview, KbPageHistory, KbPageVersion } from '../types';
 import { dateLabel, pagePath, WIKI } from './data';
@@ -112,7 +112,7 @@ function Diff({ change }: { change: KbPageVersion }) {
   return <p className="w51h__diff">{pre}{del && <del>{del}</del>}{ins && <ins>{ins}</ins>}{post}</p>;
 }
 
-export function History({ page, close }: { page: KbPage; close: () => void }) {
+export function History({ page, close }: { page: Pick<KbPage, 'id' | 'title'>; close: () => void }) {
   const [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -139,11 +139,13 @@ export function History({ page, close }: { page: KbPage; close: () => void }) {
         <ol className="w51h__list" role="listbox" aria-label="Versions">
           {visible.map((v, i) => <li key={v.version}><button type="button" role="option" aria-selected={v === current} onClick={() => setSelected(i)}>
             <span className="w51h__who" data-who={v.by === 'user' ? 'you' : 'agent'}>{v.by === 'user' ? 'You' : 'Agent'}</span>
-            <span className="t"><b>{v.summary}</b><small>{dateLabel(v.at)}</small></span></button></li>)}
+            <span className="t"><b>{v.summary}</b><small>{[...v.materials.slice(0, 1).map(material => '«' + material.title + '»'), dateLabel(v.at)].join(' · ')}</small></span></button></li>)}
           {!visible.length && <li className="t-meta">{error?.message ?? (loading ? <AnimalLoader size="panel" label="Loading…"/> : 'Nothing here.')}</li>}
         </ol>
         <div className="w51h__v">{current && <>
           <div className="w51h__vh"><b>{current.summary}</b><small>{new Date(current.at).toLocaleString()} · by {current.by === 'user' ? 'you' : 'the agent'}</small></div>
+          {!!current.materials.length && <p className="t-meta w51h__from">{'From '}{current.materials.map((material, i) => <span key={material.id}>{i > 0 && ', '}
+            <button type="button" className="s51-link" onClick={() => { close(); go('materials', {m: material.id}); }}>«{material.title}»</button></span>)}</p>}
           <Diff change={current} />
           <p className="w51h__key"><span><del>removed</del></span><span><ins>added</ins></span></p>
           <div className="w51h__a">{current === all[0] ? <span className="t-meta">This is the current version.</span> :

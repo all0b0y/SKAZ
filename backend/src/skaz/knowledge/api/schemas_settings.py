@@ -130,6 +130,12 @@ class KbPrivacyFlow(BaseModel):
     enabled: bool
 
 
+class KbChatHistory(BaseModel):
+    """Settings → Me: whether agents may look things up in the user's other chats."""
+
+    enabled: bool
+
+
 class KbPrivacy(BaseModel):
     flows: list[KbPrivacyFlow]
 

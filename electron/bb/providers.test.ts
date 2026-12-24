@@ -73,7 +73,8 @@ it.skipIf(process.platform==='win32').each([false,true])(
     expect(checks).toBe(stale?2:1);
     expect(await service.dispatch({action:'statuses',providerId:'codex'}))
       .toMatchObject({providers:[{version:CODEX_VERSION,health:'ready'}]});
-    expect(args).toBe('app-server -c web_search="disabled" -c tools.update_plan.enabled=true');
+    expect(args).toBe('app-server -c web_search="disabled" -c features.shell_tool=false '
+      + '-c features.unified_exec=false -c tools.update_plan.enabled=true');
   } finally {await service.close(); rmSync(root,{recursive:true,force:true});}
 });
 

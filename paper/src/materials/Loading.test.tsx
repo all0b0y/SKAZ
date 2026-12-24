@@ -3,11 +3,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { invalidate } from '../core';
 import { usePages } from './catalog';
 import type { Page } from './catalog';
-import { IntakeTray } from './Tray';
+import { Pending } from './Pending';
+import { resetQueue } from './queue';
 import type { Track } from './ingestion';
 
 vi.mock('../core', async () => ({
-  ...await import('../shared/network'), Icon: () => null, notifyResult: vi.fn(),
+  ...await import('../shared/network'), Icon: () => null, addMaterial: vi.fn(),
 }));
 
 type Row = {id: string};
@@ -20,6 +21,7 @@ function Results({folder}: {folder: string}) {
 
 afterEach(() => {
   cleanup();
+  resetQueue();
   invalidate('test:materials:');
   load.mockReset();
   vi.unstubAllGlobals();
@@ -69,25 +71,21 @@ it('keeps rows visible and shows progress only when the next page is actually re
   expect(screen.queryByRole('status')).toBeNull();
 });
 
-function updateImport(key: string, stage: Track['stage'], progress: number) {
+function updateImport(key: string, stage: Track['stage']) {
   window.dispatchEvent(new CustomEvent<Track>('paper:intake-status', {
-    detail: {key, name:key, folder:'Test', stage, progress},
+    detail: {key, name:key, folder:'Test', stage},
   }));
 }
 
-it('uses a single animation for a whole import and keeps the percentage through minimization', async () => {
-  const {container} = render(<IntakeTray/>);
-  updateImport('First','reading',20);
-  updateImport('Second','reading',80);
-  await screen.findByText('Reading 2 materials');
+it('uses a single animation for everything being added and leaves with the last file', async () => {
+  const {container} = render(<Pending/>);
+  updateImport('First','waiting');
+  updateImport('Second','saving');
+  await screen.findByText('Second');
   expect(container.querySelectorAll('.animal-loader')).toHaveLength(1);
-  fireEvent.click(screen.getByRole('button',{name:'Hide details'}));
-  expect(screen.getByText('50%')).toBeTruthy();
-  expect(container.querySelectorAll('.animal-loader')).toHaveLength(1);
-  updateImport('First','done',100);
-  updateImport('Second','done',100);
-  await screen.findByText('2 materials added');
-  expect(container.querySelector('.animal-loader')).toBeNull();
+  updateImport('First','done');
+  updateImport('Second','done');
+  await vi.waitFor(() => expect(container.childElementCount).toBe(0));
 });
 
 it('replaces loading with retry on error and stops loading when retry succeeds', async () => {

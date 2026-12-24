@@ -12,6 +12,7 @@ import {AnimalLoader, LoaderAppearance, LoadingOverlay} from './shared/AnimalLoa
 import { Recorder } from './recording/Recorder';
 import { mountFrame } from './shell/frame';
 import { Sidebar } from './shell/Sidebar';
+import { useProblems } from './materials/problems';
 import { useReopen } from './shared/reopen';
 import { refreshCached } from './shared/network';
 import type { PaperChatChange } from '../../electron/paperContract';
@@ -29,8 +30,8 @@ const screens = {
 };
 const Intake = lazy(() => import('./materials/Intake'));
 const IntakeTools = lazy(async () => {
-  const {IntakeTray, DropZone} = await import('./materials/Intake');
-  return {default: () => <><IntakeTray/><DropZone/></>};
+  const {IntakeWatch, DropZone} = await import('./materials/Intake');
+  return {default: () => <><IntakeWatch/><DropZone/></>};
 });
 const Reader = lazy(() => import('./wiki/Reader'));
 const Palette = lazy(() => import('./search/Palette'));
@@ -240,6 +241,7 @@ function App() {
   },[ready,search,toggleSide]);
 
   const failure = status.phase==='error'||status.phase==='stopped';
+  const problems = useProblems(ready);
   const {data:feed} = useData(ready?'notifications:feed':null, () => get<KbNotificationFeed>('/kb/paper/notifications',{limit:1}));
   useLayoutEffect(() => {
     const app = slot('.kb-app');
@@ -247,7 +249,7 @@ function App() {
       indexing:!!library?.indexing});
   },[look.motion,s,fullscreen,ready,side,library?.indexing]);
   return <LoaderAppearance.Provider value={look}>
-    <Sidebar ready={ready} open={side} unread={feed?.unread ?? 0} toggle={toggleSide} find={openSearch}/>
+    <Sidebar ready={ready} open={side} unread={(feed?.unread ?? 0) + (problems.fresh ? 1 : 0)} toggle={toggleSide} find={openSearch}/>
     {createPortal(<Recorder ready={ready}/>, recorder)}
     {ready ? <Current/> : failure || error ?
           <div className="empty" role="alert">

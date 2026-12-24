@@ -47,8 +47,8 @@ MATERIAL_JOB_KINDS: tuple[JobKind, ...] = ("ingest", "refresh", "corrections")
 #: ``paused``: the material's wiki budget (C1-d) or its engine's quota; Continue keeps its checkpoint.
 JobState = Literal["queued", "running", "done", "failed", "cancelled", "interrupted", "paused"]
 JobStep = Literal["reading", "checking_recognition", "writing_notes", "concepts", "saving", "done",
-                  "checking_discrepancies", "finding_connections", "rechecking", "writing_overview",
-                  "exporting", "sorting_topics"]
+                  "checking_statements", "checking_discrepancies", "finding_connections", "rechecking",
+                  "writing_overview", "exporting", "sorting_topics"]
 FINISHED: tuple[JobState, ...] = ("done", "failed", "cancelled", "interrupted", "paused")
 INTERRUPTED_REASON = "SKAZ was closed while this material was being added to the wiki. Retry to start again."
 WIKI_INTERRUPTED_REASON = "SKAZ was closed while this wiki job was running. Start it again when needed."
@@ -158,6 +158,7 @@ class JobRecord:
                 return line
             return {"reading": "Reading", "checking_recognition": "Checking recognition",
                     "writing_notes": "Writing notes", "saving": "Saving pages", "done": "Done",
+                    "checking_statements": "Checking statements against the source",
                     "checking_discrepancies": "Checking for disagreements",
                     "finding_connections": "Finding connections", "rechecking": "Rechecking",
                     "writing_overview": "Writing the folder overview",

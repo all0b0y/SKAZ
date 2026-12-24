@@ -1,4 +1,4 @@
-import { api, get, invalidate, report, send, toast } from '../core';
+import { api, get, invalidate, report, send } from '../core';
 import type { KbAddLink, KbLinkInfo, KbMaterialAdded, KbMaterialSummary, KbSpeechMaterial, MaterialIntakeBatch, TrustedMaterialSelection } from '../types';
 import { plural } from '../reference/core';
 import type { TAG } from './reference';
@@ -34,6 +34,8 @@ export type Track = {
   folderId?: string;
   jobId?: string;
   missing?: boolean;
+  /** Stopped by the user, so it is not a problem. */
+  cancelled?: boolean;
   retry?: () => void;
   cancel?: () => void;
   info?: string;
@@ -204,7 +206,7 @@ export async function importItems(items: Array<Input>, options: Options) {
     waiting.add(item.key);
     track({...row(item,'waiting'),cancel:()=>{
       if (generation!==libraryGeneration || !waiting.delete(item.key)) {return;}
-      track({...row(item,'rejected'),info:'Cancelled',retry:retry(item)});
+      track({...row(item,'rejected'),info:'Cancelled',cancelled:true,retry:retry(item)});
     }});
   }
   let refreshed = -Infinity;
@@ -228,7 +230,6 @@ export async function importItems(items: Array<Input>, options: Options) {
       if (generation!==libraryGeneration) {return;}
       const info = error instanceof Error ? error.message : 'Couldn’t add this material.';
       track({...row(item, 'failed'), info, retry:item.file?undefined:retry(item)});
-      toast(info, 'error');
     }
     if (index + 1 < accepted.length && performance.now() - refreshed > 750) {
       refreshed = performance.now();
@@ -242,10 +243,7 @@ export async function importItems(items: Array<Input>, options: Options) {
 }
 
 export async function attach(batch: MaterialIntakeBatch, chatId: string) {
-  const items = inputs(batch);
-  const bad = items.find(row => row.error);
-  if (bad?.error) {toast(bad.error, 'error');}
-  await importItems(items, {folderId: INBOX, folder: 'Inbox', language: null, toWiki: null, chatId});
+  await importItems(inputs(batch), {folderId: INBOX, folder: 'Inbox', language: null, toWiki: null, chatId});
 }
 
 // Follow only active imports. Never fetch a full transcript for progress.

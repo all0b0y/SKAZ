@@ -1,0 +1,118 @@
+{
+ "title": "Learning How to Learn, syllabus",
+ "folder": "Courses",
+ "kind": "text",
+ "paragraphs": [
+  "Learning How to Learn. Spring term, 6 credits. Lecturer: Dr. Paula Reyes. Tuesdays 10:00, room B204. Office hours on request by email.",
+  "Aims. By the end of the course you will be able to plan your study time, choose methods that work and judge your own progress honestly.",
+  "Core idea 1: retrieval practice. Pulling a fact out of memory strengthens it far more than reading it again. Rereading feels easier, and that feeling misleads students: the text becomes familiar, but familiarity is not the ability to recall. Closed-book questions, flashcards and explaining a topic aloud all count as retrieval practice.",
+  "Core idea 2: spacing. The same number of hours works better when it is spread over days than when it is spent in one evening. Some forgetting between sessions is useful, because recalling with effort strengthens memory more. A simple schedule is to return after one day, one week and one month.",
+  "Core idea 3: interleaving. Mixing different kinds of problems in one session gives worse results during practice and better results on the exam than doing them in blocks, because you also practise choosing the method.",
+  "Topics by week: 1 introduction; 2 attention; 3 working memory; 4 retrieval practice; 5 spacing; 6 interleaving; 7 sleep and memory; 8 motivation; 9 mind maps; 10 note taking, Cornell method; 11 exam anxiety; 12 revision.",
+  "Assessment: two quizzes (20% each), a learning diary (20%), a final exam (40%). Late work loses 10% a day. The exam covers weeks 1 to 11.",
+  "Tools: Anki, Obsidian, Zotero, Moodle. Reading: Make It Stick; Ultralearning; Peak. Plagiarism is reported to the dean's office."
+ ],
+ "pages": [
+  [
+   "retrieval practice",
+   "active recall",
+   "practice testing"
+  ],
+  [
+   "spacing",
+   "spaced repetition",
+   "spacing effect",
+   "distributed practice",
+   "spaced practice"
+  ],
+  [
+   "interleaving",
+   "interleaved practice"
+  ]
+ ],
+ "optional": [
+  [
+   "illusion of fluency",
+   "familiarity",
+   "rereading",
+   "illusion of competence"
+  ]
+ ],
+ "mentions": [
+  [
+   "anki"
+  ],
+  [
+   "obsidian"
+  ],
+  [
+   "zotero"
+  ],
+  [
+   "moodle"
+  ],
+  [
+   "make it stick"
+  ],
+  [
+   "ultralearning"
+  ],
+  [
+   "peak"
+  ],
+  [
+   "paula reyes",
+   "dr. paula reyes"
+  ],
+  [
+   "attention"
+  ],
+  [
+   "working memory"
+  ],
+  [
+   "sleep and memory"
+  ],
+  [
+   "motivation"
+  ],
+  [
+   "mind maps",
+   "mind map"
+  ],
+  [
+   "cornell method"
+  ],
+  [
+   "note taking"
+  ],
+  [
+   "exam anxiety"
+  ],
+  [
+   "learning diary"
+  ],
+  [
+   "assessment"
+  ],
+  [
+   "plagiarism"
+  ],
+  [
+   "flashcards"
+  ],
+  [
+   "learning how to learn"
+  ]
+ ],
+ "facts": [
+  "Pulling a fact out of memory strengthens it more than reading it again.",
+  "Rereading creates familiarity, which is not the ability to recall.",
+  "The same study hours work better when they are spread over days.",
+  "Some forgetting between sessions is useful because effortful recall strengthens memory.",
+  "A simple spacing schedule is to return after one day, one week and one month.",
+  "Interleaving gives worse results during practice but better results on the exam than practice in blocks.",
+  "The final exam is worth 40 percent of the grade.",
+  "Late work loses 10 percent a day."
+ ]
+}

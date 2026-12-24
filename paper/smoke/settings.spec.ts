@@ -118,7 +118,7 @@ test('Agent discovery, defaults, budget and on-device links',async ({page})=>{
   await cancel(page);
   await row(page,'decisions').getByRole('radio',{name:'This computer'}).click();
   await cancel(page);
-  await choose(page,'decisions','Agent');
+  await choose(page,'decisions','Wiki model');
   await choose(page,'recognition-check','Agent');
   await choose(page,'recognition-check','Off');
   await row(page,'wiki-model').locator('.dd50').click();

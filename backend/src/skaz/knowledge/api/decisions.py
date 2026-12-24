@@ -1,18 +1,26 @@
-"""``/kb/decisions``: the decision provider (off / OpenRouter · Jev / this Mac), its state and «Check»."""
+"""``/kb/decisions``: who makes wiki decisions (off / OpenRouter / this Mac / a subscription), its model,
+its state and «Check»."""
 from __future__ import annotations
 
 from typing import cast
 
 from fastapi import APIRouter, HTTPException, Request
 
+from ..decisions.catalog import CatalogUnavailable
 from ..decisions.local import LocalUnavailable
 from ..decisions.service import DecisionService, DecisionSettingsConflict, DecisionsView, TestResult
+from ..decisions.subscription import DecisionAgent
 from .deps import kb_call
 from .schemas_decisions import (
+    KbCloudDecisionModel,
+    KbCloudDecisionModels,
+    KbDecisionAgent,
     KbDecisionProviderUpdate,
     KbDecisions,
     KbDecisionStats,
     KbDecisionTest,
+    KbLocalDecisionChoice,
+    KbLocalDecisionModel,
     KbLocalDecisions,
 )
 
@@ -36,6 +44,13 @@ def view_model(view: DecisionsView) -> KbDecisions:
             model_url=view.local_model.homepage, server_build=view.local_server.build,
             server_license=view.local_server.license,
         ),
+        local_models=[
+            KbLocalDecisionModel(id=choice.model.id, title=choice.model.title, summary=choice.model.summary,
+                                 license=choice.model.license, url=choice.model.homepage,
+                                 size_bytes=choice.model.asset.size, downloaded=choice.downloaded)
+            for choice in view.local_models],
+        agent=None if view.agent is None else KbDecisionAgent(
+            engine=view.agent.engine, model=view.agent.model, effort=view.agent.effort),
         stats=KbDecisionStats(decided=view.stats.decided, undecided=view.stats.undecided),
     )
 
@@ -53,7 +68,31 @@ async def read_decisions(request: Request) -> KbDecisions:
 @router.put("/provider")
 async def set_provider(update: KbDecisionProviderUpdate, request: Request) -> KbDecisions:
     service = get_decisions(request)
-    await kb_call(service.configure, update.provider, update.cloud_consent)
+    agent = update.agent
+    await kb_call(service.configure, update.provider, update.cloud_consent, update.cloud_model,
+                  None if agent is None else DecisionAgent(agent.engine, agent.model, agent.effort))
+    return view_model(await service.view())
+
+
+@router.get("/cloud-models")
+async def read_cloud_models(request: Request) -> KbCloudDecisionModels:
+    """OpenRouter's public list of decision models; nothing about the user or the wiki is sent."""
+    try:
+        models = await get_decisions(request).cloud_models()
+    except CatalogUnavailable as error:
+        raise HTTPException(status_code=503, detail=error.message) from error
+    return KbCloudDecisionModels(models=[
+        KbCloudDecisionModel(id=model.id, name=model.name, price=model.price, context=model.context)
+        for model in models])
+
+
+@router.put("/local/model")
+async def choose_local(choice: KbLocalDecisionChoice, request: Request) -> KbDecisions:
+    service = get_decisions(request)
+    try:
+        await service.choose_local(choice.model)
+    except DecisionSettingsConflict as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
     return view_model(await service.view())
 
 
@@ -75,9 +114,13 @@ async def cancel_local(request: Request) -> KbDecisions:
 
 
 @router.delete("/local")
-async def delete_local(request: Request) -> KbDecisions:
+async def delete_local(request: Request, model: str | None = None) -> KbDecisions:
+    """The files of one ``model``, or everything the local layer keeps."""
     service = get_decisions(request)
-    await service.manager.delete()
+    try:
+        await service.remove_local(model)
+    except DecisionSettingsConflict as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
     return view_model(await service.view())
 
 

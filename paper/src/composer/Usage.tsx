@@ -1,7 +1,8 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react'
-import { api, get, go, Icon, Popover, useData } from '../core'
+import { api, get, Icon, Popover, useData } from '../core'
 import { ROWS, num, kfmt as short, pct as percent, level as severity, label as contextLabel, state as contextState, enter } from './reference.js'
 import type { KbChatContextParts } from '../types'
+import { useOpenChat } from '../chats/beside'
 
 const names = {materials:'Passages from materials',wiki:'Wiki pages',web:'Web search results',skills:'Skills and instructions'}
 const count = (n: number | null | undefined) => typeof n !== 'number' ? '—' : num.format(n)
@@ -9,6 +10,7 @@ const count = (n: number | null | undefined) => typeof n !== 'number' ? '—' : 
 export const Usage = memo(function Usage({ chatId }: { chatId:string }) {
   const [anchor, open] = useState<HTMLElement | null>(null)
   const [details, expand] = useState(false)
+  const openChat = useOpenChat()
   const data = useData('chats:usage:' + chatId, async () => {
     const reply = await api.bbCapability?.({ op:'usage.get', chatId })
     if (reply?.kind !== 'usage') {throw new Error('Usage is unavailable.')}
@@ -42,7 +44,7 @@ export const Usage = memo(function Usage({ chatId }: { chatId:string }) {
           {measured && <li data-k="free"><i/><span>Free</span><b>{short(free)}</b></li>}
         </ul>
         {pct >= 80 && <p className="us__warn">Start fresh and keep this chat. <button type="button" data-act="new-chat"
-          onClick={() => {open(null);go('chats')}}>New chat</button></p>}
+          onClick={() => {open(null);openChat()}}>New chat</button></p>}
         <button type="button" className="us__more" data-act="usage-more" aria-expanded={details} onClick={() => expand(!details)}>
           {details ? 'Hide details' : 'Details'}<Icon name="chevron-down"/></button>
         <div className="us__fold" data-open={details}><div><table><thead><tr><th>Tokens</th><th>This chat</th><th>Last answer</th></tr></thead>

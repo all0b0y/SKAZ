@@ -21,6 +21,10 @@ ACCEPT = "application/json, text/event-stream"
 BeforeSend = Callable[[], None]
 
 
+class AccessRefused(NameRejected):
+    """The server wants a key or a signed-in user."""
+
+
 def local(url: str) -> bool:
     host = urlsplit(url).hostname or ""
     return host == "localhost" or bool((addr := literal_address(host)) and addr.is_loopback)
@@ -140,7 +144,9 @@ class Transport:
                         ip = "127.0.0.1" if host == "localhost" else str(literal_address(host or ""))
                     else:
                         guard.check(current)
-                        ip = await guard._check_host(current, False)
+                        # The user chose this address on a card or in Settings. Behind a VPN that
+                        # hides real addresses only public names on the standard port are accepted.
+                        ip = await guard._check_host(current, current.startswith("https://"))
                     pinned_headers: dict[str, str] = {}
                     extensions: dict[str, object] = {}
                     if ip:
@@ -165,8 +171,9 @@ class Transport:
                             current = target
                             continue
                         if res.status_code in (401, 403):
-                            raise NameRejected("The server requires sign-in or a key. SKAZ can connect "
-                                               f"only without them (HTTP {res.status_code}).")
+                            raise AccessRefused(
+                                f"The server requires a key or sign-in (HTTP {res.status_code}). SKAZ can "
+                                "send a key in a header. It cannot sign in through a browser.")
                         if not res.is_success:
                             raise NameRejected(f"The server responded with HTTP {res.status_code}.")
                         call_id = payload.get("id") if payload else None
@@ -178,21 +185,27 @@ class Transport:
     @asynccontextmanager
     async def session(
         self, url: str, *, discover: bool = False, before_send: BeforeSend | None = None,
+        headers: dict[str, str] | None = None, env: dict[str, str] | None = None,
     ) -> AsyncIterator[McpSession]:
+        """``headers`` go to a server address, ``env`` to a local package. Both can hold the user's keys."""
         if url.startswith(("npx ", "uvx ")):
             from .stdio import server
 
             if before_send:
                 before_send()
-            async with server(url) as channel, channel._open(url, discover, before_send) as session:
+            async with (
+                server(url, env, first=discover) as channel,
+                channel._open(url, discover, before_send) as session,
+            ):
                 yield session
         else:
-            async with self._open(url, discover, before_send) as session:
+            async with self._open(url, discover, before_send, headers) as session:
                 yield session
 
     @asynccontextmanager
     async def _open(
         self, url: str, discover: bool, before_send: BeforeSend | None,
+        own_headers: dict[str, str] | None = None,
     ) -> AsyncIterator[McpSession]:
         packet = await self.request(
             url,
@@ -206,7 +219,7 @@ class Transport:
                     "clientInfo": {"name": "SKAZ", "version": "1"},
                 },
             },
-            headers={"Accept": ACCEPT},
+            headers={**(own_headers or {}), "Accept": ACCEPT},
             discover=discover,
             limit=128 * 1024,
             before_send=before_send,
@@ -215,7 +228,7 @@ class Transport:
         version = info.get("protocolVersion")
         if version not in VERSIONS or not isinstance(info.get("serverInfo"), dict):
             raise NameRejected("The endpoint did not identify itself as a supported MCP server.")
-        headers = {"Accept": ACCEPT, "MCP-Protocol-Version": version}
+        headers = {**(own_headers or {}), "Accept": ACCEPT, "MCP-Protocol-Version": version}
         if session := packet.headers.get("mcp-session-id"):
             if len(session) > 512 or not session.isascii() or not session.isprintable():
                 raise NameRejected("The server returned an invalid session identifier.")

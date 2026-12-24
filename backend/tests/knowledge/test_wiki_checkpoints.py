@@ -87,7 +87,7 @@ async def test_retry_reuses_the_finished_notes_after_the_concept_model_hit_a_lim
     done = await _retry(case, kb_client)
     assert len(case.notes_turns()) == 1  # the ready notes are not generated again on Retry
     assert done["execution"]["usage"]["cache_hits"] == 1
-    assert done["execution"]["usage"]["calls"] == 1
+    assert done["execution"]["usage"]["calls"] == 3  # Concepts, the check of statements, their pages
 
 
 async def test_another_reasoning_level_after_a_stop_keeps_the_finished_notes_and_says_who_wrote_them(

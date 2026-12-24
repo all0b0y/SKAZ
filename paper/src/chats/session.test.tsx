@@ -3,19 +3,20 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import type {BbChatRequest, BbChatResponse} from '../types'
 import type {Conversation, Draft} from './model'
 import type {Pending} from './turn'
-import Chats from './index'
+import {BesideContext} from './beside'
+import Chats, {SideChat} from './index'
 
 type Session = {pending?:Pending; frozen:boolean; onStop:()=>void; onSend:(draft:Draft)=>Promise<void>}
 const mock = vi.hoisted(() => ({
   go:vi.fn(), invalidate:vi.fn(), report:vi.fn(), reload:vi.fn(), route:'chat',
   send:vi.fn<(op:BbChatRequest) => Promise<BbChatResponse>>(),
-  last:undefined as Session | undefined,
+  last:undefined as Session | undefined, error:null as Error | null,
   response:undefined as Conversation | Extract<BbChatResponse,{kind:'redirect'}> | undefined,
 }))
 vi.mock('../core', () => ({
   api:{bbChat:mock.send}, go:mock.go, invalidate:mock.invalidate, report:mock.report,
-  useRoute:()=>({p:{c:mock.route}}), useIncrementalData:()=>({data:mock.response,error:null,reload:mock.reload}),
-  Icon:()=>null, notifyResult:vi.fn(), mark:vi.fn(),
+  useRoute:()=>({p:{c:mock.route}}), useIncrementalData:()=>({data:mock.response,error:mock.error,reload:mock.reload}),
+  Icon:()=>null, notifyResult:vi.fn(), mark:vi.fn(), toast:vi.fn(),
 }))
 vi.mock('../shared/visibility', () => ({isPageHidden:()=>true}))
 vi.mock('./activity', () => ({useTurnHandoff:()=>false}))
@@ -39,6 +40,7 @@ beforeEach(() => {
   mock.send.mockReset()
   mock.response = chat()
   mock.route = 'chat'
+  mock.error = null
 })
 afterEach(() => {mock.last = undefined})
 
@@ -163,4 +165,30 @@ it('redirects an earlier continuation segment to its active leaf and updates the
   render(<Chats/>)
   await waitFor(() => expect(mock.go).toHaveBeenCalledWith('chats',{c:'leaf'}))
   expect(tab).toHaveBeenCalledWith(expect.objectContaining({detail:{chatId:'chat',nextChatId:'leaf'}}))
+})
+
+function side(id: string | undefined, kept = false) {
+  const open = vi.fn()
+  const about = {key:'st',label:'Question 1',note:'',placeholder:'',studyId:'st'}
+  const view = render(<BesideContext.Provider value={{about,focus:true,used:vi.fn(),open}}><SideChat id={id} kept={kept} close={vi.fn()}/></BesideContext.Provider>)
+  return {open, view}
+}
+
+it('shows a chat started beside a test in the same panel instead of leaving the test', async () => {
+  mock.response = undefined
+  mock.send.mockResolvedValueOnce({kind:'sent',chatId:'made',requestId:'first',delivery:'sent'})
+  const {open, view} = side(undefined)
+  expect(view.getByText('New chat')).toBeTruthy()
+  await act(async () => {await mock.last!.onSend({...draft,requestId:'first'})})
+  expect(open).toHaveBeenCalledExactlyOnceWith('made')
+  expect(mock.go).not.toHaveBeenCalled()
+})
+
+it('starts over when the chat kept for a test is gone, but not when a chat in use cannot be read', () => {
+  mock.response = undefined
+  mock.error = new Error('This chat no longer exists.')
+  expect(side('old',true).open).toHaveBeenCalledExactlyOnceWith()
+  const {open, view} = side('used')
+  expect(open).not.toHaveBeenCalled()
+  expect(view.getByRole('alert').textContent).toContain('This chat no longer exists.')
 })

@@ -504,6 +504,32 @@ def holder_of_link(kb: KnowledgeService) -> tuple[str, str]:
     return title, block_id
 
 
+@pytest.mark.parametrize("renamed", [True, False])
+async def test_a_page_renamed_or_deleted_during_the_answer_gets_no_dead_link(
+        ready: KnowledgeService, renamed: bool) -> None:
+    wiki, ingest, service, _material = await lecture(ready)
+    with ready.db.write() as connection:
+        connection.execute("DELETE FROM wiki_connection_checks")
+    first, second = ids(ready)[ENTROPY], ids(ready)[TEMPERATURE]
+
+    def author(batch: Batch) -> list[dict[str, Any]]:
+        if pair(ENTROPY, TEMPERATURE) not in batch.unordered():
+            return []
+        for page in (first, second):
+            title = next(name for name, key in ids(ready).items() if key == page)
+            if renamed:
+                service.rename_page(page, f"{title} газа")
+            elif page == second:
+                service.delete_page(page)
+        return entropy_temperature(batch)
+
+    wiki.author = author
+    await run(service, ingest, None)
+    written = [body for title in ids(ready) for body in links(ready, title)]
+    assert len(written) == (1 if renamed else 0)
+    assert all(" газа|" in body for body in written)
+
+
 async def test_a_connection_the_user_deleted_is_never_suggested_again(ready: KnowledgeService) -> None:
     wiki, ingest, service, _material = await lecture(ready, entropy_temperature)
     holder, block_id = holder_of_link(ready)

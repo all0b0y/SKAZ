@@ -236,18 +236,20 @@ it('CH-38 records 7360 ms from gesture and 360 ms after release, with numeric us
     clock.accept({...base,seq:1,type:'turn/started', data:{}});
     clock.accept({...base,seq:2,type:'item/completed',data:{item:{id:'tool',type:'toolCall',tool:'skaz_answer_blocks',status:'completed',
       result:{content:[{type:'text',text:'private'.repeat(100)}]}}}});
-    clock.accept({...base,seq:3,type:'thread/tokenUsage/updated',data:{tokenUsage:{last:{inputTokens:105,cachedInputTokens:75}}}});
-    clock.accept({...base,seq:4,type:'thread/contextWindowUsage/updated',data:{contextWindowUsage:{usedTokens:125,modelContextWindow:1000,estimated:false}}});
+    clock.accept({...base,seq:3,type:'item/completed',data:{item:{id:'skill',type:'toolCall',tool:'skaz_skill_read',status:'completed',
+      result:{content:[{type:'text',text:'private'.repeat(50)}]}}}});
+    clock.accept({...base,seq:4,type:'thread/tokenUsage/updated',data:{tokenUsage:{last:{inputTokens:105,cachedInputTokens:75}}}});
+    clock.accept({...base,seq:5,type:'thread/contextWindowUsage/updated',data:{contextWindowUsage:{usedTokens:125,modelContextWindow:1000,estimated:false}}});
     expect(availableTokens(client,'thread','codex')).toBe(875);
     expect(availableTokens(client,'thread','codex','another-model')).toBeUndefined();
     expect(availableTokens(client,'other','codex')).toBeUndefined();
-    clock.accept({...base,seq:5,type:'item/started',data:{item:{id:'a',type:'agentMessage'}}});
-    clock.accept({...base,seq:6,type:'item/agentMessage/delta',data:{itemId:'a',delta:'private'}});
+    clock.accept({...base,seq:6,type:'item/started',data:{item:{id:'a',type:'agentMessage'}}});
+    clock.accept({...base,seq:7,type:'item/agentMessage/delta',data:{itemId:'a',delta:'private'}});
     expect(clock.snapshot()?.actionAt).toBe(at-7360);
     const stages = Object.fromEntries(sink.map(s => [s.metric,s.ms]));
     expect(stages).toMatchObject({'P10.codex':360,'P38.codex':7360,'P38.codex.cold':7360});
     expect(Object.fromEntries(usage.map(s => [s.metric,s.count]))).toMatchObject({
-      'Q02.codex.blocks':700,'Q02.codex.input':105,'Q02.codex.cached':75,'Q02.codex.left':875});
+      'Q02.codex.blocks':700,'Q02.codex.skills':350,'Q02.codex.input':105,'Q02.codex.cached':75,'Q02.codex.left':875});
     expect(JSON.stringify(sink)).not.toContain('private');
   } finally {setChatTimingSink();vi.useRealTimers();}
 });

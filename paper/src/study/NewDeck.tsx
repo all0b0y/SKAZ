@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, Dialog, get, go, Icon, invalidate, report, toast, useData } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
-import type { KbDeckPreview, KbDeckRequest, KbJob, KbMaterial, KbMentions, KbPageRef } from '../types';
+import type { KbDeckPreview, KbDeckRequest, KbJob, KbMaterial, KbMentions, KbPageRef, KbTestPlan, KbTestPlanView } from '../types';
 
 import { MAT_KIND, STUDY_KIND, WIKI_KIND } from '../reference/core';
-import { counts, kinds, LABEL } from './reference';
+import { counts, kinds } from './reference';
+import { readyPlan, TestPlan } from './TestPlan';
 
 type Source = { id: string; title: string; kind: string; icon: string };
 type Make = NonNullable<KbDeckRequest['make']>;
@@ -42,6 +43,12 @@ async function preview(body: KbDeckRequest) {
   return { ...reply.data, tag: reply.deckTag };
 }
 
+async function outline(body: KbDeckRequest) {
+  const reply = await api.request<KbTestPlanView>({method: 'POST', path: '/kb/study/decks/plan', body});
+  if (!reply.ok) {throw new Error(reply.detail);}
+  return reply.data;
+}
+
 async function create(body: KbDeckRequest, deckTag: string) {
   const reply = await api.request<KbJob>({method: 'POST', path: '/kb/study/decks', deckTag, body});
   if (!reply.ok) {throw new Error(reply.detail);}
@@ -74,7 +81,6 @@ export default function NewDeck({ onClose, materialId, pageId, misses, make: ini
   const [wish, setWish] = useState('');
   const [instruction, setInstruction] = useState('');
   const test = make === 'test';
-  const noun = test ? 'questions' : 'cards';
   const initialId = pageId || materialId;
   const initial = useData(initialId ? 'study:source:' + initialId : null, () => sourceFor(initialId ?? '', !!pageId));
   const [selected, setSelected] = useState<Array<Source> | undefined>(misses && [{ ...misses, kind: 'Test', icon: 'list-checks' }]);
@@ -92,15 +98,26 @@ export default function NewDeck({ onClose, materialId, pageId, misses, make: ini
     ...(matches.data?.pages ?? []).filter(p => !['deck', 'test'].includes(p.kind)).map(fromPage),
     ...(matches.data?.materials ?? []).map(({id, title}) => ({ id, title, kind: 'Material', icon: 'file-text' })),
   ].filter(x => !sources.some(s => s.id === x.id)).slice(0, q ? 6 : 4);
-  const body = useMemo(() => ({ sources: sources.map(s => s.id), count, kind: test ? 'qa' as const : kind, make, instruction: instruction || null }),
+  // The agent proposes how many questions a test needs; the user sets the number in its plan.
+  const body = useMemo(() => ({ sources: sources.map(s => s.id), count: test ? null : count, kind: test ? 'qa' as const : kind, make, instruction: instruction || null }),
     [sources, count, kind, make, test, instruction]);
   // Renaming uses the same server preview. Only source, size, kind or the agent's wish regenerate it;
   // the wish counts once the field is left, not on every keystroke.
   const settled = useQuietValue(body, 500);
-  const plan = useData(sources.length && settled === body ? 'study:preview:' + JSON.stringify(body) : null,
-    () => preview(body));
+  const key = JSON.stringify(body);
+  const ready = !!sources.length && settled === body;
+  const cards = useData(ready && !test ? 'study:preview:' + key : null, () => preview(body));
+  // A test shows what it will be about; its questions are written only after that, and stay unseen.
+  const proposed = useData(ready && test ? 'study:plan:' + key : null, () => outline(body));
+  const [edited, setEdited] = useState<{ key: string; plan: KbTestPlan }>();
+  const plan = !test ? null : edited?.key === key ? edited.plan : proposed.data?.plan ?? null;
+  const agreed = plan && readyPlan(plan);
+  const shown = test ? proposed : cards;
+  const [failed, setFailed] = useState<Error>();
+  const open = useRef(true);
+  useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
   const title = name ?? (misses ? misses.title + ' · Misses' : sources[0]?.title ?? '');
-  const error = initial.error || matches.error || plan.error;
+  const error = initial.error || matches.error || shown.error;
   function add(item: Source) {
     setSelected([...sources, item]);
     if (!title) {setName(item.title);}
@@ -108,23 +125,30 @@ export default function NewDeck({ onClose, materialId, pageId, misses, make: ini
     input.current?.focus();
   }
   async function save() {
-    if (!plan.data || saving || plan.loading) {return;}
+    if (!shown.data || saving || shown.loading || (test && !agreed)) {return;}
     setSaving(true);
+    setFailed(undefined);
     try {
-      const result = await create({ ...body, title: title.trim() || null }, plan.data.tag);
-      onClose();
+      const request: KbDeckRequest = { ...body, plan: agreed, title: title.trim() || null };
+      const tag = cards.data?.tag ?? (await preview(request)).tag;
+      const result = await create(request, tag);
+      // A test takes a while to write. The dialog may be closed by then; the result still reports itself.
+      if (open.current) {onClose();}
       const id = result.id ?? undefined;
-      toast('«' + (title.trim() || plan.data.title) + '» is ready · ' + result.cards + (test ? ' questions' : ' cards to check'), 'ok',
+      // Questions that fail the check are left out, so a test can be shorter than its plan.
+      const amount = agreed && result.cards < agreed.count ? result.cards + ' of ' + agreed.count : result.cards;
+      toast('«' + (title.trim() || shown.data.title) + '» is ready · ' + amount + (test ? ' questions' : ' cards to check'), 'ok',
         id ? {label: 'Open', onClick: () => go('study', test ? {test: id} : {d: id})} : undefined);
     } catch (error_) {
-      report(error_);
+      if (!test || !open.current) {report(error_);}
+      if (test) {setFailed(error_ instanceof Error ? error_ : new Error(String(error_)));}
       setSaving(false);
-      plan.reload();
+      if (!test) {cards.reload();}
     }
   }
-  return <Dialog custom className="w51ndw" title="New" onClose={() => { if (!saving) {onClose();} }}>
+  return <Dialog custom className="w51ndw" title="New" onClose={() => { if (!saving || test) {onClose();} }}>
     <div className="w51nd">
-      <header className="w51nd__h"><h3>{misses ? 'New deck' : 'New'}</h3><button type="button" className="ib" disabled={saving} onClick={onClose} aria-label="Close"><Icon name="x"/></button></header>
+      <header className="w51nd__h"><h3>{misses ? 'New deck' : 'New'}</h3><button type="button" className="ib" disabled={saving && !test} onClick={onClose} aria-label="Close"><Icon name="x"/></button></header>
       <div className="w51nd__b" style={{ maxHeight: 'calc(100vh - 190px)', overflow: 'auto' }}>
         <div className="w51nd__f">
           {!misses && <div className="seg set-seg w51nd__make" role="radiogroup" aria-label="What to make">{makes.map(([id, label]) =>
@@ -156,44 +180,49 @@ export default function NewDeck({ onClose, materialId, pageId, misses, make: ini
           <label className="w51nd__l" htmlFor="nd-name">Name</label>
           <input data-role="nd-name" id="nd-name" className="w51nd__name" value={title} onChange={e => setName(e.target.value)}
             maxLength={200} disabled={saving} placeholder="Named after the first source" aria-label="Name"/>
-          <div className="w51nd__row">
-            <div><label className="w51nd__l">{test ? 'Questions' : 'Cards'}</label>
+          {!test && <div className="w51nd__row">
+            <div><label className="w51nd__l">Cards</label>
               <div className="seg set-seg" role="radiogroup" aria-label="How many">{counts.map(([n, label]) =>
                 <button type="button" key={label} role="radio" disabled={saving} data-act="w51-nd-n" data-v={n} aria-checked={count === (n || null)} onClick={() => setCount(n || null)}>{label}</button>)}</div>
             </div>
-            {!test && <div><label className="w51nd__l">Kind</label>
+            <div><label className="w51nd__l">Kind</label>
               <div className="seg set-seg" role="radiogroup" aria-label="Kind">{kinds.map(([id, label]) =>
                 <button type="button" key={id} role="radio" disabled={saving || (!!misses && id !== 'qa')} data-act="w51-nd-k" data-v={id} aria-checked={kind === id} onClick={() => setKind(id)}>{label}</button>)}</div>
-            </div>}
-          </div>
+            </div>
+          </div>}
           {!misses && <>
             <label className="w51nd__l" htmlFor="nd-wish">For the agent <span className="t-meta">· optional</span></label>
             <textarea data-role="nd-wish" id="nd-wish" className="w51nd__name w51nd__wish" rows={2} maxLength={1000} disabled={saving}
               placeholder={test ? 'Harder questions, only about the definitions, no open answers…' : 'Focus on dates and definitions, short answers…'}
               value={wish} onChange={e => setWish(e.target.value)} onBlur={() => setInstruction(wish.trim())}
               onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); setInstruction(wish.trim()); } }}/>
-            <span className="t-meta w51nd__hint">{wish.trim() !== instruction ? 'The preview is redone when you leave the field.' : 'Your words go to the agent with the sources. It still writes only from them.'}</span>
+            <span className="t-meta w51nd__hint">{wish.trim() !== instruction ? (test ? 'The plan' : 'The preview') + ' is redone when you leave the field.' : 'Your words go to the agent with the sources. It still writes only from them.'}</span>
           </>}
         </div>
-        <aside className="w51nd__pv" aria-label="Preview"><div className="w51nd__pvh"><b>Preview</b>
-          <span className="t-meta">{sources.length ? 'A few of the ' + noun : 'Choose a source'}</span></div>
-          <div className="w51nd__cards" aria-live="polite">
+        <aside className="w51nd__pv" aria-label={test ? 'Plan of the test' : 'Preview'}><div className="w51nd__pvh"><b>{test ? 'What it will be about' : 'Preview'}</b>
+          <span className="t-meta">{!sources.length ? 'Choose a source' : test ? plan && 'Change anything' : 'A few of the cards'}</span></div>
+          <div className={test ? undefined : 'w51nd__cards'} aria-live="polite">
             {error ? <p className="w51nd__none" role="alert">{error.message}
-              <button type="button" className="btn ghost sm" onClick={(initial.error ? initial : matches.error ? matches : plan).reload}>Retry</button></p>
-              : plan.data ? plan.data.cards.map((card, i) => <div key={i} className="w51nd__c">
-                {card.kind !== 'qa' && card.kind !== 'cloze' && <span className="w51nd__k">{LABEL[card.kind]}</span>}
+              <button type="button" className="btn ghost sm" onClick={(initial.error ? initial : matches.error ? matches : shown).reload}>Retry</button></p>
+              : plan ? <TestPlan key={key} plan={plan} max={60} disabled={saving} onChange={next => setEdited({ key, plan: next })}/>
+              : !test && cards.data ? cards.data.cards.map((card, i) => <div key={i} className="w51nd__c">
                 <b>{card.front}</b><small>{card.back}</small>
-                {!!card.wrong?.length && <small className="w51nd__wrong">Wrong: {card.wrong.join(' · ')}</small>}
               </div>)
-              : sources.length || initial.loading ? <AnimalLoader size="panel" label={sources.length ? 'Writing ' + noun + '…' : 'Loading source…'}/>
-              : <p className="w51nd__none">{'The ' + noun + ' appear here as soon as there is something to make them from.'}</p>}
+              : sources.length || initial.loading ? <AnimalLoader size="panel" label={!sources.length ? 'Loading source…' : test ? 'Planning the test…' : 'Writing cards…'}/>
+              : <p className="w51nd__none">{test ? 'The plan of the test appears here as soon as there is something to make it from.'
+                : 'The cards appear here as soon as there is something to make them from.'}</p>}
           </div>
         </aside>
       </div>
-      <footer className="dialog__foot w51nd__ft"><span className="t-meta">{test ? 'Every right answer is checked against its source.' : 'You check each card before it is kept.'}</span><span className="sp"/>
-        <button type="button" className="btn ghost" disabled={saving} onClick={onClose}>Cancel</button>
-        <button type="button" className="btn fill" data-act="w51-nd-go" disabled={!plan.data?.cards.length || plan.loading || !!plan.error || saving} onClick={() => void save()}>
-          {saving ? <><AnimalLoader size="icon"/>{test ? 'Writing the test' : 'Writing cards'}</> : 'Make ' + (count ? count + ' ' + noun : 'the ' + noun)}
+      <footer className="dialog__foot w51nd__ft">
+        {failed ? <span className="w51nd__err" role="alert">{failed.message}</span>
+          : <span className="t-meta">{!test ? 'You check each card before it is kept.' : saving ? 'You can close this window. SKAZ will tell you when the test is ready.'
+            : 'Every right answer is checked against its source.'}</span>}<span className="sp"/>
+        <button type="button" className="btn ghost" disabled={saving && !test} onClick={onClose}>{saving && test ? 'Close' : 'Cancel'}</button>
+        <button type="button" className="btn fill" data-act="w51-nd-go" disabled={saving || shown.loading || !!shown.error || (test ? !agreed : !cards.data?.cards.length)} onClick={() => void save()}>
+          {saving ? <><AnimalLoader size="icon"/>{test ? 'Writing the test' : 'Writing cards'}</>
+            : test ? plan ? 'Make ' + plan.count + (plan.count === 1 ? ' question' : ' questions') : 'Make the test'
+            : 'Make ' + (count ? count + ' cards' : 'the cards')}
         </button>
       </footer>
     </div>

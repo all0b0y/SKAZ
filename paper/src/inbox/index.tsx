@@ -7,6 +7,8 @@ import { Perch } from '../composer/Animals';
 import { $, $$, plural } from '../reference/core';
 import type { KbNotification as Notice, KbNotifyRule, KbNotifyRules } from '../types';
 import { Decision } from './Decision';
+import { Problems } from './Problems';
+import { useProblems } from '../materials/problems';
 import { hasTarget, open, path, refresh, useSection } from './data';
 import { DAY, DAYS, OPEN, TONE, clearHTML, side } from './reference';
 import { Figure, Strip } from '../shell/Strip';
@@ -55,6 +57,8 @@ function Log({items, focus, now}: {items: Array<Notice>; focus?:string; now:numb
 
 function Clear() {
   const look = useLook();
+  const problems = useProblems(true);
+  if (problems.total) {return <p className="t-meta">No decisions are waiting.</p>;}
   if (!look.animals || !look.zoo.length) {return <div style={{display:'contents'}} dangerouslySetInnerHTML={{__html:clearHTML()}}/>;}
   return <div className="nb-clear">
     <Perch className="nb-clear__art p50" size={13} cell={5}/>
@@ -147,6 +151,7 @@ function NotificationList({p}: {p:Record<string,string>}) {
       </p>}
       <div id="nb-body">
         {waitingDecisions && <AnimalLoader size="panel" label="Loading notifications…"/>}
+        {filter !== 'updates' && <Problems/>}
         {filter !== 'updates' && !waitingDecisions && <section className="nb-sec" id="nb-need">
           <div className="pg-sec"><h2>Needs you</h2>{!!count && <span className="nb-count tnum">{count}</span>}
             <span className="t-meta">Nothing changes until you decide</span></div>

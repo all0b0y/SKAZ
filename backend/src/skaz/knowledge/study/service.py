@@ -15,7 +15,6 @@ import contextlib
 import functools
 import hashlib
 import logging
-import unicodedata
 from collections import Counter, OrderedDict
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -36,7 +35,7 @@ from ..ingest.pages import spaced
 from ..ingest.protocols import IdentityTextLayer, TextLayer
 from ..keyed_locks import KeyedThreadLocks
 from ..library.layout import STUDY_DIR, STUDY_SUBDIRS
-from ..library.names import MAX_NAME_BYTES, numbered_name, validate_name
+from ..library.names import fitting_name, numbered_name, validate_name
 from ..markdown.page import Cite, PageDocument, PageMeta, parse_page
 from ..markdown.text import name_key
 from ..permissions.store import RunRef
@@ -60,7 +59,7 @@ from .checks import (
     clean_study_title,
     short_matches,
 )
-from .deck_agent import generate, generate_test
+from .deck_agent import generate, generate_test, plan_test
 from .format import (
     Card,
     DraftCard,
@@ -90,6 +89,7 @@ from .items import StudyItems
 from .overview import Deck, overview
 from .passes import Pass, PassAction, read_pass
 from .passes import apply as apply_pass
+from .plan import TestPlan
 from .review import (
     NO_AGENT_IDEAS,
     NO_IDEAS,
@@ -145,10 +145,7 @@ class StudyError(KnowledgeError):
 def page_file_name(title: str, kind: BlockKind) -> str:
     """The page's file name for a deck/test title (U3): characters a file can't hold become spaces and
     a long title is cut to fit, as concept pages do; the agent's title is never refused for its name."""
-    name = file_name(title)
-    while name and len(unicodedata.normalize("NFD", name).encode("utf-8")) > MAX_NAME_BYTES:
-        name = name[:-1].rstrip()
-    return name or ("Deck" if kind == "deck" else "Test")
+    return fitting_name(file_name(title)) or ("Deck" if kind == "deck" else "Test")
 
 
 @dataclass(frozen=True)
@@ -1657,10 +1654,12 @@ class StudyService:
 
     async def preview_deck(
         self, sources: list[str], count: int | None, kind: DeckKind, title: str | None,
-        *, make: StudyMake = "deck", instruction: str | None = None,
+        *, make: StudyMake = "deck", instruction: str | None = None, outline: TestPlan | None = None,
         create: bool = False, if_match: str | None = None,
     ) -> Preview:
-        request = DeckRequest(tuple(dict.fromkeys(sources)), count, kind, make, (instruction or "").strip())
+        # The approved plan carries the number of questions the user settled on.
+        request = DeckRequest(tuple(dict.fromkeys(sources)), outline.count if outline else count, kind, make,
+                              (instruction or "").strip(), outline)
         key = replace(request, sources=tuple(sorted(request.sources)))
         async with self._deck_locks.setdefault(key, asyncio.Lock()):
             cached = self._deck_previews.get(key)
@@ -1700,6 +1699,17 @@ class StudyService:
             await disk_call(self._check_deck_version, plan)
             self._remember_preview(key, plan)
             return plan
+
+    async def plan_test(self, sources: list[str], count: int | None,
+                        instruction: str | None = None) -> tuple[str, TestPlan]:
+        """The title and the plan the New dialog shows before a test is written."""
+        request = DeckRequest(tuple(dict.fromkeys(sources)), count, "qa", "test", (instruction or "").strip())
+        reader = await disk_call(self._reader)
+        selected = await disk_call(self._deck_selection, reader, request)
+        if self.wiki is None:
+            raise StudyError("Creating decks and tests isn't available here.")
+        plan = await plan_test(self.wiki.ingest, selected, request)
+        return await disk_call(self._free_title, "test", deck_title(selected.title)), plan
 
     def publish_deck(self, preview: Preview, page_id: str) -> None:
         """Save the previewed cards as a deck page, or the previewed questions as a test page."""
@@ -1846,6 +1856,8 @@ class StudyService:
 
     def open_context(self, block_id: str) -> str | None:
         """What the agent is told is open (W2 "Agent sees"): the block, where it is, the current item."""
+        from .ask import results_context
+
         block = self.store.block(block_id)
         if block is None:
             return None
@@ -1873,6 +1885,9 @@ class StudyService:
         questions = self.questions(block)
         if not questions:
             return None
+        finished = results_context(self, block)
+        if finished is not None:
+            return finished
         attempt = self.attempt(block)
         order = list((attempt.answers.get("order") if attempt else None) or [q.id for q in questions])
         index = min(block.position, len(order) - 1)

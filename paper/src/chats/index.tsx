@@ -5,8 +5,9 @@ import Composer from '../composer'
 import { api, go, Icon, invalidate, mark, notifyResult, report, send, toast, useIncrementalData, useRoute } from '../core'
 import type { PaperChatChange } from '../../../electron/paperContract'
 import { useTurnHandoff } from './activity'
+import { useBeside, useOpenChat } from './beside'
 import Catalog from './catalog'
-import { chatPath, chatRequest, engineNames, readConversation } from './model';
+import { chatPath, chatRequest, chatTitle, engineNames, readConversation } from './model';
 import type { Conversation, Draft, Entry } from './model';
 import { LiveText } from './stream'
 import { beginTurnTiming } from './turnTiming'
@@ -75,6 +76,8 @@ function Session({ id, conversation, entry, error, reload }: {
   id?: string; conversation?: Conversation; entry?: Entry; error: Error | null; reload: () => void
 }) {
   const [live] = useState(() => new LiveText())
+  const openChat = useOpenChat()
+  const beside = !!useBeside()
   const [pending, setPending] = useState<Sending | undefined>(() => id && handoff?.id === id ? handoff.pending : undefined)
   const [frozen, setFrozen] = useState(false)
   const mounted = useRef(true)
@@ -220,7 +223,7 @@ function Session({ id, conversation, entry, error, reload }: {
       }
       if (mounted.current && id !== result.chatId) {
         if (!stopAfterSend.current) {handoff = { id: result.chatId, pending: accepted }}
-        go('chats', { c: result.chatId })
+        openChat(result.chatId)
       }
       invalidate('chats')
     } catch (error_) {
@@ -231,7 +234,7 @@ function Session({ id, conversation, entry, error, reload }: {
       setFrozen(false)
       throw error_
     } finally { sendingRequest.current = undefined; inflight.current = false; stopAfterSend.current = false }
-  }, [id, busy, readOnly, live, chat?.engine])
+  }, [id, busy, readOnly, live, chat?.engine, openChat])
 
   if (id && error && !conversation) {return <div className="ch-col"><p role="alert">{error.message}</p>
     <button type="button" className="btn line" onClick={reload}>Retry</button></div>}
@@ -243,7 +246,10 @@ function Session({ id, conversation, entry, error, reload }: {
   if (id && !conversation && !pending) {return <AnimalLoader size="page" label="Loading chat…"/>}
   return <>
     <div style={{ display: pending ? 'none' : 'contents' }}>
-      <Composer home chat={chat} adoptable={conversation?.source === 'adoptable'} busy={false} onSend={submit} onStop={handleStop} />
+      {beside ? <div className="ch"><div className="ch-scroll"/><div className="ch-dock">
+        <Composer home={false} chat={chat} adoptable={conversation?.source === 'adoptable'} busy={false} onSend={submit} onStop={handleStop} />
+      </div></div> :
+        <Composer home chat={chat} adoptable={conversation?.source === 'adoptable'} busy={false} onSend={submit} onStop={handleStop} />}
     </div>
     {pending && <div className="ch">
       <div className="ch-scroll"><div className="ch-col"><PendingTurn pending={pending} frozen={frozen} /></div></div>
@@ -266,9 +272,7 @@ function unchanged(previous: Conversation, next: Conversation) {
     a.messages.length === b.messages.length && JSON.stringify(a.messages.at(-1)) === JSON.stringify(b.messages.at(-1))
 }
 
-export default function Chats() {
-  const { p } = useRoute()
-  const id = p.c
+function useConversation(id: string | undefined, moved: (nextId: string) => void) {
   const { data: response, error, reload } = useIncrementalData<Awaited<ReturnType<typeof readConversation>>>(id ? 'chats:thread:' + id : null, async (previous, source) => {
     const start = performance.now()
     if (!id) { throw new Error('Missing chat.') }
@@ -282,15 +286,44 @@ export default function Chats() {
   const data = response?.kind === 'snapshot' ? response : undefined
   useEffect(() => {
     if (!id || response?.kind !== 'redirect') {return}
-    go('chats', { c: response.chatId })
+    moved(response.chatId)
     window.dispatchEvent(new CustomEvent('paper:continuation', {detail: {chatId: id, nextChatId: response.chatId}}))
-  }, [id, response])
+  }, [id, response, moved])
   const current = useMemo<Entry | undefined>(() => data && {
     ...data.chat, archived: data.archived, legacy: data.source === 'archive',
   }, [data])
   useEffect(() => { if (data && error) {toast(error.message, 'error')} }, [data, error])
+  return { conversation: data, entry: current, error, reload }
+}
+
+export default function Chats() {
+  const { p } = useRoute()
+  const id = p.c
+  const state = useConversation(id, useOpenChat())
   return <>
-    <Catalog current={current} routeId={id ?? ''} />
-    <Session key={id ?? 'home'} id={id} conversation={data} entry={current} error={error} reload={reload} />
+    <Catalog current={state.entry} routeId={id ?? ''} />
+    <Session key={id ?? 'home'} id={id} {...state} />
+  </>
+}
+
+/** The same chat without the section around it. It stands beside a test, inside a BesideContext. */
+export function SideChat({ id, kept, close }: { id?: string; kept: boolean; close: () => void }) {
+  const openChat = useOpenChat()
+  const { conversation, entry, error, reload } = useConversation(id, openChat)
+  // The chat kept for this test can be deleted since. Start over instead of showing an error.
+  const gone = kept && !!id && !!error && !conversation
+  useEffect(() => { if (gone) {openChat()} }, [gone, openChat])
+  return <>
+    <header className="sc-head">
+      <span className="t">{entry ? chatTitle(entry.title) : 'New chat'}</span>
+      {id && <>
+        <button type="button" className="ib sm" data-tip="New chat" data-tip-pos="below" aria-label="New chat beside the test" onClick={() => openChat()}><Icon name="square-pen" /></button>
+        <button type="button" className="ib sm" data-tip="Open in Chats" data-tip-pos="below" aria-label="Open in Chats" onClick={() => go('chats', { c: id })}><Icon name="arrow-up-right" /></button>
+      </>}
+      <button type="button" className="ib sm" data-tip="Close chat" data-tip-pos="below" aria-label="Close chat" onClick={close}><Icon name="x" /></button>
+    </header>
+    <div className="sc-body">
+      <Session key={id ?? 'home'} id={id} conversation={conversation} entry={entry} error={gone ? null : error} reload={reload} />
+    </div>
   </>
 }

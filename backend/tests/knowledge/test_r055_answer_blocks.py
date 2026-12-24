@@ -6,8 +6,9 @@ from typing import Any
 
 import httpx
 
-from skaz.knowledge.chats.context import BB_REPLY_CHECK, bb_instructions
+from skaz.knowledge.chats.context import BB_REPLY_CHECK
 from skaz.knowledge.chats.parsing import BlockData, BlockStart, Output, StreamParser
+from skaz.knowledge.skills.own import own_skill
 
 from .chat_support import all_text, chips, text
 from .test_bb_chat_mcp import _control, client  # noqa: F401
@@ -64,8 +65,9 @@ async def test_bb_projects_only_closed_valid_blocks(client: httpx.AsyncClient) -
 def test_bb_rules_pair_questions_with_blocks_and_show_one_complete_example() -> None:
     from skaz.knowledge.answer_blocks import canvas
 
-    rules = bb_instructions(None)
-    assert "Spatial relationships" in rules and "Quantitative relationships" in rules and "a test, an exam or a quiz" in rules
+    rules = own_skill("visuals").text  # type: ignore[union-attr]
+    assert "Spatial relationships" in rules and "Quantitative relationships" in rules
+    assert "a test, an exam or a quiz" in own_skill("study").text  # type: ignore[union-attr]
     [example] = re.findall(r"^```skaz-canvas\n(.*?)\n```$", rules, re.M | re.S)
     assert canvas.build(example)[1] == 0
     assert "as data" in BB_REPLY_CHECK and "```skaz-canvas" in BB_REPLY_CHECK

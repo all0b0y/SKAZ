@@ -25,12 +25,14 @@ from .knowledge.agents.engine import EngineId
 from .knowledge.agents.hub import build_agents_hub
 from .knowledge.agents.runtime_mode import bb_desktop_mode
 from .knowledge.agents.tools import ToolRegistry
+from .knowledge.agents.web import link_host
 from .knowledge.agents.web_runner import CodexSearch, EngineSearch, Searcher, WebSearchRunner
 from .knowledge.chats import ChatService
 from .knowledge.chats.store import ChatRepository
 from .knowledge.chats.wiki_fix import WikiFixes
 from .knowledge.decisions.service import DecisionService
 from .knowledge.extensions.service import Extensions
+from .knowledge.extensions.setup_reader import SetupReader
 from .knowledge.extensions.tools import attach as attach_external_tools
 from .knowledge.ingest.service import IngestService
 from .knowledge.mcp import McpServer
@@ -44,12 +46,13 @@ from .knowledge.me.observations import FAMILIES
 from .knowledge.me.tools import attach as attach_me_tools
 from .knowledge.me.tools import graph_search_tool
 from .knowledge.me.tools import graph_tool as me_graph_tool
+from .knowledge.memory.service import ChatMemory
 from .knowledge.permissions.ask_tool import ask_tool
 from .knowledge.permissions.broker import PermissionBroker
 from .knowledge.permissions.browser_policy import BrowserPolicy
 from .knowledge.permissions.browser_tools import BrowserTools
 from .knowledge.permissions.questions import QuestionBroker
-from .knowledge.permissions.search_rules import SearchRulesStore
+from .knowledge.permissions.search_rules import SearchRulesStore, covered
 from .knowledge.permissions.source_scope import ChatSourceScopes
 from .knowledge.permissions.store import ControlStore
 from .knowledge.permissions.waits import RunWaits
@@ -66,6 +69,7 @@ from .knowledge.speech import create_speech_service
 from .knowledge.speech.dictation import Dictation
 from .knowledge.study.bb_consent import StudyConsent
 from .knowledge.study.judge import make_judge
+from .knowledge.study.plan import PlanApproval
 from .knowledge.study.service import StudyService
 from .knowledge.study.tools import StudyTools
 from .knowledge.wiki.service import WikiService
@@ -152,6 +156,7 @@ class Runtime:
         self.kb_decisions = DecisionService(
             self.kb.db, self.kb.settings, data_dir=config.data_dir, http=self.http,
             api_key=lambda: self.secrets.get("openrouter"), activity=self.activity_log,
+            engine=self.kb_background_agents.require_known,
         )
         #: Seams between the knowledge areas (detector, decisions, engines, auto-ingest).
         self.kb_auto_ingest = wire_knowledge(
@@ -229,7 +234,8 @@ class Runtime:
         #: N6: an agent being installed / repaired / updated keeps its queued session deletions (no attempt).
         self.kb_chats.hold_deletions = lambda engine: (
             self.kb_agents.installs.running_for(cast(Any, engine)) is not None)
-        self.kb_extensions = Extensions(self.kb)
+        self.kb_extensions = Extensions(
+            self.kb, FileSecretStore(self.config.data_dir / "secrets" / "apps"))
         self.kb_chats.external_skill_state = self.kb_extensions.skill_session_state
         self.kb_tools.add(attach_external_tools(
             self.kb_extensions, self.kb_chats, self.kb_permissions, self.kb_sources,
@@ -239,6 +245,7 @@ class Runtime:
         self.kb_bb_mcp.register_external_tools(attach_bb_external_tools(
             self.kb_extensions, self.kb_permissions, self.kb_bb_mcp.product_ref, sources=self.kb_sources,
             turn=self.kb_bb_mcp.setup_turn, earlier=self.kb_bb_mcp.setup_earlier,
+            given=self.kb_bb_mcp.setup.allows, named=self.kb_bb_mcp.setup.names,
         ))
         self.kb_wiki_edits.runs = self.kb_chats.run_ref
         #: N7-4: a chat's «Use only these sources» / «Exclude from this chat», kept by the library tools.
@@ -249,11 +256,14 @@ class Runtime:
         self.kb_tools.add(self.kb_study_tools.tools())
         #: A BB chat makes decks and tests too; each one goes to Study at once (one entity with Study).
         consent = StudyConsent(self.kb_questions)
-        self.kb_bb_study_tools = StudyTools(self.kb_study, self.kb_bb_mcp.turn_ref, bb=True, consent=consent)
+        self.kb_bb_study_tools = StudyTools(self.kb_study, self.kb_bb_mcp.turn_ref, bb=True, consent=consent,
+                                            plans=PlanApproval(self.kb_questions))
         self.kb_bb_study_tools.scope = self.kb_bb_mcp
         self.kb_bb_mcp.register_study_tools(self.kb_bb_study_tools.tools())
         self.kb_study.bb_requests = self.kb_bb_mcp.turn_request
         self.kb_study.judge = make_judge(self.kb, lambda: self.kb_background_agents)
+        #: Episodes and facts from the user's chats, read in the background and tidied once a day.
+        self.kb_memory = ChatMemory(self.kb, lambda: self.kb_background_agents)
         #: SKAZ's own question tool for agents whose native one can't work with SKAZ (Q-A1).
         self.kb_tools.add((ask_tool(self.kb_questions, self.kb_chats.run_ref),))
         self.kb_bb_mcp.register_ask_tool(ask_tool(
@@ -373,6 +383,10 @@ class Runtime:
             ingest=self.kb_ingest,
         )
 
+    def _site_is_blocked(self, chat_id: str, url: str) -> bool:
+        rules = self.kb_web.current(chat_id) if self.kb_web.current is not None else None
+        return rules is not None and covered(link_host(url), rules.never)
+
     def _wire_web_tools(self) -> None:
         """Keep the two chat registries' run permissions and page snapshots separate."""
         cache = self.config.data_dir / "cache" / "web"
@@ -382,6 +396,12 @@ class Runtime:
         self.kb_bb_web_reader = WebPageReader(
             self.kb_web.store, self.kb_search_rules, self.kb_bb_mcp.turn_ref, cache_dir=cache,
         )
+        # An answer that installs a skill or connects an app reads the links it was given.
+        setup = self.kb_bb_mcp.setup
+        setup.reader = SetupReader(self.kb_extensions.transport, self._site_is_blocked)
+        setup.found_by_search = lambda chat_id, url: (
+            self.kb_web.store.approved_result(chat_id, url) is not None)
+        self.kb_web.always_ask = setup.on
         self.kb_browser: BrowserTools | None = None
         self.kb_bb_browser: BrowserTools | None = None
         self.kb_web_search: WebSearchRunner | None = None

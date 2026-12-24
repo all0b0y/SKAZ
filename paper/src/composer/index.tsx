@@ -16,12 +16,15 @@ import { Plan, usePlan } from './Plan'
 import { selectionPrompt } from './selection'
 import { Slash, Tools } from './Tools'
 import { ToolSetup } from './ToolSetup'
+import { Attached } from './Attached'
+import { addFiles, failedFile, loadingFile } from './files'
 import { Usage } from './Usage'
 import { scramble, stopScramble, flyTitle, flyInto } from './reference.js';
 import type { Flight } from './reference.js';
 import { blank, insertCommand, populated, useDraft } from './drafts'
 import type { Content, DraftStore, Marked } from './drafts'
 import type { Draft } from '../chats/model'
+import { useBeside, useNewDraftKey } from '../chats/beside'
 import { buildInput, fieldRef, previewProblem, sourceWarning, unique, useSourcePreview } from './Sources'
 import { GO, modes, modeOrder, moveMode } from './paper'
 import { findMention, reconcile, refItem } from './references';
@@ -36,6 +39,8 @@ declare global {
   }
 }
 type Panel = 'focus' | 'picker' | 'tools' | 'attach'
+// The route belongs to what the chat stands beside, not to its message field.
+const nowhere: Record<string,string> = {}
 const emptyInput = (text: string): KbMessageInput => ({ text, mentions:[], quotes:[], attachments:[] })
 const clipped = (text:string, max:number) => text.length > max ? text.slice(0,max-1).trimEnd() + '…' : text
 function place(old: Content, item: Item, at: number, end: number) {
@@ -59,6 +64,14 @@ async function routeItem(p: Record<string,string>): Promise<Item | undefined> {
     return {...refItem('study',d,name),block:true}
   } else {return undefined}
   throw new Error('This reference is no longer available.')
+}
+
+/** A line above the field can be closed. A different problem opens it again. */
+function Notice({text}: {text:string}) {
+  const [closed,close] = useState('')
+  if (!text || closed === text) {return null}
+  return <div role="alert" className="cmp-alert cmp-alert--x"><span>{text}</span>
+    <button type="button" className="ib xs" aria-label="Close this message" onClick={() => close(text)}><Icon name="x"/></button></div>
 }
 
 function Pinbar({pin,clear,ask}: {pin:Marked,clear:()=>void,ask:(pin:Marked, kind:NonNullable<Marked['ask']>)=>void}) {
@@ -185,7 +198,11 @@ const MessageField = memo(function MessageField({field,text,className,expanded,p
 })
 
 function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, warning }: Props & {store:DraftStore,warning:string}) {
-  const {p} = useRoute()
+  const route = useRoute()
+  const beside = useBeside()
+  const p = beside ? nowhere : route.p
+  const [left,leave] = useState<string>()
+  const about = beside && beside.about.key !== left ? beside.about : undefined
   const field = useRef<HTMLTextAreaElement>(null)
   const cmp = useRef<HTMLDivElement>(null)
   const focusButton = useRef<HTMLButtonElement>(null)
@@ -196,15 +213,17 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
   const [folder, nameFolder] = useState(p.title)
   const {current:draft,pending,recovered} = store.read()
   const setDraft = store.edit
-  const [example,suggest] = useState(() => !chat && p.prompt && populated(draft) &&
-    (draft.text !== p.prompt || draft.tokens.length || draft.refs.length || draft.pin) ? p.prompt : undefined)
+  const promptUsed = beside?.used
+  const [prompt] = useState(beside ? beside.prompt : chat ? undefined : p.prompt)
+  const [example,suggest] = useState(() => prompt && populated(draft) &&
+    (draft.text !== prompt || draft.tokens.length || draft.refs.length || draft.pin) ? prompt : undefined)
   const undoInsert = useRef<{before:Content,after:Content}>()
-  const [prompt] = useState(p.prompt)
   useLayoutEffect(() => {
-    if (!prompt || chat) {return}
+    if (!prompt) {return}
+    promptUsed?.()
     const old = store.read().current
     if (!populated(old)) {setDraft({...blank,text:prompt})}
-  },[prompt,chat,store,setDraft])
+  },[prompt,promptUsed,store,setDraft])
   const [sending, wait] = useState(false)
   const inflight = useRef(false)
   const palette = useRef<string>()
@@ -237,10 +256,12 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
   const contextReady = Boolean(focus.ready && !focus.loading && !focus.error && !focus.saving &&
     picker.ready && !picker.loading && !picker.error && !picker.saving && picker.enabled && !picker.blocked &&
     picker.models.data && !picker.models.error && picker.verified !== false && !picker.staged)
-  const parts = buildInput(draft)
+  const parts = buildInput(draft,about?.selection)
+  // One question goes as a selection. The whole test goes as what is open.
+  const openStudy = (study?:Item) => study ? {open_study_id:study.id} : about && !about.selection ? {open_study_id:about.studyId} : {}
   const hasSources = !!(parts.files.length || parts.references.length || parts.input.quotes.length)
   const preview = useSourcePreview(hasSources && !parts.limit && contextReady ? {
-    op:'previewSources',chatId:chat?.id,input:parts.input,context:parts.study ? {open_study_id:parts.study.id} : {},
+    op:'previewSources',chatId:chat?.id,input:parts.input,context:openStudy(parts.study),
     providerId:picker.providerId,model:picker.model,reasoning:picker.effort,
     ...(!chat && {scope:{kind:'all'},searchRules:focus.rules}),
   } : undefined, hasSources && chat ? JSON.stringify(focus.rules) : '')
@@ -249,6 +270,10 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     if (el) {panel({name,anchor:el})}
   }
   const sourceIssue = sourceWarning(parts,preview)
+  const reading = draft.refs.some(loadingFile)
+  // Enter while a file is still being read sends the same draft as soon as it is ready.
+  const [afterFiles,waitForFiles] = useState<string>()
+  if (afterFiles !== undefined && afterFiles !== draft.text) {waitForFiles(undefined)}
   function removeAttachment(index:number) {
     setDraft(old => {
       const refs = old.refs.filter((_,i) => i !== index)
@@ -323,10 +348,16 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     if (p.prompt || p.f) {field.current?.focus()}
     return () => { active = false }
   }, [chat?.id,p,setDraft])
+  const takeFocus = beside?.focus
+  useEffect(() => {if (takeFocus) {field.current?.focus({preventScroll:true})}},[takeFocus])
   const send = async (value: Content = draft, quick = false, selection?: KbTextSelection) => {
     palette.current = undefined
     const startedAt = Date.now()
     if (inflight.current || store.read().pending || example) {return}
+    if (!quick && value.refs.some(loadingFile)) {waitForFiles(value.text);return}
+    waitForFiles(undefined)
+    const broken = quick ? undefined : value.refs.find(failedFile)
+    if (broken) {return toast('«' + broken.title + '» was not read. Remove it or attach it again.')}
     const includePlan = !quick && !!plan.message
     const prepared = value === draft ? parts : buildInput(value,selection)
     const {input,items,limit,study} = prepared
@@ -346,11 +377,11 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       else if (picker.error) {report(picker.error)}
       return
     }
-    if (items.length && focus.focus.mode === 'agent') {return toast('Remove the references or choose a library focus.')}
+    if (items.some(item => item.type !== 'file') && focus.focus.mode === 'agent') {return toast('Remove the references or choose a library focus.')}
     if (limit) {return toast(limit)}
     const request: Draft = {
       providerId:picker.providerId, model:picker.model, reasoning:picker.effort, input,
-      context:study ? {open_study_id:study.id} : {},
+      context:quick ? {} : openStudy(study),
       ...(!chat && {scope:{kind:'all'},searchRules:focus.rules}),
     }
     const combined = includePlan && message && !busy
@@ -412,6 +443,9 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     palette.current = undefined
     if (picker.enabled && !picker.blocked) {void paletteSend.current()}
   }, [p.ask, home, chat, draft, focus.error, focus.ready, picker.error, picker.ready, picker.enabled, picker.blocked, picker.models.error, picker.models.loading])
+  useEffect(() => {
+    if (afterFiles !== undefined && !reading) {void paletteSend.current()}
+  }, [afterFiles, reading])
   const ask = (pin: Marked, action: NonNullable<Marked['ask']>) => {
     if (action === 'where') {
       if (pin.cite) {openReader(pin.cite.kind,pin.cite.id,pin.cite.seg)}
@@ -558,12 +592,13 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       {draft.pin && <Pinbar pin={draft.pin} clear={clear} ask={ask}/>}
     </>}
     {!home && auth}
-    {warning && <p role="alert" className="cmp-alert">{warning}</p>}
-    {sourceIssue && <p role="alert" className="cmp-alert">{sourceIssue}</p>}
+    {afterFiles !== undefined && <p role="status" className="cmp-alert">Sends as soon as the files are read.</p>}
+    <Notice text={warning}/>
+    <Notice text={sourceIssue}/>
     {hasSources && ((preview.data?.requires_visual && preview.data.can_text_only) || draft.textOnly) &&
       <label className="cmp-alert"><input type="checkbox" checked={!!draft.textOnly}
-        onChange={e => setDraft({...draft,textOnly:e.currentTarget.checked})}/> Text only · no images or frames</label>}
-    {focus.folderWarning && <p role="alert" className="cmp-alert">{focus.folderWarning}</p>}
+        onChange={e => setDraft({...draft,textOnly:e.currentTarget.checked})}/> Text only · no pictures or frames</label>}
+    <Notice text={focus.folderWarning ?? ''}/>
     {open?.name !== 'picker' && hasText && picker.loading && <div className="cmp-alert" role="status"><AnimalLoader size="icon"/> Checking the model…</div>}
     {open?.name !== 'picker' && picker.enabled && !picker.loading && !picker.saving && picker.verified === false &&
       <div className="cmp-alert" role="status">{picker.models.error?.message ?? (picker.refused ?
@@ -594,20 +629,26 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       <button type="button" className="btn line sm" disabled={draft.text.length+example.length+1>100_000} onClick={() => {setDraft({...draft,text:[draft.text,example].filter(Boolean).join('\n')});suggest(undefined);field.current?.focus()}}>Append and keep sources</button>
       <button type="button" className="btn ghost sm" onClick={() => suggest(undefined)}>Cancel</button>
     </div>}
-    <div ref={cmp} className={home ? 'cmp cmp--home' : 'cmp'} data-state={state} data-context-ready={contextReady}>
+    <div ref={cmp} className={home ? 'cmp cmp--home' : 'cmp'} data-state={state} data-context-ready={contextReady}
+      onPaste={e => {
+        const files = Array.from(e.clipboardData.files)
+        // Office apps put a picture of the text beside the text itself. The words are what was copied.
+        if (!files.length || e.clipboardData.types.includes('text/plain')) {return}
+        e.preventDefault()
+        void addFiles(store,files).catch(report)
+      }}>
       {!home && chat && currentPlan && <Plan key={(currentPlan.turnId ?? '') + (busy ? ':live' : ':ended')}
         plan={currentPlan} rows={plan.rows} set={plan.set} busy={busy} waiting={!!chat.waiting_for_user}
         stopped={!busy && ['cancelled','interrupted'].includes(chat.messages.at(-1)?.state ?? '')}/>}
       {!home && chat && <Usage chatId={chat.id}/>}
-      {!!draft.refs.length && <div className="cmp__mentions">{draft.refs.map((item,i) =>
-        <span className="cmp-mention" key={item.type+':'+item.id+':'+!!item.attachment}><Icon name={item.icon}/>{item.title}
-          <button type="button" data-act="mention-del" data-i={i} aria-label={'Remove '+item.title}
-            onClick={() => removeAttachment(i)}><Icon name="x"/></button></span>)}</div>}
+      {about && <div className="cmp__mentions"><span className="cmp-mention" data-about=""><Icon name="list-checks"/>{about.label}<small>{about.note}</small>
+        <button type="button" aria-label={'Ask without ' + about.label} data-tip="Ask without it" onClick={() => {leave(about.key);field.current?.focus()}}><Icon name="x"/></button></span></div>}
+      {!!draft.refs.length && <Attached refs={draft.refs} parts={parts} preview={preview} remove={removeAttachment}/>}
       <ToolSetup text={draft.text}/>
       {mirrored && <Mirror tokens={draft.tokens} text={draft.text} field={field} at={mention?.at} setAnchor={setAnchor}/>}
       <MessageField field={field} text={draft.text} expanded={!!mention} events={events}
         className={'cmp__field' + (mirrored ? ' m50-field' : '') + (draft.tokens.length ? ' m50-has' : '')}
-        placeholder={draft.pin ? 'Ask about the selection…' : home ? modes[focus.focus.mode].ph.replace(' · / for tools','') : 'Reply… · @ to reference · / for tools'}/>
+        placeholder={draft.pin ? 'Ask about the selection…' : about ? about.placeholder : home ? modes[focus.focus.mode].ph.replace(' · / for tools','') : 'Reply… · @ to reference · / for tools'}/>
       <div className="cmp__bar">
         <button type="button" className="ib sm" data-act="attach" aria-expanded={open?.name === 'attach'} data-tip="Reference a material" aria-label="Reference a material" onClick={e => toggle('attach',e.currentTarget)}><Icon name="plus"/></button>
         <button type="button" ref={focusButton} className="cmp-focus" data-act="focus" aria-expanded={open?.name === 'focus'} data-narrowed={focus.focus.mode !== 'library' || !!focus.sources.length}
@@ -641,8 +682,10 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
 }
 
 export default memo(function Composer(props: Props) {
-  const { p } = useRoute()
-  const {store,ready,warning} = useDraft(props.chat?.id ?? 'new')
+  const route = useRoute()
+  const draftKey = useNewDraftKey()
+  const p = draftKey === 'new' ? route.p : nowhere
+  const {store,ready,warning} = useDraft(props.chat?.id ?? draftKey)
   if (!ready) {return <div className="cmp" role="status"><AnimalLoader size="inline"/> Opening draft…</div>}
   return <Editor store={store} warning={warning} key={props.chat?.id ?? JSON.stringify([p.m,p.f,p.p,p.d,p.prompt,p.readerAnchor])} {...props}/>
 })

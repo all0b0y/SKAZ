@@ -1,4 +1,4 @@
-import type { KbWebSearchPart } from './kb/types.gen';
+import type { KbTestPlan, KbWebSearchPart } from './kb/types.gen';
 
 // Renderer-safe contracts for Electron main. BB thread IDs stay in main.
 export type BbNativeDecision = 'allow_once' | 'allow_chat' | 'deny';
@@ -95,6 +95,27 @@ export interface BbMcpAction {
 
 export type BbMemoryScope = 'this_chat' | 'all_chats';
 
+/** The plan of a test the agent wants to make. `knowledge`: some questions rest on its own knowledge. */
+export type BbTestPlan = KbTestPlan & { title: string; knowledge: boolean };
+
+/** What is added and how it is started. The agent wrote the settings; `fields` are for the user alone. */
+export interface BbSetupCard {
+  local: boolean;
+  verified: boolean;
+  failure?: string;
+  name?: string;
+  description?: string;
+  /** What SKAZ's scan of the skill found. The user decides. */
+  warning?: string;
+  files?: number;
+  leftOut?: number;
+  /** The server is a package that will run on this computer. */
+  package?: boolean;
+  settings?: ReadonlyArray<{ name: string; value: string }>;
+  /** Keys to type on the card. Their values travel with the decision and are never listed. */
+  fields?: ReadonlyArray<string>;
+}
+
 interface ProductRecord {
   /** Set in the renderer for decisions from earlier segments of a chat. */
   originChatId?: string;
@@ -102,7 +123,7 @@ interface ProductRecord {
   mcp?: BbMcpAction;
   memory?: {kind:'fact'|'instruction'; scope:BbMemoryScope|'choose'; retention:'until_deleted'};
   /** A skill or connection the agent asks to add. `detail` holds its address. */
-  setup?: { local: boolean; verified: boolean; failure?: string };
+  setup?: BbSetupCard;
   id: string;
   title: string;
   detail: string | null;
@@ -119,7 +140,7 @@ interface ProductRecord {
 
 export type BbProductInteraction = ProductRecord & (
   | { kind: 'web_search' | 'wiki_edit' | 'me_edit' | 'mcp_call' | 'mcp_connect' | 'skill_install'; status: 'pending' | 'allowed' | 'denied' | 'cancelled' | 'undone' }
-  | { kind: 'question'; purpose?: 'study_consent'; status: 'pending' | 'answered' | 'cancelled';
+  | { kind: 'question'; purpose?: 'study_consent' | 'study_plan'; plan?: BbTestPlan; status: 'pending' | 'answered' | 'cancelled';
       questions: ReadonlyArray<BbNativeQuestion>;
       late: boolean; answer: string | null });
 
@@ -141,7 +162,9 @@ export type BbCapabilityRequest =
   | { op: 'skills.get'; chatId: string; skillId: string }
   | { op: 'skills.setEnabled'; chatId: string; skillId: string; enabled: boolean }
   | { op: 'product.list'; chatId: string }
-  | { op: 'product.decide'; chatId: string; interactionId: string; decision: BbProductDecision; memoryScope?: BbMemoryScope }
+  | { op: 'product.decide'; chatId: string; interactionId: string; decision: BbProductDecision; memoryScope?: BbMemoryScope;
+    /** Only for a card with `setup.fields`. */
+    values?: Readonly<Record<string, string>> }
   | { op: 'product.saveFile'; chatId: string; interactionId: string; fileId: string }
   | { op: 'product.undo'; chatId: string; interactionId: string };
 

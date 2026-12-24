@@ -42,7 +42,7 @@ export interface BbProductCapabilities {
   answer(request: BbProductAnswer): Promise<BbAnswerResult>;
   list(chatId: string): Promise<ReadonlyArray<BbProductInteraction>>;
   decide(chatId: string, interactionId: string, decision: BbProductDecision,
-    memoryScope?: 'this_chat' | 'all_chats'): Promise<void>;
+    more?: { memoryScope?: 'this_chat' | 'all_chats'; values?: Readonly<Record<string, string>> }): Promise<void>;
   saveFile?(chatId: string, interactionId: string, fileId: string): Promise<void>;
   connectionName?(connectionId: string): Promise<string | null>;
   undo(chatId: string, interactionId: string): Promise<void>;
@@ -84,6 +84,21 @@ function validatedAnswers(value: unknown): Array<BbNativeAnswer> | null {
   return new Set(answers.map(({ questionId }) => questionId)).size === answers.length ? answers : null;
 }
 
+/** Names of the keys a new connection asks for. */
+export const setupField = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/u.test(value);
+
+/** Keys typed on the card of a connection. A refusal never repeats what was typed. */
+function typedValues(value: unknown): Record<string, string> | null {
+  const typed = Object.entries(record(value) ?? {});
+  if (!typed.length || typed.length > 8) {return null;}
+  const values = typed.flatMap(([name, entered]): Array<[string, string]> => {
+    const key = text(entered, 4000)?.trim();
+    return setupField(name) && key ? [[name, key]] : [];
+  });
+  return values.length === typed.length ? Object.fromEntries(values) : null;
+}
+
 export function parseBbCapabilityRequest(candidate: unknown): BbCapabilityRequest {
   const input = record(candidate);
   const chatId = input?.chatId;
@@ -122,6 +137,10 @@ export function parseBbCapabilityRequest(candidate: unknown): BbCapabilityReques
         && (input.memoryScope === 'this_chat' || input.memoryScope === 'all_chats')
         && keys(input, [...target, 'decision', 'memoryScope'])) {
         return { op, chatId, interactionId, decision: input.decision, memoryScope: input.memoryScope };
+      }
+      if (op === 'product.decide' && input.decision === 'allow' && keys(input, [...target, 'decision', 'values'])) {
+        const values = typedValues(input.values);
+        if (values) {return { op, chatId, interactionId, decision: input.decision, values };}
       }
       if (op === 'product.undo' && keys(input, target)) {return { op, chatId, interactionId };}
       if (op === 'interactions.resolve' && (nativeDecision(input.decision) || input.decision === 'allow_chat')
@@ -486,8 +505,10 @@ export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
     if (input.op === 'product.answer') {return deps.product.answer(input);}
     if (input.op === 'product.list') {return { kind: 'product', interactions: await deps.product.list(input.chatId) };}
     if (input.op === 'product.decide') {
-      if (input.memoryScope) {
-        await deps.product.decide(input.chatId, input.interactionId, input.decision, input.memoryScope);
+      const { memoryScope, values } = input;
+      if (memoryScope || values) {
+        await deps.product.decide(input.chatId, input.interactionId, input.decision,
+          { ...(memoryScope && { memoryScope }), ...(values && { values }) });
       } else {
         await deps.product.decide(input.chatId, input.interactionId, input.decision);
       }

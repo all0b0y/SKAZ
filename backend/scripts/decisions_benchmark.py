@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """D1 spike gate: measure local decision models on the authored decision set (not part of pytest).
 
-Runs every item of ``tests/knowledge/fixtures/decisions/{tune,heldout}.jsonl``
+Runs every item of ``tests/knowledge/fixtures/decisions/{tune,heldout,wiki}.jsonl``
 through the same code the product uses (``LlamaClient`` → ``llama-server``),
 writes per-item results, then reports: thresholds chosen on the *tune* split
 only, and on the *held-out* split accuracy on answered items, coverage, ECE
@@ -49,21 +49,33 @@ from skaz.knowledge.decisions.protocol import (  # noqa: E402
     YesNoAnswer,
     YesNoQuestion,
 )
+from skaz.knowledge.ingest.selection import OPTIONS, select_question  # noqa: E402
+from skaz.knowledge.ingest.support import Claim, support_question  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "knowledge" / "fixtures" / "decisions"
 TARGET_ACCURACY = 0.85
 TARGET_COVERAGE = 0.60
+#: ``support`` and ``page`` items (``wiki.jsonl``) are asked with the wiki's own question builders.
+KINDS = ("place", "read", "merge", "link", "support", "page")
+LANGS = ("ru", "en", "x")
 
 
 def load_items() -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    for split in ("tune", "heldout"):
-        with open(FIXTURES / f"{split}.jsonl", encoding="utf-8") as handle:
+    for name in ("tune", "heldout", "wiki"):
+        with open(FIXTURES / f"{name}.jsonl", encoding="utf-8") as handle:
             items.extend(json.loads(line) for line in handle if line.strip())
+    for item in items:
+        if item["type"] == "page":
+            item.update(options=list(OPTIONS.values()), answer=OPTIONS[item["answer"]])
     return items
 
 
 def to_question(item: dict[str, Any]) -> Question:
+    if item["type"] == "support":
+        return support_question(Claim(item["passage"], item["statement"]))
+    if item["type"] == "page":
+        return select_question(item["material"], item["concept"], item["statements"], item["others"])
     state = untrusted_block("material", item["state"])
     if item["primitive"] == "choice":
         return ChoiceQuestion(state=state, question=item["question"], options=tuple(item["options"]))
@@ -106,7 +118,7 @@ async def run(args: argparse.Namespace) -> None:
     port = free_port()
     base = f"http://127.0.0.1:{port}"
     command = [args.server, "-m", args.model, "--host", "127.0.0.1", "--port", str(port), "--no-webui",
-               "-np", "1", "-c", str(args.ctx), "-ngl", "999"]
+               "-np", "1", "-c", str(args.ctx), "-b", str(args.ctx), "-ub", str(args.ctx), "-ngl", "999"]
     log = open(args.out + ".server.log", "wb")  # noqa: SIM115
     process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
     results: list[dict[str, Any]] = []
@@ -225,13 +237,15 @@ def report(paths: list[str]) -> None:
         print("| slice | n | acc@all | thr | coverage | acc@answered | ECE |")
         print("|---|---|---|---|---|---|---|")
         slices: list[tuple[str, list[dict[str, Any]]]] = [("held-out ALL", held)]
-        for lang in ("ru", "en"):
+        for lang in LANGS:
             slices.append((f"held-out {lang}", [r for r in held if r["lang"] == lang]))
-        for kind in ("place", "read", "merge", "link"):
+        for kind in KINDS:
             slices.append((f"held-out {kind}", [r for r in held if r["type"] == kind]))
-        for lang in ("ru", "en"):
-            for kind in ("place", "read", "merge", "link"):
+        for lang in LANGS:
+            for kind in KINDS:
                 subset = [r for r in held if r["type"] == kind and r["lang"] == lang]
+                if not subset:
+                    continue
                 slices.append((f"held-out {kind}/{lang}", subset))
         slices.append(("tune ALL", tune))
         for name, subset in slices:
@@ -249,6 +263,10 @@ def report(paths: list[str]) -> None:
             reasons = sorted({r["reason"] for r in undecided})
             print(f"undecided by the model itself: {len(undecided)} — {reasons}")
         # Held-out coverage/accuracy curve for transparency (not used to pick thresholds).
+        for kind in KINDS:
+            subset = [r for r in rows if r["type"] == kind]
+            wrong = [f"{r['id']}({r['p_top']})" for r in subset if not r["correct"]]
+            print(f"{kind}: {fmt(accuracy(subset))} of {len(subset)}; wrong: {' '.join(wrong) or 'none'}")
         for prim in ("choice", "noul"):
             subset = [r for r in held if r["primitive"] == prim]
             curve = []

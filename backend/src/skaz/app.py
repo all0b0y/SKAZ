@@ -102,6 +102,8 @@ def create_app(
             runtime.kb_areas.on_start()
             # 0.4.0 B6: a weekly check paused by Quit goes on, a missed week runs, the weekly timer starts.
             await runtime.kb_maintenance.on_start()
+            # Chats that have paused are read into the memory, a few minutes after the start at the earliest.
+            runtime.kb_memory.start()
             yield
         finally:
             stopping.set()

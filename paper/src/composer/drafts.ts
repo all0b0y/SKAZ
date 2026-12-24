@@ -4,6 +4,7 @@ import type { Choice } from './Picker'
 import type { Edits } from './Plan'
 import type { Focus } from './Focus'
 import type { Item, Token } from './references'
+import { restoreFile } from './files'
 
 export interface Marked {
   text: string, messageId: string, chatId: string, index: number, ask?: 'explain' | 'where' | 'wrong',
@@ -47,9 +48,12 @@ function isDraft(data:unknown): data is RecordV1 {
     'recovered' in data && Array.isArray(data.recovered) && data.recovered.every(isContent) &&
     (!('pending' in data) || isContent(data.pending))
 }
+const reopen = (content: Content): Content => ({...content,refs:content.refs.map(restoreFile)})
 function decode(raw: string) {
   const data: unknown = JSON.parse(raw)
   if (!isDraft(data)) {throw new Error('Unknown draft')}
+  data.current = reopen(data.current)
+  data.recovered = data.recovered.map(reopen)
   // A restart is not a delivery receipt. Restore the original request ID for an explicit retry.
   return data.pending ? failed(data,data.pending) : data
 }

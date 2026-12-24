@@ -7,7 +7,9 @@ import type { Conversation, Entry } from './model'
 import { citationList } from './answer'
 import { studyRoute } from '../study/route'
 import { dropDraft } from '../composer/drafts'
+import { FileChip } from '../composer/FileChip'
 import { FileName } from '../composer/FileName'
+import { fileName, isChatFile } from '../composer/files'
 import { exportedCanvasText } from './canvas/state'
 import { CanvasSyncError, savedCanvasChanges } from './canvas/preferences'
 
@@ -158,12 +160,14 @@ export function Overview({ conversation, onClose, loading }: {
   const { data: rules } = useData('focus:' + chat.id, () => get<KbChatSearchRules>(chatPath(chat.id) + '/search-rules'))
   const sources = citationList(chat.messages)
   const mentioned = new Map<string, KbRef>()
-  const attachments = new Set<string>()
+  const attachments = new Map<string, string | undefined>()
   const quotes = new Map<string, KbQuote>()
   const made = new Map<string, Extract<KbMessagePart, {type: 'study' | 'wiki_fix'}>>()
   for (const message of chat.messages) {
     for (const ref of message.input?.mentions ?? []) {mentioned.set(ref.type + '/' + ref.id, ref)}
-    for (const id of message.input?.attachments ?? []) {attachments.add(id)}
+    for (const id of message.input?.attachments ?? []) {
+      attachments.set(id, message.bbFiles?.find(file => file.id === id)?.name ?? attachments.get(id) ?? fileName(id))
+    }
     for (const quote of quotesOf(message.input, chat.id)) {quotes.set(JSON.stringify(quote), quote)}
     for (const part of message.parts) {
       if (part.type === 'study' || part.type === 'wiki_fix') {made.set(part.id, part)}
@@ -205,9 +209,11 @@ export function Overview({ conversation, onClose, loading }: {
         <span className="t">{c.material_title ?? 'Source unavailable'}</span><span className="m">{position(c)}</span></button>)}</div>
         : <p className="t-meta">Nothing cited yet.</p>}
       {attachments.size > 0 && <><h4 className="ov-h">Attachments</h4>
-        <div className="ov-list">{[...attachments].map(id => <button type="button" className="ref" key={id}
-          onClick={() => { onClose(); openReader('material', id) }}><Icon name="file-text" />
-          <span className="t"><FileName id={id} /></span></button>)}</div></>}
+        <div className="ov-list">{[...attachments].map(([id, name]) => isChatFile(id)
+          ? <FileChip key={id} id={id} name={name ?? 'File'} icon="file-text" picture />
+          : <button type="button" className="ref" key={id}
+            onClick={() => { onClose(); openReader('material', id) }}><Icon name="file-text" />
+            <span className="t"><FileName id={id} /></span></button>)}</div></>}
       {quotes.size > 0 && <><h4 className="ov-h">Quoted passages</h4>
         <div className="ov-list">{[...quotes].map(([key, quote]) => <button type="button" className="ref" key={key}
           onClick={() => showQuote(quote)}><Icon name="quote" />

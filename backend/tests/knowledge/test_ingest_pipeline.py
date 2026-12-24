@@ -306,8 +306,10 @@ async def test_reingest_leaves_other_sources_on_concept_pages_untouched(ready: K
     meta = parse_page(merged).meta
     assert meta.sources == (first, second) and len(meta.folders) == 2
     assert "Химия: [[Materials/Химия/Лекция 2/Лекция 2|Лекция 2]]" in merged
-    assert len(decisions.questions) == 1 and isinstance(decisions.questions[0], ChoiceQuestion)
-    assert "Энтропия (entropy)" in decisions.questions[0].options
+    # The other questions ask whether statements are supported and which concepts deserve a page.
+    [matching] = [question for question in decisions.questions if isinstance(question, ChoiceQuestion)
+                  and any(option.startswith("None of these") for option in question.options)]
+    assert "Энтропия (entropy)" in matching.options
 
     await run_ingest(ingest, first)  # re-ingest the first material only
     again = page_file.read_text(encoding="utf-8")

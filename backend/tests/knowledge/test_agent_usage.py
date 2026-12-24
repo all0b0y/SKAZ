@@ -115,10 +115,12 @@ async def test_wiki_accounting_keeps_cache_and_reasoning_per_stage(kb_app: Any, 
         data = json.loads(connection.execute("SELECT data FROM wiki_execution WHERE job_id = ?",
                                              (job_id,)).fetchone()["data"])
     totals = data["totals"]
-    assert (totals["calls"], totals["input_tokens"], totals["output_tokens"]) == (2, 10_000, 400)
+    # Notes, Concepts; with no decision model the agent also chooses the pages and checks the statements.
+    assert (totals["calls"], totals["input_tokens"], totals["output_tokens"]) == (4, 20_000, 800)
     assert (totals["cached_input_tokens"], totals["cache_write_tokens"], totals["reasoning_tokens"]) == (
-        8_000, 1_000, 100)
-    assert totals["known_cached_inputs"] == totals["known_cache_writes"] == totals["known_reasoning"] == 2
+        16_000, 2_000, 200)
+    assert totals["known_cached_inputs"] == totals["known_cache_writes"] == totals["known_reasoning"] == 4
+    assert len(data["stages"]) == 4
     for stage in data["stages"].values():
         assert stage["cached_input_tokens"] == 4_000
 

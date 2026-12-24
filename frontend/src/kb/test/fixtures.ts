@@ -120,7 +120,7 @@ function world(parts: Pick<FakeWorld, 'library' | 'folders' | 'materials'> & Par
       auto_corrections: true, background_connections: false, wiki_budget_characters: 2_000_000, write_notes_automatically: false,
     },
     decisions: {
-      provider: 'openrouter_jev', cloud_consent: true, openrouter_key: true, cloud_model: 'jev', stats: { decided: 0, undecided: 0 },
+      provider: 'openrouter_jev', cloud_consent: true, openrouter_key: true, cloud_model: 'jev', local_models: [], agent: null, stats: { decided: 0, undecided: 0 },
       local: {
         state: 'not_downloaded', progress: null, downloaded_bytes: 0, total_bytes: 2_700_000_000, reason: null, message: null, required_bytes: 2_700_000_000,
         model_id: 'qwen3.5-4b', model_title: 'Qwen3.5-4B Q4_K_M', model_license: 'Apache-2.0', model_url: 'https://example.org/model', server_build: 'b1', server_license: 'MIT',

@@ -2,12 +2,15 @@ import {act, cleanup, fireEvent, render, renderHook, screen, waitFor} from '@tes
 import type {ReactNode} from 'react'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import type {Draft} from '../chats/model'
-import type {BbChatRequest, BbChatResponse, BbChatSnapshot} from '../types'
+import type {BbChatRequest, BbChatResponse, BbChatSnapshot, ChatFileResult, SavedChatFile} from '../types'
 import {invalidate, send, toast} from '../core'
 import {draftStore, dropDraft} from './drafts'
+import {addFiles, restoreFile} from './files'
 import {Mentions} from './Mentions'
 import {refItem,useSuggestions} from './references'
 import Composer from './index'
+import {BesideContext} from '../chats/beside'
+import type {About, Beside} from '../chats/beside'
 
 const local = {mode:'library', sources:[],excluded:[],time_window:'any',sources_only:false,web_mode:'ask',web_revision:'1'}
 const route = {p:{}}
@@ -20,6 +23,8 @@ let missingFolder = false
 type Catalog = {data?:Array<typeof model>,error?:Error,reload:typeof reload,loading?:boolean}
 let models:Catalog
 const apiChat = vi.fn<(request:BbChatRequest)=>Promise<BbChatResponse>>()
+const addFile = vi.fn<(file:File)=>Promise<ChatFileResult>>()
+const saveFile = vi.fn<(id:string)=>Promise<SavedChatFile>>()
 const accounts = {agents:{codex:[],opencode:[],hermes:[]},accounts:[],providers:[]}
 const chat: BbChatSnapshot = {
   id:'test-flow',title:'Topic',engine:'codex',model:'m',effort:'high',state:'idle',messages:[],pinned:false,unread:false,
@@ -28,7 +33,7 @@ const chat: BbChatSnapshot = {
 }
 vi.mock('../shared/state', () => ({useLook:()=>({motion:'calm'})}))
 vi.mock('../core', async () => ({
-  api:{bbChat:(r:BbChatRequest)=>apiChat(r)},go:vi.fn(),useRoute:()=>route,useLook:()=>({motion:'calm'}),Icon:(await import('../shared/icons')).Icon,Brand:()=>null,
+  api:{bbChat:(r:BbChatRequest)=>apiChat(r),chatFiles:{add:(f:File)=>addFile(f),picture:async()=>null,save:(id:string)=>saveFile(id)}},go:vi.fn(),useRoute:()=>route,useLook:()=>({motion:'calm'}),Icon:(await import('../shared/icons')).Icon,Brand:()=>null,
   Popover:({children}:{children:ReactNode})=><div>{children}</div>,
   useData:(key:string) => {
     if (key?.startsWith('agents:models:')) {return models}
@@ -57,7 +62,7 @@ beforeEach(() => {
   Object.assign(local,{web_mode:'ask',mode:'library',web_revision:'1'})
   apiChat.mockResolvedValue({kind:'done'})
 })
-afterEach(() => {cleanup();void dropDraft('test-flow');void dropDraft('new');vi.unstubAllGlobals();vi.clearAllMocks()})
+afterEach(() => {cleanup();void dropDraft('test-flow');void dropDraft('new');void dropDraft('beside');vi.unstubAllGlobals();vi.clearAllMocks()})
 const field = () => screen.getByLabelText<HTMLTextAreaElement>('Message')
 const type = (text:string) => fireEvent.change(field(),{target:{value:text,selectionStart:text.length}})
 const insertPassage = (text:string) => act(()=>{window.dispatchEvent(new CustomEvent('paper:prompt',{detail:{text}}))})
@@ -442,4 +447,126 @@ it('sends an early Enter once after preview even when sources are partial and ke
   await act(async()=>{submit()})
   expect(sendDraft).toHaveBeenCalledOnce()
   expect(sendDraft.mock.calls[0]?.[0].input.sources_revision).toBe('e'.repeat(64))
+})
+
+const photo = () => new File(['x'],'Photo.png',{type:'image/png'})
+const fileId = 'file-'+'a'.repeat(32)
+const ready = {ok:true as const,file:{id:fileId,name:'Photo.png',size:1,kind:'picture' as const}}
+const oneFile = {kind:'sources' as const,sources:[{kind:'attachment' as const,index:0,state:'included' as const}],requires_visual:false,can_text_only:true}
+
+it('shows a pasted file at once and sends the waiting message when the file is ready', async () => {
+  let finish!:(result:ChatFileResult)=>void
+  addFile.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}))
+  apiChat.mockResolvedValue(oneFile)
+  const sendDraft = sender()
+  open(sendDraft)
+  type('What is this?')
+  fireEvent.paste(field(),{clipboardData:{files:[photo()],types:['Files']}})
+  await screen.findByText('Reading…')
+  await act(async()=>{submit()})
+  expect(sendDraft).not.toHaveBeenCalled()
+  await act(async()=>finish(ready))
+  await waitFor(()=>expect(sendDraft).toHaveBeenCalledOnce())
+  expect(sendDraft.mock.calls[0]?.[0].input).toMatchObject({text:'What is this?',attachments:[fileId]})
+})
+
+it('does not send a message that was changed while its file was read', async () => {
+  let finish!:(result:ChatFileResult)=>void
+  addFile.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}))
+  apiChat.mockResolvedValue(oneFile)
+  const sendDraft = sender()
+  open(sendDraft)
+  type('Draft')
+  await act(async()=>{void addFiles(draftStore(chat.id),[photo()])})
+  await act(async()=>{submit()})
+  type('Draft, still writing')
+  await act(async()=>finish(ready))
+  await screen.findByText(/PNG/)
+  expect(sendDraft).not.toHaveBeenCalled()
+})
+
+it('writes the reason on the file itself and sends after it is removed', async () => {
+  addFile.mockResolvedValueOnce({ok:false,detail:'This PDF is protected by a password.'})
+  const sendDraft = sender()
+  open(sendDraft)
+  type('Read it')
+  await act(async()=>addFiles(draftStore(chat.id),[new File(['x'],'Locked.pdf')]))
+  expect(screen.getByRole('alert').textContent).toBe('Locked.pdfThis PDF is protected by a password.')
+  await act(async()=>{submit()})
+  expect(sendDraft).not.toHaveBeenCalled()
+  click('Remove Locked.pdf')
+  await act(async()=>{submit()})
+  expect(sendDraft.mock.calls[0]?.[0].input).toMatchObject({text:'Read it',attachments:[]})
+})
+
+it('keeps the same file once, saves it to Materials on request and asks for it again after a restart', async () => {
+  addFile.mockResolvedValue(ready)
+  apiChat.mockResolvedValue(oneFile)
+  saveFile.mockResolvedValue({ok:true,id:'m1',title:'Photo.png'})
+  open()
+  await act(async()=>addFiles(draftStore(chat.id),[photo(),photo()]))
+  expect(screen.getAllByText('Photo.png')).toHaveLength(1)
+  await act(async()=>{click('Save Photo.png to Materials')})
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(fileId)
+  const item = {...refItem('file','new-1','Photo.png'),file:{kind:'picture' as const,size:1,state:'loading' as const}}
+  expect(restoreFile(item).file).toMatchObject({state:'failed',reason:'Attach this file again.'})
+})
+
+it('closes a message above the field until something else goes wrong', async () => {
+  apiChat.mockResolvedValue({kind:'sources',sources:[{kind:'mention',index:0,state:'unavailable',reason:'BB_SOURCE_NO_TEXT'}],
+    requires_visual:false,can_text_only:false})
+  open()
+  await act(async()=>{draftStore(chat.id).edit({text:'',tokens:[],refs:[refItem('material','m','Scan')]})})
+  await screen.findByText(/Scan — No readable text/)
+  click('Close this message')
+  expect(screen.queryByText(/No readable text/)).toBeNull()
+})
+
+const question: About = {key:'st:c-2',label:'Question 2',note:'hints until you answer',placeholder:'Ask for a hint…',studyId:'st',
+  selection:{kind:'study',message_id:'made',block_id:'st',items:[{id:'c-2',label:'Question 2'}],intent:'ask'}}
+function besideTest(value: Partial<Beside>, onSend = sender(), ready?: BbChatSnapshot) {
+  const beside: Beside = {about:question,focus:true,used:vi.fn(),open:vi.fn(),...value}
+  const tree = (current: Beside) => <BesideContext.Provider value={current}>
+    <Composer home={false} busy={false} chat={ready} onSend={onSend} onStop={vi.fn()}/></BesideContext.Provider>
+  const view = render(tree(beside))
+  return {beside, onSend, now:(next: Partial<Beside>) => {view.rerender(tree({...beside,...next}))}}
+}
+
+it('sends the open test question with the message until it is taken off, and again with the next question', async () => {
+  const {onSend, now} = besideTest({},sender(),chat)
+  expect(document.activeElement).toBe(field())
+  expect(field().placeholder).toBe('Ask for a hint…')
+  type('What is it about?')
+  await act(async()=>{submit()})
+  expect(onSend.mock.calls[0]?.[0]).toMatchObject({context:{},input:{text:'What is it about?',selection:question.selection}})
+
+  click('Ask without Question 2')
+  type('Something else')
+  await act(async()=>{submit()})
+  expect(onSend.mock.calls[1]?.[0].input).not.toHaveProperty('selection')
+
+  now({about:{...question,key:'st:c-3',label:'Question 3'}})
+  expect(screen.getByText('Question 3')).toBeTruthy()
+  now({about:{key:'st:results',label:'Your results',note:'every question',placeholder:'Ask about your mistakes…',studyId:'st'}})
+  type('Where was I wrong?')
+  await act(async()=>{submit()})
+  expect(onSend.mock.calls[2]?.[0]).toMatchObject({context:{open_study_id:'st'}})
+  expect(onSend.mock.calls[2]?.[0].input).not.toHaveProperty('selection')
+})
+
+it('keeps a pinned quote together with the open question', async () => {
+  apiChat.mockResolvedValue({kind:'sources',sources:[{kind:'quote',index:0,state:'included'}],requires_visual:false,can_text_only:false})
+  const {onSend} = besideTest({},sender(),chat)
+  act(()=>{draftStore(chat.id).edit({text:'And this?',tokens:[],refs:[],pin:{text:'A hint',messageId:'a1',chatId:chat.id,index:0}})})
+  await act(async()=>{submit()})
+  await waitFor(()=>expect(onSend).toHaveBeenCalledOnce())
+  expect(onSend.mock.calls[0]?.[0].input).toMatchObject({selection:question.selection,quotes:[{message_id:'a1',text:'A hint'}]})
+})
+
+it('starts a new chat beside a test with the given words and its own draft', () => {
+  draftStore('new').edit({text:'A draft of Chats',tokens:[],refs:[]})
+  const {beside} = besideTest({prompt:'Go through my mistakes'})
+  expect(field().value).toBe('Go through my mistakes')
+  expect(beside.used).toHaveBeenCalledOnce()
+  expect(draftStore('new').read().current.text).toBe('A draft of Chats')
 })

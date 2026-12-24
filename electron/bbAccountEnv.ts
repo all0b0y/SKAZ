@@ -78,6 +78,11 @@ async function prepareHermesPolicy(directory:string):Promise<boolean> {
   return true;
 }
 
+// A chat agent works through SKAZ's tools only. Its own shell could read the library, or any file, and
+// send it out past every SKAZ permission: Codex runs sandboxed commands without asking, network included.
+const NO_SHELL = ['features.shell_tool=false','features.unified_exec=false'];
+const OPENCODE_DENIED = {websearch:'deny', webfetch:'deny', codesearch:'deny', browser:'deny', bash:'deny', shell:'deny'};
+
 // Codex had a plan in every session until 0.145. Version 0.146 made it a setting, and later
 // versions turned it off. An older Codex refuses to start with a setting it does not know.
 async function planSetting(binary:string):Promise<string> {
@@ -101,11 +106,12 @@ async function script(profile:string, id:Agent, binary:string) {
       '    if [ ! -L ' + key + ' ] && [ ! -L ' + key + '/auth.json ] && [ -f ' + key + '/auth.json ]; then',
       '      export CODEX_HOME=' + key, '    fi ;;', 'esac',
       // BB launches app-server, possibly with its own -c overrides. The last one wins.
-      'if [ "$1" = app-server ]; then set -- "$@" -c \'web_search="disabled"\'' + await planSetting(binary) + '; fi');
+      'if [ "$1" = app-server ]; then set -- "$@" -c \'web_search="disabled"\''
+        + NO_SHELL.map(value => " -c '" + value + "'").join('') + await planSetting(binary) + '; fi');
   }
   if (id === 'acp-opencode') {
-    // Apply after accounts.json so refreshing provider keys never removes the web limits.
-    const permission = {websearch:'deny', webfetch:'deny', codesearch:'deny', browser:'deny'};
+    // Apply after accounts.json so refreshing provider keys never removes these limits.
+    const permission = OPENCODE_DENIED;
     lines.push('export OPENCODE_DISABLE_PROJECT_CONFIG=1',
       'export OPENCODE_CONFIG_CONTENT=' + quote(JSON.stringify({permission})));
   }
@@ -132,13 +138,13 @@ async function winScript(profile:string, id:Agent, binary:string, ready:boolean)
     const plan = (await planSetting(binary)).replaceAll("'", '').trim();
     lines.push(
       `if "%~1"=="app-server" (`,
-      `  ${cmdQuote(binary)} %* -c web_search="disabled"${plan ? ' ' + plan : ''}`,
+      `  ${cmdQuote(binary)} %* -c web_search="disabled" ${NO_SHELL.map(value => '-c ' + value).join(' ')}${plan ? ' ' + plan : ''}`,
       `  exit /b %ERRORLEVEL%`,
       `)`,
     );
   }
   if (id === 'acp-opencode') {
-    const permission = { websearch: 'deny', webfetch: 'deny', codesearch: 'deny', browser: 'deny' };
+    const permission = OPENCODE_DENIED;
     lines.push(
       cmdSet('OPENCODE_DISABLE_PROJECT_CONFIG', '1'),
       cmdSet('OPENCODE_CONFIG_CONTENT', JSON.stringify({ permission })),

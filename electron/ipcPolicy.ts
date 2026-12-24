@@ -102,7 +102,7 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'PUT', pattern: /^\/kb\/paper\/materials\/[^/]+\/progress$/ },
   { method: 'DELETE', pattern: /^\/kb\/paper\/materials\/[^/]+\/(?:clips|annotations)\/[^/]+$/ },
   { method: 'POST', pattern: /^\/kb\/paper\/materials\/[^/]+\/(?:clips|annotations)\/[^/]+\/restore$/ },
-  { method: 'GET', pattern: /^\/kb\/wiki\/paper(?:\/(?:stats|context|selection))?$/ },
+  { method: 'GET', pattern: /^\/kb\/wiki\/paper(?:\/(?:stats|quality|context|selection))?$/ },
   { method: 'POST', pattern: /^\/kb\/wiki\/paper\/note$/ },
   { method: 'PUT', pattern: /^\/kb\/wiki\/paper\/note$/ },
   // Package 2, U2 (chat, composer, ⌘K, notifications, settings, first launch). Ids are one segment;
@@ -181,9 +181,10 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'PUT', pattern: /^\/kb\/agents\/updates\/settings$/ },
   { method: 'POST', pattern: /^\/kb\/agents\/updates\/(?:check-now|seen)$/ },
   { method: 'POST', pattern: /^\/kb\/agents\/(?:codex|claude_code|hermes|opencode)\/update(?:\/(?:cancel|skip|rollback))?$/ },
-  { method: 'GET', pattern: /^\/kb\/decisions$/ },
-  { method: 'PUT', pattern: /^\/kb\/decisions\/provider$/ },
-  { method: 'POST', pattern: /^\/kb\/decisions\/local\/(?:download|cancel)$/ },
+  { method: 'GET', pattern: /^\/kb\/decisions(?:\/cloud-models)?$/ },
+  { method: 'PUT', pattern: /^\/kb\/decisions\/(?:provider|local\/model)$/ },
+  { method: 'POST', pattern: /^\/kb\/decisions\/(?:test|local\/(?:download|cancel))$/ },
+  { method: 'DELETE', pattern: /^\/kb\/decisions\/local$/ },
   { method: 'POST', pattern: /^\/kb\/materials\/(?:file|link|text|web)$/ },
   { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/ingest$/ },
   { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/note-drafts$/ },
@@ -230,7 +231,7 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'POST', pattern: /^\/kb\/agents\/(?:codex|opencode|claude_code)\/logout$/ },
   { method: 'DELETE', pattern: /^\/kb\/settings\/speech\/local-model$/ },
   // B20: "Check recognition again" of a recording (a backend job on the chosen agent).
-  { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/recognition-check$/ },
+  { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/recognition-check(?:\/[A-Za-z0-9_-]{1,80}\/cancel)?$/ },
   // B20: export into a folder from the native chooser (the backend refuses one inside the library,
   // and a non-empty one without the user's confirmation; development runs keep to their Documents).
   { method: 'GET', pattern: /^\/kb\/export\/target$/ },
@@ -345,7 +346,7 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'GET', pattern: /^\/kb\/study\/(?:settings|overview)$/ },
   { method: 'POST', pattern: /^\/kb\/study\/review$/ },
   { method: 'PATCH', pattern: /^\/kb\/study\/settings$/ },
-  { method: 'POST', pattern: /^\/kb\/study\/decks(?:\/preview)?$/ },
+  { method: 'POST', pattern: /^\/kb\/study\/decks(?:\/(?:plan|preview))?$/ },
   { method: 'GET', pattern: /^\/kb\/study\/decks\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/study\/unclear$/ },
   { method: 'POST', pattern: /^\/kb\/study\/unclear\/clear$/ },
@@ -365,12 +366,19 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'GET', pattern: /^\/kb\/me\/skills\/[a-z0-9-]{1,48}\/versions$/ },
   { method: 'POST', pattern: /^\/kb\/me\/skills\/[a-z0-9-]{1,48}\/versions\/\d{1,9}\/restore$/ },
   { method: 'POST', pattern: /^\/kb\/me\/edits\/[a-z0-9_-]{1,64}\/undo$/ },
-  { method: 'GET', pattern: /^\/kb\/me\/entries(?:\/[a-z0-9-]{1,64}\/history)?$/ },
+  { method: 'GET', pattern: /^\/kb\/me\/entries(?:\/[a-z0-9-]{1,64}(?:\/history)?)?$/ },
   { method: 'POST', pattern: /^\/kb\/me\/entries(?:\/[a-z0-9-]{1,64}\/restore)?$/ },
   { method: 'PATCH', pattern: /^\/kb\/me\/entries\/[a-z0-9-]{1,64}$/ },
   { method: 'DELETE', pattern: /^\/kb\/me\/(?:data|entries\/[a-z0-9-]{1,64})$/ },
   { method: 'PUT', pattern: /^\/kb\/me\/learning$/ },
   { method: 'POST', pattern: /^\/kb\/me\/retry$/ },
+  // Earlier chats: the search over them, and what SKAZ noted from them (facts, one night's undo).
+  { method: 'GET', pattern: /^\/kb\/settings\/chat-history$/ },
+  { method: 'PUT', pattern: /^\/kb\/settings\/chat-history$/ },
+  { method: 'GET', pattern: /^\/kb\/memory$/ },
+  { method: 'PATCH', pattern: /^\/kb\/memory$/ },
+  { method: 'DELETE', pattern: /^\/kb\/memory\/facts\/\d{1,12}$/ },
+  { method: 'POST', pattern: /^\/kb\/memory\/nights\/\d{1,12}\/undo$/ },
 ];
 
 /**

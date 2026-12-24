@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from ..markdown.page import BlockKind
@@ -29,6 +29,9 @@ from .protocols import InstructionDetector
 
 _TRAILING_BLOCK_ID = re.compile(r"\s+\^[A-Za-z0-9-]+$")
 _WHITESPACE = re.compile(r"\s+")
+_NUMBERS = re.compile(r"\s*\[(\d{1,4}(?:\s*[,;]\s*\d{1,4})*)\]")
+#: Before an index: a short Latin name, perhaps with an index already ("x", "W2", "a[1]"), or a bracket.
+_INDEXED = re.compile(r"(?:(?<![^\W\d_])[A-Za-z_][A-Za-z0-9_]{0,2}|\))(?:\[[^\][]*\])*$", re.ASCII)
 MAX_TITLE_CHARS = 120
 #: A quote must carry real evidence: a few characters ("a", "is") are in almost any
 #: fragment. Shorter quotes pass only when they are the whole fragment.
@@ -52,6 +55,21 @@ def clean_text(text: str) -> str:
     if value.startswith(("---", "===")):
         value = "\\" + value
     return value
+
+
+def without_numbers(text: str, numbers: Collection[int]) -> str:
+    """Text without the prompt's statement numbers, which a model may copy into its sentence ("… [4]").
+    Only the numbers the answer itself names go, so an interval such as [0, 1] stays. So does what belongs
+    to a formula or to code: x[1], or anything between $…$ and `…`."""
+    def kept(found: re.Match[str]) -> str:
+        before = text[:found.start()]
+        if before.count("$") % 2 or before.count("`") % 2 or (
+                found[0].startswith("[") and _INDEXED.search(before)):
+            return found[0]
+        named = {int(number) for number in re.findall(r"\d+", found[1])}
+        return "" if named <= set(numbers) else found[0]
+
+    return _NUMBERS.sub(kept, text).strip()
 
 
 def clean_title(text: str) -> str:

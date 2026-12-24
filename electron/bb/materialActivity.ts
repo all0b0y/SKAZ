@@ -46,6 +46,7 @@ const materialAttempts = new Map([
   ['skaz_search', 'Searched the library'], ['skaz_grep', 'Searched the library'],
   ['skaz_list_materials', 'Requested materials'], ['skaz_get_fragment', 'Requested a source passage'],
   ['skaz_read_material', 'Requested material text'], ['skaz_recent_speech', 'Requested recent speech'],
+  ['skaz_read_file', 'Requested an attached file'],
 ]);
 /** Tools whose SKAZ JSON result names the deck or test they put under the answer. */
 const studyTools = new Set(['skaz_study_make_deck', 'skaz_study_make_test', 'skaz_study_show']);

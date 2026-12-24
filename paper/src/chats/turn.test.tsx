@@ -657,6 +657,26 @@ it('keeps an explicit decline beside the test rather than reporting a failed or 
   }
 })
 
+it.each([['Make the test','Approved','ok'],['Cancel','Cancelled','denied'],['Make the test like this. Easier.','Changed by you','ok']])(
+  'shows the plan of a test once in the work log after «%s»',(answer,tag,state)=>{
+    const a = message([{type:'tool',name:'skaz_study_plan_test',label:'Planned a test',status:'done',call_id:'plan'}])
+    const {container} = render(<TurnView index={0} last chatId="chat" engine="codex" writable
+      turn={{id:'turn',answers:[a]}} decisions={{native:[], resolved:[], product:[{
+        id:'q-plan-1',kind:'question',purpose:'study_plan',status:'answered',answer,decisions:[],effect:null,
+        plan:{title:'Entropy',about:'About',topics:['One'],count:4,types:['short'],knowledge:false},
+        detail:null,title:'Entropy · 4 questions',late:false,undoable:false,
+        questions:[{id:'q-plan-1',prompt:'Plan',required:true,multiSelect:false,allowFreeText:true,
+          options:[{value:'0',label:'Make the test'},{value:'1',label:'Cancel'}]}],
+      }]}}/>)
+    fireEvent.click(container.querySelector('button.th__sum')!)
+    const rows = [...container.querySelectorAll('.call')].filter(row => row.textContent?.includes('Test plan'))
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.textContent).toContain('Test plan · 4 questions')
+    expect(rows[0]?.textContent).toContain(tag)
+    expect(rows[0]?.getAttribute('data-state')).toBe(state)
+    expect(container.textContent).not.toContain('Planned a test')
+  })
+
 it('groups repeated successful lookups and preserves their durations',()=>{
   const {container} = setup(message([1,2,3].map(i=>({...search(String(i),'plants'),label:'Searched library',status:'done',duration_ms:i*1000}))),false)
   fireEvent.click(container.querySelector('button.th__sum')!)

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import replace
+from dataclasses import asdict, replace
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
@@ -23,6 +23,7 @@ from ..wiki.connections import after_user_edit
 from ..wiki.edit import _replace_unmarked, new_note_id, note_paragraphs, readable_text, relink
 from ..wiki.note_drafts import MAX_BODY
 from ..wiki.pages_io import PageChanging, page_path, reindex, rewrite
+from ..wiki.quality import wiki_quality
 from ..wiki.service import WikiService
 from .deps import KbDep, kb_call
 from .schemas import KbPage
@@ -94,6 +95,12 @@ def _stats(kb: KnowledgeService) -> dict[str, Any]:
 @router.get("/stats")
 async def stats(kb: KbDep) -> dict[str, Any]:
     return await kb_call(_stats, kb)
+
+
+@router.get("/quality")
+async def quality(kb: KbDep) -> dict[str, int]:
+    """What the checks left out and what the user corrected: counts only, never text."""
+    return asdict(await kb_call(wiki_quality, kb))
 
 
 def _context(kb: KnowledgeService, page_id: str) -> dict[str, Any]:

@@ -8,6 +8,7 @@ import type { BbChatMessage } from '../types'
 import { Queue, Selection, showQuote, WebGrant } from './controls'
 import { needsAnswer, useDecisions } from './decisions'
 import { productsByTurn, UNASSIGNED_TURN, UnassignedOperations } from './undo'
+import { useBeside } from './beside'
 import { ChangeDialog, ExportDialog, Overview } from './dialogs'
 import { FindBar, useHistory } from './history'
 import { archiveConversation, asTurns, chatRequest, engineNames, turnOrigin } from './model';
@@ -50,6 +51,7 @@ const ChatComposer = memo(function ChatComposer({chat, busy, onSend, onStop}: Do
 export default function Thread({ conversation, entry, live, pending, frozen, onSend, onStop }: Props) {
   const { chat, archived, retryMessageId } = conversation
   const writable = !archived && conversation.source === 'bb'
+  const beside = !!useBeside()
   const [find, setFind] = useState(false)
   const [scan, setScan] = useState(false)
   const [overview, setOverview] = useState(false)
@@ -154,7 +156,8 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
       {writable && <WebGrant id={id} />}
       {find && <FindBar scroll={history.scroll} revision={history.messages.length} onScan={setScan}
         loading={scan && history.hasOlder && !history.failure} onClose={toggleFind} />}
-      {controls}
+      {/* Beside a test the panel has its own header. The other actions stay in Chats. */}
+      {!beside && controls}
     </header>
     <div className="ch-scroll" ref={history.scroll} onScroll={history.onScroll} onKeyDown={history.keyScroll}
       onFocus={e => { if (e.target.closest('.q53:not([data-live])')) {setFollowing(false)} }}>

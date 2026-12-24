@@ -152,7 +152,7 @@ async def test_study_consent_cannot_be_answered_late_or_from_a_new_turn(
     fields, grant, product = await _start(client)
     if action == "timeout":
         monkeypatch.setattr("skaz.knowledge.study.bb_consent.BB_WAIT_S", 0.35)
-    assert (await _compose(client, fields, "original", "Сделай тест по своим знаниям.")).is_success
+    assert (await _compose(client, fields, "original", "Сделай тест по своим знаниям, сразу.")).is_success
     assert (await _dispatch(client, fields, grant, "original")).status_code == 204
     task = asyncio.create_task(_mcp(client, grant["grant"], fields["thread_id"], "tools/call", {
         "name": "skaz_study_make_test",

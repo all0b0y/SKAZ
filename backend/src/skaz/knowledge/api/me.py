@@ -550,8 +550,10 @@ async def graph_learning(body: KbGraphLearning, graph: GraphDep, chats: ChatsDep
 
 @router.delete("/data")
 async def erase_graph_data(expected_revision: Annotated[int, Query(ge=0)],
-                           graph: GraphDep, chats: ChatsDep) -> KbGraphMe:
+                           graph: GraphDep, chats: ChatsDep, request: Request) -> KbGraphMe:
     state = await disk_call(graph.erase, expected_revision)
+    # «Agents start without knowing you» holds for what was noted from the chats too.
+    await disk_call(request.app.state.runtime.kb_memory.forget_all)
     await chats.drop_graph_sessions()
     return _settings(state)
 

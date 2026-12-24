@@ -91,7 +91,7 @@ export function CheckActions({disabled, checking, check}:{disabled:boolean; chec
     return <button type="button" className="btn ghost sm" onClick={options.reload}>Retry loading models</button>
   }
   if (!value || !local) {return <span role="status"><AnimalLoader size="inline"/> Loading models…</span>}
-  if ((value.provider === 'local' && ready) ||
+  if ((value.provider === 'local' && ready) || value.provider === 'subscription' ||
     (value.provider === 'openrouter_jev' && value.openrouter_key && value.cloud_consent)) {
     return <button type="button" className="btn line sm" disabled={disabled} onClick={()=>check()}>Check now</button>
   }

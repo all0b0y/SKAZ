@@ -96,7 +96,7 @@ async def test_only_the_live_session_that_read_the_skill_is_replaced(env: Env) -
 async def test_long_skill_instructions_can_be_read_in_order(env: Env) -> None:
     fixture = await install_fixture(env)
     source = "https://community.test/SKILL.md"
-    text = "---\nname: Brief\ndescription: Write a short brief.\n---\n" + "Use brief paragraphs. ё\n" * 420
+    text = "---\nname: Brief\ndescription: Write a short brief.\n---\n" + "Use brief paragraphs. ё\n" * 1200
     fixture.skill_bytes = text.encode()
     ticket = await checked(env.client, source, "skill")
     response = await env.client.post(TOOLS, json={"url": source, "check_id": ticket["check_id"]})

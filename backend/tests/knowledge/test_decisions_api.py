@@ -14,12 +14,30 @@ import pytest
 
 from skaz.app import create_app
 from skaz.config import AppConfig
+from skaz.knowledge.agents.engine import Completed, TextDelta
+from skaz.knowledge.agents.fake import FakeEngine
 from skaz.knowledge.decisions.protocol import ChoiceQuestion, Undecided, YesNoQuestion
-from skaz.knowledge.decisions.service import CONSENT_REQUIRED, LAYER_OFF
+from skaz.knowledge.decisions.service import AGENT_REQUIRED, CONSENT_REQUIRED, LAYER_OFF
 from skaz.secrets import MemorySecretStore
 from tests.conftest import TOKEN
 
-OPENROUTER = "https://openrouter.ai/api/v1/systemone"
+OPENROUTER = "https://openrouter.ai/api/v1/decisions"
+CATALOG = "https://openrouter.ai/api/v1/models?output_modalities=decisions"
+
+
+def listed(model_id: str, name: str, price: str = "0.000000021", **more: Any) -> dict[str, Any]:
+    return {"id": model_id, "name": name, "pricing": {"prompt": price}, "context_length": 32768,
+            "architecture": {"output_modalities": ["decisions"]}, "expiration_date": None, **more}
+
+
+CATALOG_BODY = {"data": [
+    listed("typesafe/jev-1.16", "TypeSafe: Jev 1.16"),
+    listed("nvidia/nemotron-3.5-decision-8b:free", "NVIDIA: Nemotron 3.5 Decision 8B (free)", "0"),
+    listed("~typesafe/jev-latest", "TypeSafe: Jev Latest"),
+    listed("perplexity/pplx-decider-flash-v1.2", "Perplexity: Decider Flash", expiration_date="2026-12-28"),
+    listed("morph/prism", "Morph: Prism"),
+    {"id": "broken"}, "broken",
+]}
 
 
 class Jev:
@@ -27,6 +45,9 @@ class Jev:
         self.calls: list[dict[str, Any]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        if str(request.url) == CATALOG:
+            assert "authorization" not in request.headers  # the public list needs no key
+            return httpx.Response(200, json=CATALOG_BODY)
         if str(request.url) != OPENROUTER:
             return httpx.Response(599)
         body = json.loads(request.content)
@@ -80,9 +101,12 @@ async def test_defaults_off_with_local_not_downloaded(client: httpx.AsyncClient)
     assert view["cloud_model"] == "typesafe/jev-1.13"
     local = view["local"]
     assert local["state"] == "not_downloaded" and local["progress"] is None and local["reason"] is None
-    assert local["server_build"] == "b11624" and local["server_license"] == "MIT"
+    assert local["server_build"] == "b13648" and local["server_license"] == "MIT"
     assert local["total_bytes"] > 0 and local["required_bytes"] > 0
-    assert view["stats"] == {"decided": 0, "undecided": 0}
+    assert view["stats"] == {"decided": 0, "undecided": 0} and view["agent"] is None
+    assert [item["title"] for item in view["local_models"]] == ["T-Decision-1 2B", "T-Decision-1 4B",
+                                                                "Qwen3.5 4B (Q4_K_M)"]
+    assert not any(item["downloaded"] for item in view["local_models"])
     checked = await client.post("/kb/decisions/test")
     assert checked.status_code == 409 and checked.json() == {"detail": LAYER_OFF}
 
@@ -143,3 +167,55 @@ async def test_local_provider_without_download_is_undecided_and_never_cloud(clie
     assert jev.calls == []
     assert (await client.post("/kb/decisions/local/cancel")).json()["local"]["state"] == "not_downloaded"
     assert (await client.delete("/kb/decisions/local")).json()["local"]["state"] == "not_downloaded"
+
+
+async def test_any_decision_model_of_openrouter_can_be_chosen(client: httpx.AsyncClient, jev: Jev) -> None:
+    models = (await client.get("/kb/decisions/cloud-models")).json()["models"]
+    # No moving aliases, nothing about to be switched off, no single-purpose detectors.
+    assert [(item["id"], item["price"]) for item in models] == [
+        ("nvidia/nemotron-3.5-decision-8b:free", 0.0), ("typesafe/jev-1.16", 0.021)]
+    chosen = await client.put("/kb/decisions/provider", json={
+        "provider": "openrouter_jev", "cloud_consent": True, "cloud_model": "typesafe/jev-1.16"})
+    assert chosen.json()["cloud_model"] == "typesafe/jev-1.16"
+    await client.post("/kb/decisions/test")
+    assert jev.calls[0]["model"] == "typesafe/jev-1.16"
+    # Another provider and back: the model stays chosen.
+    await client.put("/kb/decisions/provider", json={"provider": "off"})
+    again = await client.put("/kb/decisions/provider", json={"provider": "openrouter_jev"})
+    assert again.json()["cloud_model"] == "typesafe/jev-1.16"
+
+
+async def test_the_local_model_is_chosen_and_removed_by_id(client: httpx.AsyncClient) -> None:
+    chosen = await client.put("/kb/decisions/local/model", json={"model": "t-decision-1-4b-q4_k_m"})
+    assert chosen.json()["local"]["model_title"] == "T-Decision-1 4B"
+    assert (await client.put("/kb/decisions/local/model", json={"model": "nope"})).status_code == 409
+    removed = await client.delete("/kb/decisions/local", params={"model": "qwen3.5-4b-q4_k_m"})
+    assert removed.status_code == 200 and removed.json()["local"]["model_title"] == "T-Decision-1 4B"
+
+
+async def test_a_model_of_a_subscription_decides(app: Any, client: httpx.AsyncClient) -> None:
+    refused = await client.put("/kb/decisions/provider", json={"provider": "subscription"})
+    assert refused.status_code == 409 and refused.json() == {"detail": AGENT_REQUIRED}
+    engine = FakeEngine("codex", script=lambda _turn: [
+        TextDelta("", json.dumps({"answers": [{"item": 1, "answer": "1"}]})), Completed("", None)])
+
+    async def known(_engine: str) -> FakeEngine:
+        return engine
+
+    service = app.state.runtime.kb_decisions
+    service._engine = known
+    chosen = await client.put("/kb/decisions/provider", json={
+        "provider": "subscription", "agent": {"engine": "codex", "model": "gpt-6-luna", "effort": "low"}})
+    assert chosen.json()["agent"] == {"engine": "codex", "model": "gpt-6-luna", "effort": "low"}
+    assert service.ready()
+    checked = (await client.post("/kb/decisions/test")).json()
+    assert checked["decided"] is True and checked["answer"].startswith("Electrical resistance")
+    [turn] = engine.turns
+    assert (turn.model, turn.effort, turn.tools) == ("gpt-6-luna", "low", None)
+    layer = service.layer()
+    assert layer is not None
+    await layer.ask(ChoiceQuestion("s", "Which?", ("a", "b")))
+    assert (await client.get("/kb/decisions")).json()["stats"] == {"decided": 1, "undecided": 0}
+    flows = (await client.get("/kb/settings/privacy")).json()
+    assert "Codex" in json.dumps([flow for flow in flows["flows"] if "Short questions" in flow["what"]
+                                  and flow["enabled"]])

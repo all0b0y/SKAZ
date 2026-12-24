@@ -18,6 +18,7 @@ from ...routes.deps import RuntimeDep
 from ...routes.settings import update_settings
 from ...runtime import Runtime
 from ...schemas import SettingsUpdate
+from ..chats.history import SETTING as CHAT_HISTORY
 from ..decisions.local import LocalUnavailable
 from ..errors import KnowledgeError
 from ..notifications.rules import KbNotifyRule, KbNotifyRules, rules
@@ -38,6 +39,7 @@ from ..skills.status import engine_statuses
 from .deps import KbDep, kb_call
 from .schemas_settings import (
     KbAbout,
+    KbChatHistory,
     KbKeyProvider,
     KbKeys,
     KbKeyStatus,
@@ -218,6 +220,21 @@ def _speech_update(body: KbSpeechSettingsUpdate) -> SettingsUpdate:
             "cloud_consent": body.cloud_consent,
         }.items() if value is not None
     })
+
+
+# -- earlier chats ---------------------------------------------------------------------
+
+
+@router.get("/chat-history")
+async def read_chat_history(kb: KbDep) -> KbChatHistory:
+    return KbChatHistory(enabled=await disk_call(kb.settings.get, CHAT_HISTORY, True) is not False)
+
+
+@router.put("/chat-history")
+async def update_chat_history(body: KbChatHistory, kb: KbDep) -> KbChatHistory:
+    """Applies to a running chat at once: its next lookup is refused."""
+    await disk_call(kb.settings.set, CHAT_HISTORY, body.enabled)
+    return body
 
 
 # -- privacy and about ----------------------------------------------------------------

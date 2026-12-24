@@ -18,10 +18,11 @@ if [ "$1 $2" = "service stop" ]; then
 fi
 `;
 
+const noShell = ['-c', 'features.shell_tool=false', '-c', 'features.unified_exec=false'];
 let root = '';
 afterEach(() => { if (root) {rmSync(root, { force:true, recursive:true });} });
 
-it.skipIf(process.platform === 'win32')('pins native web tools off for BB without changing accounts or sign-in', async () => {
+it.skipIf(process.platform === 'win32')('pins native web and shell tools off for BB without changing accounts or sign-in', async () => {
   root = mkdtempSync(join(tmpdir(), "web test's profile-"));
   const bin = join(root, 'tools');
   mkdirSync(bin);
@@ -31,15 +32,15 @@ it.skipIf(process.platform === 'win32')('pins native web tools off for BB withou
   const run = (cmd:string, ...args:Array<string>) => execFileSync(join(wrappers,cmd),args,{env:{PATH:bin},encoding:'utf8'}).trim();
   expect(run('codex', 'login', '--device-auth')).toBe('login\n--device-auth');
   expect(run('codex', 'app-server', '-c', 'web_search="live"').split('\n')).toEqual([
-    'app-server', '-c', 'web_search="live"', '-c', 'web_search="disabled"',
+    'app-server', '-c', 'web_search="live"', '-c', 'web_search="disabled"', ...noShell,
   ]);
-  expect(run('codex', 'app-server').split('\n')).toEqual(['app-server', '-c', 'web_search="disabled"']);
+  expect(run('codex', 'app-server').split('\n')).toEqual(['app-server', '-c', 'web_search="disabled"', ...noShell]);
   const file = providerLoginEnv(root, 'acp-opencode').OPENCODE_CONFIG;
   if (!file) {throw new Error('Missing accounts path');}
   const accounts = JSON.stringify({provider:{local:{name:'Local'}}});
   writeFileSync(file, accounts);
   expect(JSON.parse(run('opencode', 'acp')).permission).toEqual({
-    websearch:'deny', webfetch:'deny', codesearch:'deny', browser:'deny',
+    websearch:'deny', webfetch:'deny', codesearch:'deny', browser:'deny', bash:'deny', shell:'deny',
   });
   expect(readFileSync(file,'utf8')).toBe(accounts);
 });
@@ -54,7 +55,7 @@ it.skipIf(process.platform === 'win32').each([
   writeFileSync(join(bin, 'codex'), '#!/bin/sh\nif [ "$1" = --version ]; then echo "' + version + String.raw`"; else printf "%s\n" "$@"; fi`, {mode:0o700});
   const wrappers = await prepareAccountTools(root, bin);
   const run = (...args:Array<string>) => execFileSync(join(wrappers,'codex'),args,{env:{PATH:bin},encoding:'utf8'}).trim().split('\n');
-  expect(run('app-server')).toEqual(['app-server', '-c', 'web_search="disabled"', ...plan ? ['-c', 'tools.update_plan.enabled=true'] : []]);
+  expect(run('app-server')).toEqual(['app-server', '-c', 'web_search="disabled"', ...noShell, ...plan ? ['-c', 'tools.update_plan.enabled=true'] : []]);
   expect(run('login')).toEqual(['login']);
 });
 
@@ -189,6 +190,6 @@ it.skipIf(process.platform !== 'win32')('generates Windows opencode.cmd with int
   expect(res.status).toBe(0);
   const parsed: unknown = JSON.parse(res.stdout.trim());
   expect(parsed).toEqual({
-    permission: { websearch: 'deny', webfetch: 'deny', codesearch: 'deny', browser: 'deny' },
+    permission: { websearch: 'deny', webfetch: 'deny', codesearch: 'deny', browser: 'deny', bash: 'deny', shell: 'deny' },
   });
 });

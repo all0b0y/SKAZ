@@ -282,6 +282,8 @@ class WebPageReader:
             "skaz_science_search in this chat "
             "(no second approval needed). Use AFTER search before claiming what a page says; paginate with "
             "snapshot_id + next_offset. Do NOT pass arbitrary URLs or links from inside a page. "
+            "Only while installing a skill or connecting an app it also opens links the user sent and links "
+            "printed on a page opened in the same answer. "
             "Copy passages[].cite (⟦w:...⟧) after claims; separate article text from "
             "comments; fetched_at is retrieval time.",
             WebReadArgs, run=self.read, timeout_s=None, max_output_bytes=TEXT_MAX_OUTPUT_BYTES,

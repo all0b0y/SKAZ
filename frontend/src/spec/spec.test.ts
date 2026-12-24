@@ -2,6 +2,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { validateBridgeRequest } from '../../../electron/ipcPolicy';
 import { FEATURES } from './features';
 import { GAPS } from './gaps';
 import type { GapId } from './gaps';
@@ -85,6 +86,19 @@ describe('interface spec', () => {
     const outsideContract = needs.flatMap((n) => 'paper' in n ? [n.paper] : []);
     expect(outsideContract.filter((route) => ROUTES.includes(route) || !callsRoute(requests, route, ROUTES))).toEqual([]);
     expect(requests.has('GET /logs')).toBe(true); // J7 lives outside the generated /kb contract.
+  });
+
+  // A page can be right and its tests green while the window refuses the request: 'method/path not allowed'.
+  it('lets every request of the interface through to the backend', () => {
+    const known = new Map([['agent', 'codex'], ['engine', 'codex'], ['provider', 'openrouter'], ['figure_id', 'fig-1-1'],
+      ['region', '1'], ['variant', 'legacy'], ['operation', 'request-0001']]);
+    const passes = (route: string) => ['a', '1', 'st-1'].some((id) => {
+      const [method = '', path = ''] = route.replaceAll(/\{([^}]+)\}/g, (_, name: string) => known.get(name) ?? id).split(' ');
+      return !validateBridgeRequest({ method, path })?.startsWith('method/path not allowed');
+    });
+    // The main process asks for these itself: adding a tool needs its own dialog, sharing needs a file on disk.
+    const own = ['GET /kb/materials/{material_id}/share-file', 'POST /kb/settings/tools', 'POST /kb/settings/tools/check'];
+    expect(ROUTES.filter((route) => !(route in UNPLACED) && !passes(route))).toEqual(own);
   });
 
   it('distinguishes dynamic requests from types, comments, unrelated functions and reserved paths', () => {

@@ -24,6 +24,7 @@ function permitted(method: Method, path: string): boolean {
   if (method === 'GET') {
     return /^\/kb\/internal\/bb\/adoption\/[a-zA-Z0-9_-]{1,128}$/u.test(path)
       || path === '/kb/internal/bb/deletions'
+      || path === '/kb/internal/bb/history'
       || path === '/kb/internal/bb/settings/humanizer'
       || /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9_-]{1,128}\/files\/file-[a-f0-9]{12}(?:\?metadata=true)?$/u.test(path)
       || /^\/kb\/internal\/bb\/connections\/ext-[a-f0-9]{12}$/u.test(path)
@@ -32,7 +33,7 @@ function permitted(method: Method, path: string): boolean {
       || /^\/kb\/internal\/bb\/bindings(?:\/(?:[a-zA-Z0-9_-]{1,128})|\?include_archived=(?:true|false))?$/u.test(path);
   }
   return method === 'POST' && (
-    /^\/kb\/internal\/bb\/(?:bind|scope|archive|restore|activate|revoke|citations|material-activity|study-parts|compose|sync-chat|preview|turn-inputs|check-dispatch|cancel-turn|complete-turn|project-answer-parts|export|export-items|save-answer|save-chat)$/u.test(path)
+    /^\/kb\/internal\/bb\/(?:bind|scope|archive|restore|activate|revoke|citations|material-activity|study-parts|compose|sync-chat|preview|turn-inputs|check-dispatch|cancel-turn|complete-turn|history|project-answer-parts|export|export-items|save-answer|save-chat)$/u.test(path)
     || path === '/kb/internal/bb/settings/humanizer'
     || /^\/kb\/internal\/bb\/tool-grants\/[a-zA-Z0-9_-]{1,128}$/u.test(path)
     || /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9_-]{1,128}\/(?:decide|undo|answer)$/u.test(path)

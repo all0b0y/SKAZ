@@ -24,9 +24,11 @@ function entity(value:string) {
   return point > 31 && point < 0x11_00_00 && (point < 0xD8_00 || point > 0xF8_FF) ? String.fromCodePoint(point) : entities.get(name) ?? value;
 }
 
-const MATH_OPEN = '\uE001';
-const MATH_CLOSE = '\uE002';
-const MATH_TOKEN = /\uE001(\d+)\uE002/gu;
+// Outside the private characters of liveMarkdown's marks: with \uE001 and \uE002 here, an answer with a formula
+// lost its second and third citation.
+const MATH_OPEN = '\uFDD0';
+const MATH_CLOSE = '\uFDD1';
+const MATH_TOKEN = /\uFDD0(\d+)\uFDD1/gu;
 
 type ShieldedMath = { text: string; formulas: Array<string> };
 

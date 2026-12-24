@@ -18,7 +18,7 @@ from ..errors import NameTaken
 from ..ids import new_id
 from ..index import indexer
 from ..index.scanner import read_page
-from ..ingest.checks import clean_text
+from ..ingest.checks import clean_text, without_numbers
 from ..ingest.pages import NoteSection, build_note
 from ..ingest.prompts import instructions_for
 from ..library.library import INBOX_ID
@@ -128,7 +128,7 @@ class FolderOverviews:
         covered: list[Block] = []
         sources: dict[str, None] = {}
         for paragraph in answer.blocks:
-            text = clean_text(paragraph.text)
+            text = without_numbers(clean_text(paragraph.text), paragraph.statements)
             used = [numbered[n - 1] for n in dict.fromkeys(paragraph.statements) if 1 <= n <= len(numbered)]
             if not text or not used or self.ctx.flagged(text):
                 continue

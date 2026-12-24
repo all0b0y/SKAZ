@@ -300,7 +300,7 @@ studyTest('Wiki and Study tokens carry their own page identifiers into one new q
   await expect.poll(() => sends(app)).toMatchObject([{input:{mentions}}])
 })
 
-test('reference list arrows return to search and a dropped file stays staged until confirmed', async ({ app, page, dir }) => {
+test('reference list arrows return to search and a dropped file is attached at once', async ({ app, page, dir }) => {
   await page.getByLabel('Reference a material').click()
   const panel = page.locator('.a9')
   const search = panel.getByLabel('Find in your library')
@@ -312,7 +312,7 @@ test('reference list arrows return to search and a dropped file stays staged unt
   await expect(item).toHaveAttribute('aria-selected','true')
   await item.press('ArrowUp')
   await expect(search).toBeFocused()
-  await panel.getByRole('tab',{name:'New material'}).click()
+  await panel.getByRole('tab',{name:'Files'}).click()
   const drop = panel.locator('.a9-drop')
   await drop.hover()
   const rect = await drop.boundingBox()
@@ -328,13 +328,8 @@ test('reference list arrows return to search and a dropped file stays staged unt
       if (type === 'dragOver') {await expect(drop).toHaveAttribute('data-over','true')}
     }
   } finally {await client.detach()}
-  await expect(drop).toHaveAttribute('data-over','false')
-  await expect(panel.locator('.a9__f')).toContainText('staged.txt')
-  await expect(panel.getByText('Add and reference')).toBeEnabled()
-  await panel.getByRole('tab',{name:'From library'}).click()
-  await expect(item).toHaveAttribute('aria-selected','true')
-  await page.keyboard.press('Escape')
   await expect(panel).toHaveCount(0)
+  await expect(page.locator('.cmp .cf')).toContainText('staged.txt')
   await expect(page.locator('.cmp-mention')).toHaveCount(0)
   expect(await sends(app)).toEqual([])
 })

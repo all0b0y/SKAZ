@@ -41,32 +41,44 @@ async def test_pages_do_not_borrow_neighbor_text(
             "orientation": {"rotate": 90, "flipX": False, "flipY": False},
             "rect": {"x": 0, "y": 0, "w": 1, "h": 1}}
     for source in ({"attachments": [mid]}, {"mentions": refs(mid)}):
-        for page, error in [(2, "BB_PAGE_NO_TEXT"), (99, "BB_PAGE_MISSING"), (1, None)]:
+        # A page with only a chart has no words, but it can be shown. Text-only keeps its own answer.
+        for page, error, wordless in [(2, None, True), (99, "BB_PAGE_MISSING", False), (1, None, False)]:
             body = {**source, "text": f"Что на странице {page}?"}
             home = await _control(client, "preview", {"input": body, "search_rules": rules})
             sent = await _control(client, "preview", {"input": body, "chat_id": fields["chat_id"]})
             assert home.is_success and home.json() == sent.json()
             preview = home.json()
-            assert preview["requires_visual"] and preview["can_text_only"] == (error is None)
+            assert preview["requires_visual"] == (error is not None)
+            assert preview["can_text_only"] == (error is None and not wordless)
             assert preview["sources"][0].get("reason") == error
-            assert (await _control(client, "compose", {**fields, "input": body})).status_code == 409
+            shown = await _control(client, "compose", {**fields, "input": body})
             data = {**body, "text_only": True, "sources_revision": preview.get("revision")}
             result = await _control(client, "compose", {**fields, "input": data})
             if error:
-                assert result.status_code == 409 and result.json()["detail"] == error
+                assert shown.status_code == result.status_code == 409 and result.json()["detail"] == error
+                continue
+            assert shown.is_success, shown.text
+            assert len(shown.json()["pictures"]) == 1 and "page three" not in shown.json()["text"]
+            if wordless:
+                assert "page one" not in shown.json()["text"]
+                assert result.status_code == 409 and result.json()["detail"] == "BB_PAGE_NO_TEXT"
             else:
                 text = result.json()["text"]
                 assert "page one" in text and "page three" not in text and "No images" in text
+                assert "pictures" not in result.json()
         selected = {**source, "text": "Explain", "reader_anchor": json.dumps(area)}
         result = await _control(client, "preview", {"input": selected, "chat_id": fields["chat_id"]})
-        assert result.json()["requires_visual"] and result.json()["can_text_only"], result.text[:300]
+        assert not result.json()["requires_visual"] and result.json()["can_text_only"], result.text[:300]
         result = await _control(client, "compose", {**fields, "input": {**selected, "text_only": True}})
         assert result.is_success and "baseline" in result.text and "retreat" not in result.text
         blank = {**area, "rect": {"x": 0, "y": .95, "w": .05, "h": .05}}
         selected["reader_anchor"] = json.dumps(blank)
         result = await _control(client, "preview", {"input": selected, "chat_id": fields["chat_id"]})
-        assert not result.json()["can_text_only"]
-        assert result.json()["sources"][0]["reason"] == "BB_REGION_NO_TEXT"
+        assert not result.json()["can_text_only"] and result.json()["sources"][0]["state"] == "included"
+        result = await _control(client, "compose", {**fields, "input": selected})
+        assert len(result.json()["pictures"]) == 1 and "retreat" not in result.text
+        result = await _control(client, "compose", {**fields, "input": {**selected, "text_only": True}})
+        assert result.status_code == 409 and result.json()["detail"] == "BB_REGION_NO_TEXT"
 
 
 async def test_fair_long_documents_dedupe_and_coverage(
@@ -179,7 +191,8 @@ async def test_material_filters_reject_receipts_but_identifiers_are_searchable(r
             out = await tools.call("skaz_" + name, {**extra, "material_id": malformed})
             assert out.is_error and "Invalid arguments" in out.text and receipt not in out.text
             if malformed == "pg-abcd":
-                assert "Material not found" in out.text and "pattern" not in out.text
+                reason = out.text.partition("\nCall ")[0]  # the format may follow for a missing argument
+                assert "Material not found" in reason and "pattern" not in reason
     out = await tools.call("skaz_search", {"query": receipt})
     assert not out.is_error and item in out.text
     missing = await tools.call("skaz_search", {"query": receipt, "material_id": "mat-missing"})

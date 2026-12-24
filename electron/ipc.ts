@@ -3,6 +3,7 @@ import type { IpcMainInvokeEvent } from 'electron';
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { open, realpath, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { chatFileHandlers } from './chatFiles';
 import { CHANNELS } from './channels';
 import { mediaFile } from './mediaProtocol';
 import { NativeLiveClient } from './nativeLive';
@@ -225,6 +226,13 @@ export function registerIpc(
     if (!senderTrusted(event)) { return { ok: false, status: 0, detail: 'untrusted sender' }; }
     return kb.imagePreview(selectionId);
   });
+
+  const chatFiles = chatFileHandlers({ handle: () => manager.getHandle(), fetch: (input, init) => fetch(input, init) });
+  ipcMain.handle(CHANNELS.addChatFile, (event, request: unknown) =>
+    senderTrusted(event) ? chatFiles.add(request) : { ok: false, detail: 'untrusted sender' });
+  ipcMain.handle(CHANNELS.chatFilePicture, (event, id: unknown) => senderTrusted(event) ? chatFiles.picture(id) : null);
+  ipcMain.handle(CHANNELS.saveChatFile, (event, id: unknown) =>
+    senderTrusted(event) ? chatFiles.save(id) : { ok: false, detail: 'untrusted sender' });
 
   // Library file actions (B20): the renderer names a target, main finds and checks the path.
   const exportFolders = new ExportFolders({

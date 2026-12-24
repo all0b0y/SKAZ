@@ -280,10 +280,13 @@ def _remove_from_index(kb: KnowledgeService, library: Library, plan: DeletePlan)
             reindex(kb, library, page.path)
     with kb.db.write() as connection:
         for mid in plan.directories:
-            connection.execute(
-                "DELETE FROM wiki_discrepancies WHERE block_a LIKE ? OR block_b LIKE ?",
-                (f"c-{mid.removeprefix('mat-')}-%",) * 2,
-            )
+            # Its open notice goes too: «X is right» would strike out the statement that is left.
+            for row in connection.execute(
+                "DELETE FROM wiki_discrepancies WHERE block_a LIKE ? OR block_b LIKE ? "
+                "RETURNING notification_id", (f"c-{mid.removeprefix('mat-')}-%",) * 2,
+            ).fetchall():
+                if row["notification_id"]:
+                    kb.notification_repo.dismiss(row["notification_id"])
         # C1-a: concept pages left with fewer statements wait for the next connection run (after any
         # ingest, the background run or "Find connections"); their old checks no longer match anyway.
         now = utc_now()

@@ -15,7 +15,7 @@ export const MSG = [['Compare ', ''], ['@Ebbinghaus 1885', 'tok'], [' and ', '']
 export const BASES = [['paper', 'Paper', '#f7f5f0', '#1c1b19'], ['milk', 'Milk', '#fbfaf6', '#181816'], ['sand', 'Sepia', '#f3ecdf', '#1d1a15'], ['slate', 'Slate', '#f4f5f6', '#1a1c1f'], ['white', 'White', '#ffffff', '#141414']] as const;
 export const ACCENTS = [['cobalt', 'Cobalt', '#2340d8'], ['ink', 'Ink', 'light-dark(#0a0a0a, #f2f2f2)'], ['clay', 'Clay', '#a8401c'], ['petrol', 'Petrol', '#0a6872'], ['plum', 'Plum', '#76308a']] as const;
 export const BUDGET = [30, 60, 120, 240] as const;
-export const WIDE = new Set(['speech-languages', 'search-never', 'search-only', 'search-prefer', 'base', 'accent', 'humanizer']);
+export const WIDE = new Set(['speech-languages', 'search-never', 'search-only', 'search-prefer', 'base', 'accent', 'humanizer', 'decisions']);
 
 // js/settings51.js
 export const AREA = { chat: 'Chat', practice: 'Practice', personal: 'Personal profile' } as const;

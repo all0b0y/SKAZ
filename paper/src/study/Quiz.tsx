@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
-import { chatTitle } from '../chats/model';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Icon, get, go, report, send } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbStudyAnswerIn, KbStudyPart, KbStudyQuestion, KbStudyResult } from '../types';
-import { ask, citeName, useReviewMode, useSessionKeys } from './Review';
+import { citeName, useReviewMode, useSessionKeys } from './Review';
 import NewDeck from './NewDeck';
 import { RETAKE_DAYS } from './retake';
 import { MarkUnclear } from './Unclear';
+import { chatFor, keepChat } from './besideTest';
+import type { ChatState } from './TestChat';
 
 import { KEY, LABEL as labels, word as summary } from './reference';
+
+const TestChat = lazy(() => import('./TestChat'));
 
 function verdict(q: KbStudyQuestion) {
   const r = q.response;
@@ -18,7 +21,9 @@ function verdict(q: KbStudyQuestion) {
   return 'wrong';
 }
 
-function Results({block, fresh, jump, close}: {block: KbStudyPart; fresh:boolean; jump: (i: number) => void; close: () => void}) {
+function Results({block, fresh, jump, ask, close}: {
+  block: KbStudyPart; fresh:boolean; jump: (i: number) => void; ask: (prompt: string) => void; close: () => void;
+}) {
   const [creating, setCreating] = useState(false);
   if (!block.result) {return null;}
   const {correct, total, partly, mistakes} = block.result;
@@ -33,7 +38,7 @@ function Results({block, fresh, jump, close}: {block: KbStudyPart; fresh:boolean
     <div className="tst-res__acts">
       <button type="button" className="btn fill lg" data-act="tst-close" onClick={close}>Done</button>
       <button type="button" className="btn line lg" data-act="tst-cards" disabled={!mistakes} onClick={() => setCreating(true)}>Make cards from the misses</button>
-      <button type="button" className="btn ghost lg" data-act="tst-ask" disabled={!misses.length} onClick={() => ask(block, 'Разбери мои ошибки в тесте «' + block.title + '». ' + misses.slice(0, 5).map(q => q.question).join(' '))}>Ask about the misses</button>
+      <button type="button" className="btn ghost lg" data-act="tst-ask" disabled={!misses.length} onClick={() => ask('Разбери мои ошибки в тесте «' + block.title + '».')}>Ask about the misses</button>
     </div>
     {creating && <NewDeck misses={{id:block.id, title:block.title}} onClose={() => setCreating(false)}/>}
   </div>;
@@ -62,9 +67,9 @@ function currentQuestion(block:KbStudyPart,index:number) {
 }
 
 type Drafts = Record<string, KbStudyAnswerIn>;
-type Props = {initial: KbStudyPart; close: () => void; onResult: (score: KbStudyResult) => void};
+type Props = {initial: KbStudyPart; chat?: string; close: () => void; onResult: (score: KbStudyResult) => void};
 
-export default function Quiz({initial, close, onResult}: Props) {
+export default function Quiz({initial, chat:startedFrom, close, onResult}: Props) {
   useReviewMode();
   const [block, set] = useState(initial);
   const [index, setIndex] = useState(Math.max(0, Math.min(initial.position, initial.total - 1)));
@@ -72,6 +77,19 @@ export default function Quiz({initial, close, onResult}: Props) {
   const [saving, save] = useState(false);
   const [finished, finish] = useState(false);
   const [pollError, setPollError] = useState(false);
+  // The chat stands to the right of the test. Opened from a chat, the test starts beside it.
+  const [chat, showChat] = useState<ChatState | undefined>(() => startedFrom ? {id:startedFrom, kept:true, focus:false} : undefined);
+  const openChat = useCallback((id?: string) => {
+    if (id) {keepChat(initial, id);}
+    showChat({id, kept:false, focus:true});
+  }, [initial]);
+  const promptUsed = useCallback(() => showChat(old => old?.prompt ? {...old, prompt:undefined} : old), []);
+  const closeChat = useCallback(() => showChat(undefined), []);
+  const askBeside = (prompt?: string) => {
+    // An open chat takes the words itself, so a draft in it is not lost.
+    if (chat && prompt) {window.dispatchEvent(new CustomEvent('paper:prompt', {detail:{text:prompt}}));}
+    else {showChat({id:chatFor(initial), kept:true, focus:true, prompt});}
+  };
   const panel = useRef<HTMLDivElement>(null);
   const q = currentQuestion(block,index);
   const draft = drafts[q.id];
@@ -132,6 +150,8 @@ export default function Quiz({initial, close, onResult}: Props) {
     finally { locked.current = false; save(false); }
   }
   useSessionKeys(e => {
+    // Letters typed to the agent are not answers.
+    if (document.activeElement?.closest('.tst-chat')) {return;}
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }
     if (finished || busy) {return;}
     if (e.key === 'Enter' && document.activeElement?.closest('button:not(.tst-op)')) {return;}
@@ -149,8 +169,8 @@ export default function Quiz({initial, close, onResult}: Props) {
     className:'tst-in', 'data-role':'tst-in', value:text, disabled:immutable || busy, 'aria-label':'Your answer',
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => edit({...drafts, [q.id]: {item_id:q.id, text:e.target.value}}),
   };
-  const madeIn = block.made_in;
-  return <section className="rvw tst" tabIndex={-1} role="dialog" aria-modal="true" aria-label={'Test · ' + block.title}>
+  const results = finished && !!block.result;
+  return <section className="rvw tst" data-chat={chat ? '' : undefined} tabIndex={-1} role="dialog" aria-modal="true" aria-label={'Test · ' + block.title}>
     <div className="rvw-top tst-top">
       <div className="tst-prog" role="group" aria-label="Questions" ref={progress}>
         {block.questions.map((item, i) => <button type="button" key={item.id} data-act="tst-go" data-i={i} aria-label={'Question ' + (i + 1)}
@@ -158,13 +178,13 @@ export default function Quiz({initial, close, onResult}: Props) {
           data-s={item.response?.checked ? verdict(item) : i === index && !finished ? 'now' : drafts[item.id] ? 'answered' : ''}>{i + 1}</button>)}
       </div>
       <div className="tst-top__acts">
-        {madeIn && <button type="button" className="btn ghost sm" data-act="tst-chat" data-tip={chatTitle(madeIn.title)} data-tip-pos="below"
-          onClick={() => { close(); go('chats', {c: madeIn.id}); }}><Icon name="message-circle"/>Go to chat</button>}
+        {!chat && <button type="button" className="btn ghost sm" data-act="tst-chat" data-tip={checked || block.result ? 'Chat beside the test' : 'Chat beside the test · hints until you answer'}
+          data-tip-pos="below" onClick={() => askBeside()}><Icon name="message-circle"/>Ask</button>}
         <button type="button" className="ib" data-act="tst-close" aria-label="Close test" data-tip="Esc" data-tip-pos="below" onClick={close}><Icon name="x"/></button>
       </div>
     </div>
     <div className="rvw-stage tst-stage" ref={panel}>
-      {finished ? <Results block={block} fresh={!initial.result} jump={jump} close={close}/> : <>
+      {finished ? <Results block={block} fresh={!initial.result} jump={jump} ask={askBeside} close={close}/> : <>
         <article className="tst-card" key={q.id}>
           <small className="rvw-k">{labels[q.type]}</small><h2 className="tst-q">{q.question}</h2>
           {q.type === 'choice' || q.type === 'multi' ?
@@ -196,5 +216,8 @@ export default function Quiz({initial, close, onResult}: Props) {
         </div>
       </>}
     </div>
+    {chat && <Suspense fallback={<aside className="tst-chat"><AnimalLoader size="panel" label="Opening chat…"/></aside>}>
+      <TestChat block={block} index={index} results={results} chat={chat} open={openChat} used={promptUsed} close={closeChat}/>
+    </Suspense>}
   </section>;
 }

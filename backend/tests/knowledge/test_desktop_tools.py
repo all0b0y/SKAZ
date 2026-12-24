@@ -29,9 +29,9 @@ async def test_skill_uses_checked_contents_and_only_reads_skill_md(
 
 
 @pytest.mark.parametrize("command", [
-    "uvx --help", "uvx a b", "npx @org/test;ls", "npx ../server", "uvx a\n", "bash -c",
+    "uvx --help", "npx @org/test;ls", "npx ../server", "bash -c", "npx -c ls", "node server.js",
 ])
-def test_local_command_rejects_arguments_or_paths(command: str) -> None:
+def test_local_command_rejects_shells_and_paths(command: str) -> None:
     with pytest.raises(NameRejected):
         argv(command)
 

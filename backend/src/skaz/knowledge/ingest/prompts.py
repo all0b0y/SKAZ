@@ -151,17 +151,27 @@ be able to follow everything it explains.
 """ + _COMMON_RULES
 
 CONCEPTS_INSTRUCTIONS = """\
-You extract the concepts of one source for a personal knowledge wiki: terms, named ideas, methods,
-laws, people or objects that the source explains or relies on.
+You extract the concepts of one source for a personal knowledge wiki: terms, named ideas, methods and
+laws, and people or objects when the source is about them. Every concept becomes a page of its own, which
+other sources will add to, so list what a reader would look up again.
 
-- "title_in_wiki_language": the concept's name in the wiki language. "original": the term exactly
-  as the source names it when it differs (another language, notation); null otherwise.
+- A concept belongs here when the source explains it: what it is, how it works, what it leads to or why
+  it matters. Leave out what is only named, listed or announced in passing: tools, datasets, benchmarks,
+  authors, exam topics, slide titles, items of a list.
+- A property, a step, a parameter, an example or a result of a concept is a statement of that concept,
+  not a concept. Prefer fewer, fuller concepts, and give everything the source says about each.
+- "title_in_wiki_language": the concept's name in the wiki language, as a dictionary would give it, with
+  nothing in brackets. "original": the term exactly as the source names it when it differs (another
+  language, notation); null otherwise. It names this very concept, never a broader one: for GPT-3 it is
+  not "GPT".
 - "aliases": other names the source uses for the same concept (synonyms, abbreviations).
 - "definition_blocks": what this source says about the concept — mostly "from_source" statements
-  with exact quotes; "explanation" only for clarifications the source does not give.
+  with exact quotes; "explanation" only for clarifications the source does not give. Start with what it
+  is. State the fact itself, not that somebody says it: "Dropout reduces overfitting", not "The lecture
+  says that dropout reduces overfitting". Name who said it only for an opinion, a decision or a claim
+  that is disputed. Each statement must be clear without the ones around it.
 - "related": titles of other concepts of this source that are closely related.
-- Only concepts the source actually covers. Work through the current part; with "more": true you
-  will be asked for the rest.
+- Work through the current part; with "more": true you will be asked for the rest.
 
 """ + _COMMON_RULES
 

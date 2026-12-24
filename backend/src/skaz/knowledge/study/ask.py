@@ -1,4 +1,4 @@
-"""P3-c: «Ask the agent» on a test question — the question goes with the chat message as a chip.
+"""A test question in the chat: the question open beside the chat goes with the message as a chip.
 
 Decisions 11–12 of ``P3-OPEN-ANSWER-FEEDBACK.md``. The P2 selection carries the test block and the
 question by id (``kind="study"``); nothing but the ids is trusted from the client. What the agent gets
@@ -7,8 +7,9 @@ depends on the user's answer, enforced here and not by a prompt:
 * not checked yet — the question, its type and the options as the user sees them, and that the user
   has not answered: never the right answer(s), which option comes from the source, the accepted
   spellings, the agent's explanation or the source quotes (they hold the answer);
-* checked — the full context: the options with where each comes from, the user's answer and how it
-  went (an open answer: its status and key ideas), the right answer, the source with quotes.
+* checked, or the test is finished — the full context: the options with where each comes from, the
+  user's answer and how it went (an open answer: its status and key ideas), the right answer, the
+  source with quotes.
 """
 
 from __future__ import annotations
@@ -79,27 +80,55 @@ def _entry(study: StudyService, block: Any, item_id: str) -> dict[str, Any] | No
     return dict(entry) if entry else None
 
 
+_OPEN = "This question of the user's test is open beside the chat. "
+_LANGUAGE = ("Answer in the language of the question unless the user wrote their own words in another "
+             "language. The question:")
 NOT_ANSWERED = (
-    "The user asks about this question of their test (pressed «Ask the agent»). They have NOT answered "
-    "it yet: explain only what the question asks and the ideas or terms it needs. Never give the answer "
-    "away and never say or hint which option is right; if they ask for the answer, suggest they answer "
-    "first. Answer in the language of the question unless the user wrote their own words in another "
-    "language. The question:"
+    _OPEN + "They have NOT answered it yet, so give hints only: what the question asks, the ideas or terms "
+    "it needs, a smaller question that leads to it. Never give the answer away, never say or hint which "
+    "option is right or wrong, and never look the answer up for them; if they ask for it, suggest they "
+    "answer first. A message about something else gets an ordinary answer, but nothing that settles this "
+    "question. " + _LANGUAGE
 )
 ANSWERED = (
-    "The user asks about this question of their test (pressed «Ask the agent») after answering it. "
-    "Explain the question and the right answer from the source — read and cite the fragments "
-    "(⟦m:<material_id>:<seg>|<exact words>⟧); what the user got right first, then what to add, kindly. "
-    "Answer in the language of the question unless the user wrote their own words in another language. "
-    "The question:"
+    _OPEN + "They have answered it. When they ask about it, explain the question and the right answer from "
+    "the source: read and cite the fragments (⟦m:<material_id>:<seg>|<exact words>⟧); what the user got "
+    "right first, then what to add, kindly. " + _LANGUAGE
 )
 ANSWERED_AGENT = (
-    "The user asks about this question of their test (pressed «Ask the agent») after answering it. "
-    "Explain it using the saved right answer and any key ideas. Start with what the user got right, "
-    "then explain what to add, kindly. Say the question is not based on the user's materials. "
-    "Never invent material citations. Answer in the language of the question unless the user wrote "
-    "their own words in another language. The question:"
+    _OPEN + "They have answered it. When they ask about it, explain it using the saved right answer and any "
+    "key ideas. Start with what the user got right, then explain what to add, kindly. Say the question is "
+    "not based on the user's materials. Never invent material citations. " + _LANGUAGE
 )
+MISSES = 20  # questions listed for a finished test
+
+
+def results_context(study: StudyService, block: Any) -> str | None:
+    """What the agent is told about a finished test: the score and every question that was not right."""
+    result = study.result(block)
+    attempt = study.attempt(block)
+    if result is None or attempt is None:
+        return None
+    questions = {q.id: q for q in study.questions(block)}
+    entries = attempt.answers.get("items") or {}
+    misses: list[dict[str, Any]] = []
+    for number, row in enumerate(result["rows"], start=1):
+        question = questions.get(row["id"])
+        if question is None or float(row["score"] or 0.0) >= 1.0:
+            continue
+        entry = entries.get(question.id) or {}
+        picked = entry.get("choices") or []
+        given = [o["text"] for o in study.options(block, question) if o["id"] in picked]
+        misses.append({"number": number, "question": question.question,
+                       "user_answer": "; ".join(given) or entry.get("text") or "skipped",
+                       "right_answer": "; ".join(question.answers),
+                       "source": [f"m:{c.material_id}:{c.seg}" for c in question.cites]})
+    text = (f"Test “{block.title}”, finished: {result['correct']:g} of {result['total']} right.")
+    if misses:
+        text += "\nNot right:\n" + "\n".join(json.dumps(m, ensure_ascii=False) for m in misses[:MISSES])
+        if len(misses) > MISSES:
+            text += f"\nand {len(misses) - MISSES} more"
+    return text
 
 
 def question_context(study: StudyService, block_id: str, item_id: str) -> tuple[str, str, str] | None:
@@ -109,7 +138,8 @@ def question_context(study: StudyService, block_id: str, item_id: str) -> tuple[
     except SelectionInvalid:
         return None
     entry = _entry(study, block, item_id)
-    checked = bool(entry and entry.get("checked"))
+    finished = study.result(block) is not None
+    checked = finished or bool(entry and entry.get("checked"))
     options = study.options(block, question)
     shown: dict[str, Any] = {"test": block.title, "question_number": f"{number} of {total}",
                              "type": question.type, "question": question.question}
@@ -121,7 +151,8 @@ def question_context(study: StudyService, block_id: str, item_id: str) -> tuple[
             shown["options"] = [f"{chr(65 + n)}. {option['text']}" for n, option in enumerate(options)]
         shown["answered"] = False
         return NOT_ANSWERED, "test question", json.dumps(shown, ensure_ascii=False, indent=1)
-    assert entry is not None
+    skipped = not entry or not entry.get("checked")
+    entry = entry or {}
     if options:
         shown["options"] = [
             {"key": chr(65 + n), "text": option["text"],
@@ -133,7 +164,9 @@ def question_context(study: StudyService, block_id: str, item_id: str) -> tuple[
         ]
     else:
         shown["user_answer"] = entry.get("text")
-    if entry.get("status") in _STATUS_WORDS:
+    if skipped:
+        shown["result"] = "skipped"
+    elif entry.get("status") in _STATUS_WORDS:
         shown["result"] = _STATUS_WORDS[entry["status"]] + " (the agent's review, counted by SKAZ)"
         ideas = (entry.get("review") or {}).get("ideas") or []
         shown["key_ideas"] = [{"idea": idea.get("text"),

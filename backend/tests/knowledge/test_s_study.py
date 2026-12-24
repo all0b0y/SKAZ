@@ -811,7 +811,7 @@ async def test_every_forbidden_character_and_a_long_title_still_give_a_deck_page
     odd = await _deck(runtime, library, title='Энтропия/порядок: что? "хаос" <да> | #тег ^x [[a]]')
     saved = await asyncio.to_thread(study.save, odd.id, "allow")
     assert runtime.kb.page_repo.get(saved.page_id).rel_path == \
-        "Study/Decks/Энтропия порядок что хаос да тег x a.md"
+        "Study/Decks/Энтропия-порядок что хаос да тег x a.md"
     long_title = "Термодинамика необратимых процессов " * 3  # 108 letters: under the tool's 120, > 200 bytes
     long = await asyncio.to_thread(study.save, (await _deck(runtime, library, title=long_title)).id, "allow")
     stem = Path(runtime.kb.page_repo.get(long.page_id).rel_path).stem

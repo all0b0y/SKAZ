@@ -22,7 +22,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..errors import NameTaken, NotFound
-from ..library.fsio import fsync_dir, write_atomic
+from ..library.fsio import fsync_dir
 from ..library.layout import STAGING_PATH
 from ..library.library import Library
 from ..library.names import validate_name
@@ -218,8 +218,8 @@ def rename_page(kb: KnowledgeService, graph: GraphIndex, page_id: str, title: st
             done.append(plan)
     except BaseException:
         for plan in done:
-            write_atomic(plan.path, plan.original)
-        write_atomic(renamed, original)
+            library.rewrite_page(plan.path, plan.text.encode("utf-8"), plan.original.decode("utf-8"))
+        library.rewrite_page(renamed, own_text.encode("utf-8"), original.decode("utf-8"))
         os.rename(renamed, path)
         fsync_dir(path.parent)
         raise
@@ -301,7 +301,7 @@ def execute_page_delete(kb: KnowledgeService, plan: PageDeletePlan) -> None:
             done.append(item)
     except BaseException:
         for item in done:
-            write_atomic(item.path, item.original)
+            library.rewrite_page(item.path, item.text.encode("utf-8"), item.original.decode("utf-8"))
         if moved:
             os.rename(aside, plan.path)
         shutil.rmtree(area, ignore_errors=True)

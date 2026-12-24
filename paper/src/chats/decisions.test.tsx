@@ -285,6 +285,41 @@ it.each(['en','ru'])('shows the address before a skill or an app is added in %s'
   } finally {document.documentElement.lang = previous}
 })
 
+it('names the skill with its warning before it is installed', () => {
+  render(<Requests chatId="B" agent="Codex" onDecision={vi.fn()} decisions={{native:[],resolved:[],product:[{
+    ...pending('skill'), kind:'skill_install', status:'pending', detail:'https://github.com/acme/skills', decisions:['allow','deny'],
+    setup:{local:false,verified:false,name:'pdf',description:'Works with pdf files',files:3,leftOut:1,
+      warning:'Look at this before installing. SKILL.md, line 7: hidden text.'}}]}}/>)
+  const card = screen.getByRole('group',{name:'Install this skill?'})
+  expect(card.textContent).toContain('pdf · Works with pdf files')
+  expect(card.textContent).toContain('Files besides SKILL.md: 3 · Not added (not text or too large): 1')
+  expect(screen.getByRole('alert').textContent).toContain('line 7')
+})
+
+it('takes the keys of a connection on its card and sends them once with the decision', async () => {
+  vi.mocked(capability).mockResolvedValue({kind:'ok'})
+  render(<Requests chatId="B" agent="Codex" onDecision={vi.fn()} decisions={{native:[],resolved:[],product:[{
+    ...pending('app'), kind:'mcp_connect', status:'pending', detail:'npx @acme/notes', decisions:['allow','deny'],
+    setup:{local:false,verified:false,package:true,fields:['NOTES_TOKEN','NOTES_SPACE'],
+      settings:[{name:'NOTES_TOKEN',value:'{NOTES_TOKEN}'},{name:'NOTES_MODE',value:'read-only {NOTES_SPACE}'}]}}]}}/>)
+  const card = screen.getByRole('group',{name:'Connect this app?'})
+  expect(card.textContent).toMatch(/run it on this computer.*for all chats/)
+  // What the server is started with is shown whole. A row that only repeats a field below is not.
+  expect(card.querySelector('dl')?.textContent).toBe('NOTES_MODEread-only {NOTES_SPACE}')
+  const connect = screen.getByRole('button',{name:'Connect'})
+  const token = screen.getByLabelText<HTMLInputElement>('NOTES_TOKEN')
+  expect(token.type).toBe('password')
+  expect(connect).toHaveProperty('disabled',true)
+  fireEvent.input(token,{target:{value:'private'}})
+  expect(connect).toHaveProperty('disabled',true)
+  fireEvent.keyDown(token,{key:'Enter'})
+  expect(capability).not.toHaveBeenCalled()
+  fireEvent.input(screen.getByLabelText('NOTES_SPACE'),{target:{value:' home '}})
+  fireEvent.click(connect)
+  await waitFor(() => expect(capability).toHaveBeenCalledExactlyOnceWith({op:'product.decide',chatId:'B',interactionId:'app',
+    decision:'allow',values:{NOTES_TOKEN:'private',NOTES_SPACE:'home'}}))
+})
+
 it('never offers a chat-wide grant when the service provides only once or deny', async () => {
   vi.mocked(capability).mockResolvedValue({kind:'ok'})
   const native:Decisions['native'] = [{id:'strict',kind:'approval',subject:'tool_use',detail:'Read',reason:null,
@@ -314,4 +349,48 @@ it.each(['ru','en'])('acknowledges one-use consent if remembering the grant fail
       : 'Allowed once. Could not save permission for this chat.', 'error')
     expect(capability).toHaveBeenCalledTimes(1)
   } finally {document.documentElement.lang=previous}
+})
+
+function planned(late = false):Product {
+  return {id:'q-plan-1',kind:'question',title:'Entropy · 4 questions',detail:null,decisions:[],status:'pending',purpose:'study_plan',
+    late,undoable:false,effect:null,answer:null,
+    plan:{title:'Entropy',about:'What entropy is and when it grows.',topics:['Definition','Second law'],count:4,types:['choice','short'],knowledge:false},
+    questions:[{id:'q-plan-1',prompt:'Entropy · 4 questions',required:true,multiSelect:false,allowFreeText:true,
+      options:[{value:'0',label:'Make the test'},{value:'1',label:'Cancel'}]}]}
+}
+
+it('approves the plan of a test as it is with one click',async()=>{
+  vi.mocked(capability).mockResolvedValue({kind:'ok'})
+  render(<Requests chatId="a" decisions={{native:[],resolved:[],product:[planned()]}} agent="Codex" onDecision={vi.fn()}/>)
+  expect(screen.getByLabelText<HTMLInputElement>('Topic 2').value).toBe('Second law')
+  fireEvent.click(screen.getByRole('button',{name:'Make 4 questions'}))
+  await waitFor(()=>expect(capability).toHaveBeenCalledExactlyOnceWith({op:'product.answer',chatId:'a',interactionId:'q-plan-1',optionIndex:0}))
+})
+
+it('sends a changed plan in words, also after the agent stopped waiting',async()=>{
+  vi.mocked(capability).mockResolvedValue({kind:'message',text:'Answer to the question: …'})
+  const sendMessage=vi.fn().mockResolvedValue(undefined)
+  render(<Requests chatId="a" decisions={{native:[],resolved:[],product:[planned(true)]}} agent="Codex" onDecision={vi.fn()} sendMessage={sendMessage}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Remove Second law'}))
+  const add=screen.getByLabelText('Add a topic')
+  fireEvent.change(add,{target:{value:'Carnot cycle'}})
+  fireEvent.keyDown(add,{key:'Enter'})
+  fireEvent.click(screen.getByRole('button',{name:'More questions'}))
+  fireEvent.click(screen.getByRole('button',{name:'Short answer'}))
+  fireEvent.click(screen.getByRole('button',{name:'Open answer'}))
+  fireEvent.change(screen.getByLabelText('Anything else to change'),{target:{value:'harder'}})
+  fireEvent.click(screen.getByRole('button',{name:'Make 5 questions'}))
+  await waitFor(()=>expect(sendMessage).toHaveBeenCalledExactlyOnceWith('Answer to the question: …'))
+  expect(capability).toHaveBeenCalledExactlyOnceWith({op:'product.answer',chatId:'a',interactionId:'q-plan-1',
+    text:'Make the test like this. What entropy is and when it grows.\nTopics: Definition; Carnot cycle.\nQuestions: 5. Types: one answer, open answer.\nAlso: harder'})
+})
+
+it('says when a test will rest on the agent’s own knowledge, and cancels it',async()=>{
+  vi.mocked(capability).mockResolvedValue({kind:'ok'})
+  const item=planned()
+  if (item.kind !== 'question' || !item.plan) {throw new Error('A plan was expected.')}
+  render(<Requests chatId="a" decisions={{native:[],resolved:[],product:[{...item,plan:{...item.plan,knowledge:true}}]}} agent="Codex" onDecision={vi.fn()}/>)
+  expect(screen.getByText(/Codex’s own knowledge/u)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Cancel'}))
+  await waitFor(()=>expect(capability).toHaveBeenCalledExactlyOnceWith({op:'product.answer',chatId:'a',interactionId:'q-plan-1',optionIndex:1}))
 })

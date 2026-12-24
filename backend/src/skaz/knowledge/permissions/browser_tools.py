@@ -132,7 +132,9 @@ class BrowserTools:
                 "(no second approval needed). Use AFTER search before claiming what a page "
                 "says; continue with "
                 "snapshot_id + next_offset, use find to jump, or follow a numbered same-site link. "
-                "Do NOT pass arbitrary URLs not returned by search. Copy passages[].cite "
+                "Do NOT pass arbitrary URLs not returned by search. Only while installing a skill or "
+                "connecting an app it also opens links the user sent and links printed on a page opened "
+                "in the same answer. Copy passages[].cite "
                 "(⟦w:...⟧) after claims.",
                 BrowserReadArgs, run=self.read, timeout_s=None, untrusted_result=True,
                 max_output_bytes=TEXT_MAX_OUTPUT_BYTES,

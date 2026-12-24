@@ -1,4 +1,4 @@
-"""Turn identity follows the BB receipt. Keep authored input, never the hidden prompt or output."""
+"""Turn identity follows the BB receipt. Keep authored input, never the hidden prompt."""
 from __future__ import annotations
 
 import hashlib
@@ -11,14 +11,17 @@ from pydantic import BaseModel, Field
 from ..api.chats import to_input
 from ..api.schemas_chats import KbMessageInput, KbOpenContext, KbSend
 from ..chats.context import BB_REPLY_CHECK
+from ..chats.history import record_question
 from ..chats.model import Message, TextPart
 from ..ids import material_timestamp
 from ..me import MeError
 from ..me.access import graph_store
 from ..me.adapters import accept_chat
 from ..me.experience import delivered
+from ..memory.switch import memory_enabled
 from ..study.bb_choice import confirm_choice, pending_choice
 from .bb_bindings import BbBindingConflict, BbChatBindings
+from .bb_files import file_store
 from .bb_me import BbMeEdits
 from .bb_models import (
     BbCheckDispatch,
@@ -159,6 +162,11 @@ def turn_inputs(bindings: BbChatBindings, request: BbTurnInputs) -> TurnInputs:
         files.setdefault(item["request_id"].lower(), []).append(
             TurnFile(id=item["id"], name=basename or item["title"]),
         )
+    store_of_files = file_store(bindings.kb)
+    for row in rows:
+        for item_id in BbSavedInput.model_validate_json(row["user_input"]).attachments:
+            if (sent := store_of_files.get(item_id)) is not None:
+                files.setdefault(row["request_id"].lower(), []).append(TurnFile(id=sent.id, name=sent.name))
     ids: dict[str, list[str]] = {}
     if blocks:
         from ..study.store import StudyStore
@@ -219,6 +227,8 @@ def guard_dispatch(connection: sqlite3.Connection, bindings: BbChatBindings, cha
             "confirmed_study = ? "
             "WHERE id = ? AND dispatched_at IS NULL", (now, me_epoch, learn, confirmed, row["id"]),
         )
+        record_question(connection, chat_id, row["request_id"], now, _saved_input(row).text,
+                        remember=memory_enabled(bindings.kb))
 
 
 def check_dispatch(bindings: BbChatBindings, request: BbCheckDispatch,
@@ -266,7 +276,7 @@ def _question(row: sqlite3.Row) -> Message:
 
 
 def complete_turn(bindings: BbChatBindings, request: BbComplete) -> None:
-    """Only Electron's confirmed final answer can teach Me. Do not retain another copy of the answer."""
+    """Only Electron's confirmed final answer can teach Me. ``bb_history`` keeps its text for later chats."""
     with bindings.kb.db.write() as connection:
         bound = bindings.resolve(connection, request)
         row = connection.execute(

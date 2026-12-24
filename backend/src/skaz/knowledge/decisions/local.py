@@ -1,6 +1,7 @@
-"""The local decision layer: a pinned ``llama-server`` build and a pinned GGUF model, on this Mac only.
+"""The local decision layer: a pinned ``llama-server`` build and one of a few pinned GGUF models.
 
-Nothing is downloaded until the user asks (``download``). Files go to
+Everything runs on this Mac. The user picks the model (``select``); each model names the server build
+it was measured with. Nothing is downloaded until the user asks (``download``). Files go to
 ``<data_dir>/decisions/``: ``downloads/*.part`` while in flight (kept on cancel
 or network loss so the next attempt resumes), ``bin/<build>/`` for the
 unpacked server, ``models/<file>.gguf`` for the model. Every file is checked
@@ -24,7 +25,7 @@ import shutil
 import socket
 import tarfile
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -34,10 +35,10 @@ import httpx
 from ...local_models import MODEL_DOWNLOADS_OFF, model_downloads_refused
 from ...native_io import disk_call
 from ..processes import CHILDREN
-from .llama import LlamaClient, LocalMode
+from .llama import TOO_SLOW, LlamaClient, LocalMode
 from .policy import Thresholds, apply_thresholds
 from .protocol import Answer, DeciderId, Question, Undecided
-from .systemone import DecisionObserver, _primitive
+from .systemone import DecisionObserver, primitive_of
 
 LocalState = Literal["not_downloaded", "downloading", "failed", "ready", "running"]
 FailReason = Literal["no_space", "no_network", "checksum", "start_failed"]
@@ -77,10 +78,13 @@ class LocalModel:
     mode: LocalMode
     thresholds: Thresholds
     context: int
+    server: ServerBuild
+    #: What sets it apart from the other choices, in one line for Settings.
+    summary: str = ""
 
 
-#: llama.cpp release b11624 (2026-10-14), macOS arm64 with Metal. MIT.
-LLAMA_SERVER = ServerBuild(
+#: llama.cpp release b11624 (2026-10-14), macOS arm64 with Metal. MIT. Kept for the Qwen model.
+LLAMA_SERVER_B11624 = ServerBuild(
     build="b11624",
     archive=PinnedAsset(
         name="llama-b11624-bin-macos-arm64.tar.gz",
@@ -92,12 +96,68 @@ LLAMA_SERVER = ServerBuild(
     license="MIT",
 )
 
-#: Chosen by ``scripts/decisions_benchmark.py`` on the authored decision set (D1 spike gate).
-#: User decision B9: threshold 0.7 for choice and yes/no. Held-out (80 questions): 100% correct
-#: on answered at 91% coverage; at 0.5 it was 96% at 96%, and every wrong answer had p < 0.57.
-#: A wrong merge damages the wiki for good, so the doubtful 9% go to the writing model.
-#: The score threshold is not measured (no score questions in the set).
-LOCAL_MODEL = LocalModel(
+#: llama.cpp release b13648 (2026-12-23), macOS arm64 with Metal. MIT. b11624 can't load T-Decision.
+LLAMA_SERVER = ServerBuild(
+    build="b13648",
+    archive=PinnedAsset(
+        name="llama-b13648-bin-macos-arm64.tar.gz",
+        url="https://github.com/ggml-org/llama.cpp/releases/download/b13648/llama-b13648-bin-macos-arm64.tar.gz",
+        sha256="b018aafe003acfcca9726da6322c3f16ca87c0e4416f6f271eefef20d838d94f",
+        size=17_904_637,
+    ),
+    executable="llama-b13648/llama-server",
+    license="MIT",
+)
+
+# Measured on 2026-12-23 with ``scripts/decisions_benchmark.py`` on an M3 with 16 GB: 228 authored
+# questions in Russian and English. They ask where a concept goes, what to read, whether two pages are
+# one, whether to link them, whether a statement follows from its source, whether a concept deserves a
+# page. Correct answers and median time of a question:
+#   T-Decision-1 4B  97% on held-out, 0.9 s     T-Decision-1 2B  95%, 0.3 s
+#   Qwen3.5 4B       83%, 1.0 s                 Julia-1          45%, 0.02 s (not offered)
+# User decision B9: threshold 0.7 for choice and yes/no; what is below it goes to the writing model. At
+# 0.7 the 2B model answered 98-99% correctly. The score threshold is not measured.
+_THRESHOLDS = Thresholds(choice=0.7, noul=0.7, score=0.5)
+
+T_DECISION_2B = LocalModel(
+    id="t-decision-1-2b-q4_k_m",
+    title="T-Decision-1 2B",
+    license="Apache-2.0",
+    homepage="https://huggingface.co/t-tech/T-Decision-1-2B",
+    asset=PinnedAsset(
+        name="T-Decision-1-2B-SystemOne-Q4_K_M.gguf",
+        url=("https://huggingface.co/zaharinea/T-Decision-1-2B-SystemOne-GGUF/resolve/"
+             "376b18e3c7c6e1850e63e4e54ef3fdfe54e7d759/T-Decision-1-2B-SystemOne-Q4_K_M.gguf"),
+        sha256="45a59e14b8e21fa6f5191b015fc062954df8a7d6ff5b2b22a837c1d1c63c42b3",
+        size=2_171_215_008,
+    ),
+    mode="native",
+    thresholds=_THRESHOLDS,
+    context=8192,
+    server=LLAMA_SERVER,
+    summary="Fast, Russian and English",
+)
+
+T_DECISION_4B = LocalModel(
+    id="t-decision-1-4b-q4_k_m",
+    title="T-Decision-1 4B",
+    license="Apache-2.0",
+    homepage="https://huggingface.co/t-tech/T-Decision-1-4B",
+    asset=PinnedAsset(
+        name="T-Decision-1-4B-SystemOne-Q4_K_M.gguf",
+        url=("https://huggingface.co/zaharinea/T-Decision-1-4B-SystemOne-GGUF/resolve/"
+             "1ee10d8c51bf67c8b29ca522c18043c047541ec3/T-Decision-1-4B-SystemOne-Q4_K_M.gguf"),
+        sha256="554c634637269ba5d29ecb5d1fa1d65a720cd269c078f73ac62029bb89b72645",
+        size=3_848_750_464,
+    ),
+    mode="native",
+    thresholds=_THRESHOLDS,
+    context=8192,
+    server=LLAMA_SERVER,
+    summary="Slightly more accurate, about three times slower",
+)
+
+QWEN_4B = LocalModel(
     id="qwen3.5-4b-q4_k_m",
     title="Qwen3.5 4B (Q4_K_M)",
     license="Apache-2.0",
@@ -109,9 +169,15 @@ LOCAL_MODEL = LocalModel(
         size=2_740_937_888,
     ),
     mode="labels",
-    thresholds=Thresholds(choice=0.7, noul=0.7, score=0.5),
+    thresholds=_THRESHOLDS,
     context=8192,
+    server=LLAMA_SERVER_B11624,
+    summary="The earlier model, less accurate",
 )
+
+#: In the order Settings shows them; the first is the one SKAZ suggests.
+LOCAL_MODELS: tuple[LocalModel, ...] = (T_DECISION_2B, T_DECISION_4B, QWEN_4B)
+LOCAL_MODEL = T_DECISION_2B
 
 FAIL_MESSAGES: dict[FailReason, str] = {
     "no_space": "Not enough free disk space for the local decision model.",
@@ -179,7 +245,6 @@ class LlamaServerManager:
         http: httpx.AsyncClient,
         *,
         model: LocalModel = LOCAL_MODEL,
-        server: ServerBuild = LLAMA_SERVER,
         idle_s: float = DEFAULT_IDLE_S,
         start_timeout_s: float = DEFAULT_START_TIMEOUT_S,
         launcher: Launcher | None = None,
@@ -188,7 +253,6 @@ class LlamaServerManager:
         self.root = root
         self.http = http
         self.model = model
-        self.server = server
         self.idle_s = idle_s
         self.start_timeout_s = start_timeout_s
         self._launch = launcher or _default_launch
@@ -197,11 +261,30 @@ class LlamaServerManager:
         self._downloaded = 0
         self._failure: _DownloadFailed | None = None
         self._process: asyncio.subprocess.Process | None = None
+        #: The same process until it answers: whoever stops the model stops one that still loads.
+        self._loading: asyncio.subprocess.Process | None = None
+        self._asking = 0
         self._base_url: str | None = None
         self._api_key: str | None = None
         self._idle_task: asyncio.Task[None] | None = None
         self._start_lock = asyncio.Lock()
         self._closed = False
+
+    # -- the model ----------------------------------------------------------
+
+    @property
+    def server(self) -> ServerBuild:
+        return self.model.server
+
+    async def select(self, model: LocalModel) -> None:
+        """Use ``model`` from now on. Files of the previous one stay until the user removes them."""
+        if model.id == self.model.id:
+            return
+        await self.cancel()
+        await self.stop()  # one that still loads, too: nobody waits for it
+        async with self._start_lock:
+            await self.stop()
+            self.model = model
 
     # -- paths --------------------------------------------------------------
 
@@ -234,8 +317,16 @@ class LlamaServerManager:
     def _server_installed(self) -> bool:
         return self._verified(self.server_dir, self.server.archive.sha256) and self.executable.is_file()
 
+    def has_model(self, model: LocalModel) -> bool:
+        """A file cut short later counts as missing: it would never start, and Download brings it back."""
+        path = self.root / "models" / model.asset.name
+        try:
+            return self._verified(path, model.asset.sha256) and path.stat().st_size == model.asset.size
+        except OSError:
+            return False
+
     def _model_installed(self) -> bool:
-        return self._verified(self.model_path, self.model.asset.sha256)
+        return self.has_model(self.model)
 
     def installed(self) -> bool:
         return self._server_installed() and self._model_installed()
@@ -326,6 +417,22 @@ class LlamaServerManager:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         self._failure = None
+        return self.status()
+
+    async def remove(self, model: LocalModel) -> LocalStatus:
+        """Remove one model, and its server build once no other downloaded model needs it."""
+        if model.id == self.model.id:
+            await self.cancel()
+            await self.stop()
+        path = self.root / "models" / model.asset.name
+        for leftover in (path, self._marker(path), self._partial(model.asset)):
+            await disk_call(leftover.unlink, True)
+        build = model.server.build
+        if not any(self.has_model(other) for other in LOCAL_MODELS if other.server.build == build):
+            server_dir = self.root / "bin" / build
+            await disk_call(shutil.rmtree, server_dir, True)
+            await disk_call(self._marker(server_dir).unlink, True)
+        self._downloaded = 0
         return self.status()
 
     async def delete(self) -> LocalStatus:
@@ -450,6 +557,10 @@ class LlamaServerManager:
         api_key = secrets.token_urlsafe(24)
         argv = [str(self.executable), "-m", str(self.model_path), "--host", "127.0.0.1", "--port", str(port),
                 "--no-webui", "-np", "1", "-c", str(self.model.context)]
+        if self.model.mode == "native":
+            # A decision model reads the whole question in one batch; the default of 512 tokens refuses
+            # a passage of a page.
+            argv += ["-b", str(self.model.context), "-ub", str(self.model.context)]
         env = {key: value for key, value in os.environ.items() if not key.startswith("LLAMA_")}
         env["LLAMA_ARG_API_KEY"] = api_key
         log = self.root / "llama-server.log"
@@ -462,31 +573,54 @@ class LlamaServerManager:
             raise LocalUnavailable(self._failure.message) from error
         # Registered from launch on: quitting while the model still loads must stop it too.
         CHILDREN.add(process, group=False)
-        base = f"http://127.0.0.1:{port}"
+        self._loading = process
+        try:
+            if await self._healthy(process, f"http://127.0.0.1:{port}"):
+                self._process, self._base_url, self._api_key = process, f"http://127.0.0.1:{port}", api_key
+                self.touch()
+                return
+        finally:  # also when the wiki job that asked was cancelled
+            stopped = self._loading is not process
+            if not stopped:
+                self._loading = None
+            if self._process is not process:
+                await _terminate(process)
+        if stopped:
+            raise LocalUnavailable("The local decision model was stopped.")
+        self._failure = _DownloadFailed("start_failed")
+        raise LocalUnavailable(FAIL_MESSAGES["start_failed"])
+
+    async def _healthy(self, process: asyncio.subprocess.Process, base: str) -> bool:
         deadline = time.monotonic() + self.start_timeout_s
-        while True:
-            if process.returncode is not None:
-                break
+        while process.returncode is None and self._loading is process:
             try:
                 if (await self.http.get(f"{base}/health", timeout=2.0)).status_code == 200:
-                    self._process, self._base_url, self._api_key = process, base, api_key
-                    self.touch()
-                    return
+                    return self._loading is process
             except httpx.HTTPError:
                 pass
             if time.monotonic() > deadline:
                 break
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(process.wait(), timeout=0.25)
-        await _terminate(process)
-        self._failure = _DownloadFailed("start_failed")
-        raise LocalUnavailable(FAIL_MESSAGES["start_failed"])
+        return False
+
+    @contextlib.contextmanager
+    def asking(self) -> Iterator[None]:
+        """While questions are answered the server is not idle, however long they take."""
+        self._asking += 1
+        self.touch()
+        try:
+            yield
+        finally:
+            self._asking -= 1
+            self.touch()
 
     def touch(self) -> None:
         """Restart the idle timer after a question."""
         if self._idle_task is not None:
             self._idle_task.cancel()
-        if self.running and self.idle_s > 0:
+            self._idle_task = None
+        if self.running and self.idle_s > 0 and not self._asking:
             self._idle_task = asyncio.create_task(self._stop_when_idle(), name="decisions-idle")
 
     async def _stop_when_idle(self) -> None:
@@ -498,9 +632,11 @@ class LlamaServerManager:
         idle, self._idle_task = self._idle_task, None
         if idle is not None and idle is not asyncio.current_task():
             idle.cancel()
+        loading, self._loading = self._loading, None
         process, self._process, self._base_url, self._api_key = self._process, None, None, None
-        if process is not None:
-            await _terminate(process)
+        for one in (loading, process):
+            if one is not None:
+                await _terminate(one)
 
     async def aclose(self) -> None:
         """App shutdown: cancel the download and stop the server."""
@@ -516,10 +652,12 @@ class LlamaServerManager:
         if self._idle_task is not None:
             self._idle_task.cancel()
             self._idle_task = None
+        loading, self._loading = self._loading, None
         process, self._process, self._base_url, self._api_key = self._process, None, None, None
-        if process is not None and process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                process.kill()
+        for one in (loading, process):
+            if one is not None and one.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    one.kill()
 
 
 async def _terminate(process: asyncio.subprocess.Process) -> None:
@@ -565,13 +703,17 @@ class LocalDecider:
         except LocalUnavailable as error:
             answers: list[Answer] = [Undecided(error.message, transient=True) for _ in questions]
         else:
-            raw = await self.client.answer(base_url, questions, mode=self.manager.model.mode, api_key=api_key)
-            self.manager.touch()
+            with self.manager.asking():
+                raw = await self.client.answer(base_url, questions, mode=self.manager.model.mode,
+                                               api_key=api_key)
+            if any(isinstance(answer, Undecided) and answer.reason == TOO_SLOW for answer in raw):
+                await self.manager.stop()  # it hangs: the next step gets a fresh one
             thresholds = self.manager.model.thresholds
             answers = [apply_thresholds(question, answer, thresholds)
                        for question, answer in zip(questions, raw, strict=True)]
         if self._observer is not None:
-            elapsed = int((time.monotonic() - started) * 1000)
+            # The time of one question: a wiki job asks a hundred of them together.
+            elapsed = int((time.monotonic() - started) * 1000 / max(1, len(questions)))
             for question, answer in zip(questions, answers, strict=True):
-                self._observer(self.id, _primitive(question), answer, elapsed)
+                self._observer(self.id, primitive_of(question), answer, elapsed)
         return answers

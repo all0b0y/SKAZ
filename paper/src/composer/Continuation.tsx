@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, go, Icon, invalidate } from '../core'
+import { api, Icon, invalidate } from '../core'
 import { AnimalLoader } from '../shared/AnimalLoader'
 import type { BbChatSnapshot } from '../types'
 import type { Choice } from './Picker'
 import { blank, draftStore, offerDrafts, populated } from './drafts'
 import { engines } from './models'
+import { useNewDraftKey, useOpenChat } from '../chats/beside'
 
 declare global {
   interface WindowEventMap {
@@ -27,6 +28,8 @@ export function Continuation({chat, choice, verified, busy, onStop, close, lock}
   const [attempt,retry] = useState(0)
   const [working,wait] = useState(false)
   const live = useRef(true)
+  const open = useOpenChat()
+  const draftKey = useNewDraftKey()
   const retained = useRef<{key:string,id:string}>()
   const blocked = busy || chat.state === 'answering' || chat.waiting_for_user
   useEffect(() => {
@@ -65,7 +68,7 @@ export function Continuation({chat, choice, verified, busy, onStop, close, lock}
       await offerDrafts(chat.id,response.chatId)
       invalidate('chats')
       if (!live.current) {return}
-      go('chats',{c:response.chatId})
+      open(response.chatId)
       window.dispatchEvent(new CustomEvent('paper:continuation',{detail:{chatId:chat.id,nextChatId:response.chatId}}))
       close()
     } catch (error) {fail(error instanceof Error ? error.message : 'The agent did not change.')}
@@ -73,13 +76,13 @@ export function Continuation({chat, choice, verified, busy, onStop, close, lock}
   }
   async function separate() {
     if (!verified || working || chat.archived) {return}
-    const store = draftStore('new')
+    const store = draftStore(draftKey)
     await store.load()
     const {current,recovered,pending} = store.read()
     if (!live.current) {return}
     if (pending) {fail('Wait for your first message in New chat to finish.'); return}
     store.patch({choice,current:blank,focus:undefined,recovered:populated(current) ? [current,...recovered] : recovered})
-    go('chats')
+    open()
     close()
   }
   return <section className="pk-continue" aria-label="Change agent">

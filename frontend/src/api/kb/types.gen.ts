@@ -965,6 +965,11 @@ export interface KbChatExport {
   content: string;
 }
 
+/** Settings → Me: whether agents may look things up in the user's other chats. */
+export interface KbChatHistory {
+  enabled: boolean;
+}
+
 /** A choice made in the New chat field before the chat exists (models screen v2). */
 export interface KbChatLastChoice {
   engine: "codex" | "claude_code" | "hermes" | "opencode";
@@ -1174,6 +1179,17 @@ export interface KbClips {
   clips: Array<KbClip>;
 }
 
+export interface KbCloudDecisionModel {
+  id: string;
+  name: string;
+  price: number | null;
+  context: number;
+}
+
+export interface KbCloudDecisionModels {
+  models: Array<KbCloudDecisionModel>;
+}
+
 /** Parallel node columns and edges as pairs of zero-based indexes into those columns. */
 export interface KbCompactGraph {
   ids: Array<string>;
@@ -1304,9 +1320,18 @@ export interface KbDatedMaterials {
   next_cursor: string | null;
 }
 
+/** A model of an agent the user signed in to that makes the decisions. */
+export interface KbDecisionAgent {
+  engine: "codex" | "claude_code" | "hermes" | "opencode";
+  model?: string | null;
+  effort?: string | null;
+}
+
 export interface KbDecisionProviderUpdate {
-  provider: "off" | "openrouter_jev" | "local";
+  provider: "off" | "openrouter_jev" | "local" | "subscription";
   cloud_consent?: boolean | null;
+  cloud_model?: string | null;
+  agent?: KbDecisionAgent | null;
 }
 
 export interface KbDecisionStats {
@@ -1315,7 +1340,7 @@ export interface KbDecisionStats {
 }
 
 export interface KbDecisionTest {
-  provider: "off" | "openrouter_jev" | "local";
+  provider: "off" | "openrouter_jev" | "local" | "subscription";
   decided: boolean;
   answer: string | null;
   probability: number | null;
@@ -1324,11 +1349,13 @@ export interface KbDecisionTest {
 }
 
 export interface KbDecisions {
-  provider: "off" | "openrouter_jev" | "local";
+  provider: "off" | "openrouter_jev" | "local" | "subscription";
   cloud_consent: boolean;
   openrouter_key: boolean;
   cloud_model: string;
   local: KbLocalDecisions;
+  local_models: Array<KbLocalDecisionModel>;
+  agent: KbDecisionAgent | null;
   stats: KbDecisionStats;
 }
 
@@ -1344,6 +1371,7 @@ export interface KbDeckRequest {
   title?: string | null;
   make?: "deck" | "test";
   instruction?: string | null;
+  plan?: KbTestPlan | null;
 }
 
 export interface KbDeckStudy {
@@ -1785,7 +1813,7 @@ export interface KbFunnelRun {
   created_at: string;
   updated_at: string;
   decision_choices: Array<"download_local" | "openrouter_jev">;
-  decision_provider: "local" | "openrouter_jev" | null;
+  decision_provider: "local" | "openrouter_jev" | "subscription" | null;
   retry_at: string | null;
   area_id: string | null;
   plan: Array<KbSearchPlanItem>;
@@ -2062,7 +2090,7 @@ export interface KbJob {
   kind: "ingest" | "refresh" | "recheck" | "connections" | "folder_overview" | "corrections" | "export" | "deck";
   material_id: string | null;
   state: "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted" | "paused";
-  step: "reading" | "checking_recognition" | "writing_notes" | "concepts" | "saving" | "done" | "checking_discrepancies" | "finding_connections" | "rechecking" | "writing_overview" | "exporting" | null;
+  step: "reading" | "checking_recognition" | "writing_notes" | "concepts" | "saving" | "done" | "checking_statements" | "checking_discrepancies" | "finding_connections" | "rechecking" | "writing_overview" | "exporting" | null;
   label: string;
   error: string | null;
   error_code: string | null;
@@ -2092,6 +2120,10 @@ export interface KbJobProgress {
   concepts_created: number;
   concepts_updated: number;
   notes_sections?: number;
+  statements_checked?: number;
+  statements_unsupported?: number;
+  concepts_joined?: number;
+  concepts_not_explained?: number;
 }
 
 /** One background job for the Explore progress line and the tray status item. */
@@ -2206,7 +2238,7 @@ export interface KbLinkCheck {
   created_at: string;
   updated_at: string;
   decision_choices: Array<"download_local" | "openrouter_jev">;
-  decision_provider: "local" | "openrouter_jev" | null;
+  decision_provider: "local" | "openrouter_jev" | "subscription" | null;
   retry_at: string | null;
   observations: Array<KbLinkObservation>;
 }
@@ -2254,6 +2286,21 @@ export interface KbLivePartial {
   speaker: string | null;
   text: string;
   translation: string;
+}
+
+export interface KbLocalDecisionChoice {
+  model: string;
+}
+
+/** A decision model the user can choose for this Mac. */
+export interface KbLocalDecisionModel {
+  id: string;
+  title: string;
+  summary: string;
+  license: string;
+  url: string;
+  size_bytes: number;
+  downloaded: boolean;
 }
 
 export interface KbLocalDecisions {
@@ -2508,6 +2555,41 @@ export interface KbMeVersions {
   versions: Array<KbMeVersion>;
 }
 
+export interface KbMemory {
+  enabled: boolean;
+  facts: Array<KbMemoryFact>;
+  episodes: number;
+  waiting: number;
+  problem: string | null;
+  nights: Array<KbMemoryNight>;
+  agent: KbStudyAgent | null;
+}
+
+export interface KbMemoryChange {
+  change: "merged" | "replaced" | "erased" | "habit";
+  text: string;
+}
+
+export interface KbMemoryFact {
+  id: number;
+  kind: "fact" | "rule" | "plan" | "habit";
+  text: string;
+  was: string;
+  said_at: string;
+  ends_on: string | null;
+  quote: string;
+  chat_id: string;
+  chat_title: string;
+  chats: number;
+}
+
+export interface KbMemoryNight {
+  id: number;
+  at: string;
+  undone: boolean;
+  changes: Array<KbMemoryChange>;
+}
+
 /** An agent's change of «Я» (N6): «Remembered: …» / «Updated skill "…"» with Undo (``POST /kb/me/edits/{edit_id}/undo``); ``undone`` once it was undone. */
 export interface KbMemoryPart {
   type: "memory";
@@ -2517,6 +2599,11 @@ export interface KbMemoryPart {
   action: "create" | "append" | "replace" | "delete";
   summary: string;
   undone: boolean;
+}
+
+export interface KbMemoryPatch {
+  enabled?: boolean | null;
+  agent?: KbStudyAgent | null;
 }
 
 export interface KbMentions {
@@ -2789,6 +2876,7 @@ export interface KbPageVersion {
   summary: string;
   added: Array<string>;
   removed: Array<string>;
+  materials: Array<KbSourceKept>;
 }
 
 export interface KbPaidAccess {
@@ -3072,7 +3160,7 @@ export interface KbRepeatCheck {
   created_at: string;
   updated_at: string;
   decision_choices: Array<"download_local" | "openrouter_jev">;
-  decision_provider: "local" | "openrouter_jev" | null;
+  decision_provider: "local" | "openrouter_jev" | "subscription" | null;
   retry_at: string | null;
   area_id: string;
   materials_checked: number;
@@ -3864,6 +3952,19 @@ export interface KbTableCell {
   rect: KbClipRect;
 }
 
+/** What a test will be about, shown and changed before its questions are written. */
+export interface KbTestPlan {
+  about: string;
+  topics: Array<string>;
+  count: number;
+  types: Array<"choice" | "multi" | "short" | "open">;
+}
+
+export interface KbTestPlanView {
+  title: string;
+  plan: KbTestPlan;
+}
+
 /** V4 disclosure marker when the user explicitly sent with text only. */
 export interface KbTextOnlyPart {
   type: "text_only";
@@ -4083,7 +4184,7 @@ export interface KbWeeklyCheck {
   created_at: string;
   updated_at: string;
   decision_choices: Array<"download_local" | "openrouter_jev">;
-  decision_provider: "local" | "openrouter_jev" | null;
+  decision_provider: "local" | "openrouter_jev" | "subscription" | null;
   retry_at: string | null;
   trigger: "manual" | "scheduled" | "missed_week";
   candidates_waiting: number;
@@ -4740,9 +4841,16 @@ export interface KbEndpoints {
     response: KbDecisions;
     status: 200;
   };
-  "DELETE /kb/decisions/local": {
+  "GET /kb/decisions/cloud-models": {
     path: Record<string, never>;
     query: Record<string, never>;
+    body: never;
+    response: KbCloudDecisionModels;
+    status: 200;
+  };
+  "DELETE /kb/decisions/local": {
+    path: Record<string, never>;
+    query: { model?: string | null };
     body: never;
     response: KbDecisions;
     status: 200;
@@ -4760,6 +4868,13 @@ export interface KbEndpoints {
     body: never;
     response: KbDecisions;
     status: 202;
+  };
+  "PUT /kb/decisions/local/model": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbLocalDecisionChoice;
+    response: KbDecisions;
+    status: 200;
   };
   "PUT /kb/decisions/provider": {
     path: Record<string, never>;
@@ -5853,6 +5968,34 @@ export interface KbEndpoints {
     response: KbMeSkillDetail;
     status: 200;
   };
+  "GET /kb/memory": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: KbMemory;
+    status: 200;
+  };
+  "PATCH /kb/memory": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbMemoryPatch;
+    response: KbMemory;
+    status: 200;
+  };
+  "DELETE /kb/memory/facts/{fact_id}": {
+    path: { fact_id: number };
+    query: Record<string, never>;
+    body: never;
+    response: void;
+    status: 204;
+  };
+  "POST /kb/memory/nights/{night_id}/undo": {
+    path: { night_id: number };
+    query: Record<string, never>;
+    body: never;
+    response: KbMemory;
+    status: 200;
+  };
   "GET /kb/mentions": {
     path: Record<string, never>;
     query: { q?: string; limit?: number };
@@ -6005,6 +6148,20 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbAbout;
+    status: 200;
+  };
+  "GET /kb/settings/chat-history": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: KbChatHistory;
+    status: 200;
+  };
+  "PUT /kb/settings/chat-history": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbChatHistory;
+    response: KbChatHistory;
     status: 200;
   };
   "GET /kb/settings/health": {
@@ -6307,6 +6464,13 @@ export interface KbEndpoints {
     body: KbDeckRequest;
     response: KbJob;
     status: 202;
+  };
+  "POST /kb/study/decks/plan": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbDeckRequest;
+    response: KbTestPlanView;
+    status: 200;
   };
   "POST /kb/study/decks/preview": {
     path: Record<string, never>;

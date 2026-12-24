@@ -1,6 +1,9 @@
 import { count, record } from './capabilityValues';
 import { normalizeSkazToolName } from './materialActivity';
 
+/** How much of SKAZ's own guides reached the conversation: the block catalog and the skills. */
+const guides = new Map([['skaz_answer_blocks', 'blocks'], ['skaz_skill_read', 'skills']]);
+
 export type ChatUsageSink = (items: Array<{ metric: string; count: number }>) => void;
 
 /** Provider-reported usage only. Never infer token counts from character counts
@@ -35,14 +38,15 @@ export function recordChatUsage(event: unknown, provider: string, sink: ChatUsag
     const routed = record(record(item.result)?.metadata)?.toolCalls;
     for (const raw of Array.isArray(routed) ? routed : [item]) {
       const call = record(raw);
-      if (call?.status !== 'completed' || typeof call.tool !== 'string' || normalizeSkazToolName(call.tool) !== 'skaz_answer_blocks') { continue; }
+      const guide = typeof call?.tool === 'string' ? guides.get(normalizeSkazToolName(call.tool)) : undefined;
+      if (call?.status !== 'completed' || !guide) { continue; }
       const result = record(call.result);
       if (result?.isError || result?.is_error) { continue; }
       const content = result?.content ?? call.result;
       const body = Array.isArray(content) ? content.map(block => record(block)?.text) : [result?.text ?? content];
       let characters = 0;
       for (const text of body) { if (typeof text === 'string') { characters += text.length; } }
-      if (characters) { add('blocks', characters); }
+      if (characters) { add(guide, characters); }
     }
   }
   if (batch.length) { sink(batch); }

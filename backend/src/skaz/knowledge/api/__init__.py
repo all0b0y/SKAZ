@@ -25,6 +25,7 @@ from . import (
     material_activity,
     materials,
     me,
+    memory,
     mentions,
     notifications,
     paper_explore,
@@ -99,4 +100,5 @@ ROUTERS: tuple[APIRouter, ...] = (
     study_library.router,
     material_activity.router,
     background_api.router,
+    memory.router,
 )

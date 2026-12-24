@@ -26,6 +26,7 @@ from ..permissions.source_scope import UNCLEAR_LEFT_OUT, SourceScope
 from ..permissions.store import RunRef
 from .checks import CardIn, QuestionIn
 from .history import MAX_RESULT_BYTES, Wanted, mistakes, past_questions, wanted
+from .plan import MAX_QUESTIONS, PlanApproval, PlanTestArgs
 from .scheduling import Mode
 from .service import StudyService
 from .unclear import scoped_unclear_items
@@ -43,8 +44,10 @@ STUDY_TOOL_NAMES = (
     "skaz_study_past_questions",
     "skaz_study_mistakes",
 )
+#: Only where the user can answer on a card: a BB chat.
+PLAN_TOOL = "skaz_study_plan_test"
+BB_STUDY_TOOL_NAMES = (*STUDY_TOOL_NAMES, PLAN_TOOL)
 MAX_CARDS = 60
-MAX_QUESTIONS = 40
 MAX_HISTORY_ITEMS = 100
 #: ``skaz_study_past_questions`` / ``skaz_study_mistakes``: left out because of the chat's sources.
 HISTORY_LEFT_OUT = ("{count} item(s) rest on sources the user excluded from this chat or that are outside "
@@ -157,9 +160,11 @@ class ChatScopes(Protocol):
 
 class StudyTools:
     def __init__(self, study: StudyService, runs: Callable[[str], RunRef | None], *,
-                 bb: bool = False, consent: StudyConsent | None = None) -> None:
+                 bb: bool = False, consent: StudyConsent | None = None,
+                 plans: PlanApproval | None = None) -> None:
         self.study = study
         self.consent = consent
+        self.plans = plans
         self.runs = runs
         #: A BB chat: its run lookup reads the database, and a made deck or test goes to Study at once.
         self.bb = bb
@@ -197,7 +202,24 @@ class StudyTools:
                 "answers on their own and may ask you anything meanwhile. Saving it to Study is the user's "
                 "choice in the block. The result lists items that were dropped and why."
             )
+        first = (f"First agree what the test is about with {PLAN_TOOL}, then write it by the approved plan. "
+                 if self.plans is not None else "")
+        plan = () if self.plans is None else (
+            SkazTool(
+                PLAN_TOOL,
+                "Show the user what a test will be about before you write any question: one sentence, the "
+                "topics, how many questions and of which types. The user approves it, changes it or "
+                "cancels on a card, and you wait. Read the sources first, so that every topic is really in "
+                "them. On approval write the test at once with skaz_study_make_test, following the user's "
+                "changes. A request to make a test is not yet its approval; skip the plan only when the user "
+                "says to. Not for flashcards.",
+                PlanTestArgs,
+                run=self._run(self._plan_test),
+                timeout_s=None,
+            ),
+        )
         return (
+            *plan,
             SkazTool(
                 "skaz_study_make_deck",
                 "Make flashcards from the user's materials or wiki pages and show them in the chat. Each "
@@ -215,8 +237,8 @@ class StudyTools:
             SkazTool(
                 "skaz_study_make_test",
                 "Make a test (choice, multi, short or open questions, as the user asked) and show it in the "
-                "chat. Every source-backed right answer (basis 'source', the default) needs a citation with "
-                "a verbatim quote; wrong options are yours and are shown as made up by you. "
+                "chat. " + first + "Every source-backed right answer (basis 'source', the default) needs a "
+                "citation with a verbatim quote; wrong options are yours and are shown as made up by you. "
                 + knowledge + "Questions from agent knowledge are shown as 'Not based on your materials'. "
                 "Missing materials, missing quotes or search errors never turn this on. Choice and short "
                 "answers are checked by SKAZ; open answers are checked by you later against the open "
@@ -306,8 +328,16 @@ class StudyTools:
             **await self._saved(made.block.id, bool(made.dropped)),
         }
 
+    async def _plan_test(self, ref: RunRef | None, args: PlanTestArgs) -> dict[str, Any]:
+        assert ref is not None and self.plans is not None
+        return await self.plans.ask(ref, args)
+
     async def _make_test(self, ref: RunRef | None, args: MakeTestArgs) -> dict[str, Any]:
         assert ref is not None
+        if self.plans is not None and not await self.plans.allows(
+                ref, await disk_call(self.study.turn_user_request, ref)):
+            raise ToolInputError(f"Test not created. The user has not seen its plan yet: call {PLAN_TOOL} "
+                                 "first, then send these questions again, changed to fit the approved plan.")
         consent = self.bb and any(q.basis == "agent" for q in args.questions)
         if consent:
             choice = await self.consent.approve(ref, args.title) if self.consent else "unavailable"

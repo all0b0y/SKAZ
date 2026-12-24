@@ -1,9 +1,9 @@
 """Private Electron-main contracts for BB chat bindings and activations."""
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, Base64Bytes, BaseModel, ConfigDict, Field, model_validator
 
 from ..api.schemas_chats import KbDiscussFinding, KbMessageInput, KbSend
 from ..api.schemas_search import KbChatSearchRulesUpdate
@@ -176,6 +176,28 @@ class BbSavedInput(KbMessageInput):
     sources_revision: Revision | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
+class BbAddFile(_Input):
+    """A file from the user's disk by its path, or a pasted picture by its bytes."""
+
+    path: str | None = Field(default=None, min_length=1, max_length=4096)
+    name: str = Field(min_length=1, max_length=255, pattern=r"^[^/\\\x00-\x1f]+$")
+    expected_size: int | None = Field(default=None, gt=0)
+    data: Base64Bytes | None = Field(default=None, max_length=64 * 1024 * 1024, repr=False)
+
+    @model_validator(mode="after")
+    def one_source(self) -> Self:
+        if (self.path is None) == (self.data is None):
+            raise ValueError("Send a path or the bytes of the file.")
+        return self
+
+
+class BbFile(BaseModel):
+    id: str
+    name: str
+    size: int
+    kind: Literal["picture", "document", "material"]
+
+
 class BbPreview(_Context):
     chat_id: Identifier | None = None
     host_id: Identifier | None = None
@@ -245,6 +267,33 @@ class BbRelease(BbCheckDispatch):
 class BbComplete(BbCheckDispatch):
     answer_id: NativeId
     text: MessageText
+
+
+class BbHistoryAnswer(_Input):
+    """``question`` and ``asked_at``: only from a chat older than SKAZ's own copy."""
+
+    request_id: Identifier
+    text: str = Field(max_length=200_000)
+    question: MessageText | None = None
+    asked_at: AwareDatetime | None = None
+
+
+class BbHistory(BbThread):
+    """Answers BB still holds. ``partial``: more of this chat follows. ``whole``: all of it was read."""
+
+    answers: list[BbHistoryAnswer] = Field(max_length=200)
+    partial: bool = False
+    whole: bool = False
+
+
+class BbOpenChat(BaseModel):
+    chat_id: str
+    request_ids: list[str]
+    whole: bool
+
+
+class BbOpenChats(BaseModel):
+    chats: list[BbOpenChat]
 
 
 class BbSyncChat(_Input):

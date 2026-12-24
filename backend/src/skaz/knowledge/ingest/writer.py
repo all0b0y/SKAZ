@@ -25,13 +25,13 @@ from ..index import indexer
 from ..index.scanner import read_page
 from ..library.fsio import write_atomic
 from ..library.library import Library
-from ..library.names import numbered_name, validate_name
+from ..library.names import numbered_name
 from ..markdown.page import Block, PageDocument, PageFormatError, PageMeta, parse_page, render_page
 from ..markdown.text import name_key
 from ..service import KnowledgeService
 from ..store.records import PageRecord
 from .checks import CheckedBlock, connection_complete
-from .drafts import ConceptDraft, DraftSection, file_name
+from .drafts import ConceptDraft, DraftSection, page_name
 from .jobs import IngestScope
 from .matching import ConceptNames
 from .pages import (
@@ -287,7 +287,7 @@ class WikiWriter:
                     raise PageConflict("A matched concept changed during import. Retry the material.")
             else:
                 try:
-                    name = validate_name(file_name(target.draft.display_title))
+                    name = page_name(target.draft)
                 except NameRejected:
                     result.journal.append(f"A concept was skipped: its name can't be a file name "
                                           f"(“{target.draft.display_title[:60]}”).")

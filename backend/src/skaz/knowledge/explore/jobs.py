@@ -26,7 +26,7 @@ from ..errors import KnowledgeError, NotFound
 from ..ids import new_id, utc_now_ms
 from ..store.database import KnowledgeDatabase
 
-DecisionProvider = Literal["local", "openrouter_jev"]
+DecisionProvider = Literal["local", "openrouter_jev", "subscription"]
 
 #: Stop reason → job state (CONTRACT "Budget and checkpoint model").
 STATE_OF: dict[str, KbExploreJobState] = {

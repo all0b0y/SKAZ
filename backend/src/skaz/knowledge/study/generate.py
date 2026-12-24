@@ -28,6 +28,7 @@ from .checks import (
     clean_study_title,
 )
 from .format import DraftCard, Question
+from .plan import TestPlan
 
 DeckKind = Literal["qa", "cloze", "mix"]
 #: What the dialog makes: a deck of cards or a test.
@@ -60,6 +61,8 @@ class GeneratedCard:
 class GeneratedQuestion:
     source: str
     item: CheckedQuestion
+    #: Which topic of the plan it is on, from 0; ``None`` without a plan or when the agent didn't say.
+    topic: int | None = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,8 @@ class DeckRequest:
     make: StudyMake = "deck"
     #: The user's own words for the agent ("focus on dates"); never weakens the evidence rules.
     instruction: str = ""
+    #: A test's plan as the user approved it; ``None`` for a deck.
+    plan: TestPlan | None = None
 
 
 @dataclass(frozen=True)
@@ -85,7 +90,7 @@ class Preview:
         # The title can change without changing the cards shown to the user.
         request = self.request
         data = (sorted(request.sources), request.count, request.kind, request.make, request.instruction,
-                self.version, self.cards, self.questions)
+                request.plan, self.version, self.cards, self.questions)
         return f'"{hashlib.sha256(repr(data).encode()).hexdigest()}"'
 
 
@@ -266,7 +271,7 @@ def missed_cards(reader: MaterialReader, source: str, questions: Sequence[Questi
                            for c in item.cites if c.quote],
                 explanation=item.explanation,
             )
-            checked = check_card(reader, candidate, allow_agent=item.basis == "agent")
+            checked = check_card(reader, candidate, allow_agent=item.basis == "agent", written=True)
             draft = DraftCard(checked.question, checked.answer, checked.cites, checked.links,
                               checked.explanation, checked.basis)
             cards.append(GeneratedCard(source, "qa", draft))

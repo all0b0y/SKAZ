@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequenc
 from dataclasses import dataclass, field
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ...native_io import disk_call
 from ..agents.engine import AgentEngine, AgentTurn, Failed, TurnMessage
@@ -60,7 +60,7 @@ from .model import (
     SectionOut,
     parse_answer,
 )
-from .pages import match_key
+from .pages import description, match_key
 from .partial import PartialWikiBlock
 from .protocols import (
     ConceptUpdateHook,
@@ -72,8 +72,10 @@ from .protocols import (
     TopicRequest,
 )
 from .repetition import AnswerRun, LoopDetector, Looping
+from .selection import SelectionOut, place_concepts
 from .sources import DEFAULT_PART_BUDGET, ExclusionsUnreadable, IngestSource, load_source, split_parts
 from .stream import ItemStream
+from .support import ABOUT, Ask, Claim, Passages, SupportOut, already_said, judge
 from .writer import MAX_WRITE_ATTEMPTS, ConceptTarget, PageConflict, WikiWriter, WritePlan, WriteResult
 
 BLOCKED_KIND = "blocked_output"
@@ -83,6 +85,8 @@ SPEECH_KINDS = frozenset({"recording", "audio", "video", "video_link"})
 EXCERPT_CHARS = 300
 #: Fragments sent again before the resume point of a Notes continuation (WR2), for a smooth seam.
 RESUME_OVERLAP = 3
+#: Statements one line of the journal quotes at most.
+QUOTED_IN_JOURNAL = 30
 
 
 class IngestCancelled(Exception):
@@ -765,19 +769,24 @@ class IngestRun(NotesRun):
 
     async def _match(self, drafts: Sequence[ConceptDraft],
                      names: ConceptNames | None = None) -> list[ConceptTarget]:
-        """The decision layer per concept first; the undecided ones go to the agent together."""
-        decided: list[tuple[ConceptDraft, MatchDecision | None]] = []
-        waiting: list[tuple[int, list[Candidate], str]] = []
-        offered: list[frozenset[str]] = []
-        for draft in drafts:
-            if not any(block.kind == "from_source" for block in draft.blocks):
-                self.report.stats.dropped["concept_without_source"] += 1
-                continue
+        """The decision layer first; the concepts it leaves undecided go to the agent together."""
+        asked: list[tuple[ConceptDraft, list[Candidate]]] = []
+        sourced = [draft for draft in drafts if any(block.kind == "from_source" for block in draft.blocks)]
+        if len(sourced) < len(drafts):
+            kept = {id(draft) for draft in sourced}
+            # Their statements are in the count of what the source check left out.
+            await self._log("No page, because nothing written about them could be confirmed in the source: "
+                            + ", ".join(f"“{draft.display_title}”" for draft in drafts
+                                        if id(draft) not in kept) + ".")
+        for draft in sourced:
             if names is None:
                 names = await disk_call(ConceptNames, self.kb)
-            candidates = await disk_call(find_candidates, self.kb, draft, names)
-            offered.append(frozenset(candidate.page_id for candidate in candidates))
-            decision = await decide_locally(draft, candidates, self.decisions)
+            asked.append((draft, await disk_call(find_candidates, self.kb, draft, names)))
+        decided: list[tuple[ConceptDraft, MatchDecision | None]] = []
+        waiting: list[tuple[int, list[Candidate], str]] = []
+        offered = [frozenset(candidate.page_id for candidate in candidates) for _draft, candidates in asked]
+        for (draft, candidates), decision in zip(asked, await decide_locally(asked, self.decisions),
+                                                 strict=True):
             if isinstance(decision, AgentNeeded):
                 waiting.append((len(decided), candidates, decision.reason))
                 decided.append((draft, None))
@@ -795,6 +804,96 @@ class IngestRun(NotesRun):
             assert made is not None
             targets.append(ConceptTarget(draft, made.page_id, candidate_ids, made.note))
         return targets
+
+    # -- quality: support and selection ---------------------------------------
+
+    def _keeping(self, model: type[BaseModel]) -> Ask:
+        """Asks for one ``model``, and keeps the answer for a Retry or Continue, like the answers of the
+        concepts themselves. An unusable one isn't kept: the caller leaves its items unjudged, and a Retry
+        asks again."""
+        async def ask(instructions: str, prompt: str, schema: dict[str, Any]) -> str:
+            messages = [TurnMessage("user", prompt)]
+            if self.checkpoints is None:
+                return await self._ask(instructions, messages, schema)
+            key = step_key(instructions, messages, schema)
+            saved = await disk_call(self.checkpoints.get, key)
+            if saved is not None:
+                return saved
+            text = await self._ask(instructions, messages, schema)
+            with contextlib.suppress(AnswerInvalid):
+                parse_answer(text, model)
+                await disk_call(self.checkpoints.put, key, text)
+            return text
+
+        return ask
+
+    @staticmethod
+    def _named(statements: Sequence[tuple[ConceptDraft, CheckedBlock]]) -> str:
+        named = "; ".join(f"“{draft.display_title}: {description(block.text, 160)}”"
+                          for draft, block in statements[:QUOTED_IN_JOURNAL])
+        more = len(statements) - QUOTED_IN_JOURNAL
+        return named + (f" and {more} more." if more > 0 else ".")
+
+    async def _check_support(self, source: IngestSource, drafts: Sequence[ConceptDraft]) -> None:
+        """Leave out the statements that say more than the passages they cite (layer 4b)."""
+        passages = Passages(source.fragments)
+        blocks = [(draft, block) for draft in drafts for block in draft.blocks if block.kind == "from_source"]
+        if not blocks:
+            return
+        await self._step("checking_statements")
+        claims = [Claim(passages.of(block), ABOUT.format(name=draft.display_title, text=block.text))
+                  for draft, block in blocks]
+        verdicts = await judge(claims, self.decisions, self._keeping(SupportOut), self._log)
+        refused = [(draft, block) for (draft, block), verdict in zip(blocks, verdicts, strict=True)
+                   if verdict is False]
+        unsupported = {id(block) for _draft, block in refused}
+        if refused:
+            await self._log(f"The source doesn't say this, so it was left out: {self._named(refused)}")
+        for draft in drafts:
+            draft.blocks[:] = [block for block in draft.blocks if id(block) not in unsupported]
+        if unsupported:
+            self.report.stats.dropped["not_supported"] += len(unsupported)
+        await self._count(statements_checked=sum(verdict is not None for verdict in verdicts),
+                          statements_unchecked=sum(verdict is None for verdict in verdicts),
+                          statements_unsupported=len(unsupported))
+
+    async def _choose_pages(self, material: str, targets: list[ConceptTarget]) -> list[ConceptTarget]:
+        """New pages only for what the material explains; a detail joins the page it belongs to."""
+        drafts = [target.draft for target in targets]
+        existing = {index for index, target in enumerate(targets) if target.page_id is not None}
+        placed = await place_concepts(material, drafts, existing, self.decisions,
+                                      self._keeping(SelectionOut), self._log)
+        details = [(drafts[place.parent], target.draft, block)
+                   for target, place in zip(targets, placed, strict=True) if place.parent is not None
+                   for block in target.draft.blocks if block.kind == "from_source"]
+        repeats = await already_said(
+            [Claim("\n".join(item.text for item in parent.blocks if item.kind == "from_source"),
+                   ABOUT.format(name=draft.display_title, text=block.text))
+             for parent, draft, block in details], self.decisions)
+        repeated = {id(block) for (_, _, block), said in zip(details, repeats, strict=True) if said}
+        kept, joined, named = [], [], []
+        for target, place in zip(targets, placed, strict=True):
+            target.draft.blocks[:] = [block for block in target.draft.blocks if id(block) not in repeated]
+            title = target.draft.display_title
+            if place.parent is not None:
+                parent = drafts[place.parent]
+                said = " (already said there)" if not target.draft.blocks else ""
+                self._duplicates += parent.take_detail(target.draft)
+                joined.append(f"“{title}” → “{parent.display_title}”{said}")
+            elif place.place == "mention":
+                named.append(f"“{title}”")
+            else:
+                kept.append(target)
+        if joined:
+            await self._log(f"Details added to the page of a broader concept: {', '.join(joined)}.")
+        if repeated:
+            again = [(draft, block) for _parent, draft, block in details if id(block) in repeated]
+            await self._log(f"The page they join already says this, so it wasn't added again: "
+                            f"{self._named(again)}")
+        if named:
+            await self._log(f"Only named in the material, so no page: {', '.join(named)}.")
+        await self._count(concepts_joined=len(joined), concepts_not_explained=len(named))
+        return kept
 
     async def _save(self, plan: WritePlan) -> WriteResult:
         attempts = 0
@@ -880,13 +979,15 @@ class IngestRun(NotesRun):
         if self.scope != "notes":
             await self._step("concepts")
             drafts = await self._concepts(source, parts)
+            await self._check_support(source, drafts)
             if not self.write_notes and not any(block.kind == "from_source"
                                                for draft in drafts for block in draft.blocks):
                 if self.checkpoints is not None:
                     await disk_call(self.checkpoints.clear)
                 raise IngestFailed("No concept statement passed the source check, so nothing was saved. "
                                    "Retry.")
-            targets = await self._match(drafts)
+            await self._step("concepts")
+            targets = await self._choose_pages(source.title, await self._match(drafts))
 
         plan = WritePlan(self.material_id, record.rel_dir, self.language, sections, targets,
                          write_notes=self.write_notes, scope=self.scope)

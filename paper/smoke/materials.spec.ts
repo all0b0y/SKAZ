@@ -108,15 +108,10 @@ test('[perf:P35] multi-note intake, progress, details and persistent reading', a
   await expect(page.locator('.ai-it')).toHaveCount(2);
   await noWiki(page);
   await page.getByRole('button', {name: 'Add 2', exact: true}).click();
-  const tray = page.locator('.it-tray');
-  await expect(tray).toContainText('2 materials added');
-  await tray.getByLabel('Hide details').click();
-  await expect(tray.locator('.it-r')).toHaveCount(0);
-  await tray.getByLabel('Show details').click();
-  await expect(tray.locator('.it-r')).toHaveCount(2);
+  await expect(page.locator('.toast')).toContainText('2 materials added');
   await expect(page.locator('.mt-row')).toHaveCount(2);
-  await tray.getByText('Open').first().click();
-  await tray.getByLabel('Close').click();
+  await expect(page.locator('.m50b')).toHaveCount(0);
+  await page.locator('.mt-row').filter({hasText: 'Field observation'}).dblclick();
   await expect(page.locator('.rdr-title')).toContainText('Field observation');
   await closeReader(page);
   const first = page.locator('.mt-row').filter({hasText: 'Field observation'});
@@ -406,14 +401,13 @@ test('native picker, local .txt ingest and duplicate opening', async ({page, app
   await noWiki(page);
   await page.locator('[data-act=ai-add]').click();
   await expect(page.locator('.mt-row')).toHaveCount(1);
-  await page.locator('.it-tray').getByLabel('Close').click();
   await choose();
   // The trusted picker fingerprints DOCX and photos before import. Text is
   // checked in the source service once the selection is committed.
   await noWiki(page);
   await page.locator('[data-act=ai-add]').click();
-  await expect(page.locator('.it-tray')).toContainText('Already added');
-  await page.locator('.it-tray').getByText('Open').click();
+  await expect(page.locator('.toast')).toContainText('Already in your library');
+  await page.locator('.toast').getByText('Open').click();
   await expect(page.locator('.r50p__txt').first()).toContainText('garden has four beds');
   await closeReader(page);
   await expect(page.locator('.mt-row')).toHaveCount(1);
@@ -440,7 +434,7 @@ test('file drop over the library, then inside intake, keeps the files staged', a
   await expect(page.locator('.ai-it').last()).toContainText('inside.txt');
   await page.locator('.dlg-intake').getByText('Cancel').click();
   await expect(page.locator('.mt-row')).toHaveCount(0);
-  // Attach a previously imported source; this must not invoke an agent.
+  // A file dropped on a chat goes to that chat only. This must not invoke an agent.
   await drop('.mt50w', 'outside.txt');
   await noWiki(page);
   await page.locator('[data-act=ai-add]').click();
@@ -448,9 +442,13 @@ test('file drop over the library, then inside intake, keeps the files staged', a
   await page.locator('[data-rail=chats]').click();
   await expect(page.locator('.cmp')).toBeVisible();
   await drop('.cmp', 'outside.txt');
-  await expect(page.locator('.cmp-mention')).toContainText('outside');
-  await page.locator('.cmp-mention').getByLabel('Remove').click();
-  await expect(page.locator('.cmp-mention')).toHaveCount(0);
+  const file = page.locator('.cmp .cf');
+  await expect(file).toContainText('outside.txt');
+  await expect(file).not.toHaveAttribute('data-state', 'loading');
+  await file.getByLabel('Remove outside.txt').click();
+  await expect(file).toHaveCount(0);
+  await page.locator('[data-rail=materials]').click();
+  await expect(page.locator('.mt-row')).toHaveCount(1);
   await client.detach();
 });
 

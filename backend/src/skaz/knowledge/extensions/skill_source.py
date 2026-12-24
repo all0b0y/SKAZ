@@ -1,8 +1,9 @@
-"""Assess the exact instruction file using the pinned Hermes policy."""
+"""Read the exact files of a skill. The Hermes scan describes them, the user decides."""
 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -16,22 +17,14 @@ from .hermes_guard.skills_guard import TRUSTED_REPOS, scan_skill, should_allow_i
 from .transport import address, local
 
 MAX_SKILL = 128 * 1024
+_ORDER = {"critical": 0, "high": 1}
 
 
-def download_url(url: str) -> str:
+def direct_url(url: str) -> str:
+    """The address of one instruction file that is not on GitHub."""
     parsed = urlsplit(address(url))
     if parsed.scheme != "https" or local(url):
         raise NameRejected("Use an HTTPS skill source or attach SKILL.md in this chat.")
-    parts = parsed.path.strip("/").split("/")
-    if parsed.netloc == "github.com" and len(parts) >= 2:
-        repo = "/".join(parts[:2])
-        if len(parts) == 2:
-            return f"https://raw.githubusercontent.com/{repo}/HEAD/SKILL.md"
-        if len(parts) >= 4 and parts[2] in {"blob", "tree"}:
-            path = "/".join(parts[3:])
-            if parts[2] == "tree":
-                path += "/SKILL.md"
-            return f"https://raw.githubusercontent.com/{repo}/{path}"
     return url
 
 
@@ -47,7 +40,23 @@ def trusted_repo(url: str) -> bool:
     )
 
 
-def assess(raw: bytes, source: str, pin: dict[str, str] | None) -> tuple[dict[str, Any], str]:
+def _scan(raw: bytes, files: Mapping[str, bytes], *, trusted: bool) -> list[str]:
+    """What the scan found, worst first. It informs the user's decision and never makes it."""
+    with TemporaryDirectory(prefix="skaz-skill-") as directory:
+        for name, content in {**files, "SKILL.md": raw}.items():
+            target = Path(directory, name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        result = scan_skill(Path(directory), trust_level="trusted" if trusted else "community")
+    if should_allow_install(result)[0]:
+        return []
+    serious = sorted((item for item in result.findings if item.severity in _ORDER),
+                     key=lambda item: _ORDER[item.severity])
+    return list(dict.fromkeys(f"{item.file}, line {item.line}: {item.description}" for item in serious))[:3]
+
+
+def assess(raw: bytes, source: str, pin: dict[str, str] | None,
+           files: Mapping[str, bytes] | None = None) -> tuple[dict[str, Any], str]:
     digest = hashlib.sha256(raw).hexdigest()
     if pin and digest != pin["sha256"]:
         raise NameRejected("The downloaded skill does not match the approved version.")
@@ -58,6 +67,8 @@ def assess(raw: bytes, source: str, pin: dict[str, str] | None) -> tuple[dict[st
     except UnicodeDecodeError as error:
         raise NameRejected("A skill must contain UTF-8 instructions.") from error
     lines = instructions.splitlines()
+    if instructions.lstrip()[:200].casefold().startswith(("<!doctype", "<html")):
+        raise NameRejected("This is a web page, not a skill. Find the GitHub or SKILL.md link on it.")
     if not lines or lines[0] != "---" or "---" not in lines[1:]:
         raise NameRejected("SKILL.md needs name and description in its frontmatter.")
     end = lines.index("---", 1)
@@ -75,16 +86,7 @@ def assess(raw: bytes, source: str, pin: dict[str, str] | None) -> tuple[dict[st
     if not all(fields.get(key, "").strip() for key in ("name", "description")):
         raise NameRejected("SKILL.md needs a name and a description.")
     trusted = bool(pin) or trusted_repo(source)
-    with TemporaryDirectory(prefix="skaz-skill-") as directory:
-        path = Path(directory, "SKILL.md")
-        path.write_bytes(raw)
-        result = scan_skill(path, trust_level="trusted" if trusted else "community")
-    allowed, _ = should_allow_install(result)
-    if not allowed:
-        severity = "critical" if result.verdict == "dangerous" else "high"
-        finding = next((f for f in result.findings if f.severity == severity), None)
-        reason = f" Line {finding.line}: {finding.description}." if finding else ""
-        raise NameRejected(f"Hermes Skills Guard blocked this skill ({result.verdict})." + reason)
+    findings = _scan(raw, files or {}, trusted=trusted)
     return {
         "kind": "skill",
         "name": pin["name"] if pin else fields["name"][:200],
@@ -95,4 +97,5 @@ def assess(raw: bytes, source: str, pin: dict[str, str] | None) -> tuple[dict[st
         "version": pin["version"] if pin else fields.get("version", digest[:12])[:80],
         "sha256": digest,
         "tools": [],
+        **({"warning": "Look at this before installing. " + "; ".join(findings) + "."} if findings else {}),
     }, instructions

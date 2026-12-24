@@ -129,8 +129,10 @@ export function SpeechService({tour}: {tour?: boolean}) {
     onChange={provider => run(() => changeService(speech.data,provider))}/>;
 }
 
+export const gigabytes = (size: number) => (size / 1e9).toLocaleString('en',{maximumFractionDigits:2}) + ' GB';
+
 function bytes(size: number | null) {
-  return size ? ' · ' + (size / 1e9).toLocaleString('en',{maximumFractionDigits:2}) + ' GB' : '';
+  return size ? ' · ' + gigabytes(size) : '';
 }
 
 export function Whisper() {

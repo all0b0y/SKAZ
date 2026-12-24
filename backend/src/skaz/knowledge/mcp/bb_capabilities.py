@@ -4,10 +4,11 @@ from __future__ import annotations
 import json
 import re
 from base64 import b64encode
-from typing import TYPE_CHECKING, Literal, cast
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, model_validator
 
 from ...native_io import disk_call
 from ..api.chats import After, ChatRoute, Presenter
@@ -15,8 +16,16 @@ from ..api.deps import kb_call
 from ..api.schemas_chats import KbMessagePart, KbQuestionAnswer
 from ..chats.model import StudyPart
 from ..chats.resolve import MaterialReader
-from ..extensions.consent import FAILURES, clean_text, failure_category, public_recipient, public_value
-from ..permissions.questions import LATE, STUDY_CONSENT
+from ..extensions.consent import (
+    FAILURES,
+    clean_text,
+    failure_category,
+    public_recipient,
+    public_value,
+    shown_source,
+)
+from ..ids import utc_now
+from ..permissions.questions import LATE, STUDY_CONSENT, STUDY_PLAN
 from ..permissions.store import GRANTABLE, PermissionRecord, QuestionRecord
 from ..permissions.web_search import WebSearchRecord
 from ..skills.settings import is_enabled, set_enabled
@@ -48,6 +57,8 @@ class ProductDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Decision
     memoryScope: Literal["this_chat", "all_chats"] | None = None
+    #: Keys typed on the card of a new connection. They go to the waiting call, never into the record.
+    values: dict[str, SecretStr] | None = Field(default=None, max_length=8, repr=False)
 
 
 def _runtime(request: Request) -> Runtime:
@@ -244,6 +255,35 @@ def _mcp_call(record: PermissionRecord, live: bool) -> dict[str, object]:
     }
 
 
+def _setup_details(preview: Mapping[str, Any]) -> dict[str, object]:
+    """What the user decides about: the skill itself, or everything the connection is started with."""
+    settings, fields, files = (preview.get(key) for key in ("settings", "fields", "files"))
+    texts = {key: clean_text(value)[:600] for key in ("name", "description", "warning")
+             if isinstance(value := preview.get(key), str) and value}
+    return {
+        **texts,
+        "files": len(files) if isinstance(files, list) else 0,
+        "leftOut": left if isinstance(left := preview.get("left_out"), int) else 0,
+        "package": preview.get("package") is True,
+        # ``Keys.of`` refused anything that looks like a key: "{name}" marks what the user types here.
+        "settings": [{"name": name, "value": str(value)} for name, value in settings.items()]
+        if isinstance(settings, dict) else [],
+        "fields": fields if isinstance(fields, list) else [],
+    }
+
+
+def _typed(record: PermissionRecord, body: ProductDecision) -> dict[str, str]:
+    """The keys for exactly the fields this card showed."""
+    fields = record.preview.get("fields") or []
+    values = {name: value.get_secret_value().strip() for name, value in (body.values or {}).items()}
+    if body.decision != "allow":
+        return {}
+    if set(values) != set(fields) or any(
+            not value or len(value) > 4000 or not value.isprintable() for value in values.values()):
+        raise HTTPException(status_code=422, detail="Fill in every key on this card.")
+    return values
+
+
 def _setup(record: PermissionRecord, live: bool) -> dict[str, object]:
     """A skill to install or a server to connect. Each one is a separate decision, never for the chat."""
     pending = live and record.status == "pending"
@@ -256,8 +296,9 @@ def _setup(record: PermissionRecord, live: bool) -> dict[str, object]:
     return {
         "id": record.id, "kind": record.kind,
         "title": "Connect an app" if record.kind == "mcp_connect" else "Install a skill",
-        "detail": recipient if recipient == "SKILL.md" else public_recipient(recipient),
+        "detail": shown_source(recipient),
         "setup": {"local": trust == "local", "verified": trust == "verified",
+                  **_setup_details(record.preview),
                   **({"failure": record.reason} if effect == "failed" else {})},
         "status": "cancelled" if not live and record.status == "pending" else record.status,
         "effect": effect, "decisions": ["allow", "deny"] if pending else [], "undoable": False,
@@ -266,6 +307,7 @@ def _setup(record: PermissionRecord, live: bool) -> dict[str, object]:
 
 def _question(runtime: Runtime, record: QuestionRecord) -> dict[str, object]:
     consent = record.id.startswith(STUDY_CONSENT)
+    plan = record.detail if record.id.startswith(STUDY_PLAN) else None
     late = record.status == "superseded" and not consent
     status = "pending" if late else record.status
     if consent and status in ("pending", "superseded"):
@@ -279,6 +321,7 @@ def _question(runtime: Runtime, record: QuestionRecord) -> dict[str, object]:
     return {
         "id": record.id, "kind": "question", "title": record.question, "detail": None,
         **({"purpose": "study_consent"} if consent else {}),
+        **({"purpose": "study_plan", "plan": plan} if plan else {}),
         "status": status, "effect": None, "decisions": [], "undoable": False,
         "late": late, "answer": record.answer,
         "questions": [{"id": record.id, "prompt": record.question, "options": options,
@@ -425,6 +468,10 @@ async def answer_product(chat_id: Identifier, record_id: Identifier, body: KbQue
         except BbBindingConflict as error:
             raise HTTPException(status_code=409, detail=error.code) from error
         chosen = runtime.kb_questions.choice(question, body.option_index, body.text)
+        if question.id.startswith(STUDY_PLAN):
+            # The approval outlives the call that asked for it: the next message makes the test by it.
+            await disk_call(runtime.kb_questions.store.update_question, question.id, expect=("superseded",),
+                            status="answered", answer=chosen, answered_at=utc_now())
         return {"kind": "message", "text": LATE.format(answer=chosen)}
     ref = await disk_call(mcp.product_ref, question.run_id)
     if question.status != "pending" or ref is None or ref.chat_id != chat_id:
@@ -442,6 +489,7 @@ async def decide_product(chat_id: Identifier, record_id: Identifier, body: Produ
     await _bound(runtime, chat_id)
     permission = await disk_call(runtime.kb_permissions.store.permission, record_id)
     if permission is not None and permission.chat_id == chat_id:
+        typed: dict[str, str] = {}
         me = runtime.kb_bb_me if _is_me(permission) else None
         if _is_me(permission):
             if me is None or me.preview(permission) is None or body.decision == "allow_chat":
@@ -452,6 +500,7 @@ async def decide_product(chat_id: Identifier, record_id: Identifier, body: Produ
         elif permission.kind in SETUP_KINDS:
             if body.decision == "allow_chat":
                 raise HTTPException(status_code=409, detail="Each installation needs its own decision.")
+            typed = _typed(permission, body)
             ref = await disk_call(runtime.kb_bb_mcp.product_ref, permission.run_id)
         elif permission.kind in WIKI_KINDS:
             if FIX_PREVIEW_KIND in permission.preview and permission.page_id:
@@ -466,7 +515,13 @@ async def decide_product(chat_id: Identifier, record_id: Identifier, body: Produ
             raise HTTPException(status_code=409, detail="This request has expired.")
         if me is not None and body.decision == "allow" and not me.choose(permission, body.memoryScope):
             raise HTTPException(status_code=409, detail="Choose where to save this memory.")
-        await runtime.kb_permissions.decide(record_id, body.decision)
+        if typed:
+            runtime.kb_extensions.typed[record_id] = typed
+        try:
+            await runtime.kb_permissions.decide(record_id, body.decision)
+        except BaseException:
+            runtime.kb_extensions.typed.pop(record_id, None)
+            raise
         return Response(status_code=204)
     search = await disk_call(runtime.kb_web.store.get, record_id)
     if search is None or search.chat_id != chat_id:

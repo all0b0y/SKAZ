@@ -32,6 +32,7 @@ from ..me.tools import (
 )
 from ..permissions.broker import PermissionBroker
 from ..permissions.store import PermissionRecord, RunRef
+from .bb_setup_mode import is_setup
 
 PREVIEW_KIND = "bb_me_source"
 NOT_AVAILABLE = "Me can save only from the user's own current message in this chat."
@@ -120,6 +121,8 @@ class BbMeEdits:
 
     def profile(self, chat_id: str, given: KbSend) -> tuple[str | None, str | None]:
         """A single snapshot supplies both the text and its revocation epoch."""
+        if is_setup(given):
+            return None, None  # what the user told SKAZ about themselves stays out of a setup answer
         try:
             state = self.graph.open()
         except MeError:

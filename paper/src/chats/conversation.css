@@ -31,7 +31,7 @@
 .work-payload summary,.work-unlinked summary {cursor:pointer;color:var(--kb-muted-strong);padding-block:4px}
 .work-payload pre {padding:10px;max-height:16rem;white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;background:var(--kb-bg);border-radius:10px}
 .work-files {display:flex;flex-wrap:wrap;gap:5px}
-.work-files span {display:inline-flex;align-items:center;gap:5px;min-width:0;font-size:13px;padding-block:4px}
+.work-files > span:not(.cf) {display:inline-flex;align-items:center;gap:5px;min-width:0;font-size:13px;padding-block:4px}
 .work-memory {padding:4px 0;border:0;display:flex;flex-wrap:wrap;gap:12px;font-size:13px}
 .work-memory label {display:flex;align-items:center;gap:5px}
 @media (max-width:760px) {
@@ -76,4 +76,15 @@ details[open] > summary.chat-disclosure > svg.i {transform:rotate(90deg)}
 .chat-grants{display:inline-flex;align-items:center;justify-content:center;gap:4px;border-radius:7px;padding-inline:6px;height:30px;min-width:30px;font-size:12px;color:var(--kb-muted-strong)}
 .chat-grants svg{width:17px;height:17px}
 .chat-grants[aria-expanded=true],.chat-grants:hover{background:var(--kb-hover);color:var(--kb-text)}
+.ch .setup-warning{display:flex;align-items:flex-start;gap:6px;margin-block:8px 0;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.ch .setup-warning svg{flex:none;margin-top:3px;color:var(--kb-danger)}
+.ch .setup-settings{display:grid;gap:4px;margin:8px 0 0;font-size:13px}
+.ch .setup-settings > div{display:flex;flex-wrap:wrap;gap:2px 10px;min-width:0}
+.ch .setup-settings dt{color:var(--kb-muted-strong)}
+.ch .setup-settings dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.ch .setup-keys{display:grid;gap:8px;min-width:0;margin:10px 0 0;padding:0;border:0}
+.ch .setup-keys legend{margin-bottom:8px;padding:0;font-size:13px;line-height:1.45;color:var(--kb-muted-strong)}
+.ch .setup-keys label{display:grid;gap:4px;font-size:13px}
+.ch .setup-keys input{height:34px;min-width:0;padding:0 12px;font:inherit;font-size:14px;color:var(--kb-text);background:var(--kb-bg);border:1px solid var(--kb-line);border-radius:calc(10px * var(--sqk, 1))}
+.ch .setup-keys input:focus-visible{outline:none;border-color:var(--kb-accent);box-shadow:0 0 0 3px var(--kb-accent-soft)}
 .pop.chat-grants-pop{max-width:calc(100vw - 20px);white-space:normal}

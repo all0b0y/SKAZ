@@ -8,6 +8,7 @@ import { openBbChatOutbox } from './chatOutbox';
 import { historicalId } from './chatContinuation';
 import { planMessage } from '../../frontend/src/api/bbPlan';
 import { createProductBbChatService } from './chatProduct';
+import { BbBackendError } from './backend';
 import { createBbChatService } from './chatService';
 import type { BbChatBinding } from './chatBindings';
 
@@ -106,6 +107,17 @@ it('CH-07 requests a reference when composing and verifies the precise released 
   } finally { await service.close(); }
 });
 
+it('hands over the pictures the library prepared, and nothing when there are none', async () => {
+  const request = vi.fn().mockResolvedValue({ text: 'Notes', pictures: ['/data/page.png'] });
+  const service = createProductBbChatService({ backend: {request}, bootstrap: {getSession: () => undefined}, journalPath: ':memory:' });
+  try {
+    const compose = vi.mocked(createBbChatService).mock.calls.at(-1)?.[0].bindings.compose;
+    if (!compose) { throw new Error('Missing binding'); }
+    const input = { text: 'Look', mentions: [], quotes: [], attachments: ['file-1'] };
+    expect(await compose(binding, {op: 'send', requestId: 'r', input, context: {}})).toMatchObject({text:'Notes', pictures:['/data/page.png']});
+  } finally { await service.close(); }
+});
+
 it('CH-06 sends only the cancelled receipt and bound thread through the private control plane', async () => {
   const request = vi.fn().mockResolvedValue(undefined);
   const service = createProductBbChatService({backend:{request},bootstrap:{getSession:()=>undefined},journalPath:':memory:'});
@@ -155,6 +167,22 @@ it('reads the completed native answer with its citations for a text selection', 
     }));
     await expect(send('bb-turn:other')).rejects.toThrow();
     expect(request).toHaveBeenCalledTimes(1);
+
+    // An open test question is not a part of an answer. A quote beside it is still checked.
+    const study = {kind:'study' as const, message_id:'made', block_id:'st-1', items:[{id:'c-1',label:'Question 1'}], intent:'ask' as const};
+    const ask = (quotes: Array<{source:'chat'; id:string; message_id:string; text:string}>) => compose(binding, {
+      op:'send', requestId:'hint', chatId:'chat', context:{}, input:{text:'A hint?', mentions:[], quotes, attachments:[], selection:study},
+    });
+    await ask([]);
+    expect(request).toHaveBeenLastCalledWith('POST','/kb/internal/bb/compose',expect.objectContaining({
+      answer:undefined, input:expect.objectContaining({selection:study}),
+    }));
+    await ask([{source:'chat',id:'chat',message_id:'bb-turn:first',text:'A claim'}]);
+    expect(request).toHaveBeenLastCalledWith('POST','/kb/internal/bb/compose',expect.objectContaining({
+      answer:expect.objectContaining({message_id:'bb-turn:first'}),
+    }));
+    request.mockRejectedValueOnce(new BbBackendError(409,'BB_SELECTION_UNAVAILABLE'));
+    await expect(ask([])).rejects.toThrow('This chat can’t use this test. Start a new chat beside it. Your draft is still here.');
   } finally { await service.close(); }
 });
 

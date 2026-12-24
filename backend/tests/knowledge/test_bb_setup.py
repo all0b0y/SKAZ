@@ -29,6 +29,9 @@ class Chat:
         self.contacted: list[str] = []
         self.app = External()
         self.status = 200
+        #: Other pages of this Internet, by host and path.
+        self.pages: dict[str, bytes] = {}
+        self.sent_headers: list[dict[str, str]] = []
 
     async def start(self) -> Chat:
         self.fields, self.grant, _ = await _start(self.client)
@@ -42,9 +45,16 @@ class Chat:
         return self
 
     def _remote(self, request: httpx.Request) -> httpx.Response:
-        self.contacted.append(request.headers["host"] + request.url.path)
+        address = request.headers["host"] + request.url.path
+        self.contacted.append(address)
+        self.sent_headers.append(dict(request.headers))
         if self.status != 200:
             return httpx.Response(self.status)
+        if (page := self.pages.get(address)) is not None:
+            kind = "text/html" if page.lstrip().startswith(b"<") else "text/plain"
+            return httpx.Response(200, content=page, headers={"Content-Type": kind})
+        if request.method == "GET" and not address.endswith("SKILL.md"):
+            return httpx.Response(404)
         if request.url.path.endswith("SKILL.md"):
             return httpx.Response(200, content=SKILL_BYTES)
         message = json.loads(request.content)
@@ -53,9 +63,12 @@ class Chat:
         return httpx.Response(200, json={
             "jsonrpc": "2.0", "id": message["id"], "result": self.app.result(message)})
 
-    async def says(self, request_id: str, text: str) -> None:
-        assert (await _compose(self.client, self.fields, request_id, text)).is_success
+    async def says(self, request_id: str, text: str, **more: Any) -> str:
+        """Sends a message. Returns what SKAZ gave the agent together with it."""
+        composed = await _compose(self.client, self.fields, request_id, text, **more)
+        assert composed.is_success, composed.text
         assert (await _dispatch(self.client, self.fields, self.grant, request_id)).is_success
+        return str(composed.json()["text"])
 
     async def ends(self, request_id: str) -> None:
         event = {**self.fields, "request_id": request_id, "answer_id": "a-" + request_id, "text": "Готово"}
@@ -65,9 +78,21 @@ class Chat:
         path = f"/kb/internal/bb/product/{self.fields['chat_id']}"
         return list((await self.client.get(path, headers=MAIN)).json()["interactions"])
 
-    async def decide(self, card: dict[str, Any], decision: str) -> int:
+    async def decide(self, card: dict[str, Any], decision: str, **more: Any) -> int:
         path = f"/kb/internal/bb/product/{self.fields['chat_id']}/{card['id']}/decide"
-        return (await self.client.post(path, headers=MAIN, json={"decision": decision})).status_code
+        return (await self.client.post(path, headers=MAIN, json={"decision": decision, **more})).status_code
+
+    async def data(self, name: str, **arguments: Any) -> dict[str, Any]:
+        """The result of a call that has to work, as the agent reads it."""
+        result = await self.call(name, **arguments)
+        text = result["content"][0]["text"]
+        assert not result.get("isError"), text
+        return dict(json.loads(text[text.index("{"):text.rindex("}") + 1]))
+
+    async def error(self, name: str, **arguments: Any) -> str:
+        result = await self.call(name, **arguments)
+        assert result.get("isError"), result
+        return str(result["content"][0]["text"])
 
     async def call(self, name: str, **arguments: Any) -> dict[str, Any]:
         answer = await _mcp(self.client, self.grant["grant"], self.fields["thread_id"], "tools/call",
@@ -99,7 +124,9 @@ async def test_agent_installs_a_skill_from_the_users_link(chat: Chat) -> None:
     await chat.says("one", f"Поставь, пожалуйста, вот этот скилл: {SKILL}")
     job, card = await chat.asks("skaz_skill_install", url=SKILL)
     assert card["kind"] == "skill_install" and card["detail"] == SKILL
-    assert card["decisions"] == ["allow", "deny"] and not chat.contacted
+    # The skill was read before the card, so the card says what it is. Nothing is saved yet.
+    assert card["setup"]["name"] == "Lecture brief" and "lecture brief" in card["setup"]["description"]
+    assert card["decisions"] == ["allow", "deny"] and not await chat.installed("skills")
     assert await chat.decide(card, "allow_chat") == 409
     assert await chat.decide(card, "allow") == 204
     result = await job
@@ -120,18 +147,19 @@ async def test_link_from_an_earlier_message_counts_but_the_agents_own_does_not(c
     await chat.says("two", "Хорошо, поставь его")
     refused = await chat.call("skaz_skill_install", url="https://other.test/SKILL.md")
     assert refused["isError"] and "link the user sent" in str(refused)
+    assert "other.test" not in str(chat.contacted)
     assert not chat.contacted and not await chat.cards()
     job, card = await chat.asks("skaz_skill_install", url=SKILL)
     assert await chat.decide(card, "deny") == 204
     assert "denied" in str(await job)
-    assert not chat.contacted and not await chat.installed("skills")
+    assert not await chat.installed("skills")
 
 
 async def test_agent_connects_an_app_after_the_card(chat: Chat) -> None:
     await chat.says("one", "Подключи мои заметки, адрес " + SERVER)
     job, card = await chat.asks("skaz_mcp_propose", url=SERVER)
     assert card["kind"] == "mcp_connect" and card["detail"] == SERVER
-    assert card["setup"] == {"local": False, "verified": False} and not chat.contacted
+    assert not card["setup"]["local"] and not card["setup"]["verified"] and not chat.contacted
     assert await chat.decide(card, "allow") == 204
     assert not (await job).get("isError")
     [connection] = await chat.installed("mcp")

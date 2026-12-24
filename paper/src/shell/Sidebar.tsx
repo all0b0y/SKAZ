@@ -5,6 +5,7 @@ import { go, Icon, useRoute } from '../core';
 import type { Section } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
 import { slot } from '../shared/dom';
+import { active, useQueue } from '../materials/queue';
 import { useCounts, useLiveSearch } from './counts';
 import { FindCard } from './FindCard';
 import { slideHighlight } from './highlight';
@@ -40,6 +41,7 @@ export function Sidebar({ ready, open, unread, toggle, find }: Props) {
   const counts = useCounts(ready, s);
   const live = useLiveSearch(ready, s !== 'explore');
   const waiting = useWaiting();
+  const adding = useQueue().some(active);
   // The chat to come back to from another section.
   const [lastChat, keepChat] = useState(p.c);
   if (s === 'chats' && lastChat !== p.c) {keepChat(p.c);}
@@ -81,6 +83,7 @@ export function Sidebar({ ready, open, unread, toggle, find }: Props) {
           const n = counts[id];
           return <button type="button" className="sb-row" key={id} {...hook(id)} aria-current={current(id)} disabled={!ready} onClick={() => go(id)}>
             <Icon name={icon}/><span className="t">{label}</span>
+            {id === 'materials' && adding && <span className="sb-live" title="Adding materials"><AnimalLoader size="icon"/></span>}
             {n !== undefined && <span className={id === 'study' ? 'due' : 'n'} title={id === 'study' ? n + ' ready' : id === 'explore' ? n + ' waiting' : undefined}>{n}</span>}
           </button>;
         })}
@@ -103,7 +106,7 @@ export function Sidebar({ ready, open, unread, toggle, find }: Props) {
         <span className="sb-rule"/>
         {mini('chats', 'message-circle', 'Chats', undefined, waiting && <span className="kb-wait"/>, () => go('chats', { c: lastChat }))}
         {sections.map(([id, icon, label]) => mini(id, icon, label, id === 'study' && counts.study ? counts.study + ' ready' : counts[id],
-          id === 'explore' && live && live.search.state !== 'paused' && <span className="sb-live"><AnimalLoader size="icon"/></span>))}
+          (id === 'materials' ? adding : id === 'explore' && live && live.search.state !== 'paused') && <span className="sb-live"><AnimalLoader size="icon"/></span>))}
         {mini('notifications', 'bell', 'Notifications', unread ? unread + ' new' : undefined, unread > 0 && <span className="kb-badge"/>)}
         <span className="kb-rail__sp"/>
         {mini('settings', 'settings', 'Settings', keys(','))}

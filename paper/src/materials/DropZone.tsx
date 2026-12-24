@@ -1,14 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { addMaterial, report, useRoute } from '../core';
-import type { MaterialIntakeBatch } from '../types';
 import { box as targetHTML } from './reference';
 import { attach, native } from './ingestion';
+import { SPEECH_EXTENSIONS } from '../../../electron/nativeIntake041/formats';
+import { addFiles } from '../composer/files';
+import { draftStore } from '../composer/drafts';
 
-type Attach = CustomEvent<{batch?: MaterialIntakeBatch; files?: Array<File>}>;
+type Attach = CustomEvent<{files: Array<File>}>;
 declare global {
   interface WindowEventMap {
     'paper:attach-files': Attach;
   }
+}
+
+const speech = new Set<string>(SPEECH_EXTENSIONS);
+/** The agent reads files itself. Sound has to become text first, so a recording goes through Materials. */
+async function give(files: Array<File>, chatId: string) {
+  const recordings = files.filter(file => speech.has(/\.([^.]+)$/.exec(file.name)?.[1]?.toLowerCase() ?? ''));
+  await Promise.all([
+    addFiles(draftStore(chatId || 'new'), files.filter(file => !recordings.includes(file))),
+    recordings.length ? native().droppedMaterialFiles(recordings).then(batch => attach(batch, chatId)) : undefined,
+  ]);
 }
 
 type Box = {top: number; left: number; width: number; height: number};
@@ -44,7 +56,7 @@ function point(e: DragEvent, zones: Zones): Point {
 function Target({box, chat, on}: {box: Box; chat?: boolean; on: boolean}) {
   const target = targetHTML(chat ? 'chat' : 'lib', {l: box.left, t: box.top, w: box.width, h: box.height},
     chat ? 'Attach to this chat' : 'Add to the library',
-    chat ? 'Referenced in your next message, kept in «Inbox»' : 'Choose the folder and what to keep', on);
+    chat ? 'Sent with your next message, not added to the library' : 'Choose the folder and what to keep', on);
   return <div style={{display: 'contents'}} dangerouslySetInnerHTML={{__html: target}}/>;
 }
 
@@ -81,7 +93,7 @@ export function DropZone() {
       if (!files.length || !pointer || document.querySelector('.pop,.scrim')) {return;}
       if (pointer.chat) {
         const chatId = current.current.p.c || '';
-        void native().droppedMaterialFiles(files).then(batch => attach(batch, chatId)).catch(report);
+        void give(files, chatId).catch(report);
       } else {
         const {s, p} = current.current;
         addMaterial(s === 'materials' ? p.f : undefined, files);
@@ -91,12 +103,7 @@ export function DropZone() {
       if (!e.relatedTarget && !e.clientX && !e.clientY) {close();}
     }
     function handleAttach(e: Attach) {
-      const {batch, files} = e.detail ?? {};
-      const chatId = current.current.p.c || '';
-      void (async () => {
-        const selection = batch ?? await (files?.length ? native().droppedMaterialFiles(files) : native().chooseMaterialFiles());
-        await attach(selection, chatId);
-      })().catch(report);
+      void give(e.detail.files, current.current.p.c || '').catch(report);
     }
     window.addEventListener('dragenter', over);
     window.addEventListener('dragover', over);

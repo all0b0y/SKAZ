@@ -308,6 +308,8 @@ class WebSearchBroker:
         self.current: RulesSource | None = None
         #: Spends «Search everywhere once» once a search that used it is allowed (not on Deny, L-1).
         self.spend: SpendOnce | None = None
+        #: Runs whose every query waits for the user, whatever was allowed for the chat before.
+        self.always_ask: Callable[[str], bool] | None = None
         self.waits = waits
         self._clock = clock
         self._monotonic = monotonic
@@ -400,7 +402,8 @@ class WebSearchBroker:
             log.info("Web search %s (%s) refused by the user's search rules", record.id, record.engine)
             self._notify(record)
             return record
-        if await disk_call(self.store.granted_at, run.chat_id) is not None:
+        asks = self.always_ask is not None and await disk_call(self.always_ask, run.run_id)
+        if not asks and await disk_call(self.store.granted_at, run.chat_id) is not None:
             record = replace(base, status="allowed", auto=True, decided_at=now)
             await disk_call(self.store.add, record)
             await self._spent(record)

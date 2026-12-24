@@ -64,17 +64,27 @@ export function historicalMessages(messages: Array<BbChatMessage>, origin: strin
 
 // Do not transfer credential-bearing lines or private dispatch envelopes,
 // even if a provider printed them into a visible reply.
-function sharedText(value: string): string {
-  const hidden = /<\/?skaz_me_turn\b|SKAZ transport receipt|BEGIN [A-Z ]*PRIVATE KEY|\b(?:authorization|proxy-authorization|cookie|set-cookie|password|api[_ -]?key|access[_ -]?token)\s*[:=]|\b(?:bearer\s+|sk-(?:proj-)?|gh[pousr]_|github_pat_|xox[baprs]-|bbl_)[\w.\-+/=]{12,}/iu;
-  return hidden.test(value) ? '' : value;
-}
+const ENVELOPE = /<\/?skaz_me_turn\b|SKAZ transport receipt|BEGIN [A-Z ]*PRIVATE KEY/iu;
+const CREDENTIAL = /\b(?:authorization|proxy-authorization|cookie|set-cookie|password|api[_ -]?key|access[_ -]?token)\s*[:=]|\b(?:bearer\s+|sk-(?:proj-)?|gh[pousr]_|github_pat_|xox[baprs]-|bbl_)[\w.\-+/=]{12,}/iu;
 
-export function shareableMessageText(message: BbChatMessage) {
+function visibleText(message: BbChatMessage): string {
   const fragments = message.bbAssistant?.fragments ?? [];
-  return sharedText(message.parts.flatMap((part, index) => {
+  return message.parts.flatMap((part, index) => {
     if (part.type !== 'text' || fragments.some(f => f.phase === 'commentary' && f.partStart <= index && index < f.partEnd)) { return []; }
     return [part.text];
-  }).join('\n').trim());
+  }).join('\n').trim();
+}
+
+/** For another agent: a message with anything like a credential does not go at all. */
+export function shareableMessageText(message: BbChatMessage) {
+  const text = visibleText(message);
+  return ENVELOPE.test(text) || CREDENTIAL.test(text) ? '' : text;
+}
+
+/** For SKAZ's own copy of the chats: only the lines go that look like a credential. An answer about code often has one. */
+export function keptMessageText(message: BbChatMessage) {
+  const text = visibleText(message);
+  return ENVELOPE.test(text) ? '' : text.split('\n').map(line => CREDENTIAL.test(line) ? '…' : line).join('\n');
 }
 
 export function continuationPreview(binding: BbChatBinding, page: Snapshot) {

@@ -1,8 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
-import { api, Icon, Popover, report } from '../core'
+import { Icon, Popover } from '../core'
 import { AnimalLoader } from '../shared/AnimalLoader'
-import type { MaterialIntakeBatch } from '../types'
 import { captureRows, pillTo } from './reference.js';
 import type { Flight } from './reference.js';
 import { useSuggestions } from './references';
@@ -22,8 +21,6 @@ export function Attach({ anchor, close, refs, choose }: Props) {
   const [count, limit] = useState(10)
   const { items, loading, error } = useSuggestions(tab === 'lib' ? query : null, count)
   const list = items.filter(x => x.type !== 'chat' && x.type !== 'folder')
-  const [batch, files] = useState<MaterialIntakeBatch>({ accepted: [], rejected: [] })
-  const [working, setWorking] = useState(false)
   const [over, drop] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const pop = useRef<HTMLDivElement>(null)
@@ -39,25 +36,17 @@ export function Attach({ anchor, close, refs, choose }: Props) {
     set(rows => rows.some(r => r.type === item.type && r.id === item.id)
       ? rows.filter(r => r.type !== item.type || r.id !== item.id) : [...rows,item])
   }
-  const take = async (rows: Array<File>) => {
-    if (!rows.length) {return}
-    setWorking(true)
-    try {
-      if (!api.nativeIntake) {throw new Error('File intake is unavailable.')}
-      const result = await api.nativeIntake.droppedMaterialFiles(rows)
-      files(old => ({
-        accepted: [...old.accepted, ...result.accepted.filter(entry => !old.accepted.some(x => x.path === entry.path))],
-        rejected: [...old.rejected, ...result.rejected],
-      }))
-    } catch (error_) { report(error_) }
-    finally { setWorking(false) }
+  const take = (files: Array<File>) => {
+    if (!files.length) {return}
+    close()
+    window.dispatchEvent(new CustomEvent('paper:attach-files', { detail:{ files } }))
   }
   return <Popover anchor={anchor} side="top" className="a9w" label="Add to the message" onClose={close}>
     <div ref={pop} className="a9" data-tab={tab}>
       <div className="a9__seg" role="tablist" aria-label="Add to the message">
         <span className="a9__pill" aria-hidden="true"/>
         <button type="button" role="tab" data-act="a9-tab" data-v="lib" aria-selected={tab === 'lib'} onClick={() => select('lib')}>From library</button>
-        <button type="button" role="tab" data-act="a9-tab" data-v="new" aria-selected={tab === 'new'} onClick={() => select('new')}>New material</button>
+        <button type="button" role="tab" data-act="a9-tab" data-v="new" aria-selected={tab === 'new'} onClick={() => select('new')}>Files</button>
       </div>
       <section className="a9__pane" data-pane="lib" hidden={tab !== 'lib'}>
         <label className="a9__q"><Icon name="search"/><input ref={input} data-role="a9-q" placeholder="Find in your library"
@@ -101,28 +90,14 @@ export function Attach({ anchor, close, refs, choose }: Props) {
         <label className="a9-drop" data-role="a9-drop" data-over={over} onPointerMove={hover}
           onDragOver={e => { e.preventDefault(); e.stopPropagation(); hover(e); drop(true) }}
           onDragEnter={e => {e.preventDefault();e.stopPropagation();drop(true)}} onDragLeave={() => drop(false)}
-          onDrop={e => {e.preventDefault();e.stopPropagation();drop(false);void take(Array.from(e.dataTransfer.files))}}>
-          <input type="file" multiple data-role="a9-file" aria-label="Choose files" disabled={working}
-            onChange={e => {void take(Array.from(e.target.files ?? []));e.target.value=''}}/>
+          onDrop={e => {e.preventDefault();e.stopPropagation();drop(false);take(Array.from(e.dataTransfer.files))}}>
+          <input type="file" multiple data-role="a9-file" aria-label="Choose files"
+            onChange={e => take(Array.from(e.target.files ?? []))}/>
           <span className="a9-drop__grid" aria-hidden="true"/><span className="a9-drop__card" aria-hidden="true"><i/><i/><i/></span>
-          <b>{working ? <span role="status"><AnimalLoader size="icon"/> Checking files…</span> : 'Drop files here, or choose them'}</b>
-          <small>PDF, slides, photos, audio, video, .md, .txt</small>
+          <b>Drop files here, or choose them</b>
+          <small>Photos, PDF, Word, slides, tables, code</small>
         </label>
-        <ol className="a9__files" data-role="a9-files" hidden={!batch.accepted.length && !batch.rejected.length}>
-          {batch.accepted.map(row => <li key={row.selectionId} className="a9__f">
-            <span className="ai-tag">{row.ext.toUpperCase()}</span><span className="t">{row.name}<small>{Math.ceil(row.size/1024)} KB · {row.mimeType}</small></span>
-            <button type="button" className="ib sm" data-act="a9-rm" aria-label={'Remove ' + row.name}
-              onClick={() => files({...batch, accepted: batch.accepted.filter(f => f !== row)})}><Icon name="x"/></button></li>)}
-          {batch.rejected.map((row,i) => <li className="a9__f" key={i} data-bad="">
-            <span className="ai-tag">File</span><span className="t">{row.name}<small>{row.reason}</small></span>
-            <button type="button" className="ib sm" data-act="a9-rm" aria-label={'Remove ' + row.name}
-              onClick={() => files({...batch, rejected: batch.rejected.filter(f => f !== row)})}><Icon name="x"/></button></li>)}
-        </ol>
-        <div className="a9__foot"><span>Into «Inbox» · the originals stay where they are</span>
-          <button type="button" className="btn fill sm" data-act="a9-add" disabled={working || !batch.accepted.length} onClick={() => {
-            close()
-            window.dispatchEvent(new CustomEvent('paper:attach-files', { detail:{ batch:{accepted:batch.accepted,rejected:[]} } }))
-          }}>Add and reference</button></div>
+        <div className="a9__foot"><span>Only for this chat. Audio and video are added to Materials.</span></div>
       </section>
     </div>
   </Popover>

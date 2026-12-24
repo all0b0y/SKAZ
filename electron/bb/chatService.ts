@@ -78,6 +78,10 @@ function nativeInput(requestId:string, original:string, prepared:PreparedInput |
     { type:'text', text:visible.trim() ? visible : 'Review the attached material.' },
     receiptReference(requestId),
   ];
+  // The question and receipt stay first, hidden text stays last: the plugin reads both ends.
+  if (typeof prepared === 'object') {
+    for (const path of prepared?.pictures ?? []) {input.push({type:'localImage',path,visibility:'agent-only'});}
+  }
   if (history && question === undefined) {input.push({type:'text',text:history,visibility:'agent-only'});}
   if (typeof prepared === 'object' && prepared?.evidence) {
     input.push({type:'text',text:prepared.evidence,visibility:'agent-only'});

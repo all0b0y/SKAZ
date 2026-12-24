@@ -15,10 +15,12 @@ import httpx
 
 from skaz.knowledge.agents.engine import AgentTurn, Completed, ModelOption, TextDelta
 from skaz.knowledge.agents.fake import FakeEngine, ScriptItem
+from skaz.knowledge.decisions.protocol import YesNoAnswer
 from skaz.knowledge.ingest import prompts
 from skaz.knowledge.ingest.settings import PROVISIONAL_BUDGET_CHARACTERS, WIKI_BUDGET
 from tests.knowledge.ingest_support import (
     W2_EMPTY_ANSWERS,
+    FakeDecisions,
     PatternDetector,
     add_material,
     block,
@@ -208,6 +210,8 @@ async def test_follow_up_work_over_the_budget_pauses_the_material_and_continue_r
     ]))
     world = await _world(kb_app, kb_client, budget=50_000, notes_answers=[whole(NOTES_OK)],
                          concepts_answers=[whole(heavy)])
+    # The decision layer checks the statements, so the material itself needs no more of the agent.
+    world.runtime.kb_ingest.decisions = FakeDecisions(lambda _question: YesNoAnswer(0.99))
     done = await _ingest(world, kb_client)
     assert done["state"] == "done", done["error"]
     assert _notes_page(world).exists()

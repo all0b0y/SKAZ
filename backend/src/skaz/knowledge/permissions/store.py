@@ -80,6 +80,8 @@ class QuestionRecord:
     answer: str | None
     created_at: str
     answered_at: str | None
+    #: What the card shows beside the words (the plan of a test).
+    detail: Mapping[str, Any] | None = None
 
 
 def record_owner(connection: sqlite3.Connection, ident: str, chat_id: str, run_id: str) -> None:
@@ -115,7 +117,7 @@ def _question(row: sqlite3.Row) -> QuestionRecord:
         id=row["id"], chat_id=row["chat_id"], message_id=row["message_id"], run_id=row["run_id"],
         engine=cast(EngineId, row["engine"]), question=row["question"], options=options,
         status=cast(QuestionStatus, row["status"]), answer=row["answer"], created_at=row["created_at"],
-        answered_at=row["answered_at"],
+        answered_at=row["answered_at"], detail=json.loads(row["detail"]) if row["detail"] else None,
     )
 
 
@@ -234,11 +236,13 @@ class ControlStore:
                 return False
             connection.execute(
                 "INSERT INTO agent_questions(id, chat_id, message_id, run_id, engine, question, options, "
-                "status, answer, created_at, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "status, answer, created_at, answered_at, detail) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (record.id, record.chat_id, record.message_id, record.run_id, record.engine, record.question,
                  _dump([{"label": option.label, "description": option.description,
                          "recommended": option.recommended} for option in record.options]),
-                 record.status, record.answer, record.created_at, record.answered_at),
+                 record.status, record.answer, record.created_at, record.answered_at,
+                 _dump(record.detail) if record.detail else None),
             )
             record_owner(connection, record.id, record.chat_id, record.run_id)
             return True

@@ -27,6 +27,8 @@ from . import (
     chat_archive,
     chat_branches,
     chat_context_parts,
+    chat_history,
+    chat_memory,
     chat_summaries,
     chats,
     citation_removals,
@@ -108,6 +110,8 @@ MODULES: tuple[SchemaModule, ...] = (
     card_diagrams,
     bb_record_owners,
     material_changes,
+    chat_history,
+    chat_memory,
 )
 
 _VERSIONS_SQL = """
@@ -145,6 +149,8 @@ def apply_schemas(connection: sqlite3.Connection, modules: Sequence[SchemaModule
                 material_changes._detach_review(connection)
             if module is lookup:
                 lookup.backfill(connection)
+            if module is chat_history:
+                chat_history.backfill(connection)
         elif stored > module.VERSION:
             raise SchemaError(
                 f"The knowledge database was written by a newer SKAZ ({module.NAME} v{stored})."

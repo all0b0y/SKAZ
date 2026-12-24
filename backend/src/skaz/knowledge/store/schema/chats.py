@@ -20,7 +20,7 @@ WIKI_STUDY_CHAT_ID = "chat-wiki-study"
 #: v2 (0.3.1 P): agents' permission requests, "Allow in this chat" grants and agents' questions.
 #: v3: preserve earlier wiki decisions and add chat-scoped permissions for external MCP.
 #: v5: measured work for a finished assistant attempt.
-VERSION = 5
+VERSION = 6
 
 _WORK_DURATION_COLUMN = "work_duration_ms INTEGER CHECK (work_duration_ms >= 0)"
 
@@ -73,7 +73,9 @@ CREATE TABLE IF NOT EXISTS agent_questions (
     status      TEXT NOT NULL CHECK (status IN ('pending', 'answered', 'superseded', 'cancelled')),
     answer      TEXT,
     created_at  TEXT NOT NULL,
-    answered_at TEXT
+    answered_at TEXT,
+    -- JSON of what the card shows beside the words: the plan of a test.
+    detail      TEXT
 );
 CREATE INDEX IF NOT EXISTS agent_questions_by_chat ON agent_questions(chat_id, status);
 CREATE INDEX IF NOT EXISTS agent_questions_by_run ON agent_questions(run_id, status);
@@ -110,7 +112,14 @@ def _add_work_duration(connection: sqlite3.Connection) -> None:
         connection.execute(f"ALTER TABLE chat_messages ADD COLUMN {_WORK_DURATION_COLUMN}")
 
 
-UPGRADES = {2: PERMISSIONS_SQL, 3: _mcp_permissions, 4: _mcp_permissions, 5: _add_work_duration}
+def _add_question_detail(connection: sqlite3.Connection) -> None:
+    columns = connection.execute("PRAGMA table_info(agent_questions)")
+    if not any(column[1] == "detail" for column in columns):
+        connection.execute("ALTER TABLE agent_questions ADD COLUMN detail TEXT")
+
+
+UPGRADES = {2: PERMISSIONS_SQL, 3: _mcp_permissions, 4: _mcp_permissions, 5: _add_work_duration,
+            6: _add_question_detail}
 
 
 def _chat_tables_sql(message_columns: str = "") -> str:

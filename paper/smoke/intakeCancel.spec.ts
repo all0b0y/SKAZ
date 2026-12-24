@@ -94,7 +94,7 @@ test('failed link keeps the note staged for explicit Add without enabling Wiki',
   expect(await calls()).toEqual([rejected]);
   await remaining.click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator('.it-ht b')).toHaveText('1 material added');
+  await expect(page.locator('.toast')).toContainText('1 material added');
   await expect(page.locator('.mt-row')).toHaveCount(1);
   await expect(page.locator('.mt-row')).toContainText('Field observation');
   expect(await calls()).toEqual([rejected, {path: '/kb/materials/text', body: {
@@ -128,6 +128,6 @@ for (const action of ['Cancel', 'Escape']) {
     await expect(dialog.locator('[data-act=ai-add]')).toBeDisabled();
     expect(await calls()).toEqual([held, rejected]);
     await dialog.getByRole('button', {name: 'Cancel'}).click();
-    await expect(page.locator('.it-tray, .mt-row')).toHaveCount(0);
+    await expect(page.locator('.m50b, .mt-row')).toHaveCount(0);
   });
 }

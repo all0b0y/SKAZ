@@ -172,7 +172,7 @@ def test_v4_upgrade_keeps_legacy_and_crash_recovered_duration_unknown(tmp_path: 
 
     reopened = KnowledgeDatabase(path)
     try:
-        assert reopened.schema_versions()["chats"] == 5
+        assert reopened.schema_versions()["chats"] == chats.VERSION
         repo = ChatRepository(reopened)
         assert repo.interrupt_streaming() == 1
         legacy, recovered = repo.messages("chat")

@@ -168,6 +168,19 @@ it('opens attached, mentioned and quoted material by ID in the read-only overvie
   expect(show).toHaveBeenCalledExactlyOnceWith('answer')
 })
 
+it('lists a file given straight to the chat by its name, without opening it as a material', () => {
+  const id = 'file-' + 'a'.repeat(32)
+  render(<Overview loading={false} onClose={vi.fn()} conversation={{kind:'snapshot',source:'bb',older:null,
+    archived:true, chat:{...entry('chat',true),cursor:1,messages:[{id:'q',role:'user',seq:1,engine:'codex',model:null,
+      saved_page_id:null,created_at:'',state:'done',failure:null,parts:[],bbFiles:[{id,name:'IMG_2041.png'}],
+      input:{text:'',attachments:[id],mentions:[],quotes:[]}}]}}}/>)
+  vi.mocked(openReader).mockClear()
+  fireEvent.click(screen.getByText('IMG_2041.png'))
+  expect(openReader).not.toHaveBeenCalled()
+  expect(screen.getByRole('button',{name:'Save IMG_2041.png to Materials'})).toBeTruthy()
+  expect(screen.queryByText(/Unavailable file/)).toBeNull()
+})
+
 it('stops a batch, reporting only completed deletions and retrying only the archived row', async () => {
   bbChat.mockResolvedValueOnce({ kind:'done' }).mockResolvedValueOnce(refused).mockResolvedValue({ kind:'done' })
   submit(entry('first', true), entry('second', true), entry('third', true))

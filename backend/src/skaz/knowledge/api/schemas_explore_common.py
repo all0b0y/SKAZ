@@ -183,7 +183,7 @@ class KbExploreJob(BaseModel):
     #: Non-empty only with stop reason ``decision_model_required``; there is no silent fallback.
     decision_choices: list[Literal["download_local", "openrouter_jev"]]
     #: The model doing the sorting, shown as "local model · free"; ``null`` before one is chosen.
-    decision_provider: Literal["local", "openrouter_jev"] | None
+    decision_provider: Literal["local", "openrouter_jev", "subscription"] | None
     #: When a stop like the daily OpenAlex limit lifts, if the provider says so.
     retry_at: datetime | None
 

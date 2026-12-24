@@ -157,7 +157,7 @@ export function FocusPanel({ anchor, close, state }: { anchor: HTMLElement, clos
   const m = folders.data?.materials ?? 0, w = Object.values(pages.data ?? {}).reduce((a,b) => a+b, 0)
   const counts = { library: plural(m+w,'item','items'), materials: plural(m,'material','materials'), wiki: plural(w,'page','pages'), agent: state.webLabel }
   const matches = useSuggestions(query.trim() && f.mode !== 'agent' ? query : null)
-  const list = matches.items.filter(item => item.type !== 'chat' && item.type !== 'study'
+  const list = matches.items.filter(item => item.type !== 'chat' && item.type !== 'study' && item.type !== 'file'
     && allow(f.mode, item.type === 'wiki' ? 'page' : item.type) && !sources.some(r => r.id === item.id)).slice(0,5)
   const add = (item: typeof list[number]) => {
     if (sources.length >= 30) {return toast('Choose up to 30 places.')}

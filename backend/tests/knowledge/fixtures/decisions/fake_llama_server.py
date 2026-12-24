@@ -4,7 +4,8 @@ Speaks the subset SKAZ uses: ``GET /health``, ``POST /apply-template``,
 ``POST /completion`` (``n_probs``) and ``POST /v1/systemone``; requires the
 per-launch key from ``LLAMA_ARG_API_KEY``. ``FAKE_LLAMA_TOP`` (JSON list of
 ``[token, probability]``) sets the next-token candidates; ``FAKE_LLAMA_EXIT``
-makes it exit at once (a server that cannot start). Not evidence of model quality.
+makes it exit at once (a server that cannot start), ``FAKE_LLAMA_LOAD`` keeps it loading and
+``FAKE_LLAMA_DELAY`` holds every answer for so many seconds. Not evidence of model quality.
 """
 from __future__ import annotations
 
@@ -13,10 +14,14 @@ import json
 import math
 import os
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOP = json.loads(os.environ.get("FAKE_LLAMA_TOP", '[["A", 0.9], ["B", 0.05], ["The", 0.05]]'))
 KEY = os.environ.get("LLAMA_ARG_API_KEY", "")
+STARTED = time.monotonic()
+LOAD = float(os.environ.get("FAKE_LLAMA_LOAD", "0"))
+DELAY = float(os.environ.get("FAKE_LLAMA_DELAY", "0"))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -33,7 +38,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/health":
-            self._send(200, {"status": "ok"})
+            self._send(503 if time.monotonic() - STARTED < LOAD else 200, {"status": "ok"})
         else:
             self._send(404, {"error": "not found"})
 
@@ -42,6 +47,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(401, {"error": "invalid api key"})
             return
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        if self.path != "/apply-template":
+            time.sleep(DELAY)
         if self.path == "/apply-template":
             text = "".join(f"<{m['role']}>{m['content']}</{m['role']}>" for m in body["messages"])
             self._send(200, {"prompt": text + "<assistant>"})

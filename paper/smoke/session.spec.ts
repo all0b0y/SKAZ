@@ -39,7 +39,8 @@ async function add(page: Page, note: string) {
   const toWiki = page.getByRole('switch', {name:'Add to wiki after reading'});
   if (await toWiki.isChecked()) {await toWiki.click();}
   await page.locator('[data-act=ai-add]').click();
-  await expect(page.locator('.it-tray .it-r.is-done').filter({hasText:note})).toBeVisible();
+  await expect(page.locator('.toast')).toContainText('1 material added');
+  await expect(page.locator('.toast')).toHaveCount(0, {timeout: 15_000});
 }
 
 test('Subtle signals completed imports, Off and live capture suppress cues', async ({page}) => {

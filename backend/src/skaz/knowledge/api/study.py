@@ -16,6 +16,8 @@ from ..study.activity import StudyAction, StudyActivity, StudyObserver
 from ..study.agent import StudyAgent
 from ..study.agent import choose as choose_agent
 from ..study.agent import chosen as chosen_agent
+from ..study.checks import Refused
+from ..study.plan import PlanIn, TestPlan
 from ..study.service import StudyService
 from ..study.store import StudyBlock
 from ..study.unclear import unclear_overview
@@ -65,6 +67,8 @@ from .schemas_study import (
     KbStudyUnclearClear,
     KbStudyUnclearItem,
     KbStudyUnclearList,
+    KbTestPlan,
+    KbTestPlanView,
 )
 from .wiki import WikiDep
 
@@ -234,11 +238,32 @@ async def _view(study: StudyService, request: Request, block: StudyBlock) -> KbS
     return await disk_call(study_part, study, block, citation)
 
 
+def _outline(body: KbDeckRequest) -> TestPlan | None:
+    if body.plan is None:
+        return None
+    try:
+        return PlanIn(**body.plan.model_dump()).checked()
+    except Refused as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.post("/decks/plan")
+async def plan_test(body: KbDeckRequest, study: StudyDep) -> KbTestPlanView:
+    """What a test on these sources would be about: the user approves or changes it, then it is written."""
+    try:
+        title, plan = await study.plan_test(body.sources, body.count, body.instruction)
+    except KnowledgeError as error:
+        raise _http(error) from error
+    return KbTestPlanView(title=title, plan=KbTestPlan(
+        about=plan.about, topics=list(plan.topics), count=plan.count, types=list(plan.types)))
+
+
 @router.post("/decks/preview")
 async def preview_deck(body: KbDeckRequest, study: StudyDep, response: Response) -> KbDeckPreview:
     try:
         plan = await study.preview_deck(body.sources, body.count, body.kind, body.title,
-                                        make=body.make, instruction=body.instruction)
+                                        make=body.make, instruction=body.instruction,
+                                        outline=_outline(body))
     except KnowledgeError as error:
         raise _http(error) from error
     response.headers["ETag"] = plan.etag
@@ -259,7 +284,7 @@ async def create_deck(
     try:
         plan = await study.preview_deck(
             body.sources, body.count, body.kind, body.title, make=body.make, instruction=body.instruction,
-            create=True, if_match=request.headers.get("If-Match"),
+            outline=_outline(body), create=True, if_match=request.headers.get("If-Match"),
         )
     except KnowledgeError as error:
         raise _http(error) from error

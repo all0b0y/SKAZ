@@ -6,7 +6,7 @@ import re
 from itertools import zip_longest
 from typing import TYPE_CHECKING
 
-from ..agents.prompting import connected_app_block
+from ..agents.prompting import connected_app_block, untrusted_block
 from .consent import clean_text
 
 if TYPE_CHECKING:
@@ -21,6 +21,34 @@ _INDEX_SQL = (
     f"SELECT json_array_length(details, '$.tools'), json_extract(details, {_PATHS}) "
     "FROM external_tools WHERE kind='mcp' AND active=1 AND json_valid(details) ORDER BY rowid LIMIT ?"
 )
+
+
+_MAX_SKILLS = 24
+_SKILLS_BYTES = 2_400
+
+
+def installed_skills(kb: KnowledgeService) -> str:
+    """Name, id and purpose of each skill the user installed, so the agent knows when to read one."""
+    with kb.db.read() as db:
+        rows = db.execute(
+            "SELECT id, json_extract(details, '$.name') AS name, json_extract(details, '$.description') AS "
+            "purpose FROM external_tools WHERE kind='skill' AND active=1 AND json_valid(details) "
+            "ORDER BY rowid DESC LIMIT ?", (_MAX_SKILLS + 1,),
+        ).fetchall()
+    lines: list[str] = []
+    budget = _SKILLS_BYTES
+    for row in rows[:_MAX_SKILLS]:
+        purpose = " ".join(clean_text(str(row["purpose"] or "")).split())
+        line = f"- {row['id']}: {clean_text(str(row['name']))[:80]}. {purpose[:200]}"
+        budget -= len(line.encode()) + 1
+        if budget < 0:
+            break
+        lines.append(line)
+    if not lines:
+        return ""
+    if len(lines) < len(rows):
+        lines.append("- more: skaz_skill_read without skill_id lists all of them")
+    return untrusted_block("installed skills", "\n".join(lines))
 
 
 def connected_operations(kb: KnowledgeService) -> str:

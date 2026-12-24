@@ -38,6 +38,8 @@ interface BootstrapOptions {
   activity?: BbActivity;
   /** Stop bb after this long without use. 0 or absent keeps it running. */
   idleStopMs?: number;
+  /** The SKAZ window is in front of the user: bb stays ready however long it is unused. */
+  onScreen?: () => boolean;
   /** Do not start bb until something asks for it. */
   lazyStart?: boolean;
   onTiming?: (items: Array<{ metric: string; ms: number }>) => void;
@@ -227,6 +229,11 @@ export class BbBootstrap {
     await this.refresh();
   }
 
+  /** The window came back: have bb ready before the first message. Nothing to do before the first start. */
+  wake(): void {
+    if (this.started && this.suspended) { void this.ensureStarted(); }
+  }
+
   /** Wait up to budgetMs for a ready session; undefined when it did not come up in time. */
   async whenReady(budgetMs: number): Promise<BbSession | undefined> {
     const now = this.options.now ?? Date.now;
@@ -319,6 +326,7 @@ export class BbBootstrap {
     const remaining = this.activity.lastAt() + idle - now();
     if (remaining > 0) { this.armIdle(remaining); return; }
     if (this.suspended || this.lifetime.signal.aborted) { return; }
+    if (this.options.onScreen?.()) { this.armIdle(idle); return; }
     if (this.pending || await this.activity.isBusy() || this.activity.lastAt() + idle - now() > 0) {
       this.armIdle(Math.min(idle, BUSY_RECHECK_MS));
       return;

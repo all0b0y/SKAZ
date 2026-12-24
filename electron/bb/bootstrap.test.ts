@@ -46,7 +46,7 @@ describe('bb library workspace', () => {
 });
 
 
-async function lifecycle(options: { idleStopMs?: number; lazyStart?: boolean } = {}) {
+async function lifecycle(options: { idleStopMs?: number; lazyStart?: boolean; onScreen?: () => boolean } = {}) {
   const { documents, data, library } = await fixture();
   const plugin = path.join(path.dirname(data), 'plugin');
   await mkdir(plugin);
@@ -135,6 +135,45 @@ describe('bb lifecycle', () => {
     expect((await ready)?.libraryId).toBe('lib');
     expect(startRuntime).toHaveBeenCalledTimes(2);
     expect(activity.takeResumed()).toBe(true);
+    await bootstrap.stop();
+  });
+
+  it('stays ready while the window is on screen, then stops a full idle time after it is hidden', async () => {
+    clock();
+    let shown = true;
+    const { bootstrap, stopRuntime, activity } = await lifecycle({ idleStopMs: 1000, onScreen: () => shown });
+    bootstrap.start();
+    await bootstrap.refresh();
+    await vi.advanceTimersByTimeAsync(10_500);
+    expect(stopRuntime).not.toHaveBeenCalled();
+    shown = false;
+    activity.touch('hidden');
+    await vi.advanceTimersByTimeAsync(900);
+    expect(stopRuntime).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(stopRuntime).toHaveBeenCalledTimes(1);
+    await bootstrap.stop();
+  });
+
+  it('starts again when the window comes back, but never before its first start', async () => {
+    clock();
+    let shown = false;
+    const { bootstrap, startRuntime, stopRuntime } = await lifecycle({ idleStopMs: 1000, onScreen: () => shown });
+    bootstrap.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(startRuntime).not.toHaveBeenCalled();
+    bootstrap.start();
+    await bootstrap.refresh();
+    bootstrap.wake();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(startRuntime).toHaveBeenCalledTimes(1);
+    expect(stopRuntime).toHaveBeenCalledTimes(1);
+    shown = true;
+    bootstrap.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    await bootstrap.refresh();
+    expect(startRuntime).toHaveBeenCalledTimes(2);
+    expect(bootstrap.getSession()?.libraryId).toBe('lib');
     await bootstrap.stop();
   });
 

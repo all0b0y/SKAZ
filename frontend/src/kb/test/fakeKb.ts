@@ -1724,7 +1724,7 @@ const ROUTES: FakeRoutes = {
       const previous = rows[i - 1]?.blocks ?? [];
       return { version: i + 1, at: page.updated_at ?? new Date().toISOString(),
         by: i ? 'user' as const : 'agent' as const, summary: i ? 'Edited your note' : 'Page created',
-        added: changes(page.blocks, previous), removed: changes(previous, page.blocks) };
+        added: changes(page.blocks, previous), removed: changes(previous, page.blocks), materials: [] };
     }).reverse() };
   }],
   'POST /kb/wiki/pages/{page_id}/history/{version}/restore': [200, (w, { path }) => {

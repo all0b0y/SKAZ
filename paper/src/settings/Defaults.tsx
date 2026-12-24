@@ -1,80 +1,18 @@
-import { useMemo, useState } from 'react';
-import { Dialog, get, go, invalidate, send, useData } from '../core';
-import type { KbDecisions, KbRecognitionSettings, KbStudyAgent } from '../types';
+import { useMemo } from 'react';
+import { get, go, invalidate, send, useData } from '../core';
+import type { KbRecognitionSettings } from '../types';
 import { useRedrawSettings } from '../wiki/redraw';
 import { RedrawPicker } from './RedrawPicker';
 import { BUDGET } from './paperObjects';
-import { Dropdown, Failure, Row, Seg, Sheet, useJob } from './controls';
-import type { Choice, Group } from './controls';
-import { DecisionDownload, saveWiki, Secret, useCards, useDecisions, useWiki } from './options';
-import { engineNames, names, unsupported, useModels } from './providers';
-import type { Provider } from './providers';
+import { Dropdown, Failure, Seg, Sheet, useJob } from './controls';
+import { refreshMemory, useMemory } from './Memory';
+import type { Group } from './controls';
+import { Decisions } from './Decisions';
+import { choiceKey, modelChoices } from './modelChoices';
+import { saveWiki, useCards, useWiki } from './options';
+import { names, unsupported, useModels } from './providers';
 
-function Decisions() {
-  const options = useDecisions();
-  const [dialog, setDialog] = useState<'local'|'openrouter_jev'>();
-  const { busy, run } = useJob();
-  const value = options.data;
-  function choose(provider: KbDecisions['provider']) {
-    run(async () => {
-      await send('PUT','/kb/decisions/provider',{provider, cloud_consent: provider === 'openrouter_jev'});
-      setDialog(undefined);
-      invalidate('decisions');
-      invalidate('settings:privacy');
-    });
-  }
-  return <><Failure {...options}/>
-    <Seg label="Wiki decisions" items={[[ 'local','This computer'],['openrouter_jev','OpenRouter'],['off','Agent']] as const}
-      value={value?.provider} disabled={!value || busy || options.loading} onChange={next => {
-        if (next === 'openrouter_jev' || (next === 'local' && !['running','ready'].includes(value?.local.state || ''))) {setDialog(next);}
-        else {choose(next);}
-      }}/>
-    {dialog && <Dialog title={dialog === 'local' ? 'Decide on this computer?' : 'Use OpenRouter for wiki decisions?'} onClose={() => !busy && setDialog(undefined)}>
-      {dialog === 'local' ? <>
-        <p>Download the decision model to use it offline. Until it is ready, the writing agent makes decisions.</p>
-        <div className="set-list"><Row label="Decision model"><DecisionDownload/></Row></div>
-      </> : <>
-        <p>SKAZ sends short questions and excerpts from wiki materials to OpenRouter for decisions.</p>
-        <div className="set-list"><Row wide label="OpenRouter key"><Secret provider="openrouter"/></Row></div>
-      </>}
-      <div className="dialog__foot"><button type="button" className="btn ghost" onClick={() => setDialog(undefined)}>Cancel</button>
-        <button type="button" className="btn fill" disabled={busy || (dialog === 'openrouter_jev' && !value?.openrouter_key)}
-          onClick={() => choose(dialog)}>{dialog === 'local' ? 'Use this computer' : 'Allow'}</button>
-      </div>
-    </Dialog>}
-  </>;
-}
-
-const selectedEffort = (engine?: string|null, effort?: string|null) =>
-  engine === 'opencode' && effort === 'default' ? null : effort || null;
-const choiceKey = (engine?: string|null, model?: string|null, effort?: string|null) =>
-  JSON.stringify([engine || null, model || null, selectedEffort(engine, effort)]);
-
-type ModelPick = {engine: KbStudyAgent['engine']; model: string | null; effort: string | null};
 const SAME_AS_CHATS = 'chats';
-
-function modelChoices(providers: Array<Provider>) {
-  const choices = new Map<string,ModelPick>();
-  const groups: Array<Group> = [];
-  for (const engine of engineNames) {
-    const options: Array<Choice> = [];
-    const key = choiceKey(engine);
-    choices.set(key, {engine, model:null, effort:null});
-    options.push([key, names[engine] + ' · Default']);
-    for (const provider of providers) {
-      for (const model of provider.models) {
-        if (!model.visible || model.engine !== engine) {continue;}
-        for (const effort of model.reasoning.length ? model.reasoning : [null]) {
-          const id = choiceKey(engine, model.id, effort);
-          choices.set(id, {engine, model:model.id, effort:selectedEffort(engine,effort)});
-          options.push([id, (model.displayName || model.id) + (effort ? ' · ' + effort : ''), provider.name]);
-        }
-      }
-    }
-    groups.push([names[engine], options]);
-  }
-  return {groups, choices};
-}
 
 export default function Defaults() {
   const models = useModels();
@@ -83,6 +21,7 @@ export default function Defaults() {
   const recognition = useData('settings:recognition', () => get<KbRecognitionSettings>('/kb/settings/recognition'));
   const { busy, run } = useJob();
   const study = useCards();
+  const memory = useMemory();
   const {groups, choices} = useMemo(() => modelChoices(models.providers),[models.providers]);
   const redraw = useRedrawSettings();
   const defaultAgent = prefs?.default;
@@ -91,13 +30,13 @@ export default function Defaults() {
     (last?.model ? last.model === m.id : m.isDefault));
   const chat = [current?.displayName || last?.model || (defaultAgent && names[defaultAgent]),last?.effort || current?.defaultReasoning].filter(Boolean).join(' · ');
   const studyGroups: Array<Group> = [['', [[SAME_AS_CHATS, 'Same as chats', chat || undefined]]], ...groups];
-  const own = study.data?.agent;
+  const own = study.data?.agent, reader = memory.data?.agent;
   const setting = wiki.data;
   const providerCount = models.providers.filter(p => !p.local && !p.custom);
   const values = BUDGET.map(value => value * 1000);
   const budget = setting?.wiki_budget_characters;
   return <>
-    {[...models.failures,wiki,recognition,study,redraw].map((load,i) => <Failure key={i} {...load}/>)}
+    {[...models.failures,wiki,recognition,study,memory,redraw].map((load,i) => <Failure key={i} {...load}/>)}
     <Sheet tab="models" controls={{
       'default-agent': <Seg label="Default agent" value={defaultAgent} disabled={!prefs || busy || models.prefs.loading}
         items={[[ 'codex','Codex'],['claude_code','Claude Code',unsupported],['hermes','Hermes'],['opencode','OpenCode']]}
@@ -118,7 +57,8 @@ export default function Defaults() {
         <div className="set-steps" role="radiogroup" aria-label="Budget">{values.map(v =>
           <button type="button" role="radio" key={v} disabled={!setting || busy} aria-checked={budget === v}
             onClick={() => run(() => saveWiki({wiki_budget_characters:v}))}><i/><span>{v/1000}k</span></button>)}</div></>,
-      decisions: <Decisions/>,
+      decisions: <Decisions groups={groups} choices={choices}
+        fallback={{engine: setting?.wiki_engine || defaultAgent || 'codex', model: setting?.wiki_model ?? null, effort: setting?.wiki_effort ?? null}}/>,
       'redraw-model': <RedrawPicker providers={models.providers} settings={redraw.data}/>,
       'study-model': <Dropdown label="Study model" groups={studyGroups} value={study.data && (own ? choiceKey(own.engine, own.model, own.effort) : SAME_AS_CHATS)}
         placeholder={[own?.model, own?.effort].filter(Boolean).join(' · ')} disabled={busy || !study.data}
@@ -126,6 +66,13 @@ export default function Defaults() {
           const agent = key === SAME_AS_CHATS ? null : choices.get(key);
           if (agent === undefined) {return;}
           run(async () => { await send('PATCH', '/kb/study/settings', {agent}); invalidate('study:settings'); });
+        }}/>,
+      'memory-model': <Dropdown label="Memory model" groups={studyGroups} value={memory.data && (reader ? choiceKey(reader.engine, reader.model, reader.effort) : SAME_AS_CHATS)}
+        placeholder={[reader?.model, reader?.effort].filter(Boolean).join(' · ')} disabled={busy || !memory.data}
+        onChange={key => {
+          const agent = key === SAME_AS_CHATS ? null : choices.get(key);
+          if (agent === undefined) {return;}
+          run(async () => { await send('PATCH', '/kb/memory', {agent}); refreshMemory(); });
         }}/>,
       'recognition-check': <Seg label="Recognition check" items={[[ 'same_as_wiki', 'Agent'],['off','Off']]}
         value={recognition.data?.engine === 'off' ? 'off':'same_as_wiki'} disabled={!recognition.data || busy}

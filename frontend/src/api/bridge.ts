@@ -160,6 +160,15 @@ export interface UpdateState {
 
 export type ObsidianFailure = 'not_installed' | 'unavailable' | 'obsidian_running' | 'obsidian_config';
 
+export interface ChatFile { id: string; name: string; size: number; kind: 'picture' | 'document' }
+export type ChatFileResult = { ok: true; file: ChatFile } | { ok: false; detail: string };
+export type SavedChatFile = { ok: true; id: string; title: string } | { ok: false; detail: string };
+export interface ChatFilesApi {
+  add(file: File): Promise<ChatFileResult>;
+  picture(id: string): Promise<Uint8Array | null>;
+  save(id: string): Promise<SavedChatFile>;
+}
+
 export interface BridgeApi {
   bbWatch?(chatId: string | null): Promise<void>;
   onBbChanged?(receive: (chatId: string, text?: BbLiveAssistantText) => void): () => void;
@@ -184,6 +193,8 @@ export interface BridgeApi {
   connectToolSource?(checkId: string): Promise<JsonResponse<KbExternalItem>>;
   /** Scoped 0.4.1 intake boundary for V2 (native picker batch, drop via webUtils, clipboard validation, selection import & HEIC preview). */
   nativeIntake?: NativeIntakeApi;
+  /** Files given to a chat directly. They stay out of the library until the user saves one. */
+  chatFiles?: ChatFilesApi;
   /** Native PCM lifecycle, authenticated and bounded in Electron main. */
   openNative(sessionId: string, sampleRate: number): Promise<JsonResponse<NativeOpened>>;
   sendNativeAudio(sessionId: string, meta: NativeAudioMeta, pcm: ArrayBuffer): Promise<JsonResponse<NativeSaved>>;

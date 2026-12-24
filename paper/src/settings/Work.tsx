@@ -5,7 +5,9 @@ import { refreshOnCompletion } from './jobs';
 import { languages } from './catalog';
 import { Chips, Dropdown, Failure, Sheet, Switch, useJob } from './controls';
 import { getDevices, observeMeter, setDevices } from './device';
-import { AnswerLanguage, Cards, DecisionDownload, InterfaceLanguage, saveSpeech, saveWiki, Secret, SpeechService, useSpeech, useWiki, Whisper, WikiLanguage } from './options';
+import { LocalDecisionFiles } from './Decisions';
+import { WikiQuality } from './WikiQuality';
+import { AnswerLanguage, Cards, InterfaceLanguage, saveSpeech, saveWiki, Secret, SpeechService, useSpeech, useWiki, Whisper, WikiLanguage } from './options';
 
 function Recording() {
   const meter = useRef<HTMLSpanElement>(null);
@@ -94,6 +96,7 @@ function Wiki() {
   const wiki = useWiki();
   const { busy, run } = useJob();
   const [legend, setLegend] = useState(false);
+  const [quality, setQuality] = useState(false);
   const toggle = (key: 'auto_add_files_links'|'auto_add_text'|'background_connections'|'auto_corrections', label: string) =>
     <Switch label={label} value={wiki.data?.[key]} disabled={busy || wiki.loading} onChange={v => run(() => saveWiki({[key]:v}))}/>;
   return <><Failure {...wiki}/><Sheet tab="wiki" controls={{
@@ -106,9 +109,11 @@ function Wiki() {
       void refreshOnCompletion(job);
       toast('Looking for connections', 'ok');
     })}><Icon name="route"/>Run now</button>,
+    'wiki-quality': <button type="button" className="btn line sm" onClick={() => setQuality(true)}>Open</button>,
     'study-new': <Cards/>,
     'wiki-terms': <button type="button" className="btn line sm" onClick={() => setLegend(true)}>Open the legend</button>,
   }}/>
+  {quality && <WikiQuality close={() => setQuality(false)}/>}
   {legend && <Dialog title="Wiki terms" onClose={() => setLegend(false)}>
     <p><b>Strong</b> · Supported by the sources.</p><p><b>Open</b> · A question to investigate.</p>
     <p><b>Disputed</b> · Sources disagree.</p><p><b>Fix</b> · A correction to review.</p>
@@ -146,7 +151,7 @@ export default function Work({tab}: {tab: 'conn'|'rec'|'wiki'|'language'|'search
     case 'conn': return <Sheet tab="conn" controls={{
       'prov-ollama': <button type="button" className="btn ghost sm" onClick={() => go('settings',{tab:'ai', row:'pv-ollama'})}>Models</button>,
       'local-whisper': <Whisper/>,
-      'local-decisions': <DecisionDownload/>,
+      'local-decisions': <LocalDecisionFiles/>,
     }}/>;
   }
 }

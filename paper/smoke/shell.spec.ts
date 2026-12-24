@@ -51,7 +51,7 @@ test('rail, title bar, command shortcuts, keyboard focus and recovery [perf:P04]
   await expect(bar.getByRole('button',{name:'Record'})).toHaveText('');
   await expect(page.locator('.sb-brand').getByRole('button',{name:'Search or ask ⌘K'})).toHaveText('');
   await page.locator('.cmp [data-act=attach]').click();
-  await page.getByRole('tab',{name:'New material'}).click();
+  await page.getByRole('tab',{name:'Files'}).click();
   await expect(page.locator('.a9-drop')).toBeVisible();
   await page.keyboard.press('Escape');
   for(const open of [()=>page.keyboard.press(mod+'+i'),async()=>{

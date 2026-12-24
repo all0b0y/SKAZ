@@ -24,6 +24,8 @@ import { snapshotActivityPhase, StreamingText } from './stream';
 import type { LiveText } from './stream';
 import { ToolSetup } from '../composer/ToolSetup'
 import { FileName } from '../composer/FileName'
+import { FileChip } from '../composer/FileChip'
+import { fileName, isChatFile } from '../composer/files'
 import { McpFiles } from './McpFiles'
 import { CanvasTurn } from './canvas/state'
 import { canvasTurnId } from '../../../frontend/src/api/bbCanvas'
@@ -110,12 +112,15 @@ const TOOL_ICON: ReadonlyArray<[string, string]> = [
   ['WebSearch', 'globe'],
   ['skaz_web_read', 'globe'],
   ['skaz_read_material', 'file-text'],
+  ['skaz_read_file', 'file-text'],
+  ['skaz_chat_history', 'history'],
   ['skaz_list_materials', 'file-text'],
   ['skaz_list_folders', 'folder'],
   ['skaz_recent_speech', 'mic'],
   ['skaz_get_fragment', 'quote'],
   ['skaz_answer_blocks', 'layout-grid'],
   ['skaz_plan', 'list-checks'],
+  ['skaz_study_plan_test', 'graduation-cap'],
   ['skaz_study_make_deck', 'graduation-cap'],
   ['skaz_study_make_test', 'graduation-cap'],
   ['skaz_study_show', 'graduation-cap'],
@@ -367,6 +372,11 @@ function Question({ message }: { message: BbChatMessage }) {
 }
 
 function Quotes({ input }: { input?: KbMessageInput | null }) {
+  const asked = input?.selection?.kind === 'study' ? input.selection.items[0]?.label : undefined
+  if (asked && input) {return <>
+    <span className="selchip" data-about=""><Icon name="list-checks" /><span>{asked}</span></span>
+    <Quotes input={{ ...input, selection: undefined }}/>
+  </>}
   return quotesOf(input).map((q, i) => <button type="button" key={i} className="selchip" title={q.text} onClick={() => {
     if (q.source === 'chat') {window.dispatchEvent(new CustomEvent('paper:pin-show', { detail: { messageId: q.message_id } }))}
     else {openReader(q.source === 'page' ? 'wiki' : 'material', q.id, q.block_id ?? q.seg ?? undefined)}
@@ -376,8 +386,10 @@ function Quotes({ input }: { input?: KbMessageInput | null }) {
 function Attachments({input,parts,names}: {names?:BbChatMessage['bbFiles']; input?:KbMessageInput | null; parts?: ReadonlyArray<KbMessagePart>}) {
   if (!input?.attachments.length) {return null}
   const files = parts?.filter(part => part.type === 'file')
-  return <div className="work-files">{input.attachments.map((id,i) =>
-    <span key={id+'-'+i}><Icon name="paperclip"/>{names?.find(f=>f.id === id)?.name ?? files?.find(f=>f.id === id)?.name ?? <FileName id={id}/>}</span>)}</div>
+  const name = (id:string) => names?.find(f=>f.id === id)?.name ?? files?.find(f=>f.id === id)?.name ?? fileName(id)
+  return <div className="work-files">{input.attachments.map((id,i) => isChatFile(id)
+    ? <FileChip key={id+'-'+i} id={id} name={name(id) ?? 'File'} icon="file-text" picture/>
+    : <span key={id+'-'+i}><Icon name="paperclip"/>{name(id) ?? <FileName id={id}/>}</span>)}</div>
 }
 
 type TurnProps = {
@@ -484,6 +496,17 @@ export const TurnView = memo(function TurnView({ papers, turn, index, last, chat
         action: writable && canUndo(item) ? <UndoButton chatId={chatId} item={item} />
           : isSetup(item) && item.effect === 'applied' ? <button type="button" className="btn sm ghost" onClick={() => openSetup(item)}>Settings</button>
           : undefined }
+      if (item.kind === 'question' && item.plan) {
+        const step = steps.find(entry => entry.name === 'skaz_study_plan_test' && !entry.tag)
+        const shown = step ?? row
+        shown.icon = 'graduation-cap'
+        shown.recordId = item.id
+        shown.label = 'Test plan · ' + item.plan.count + (item.plan.count === 1 ? ' question' : ' questions')
+        shown.tag = item.answer === null ? 'Cancelled' : item.answer === item.questions[0]?.options[0]?.label ? 'Approved'
+          : item.answer === item.questions[0]?.options[1]?.label ? 'Cancelled' : 'Changed by you'
+        shown.state = shown.tag === 'Cancelled' ? 'denied' : 'ok'
+        if (step) {continue}
+      }
       const study = item.kind === 'question' && item.purpose === 'study_consent'
       if (study) {
         row.icon = 'graduation-cap'

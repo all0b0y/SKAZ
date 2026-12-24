@@ -14,7 +14,8 @@ import os
 import sys
 import tarfile
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -24,12 +25,14 @@ from starlette.testclient import TestClient
 
 from skaz.app import create_app
 from skaz.config import AppConfig
-from skaz.knowledge.decisions.llama import LlamaClient
+from skaz.knowledge.decisions.llama import NO_LABEL, TOO_SLOW, LlamaClient
 from skaz.knowledge.decisions.local import (
     LOCAL_MODEL,
+    LOCAL_MODELS,
     LlamaServerManager,
     LocalDecider,
     LocalModel,
+    LocalUnavailable,
     PinnedAsset,
     ServerBuild,
 )
@@ -74,7 +77,7 @@ SERVER = ServerBuild(build="b-test", archive=asset("llama-test.tar.gz", ARCHIVE_
 def model(*, sha: str | None = None) -> LocalModel:
     return LocalModel(id="test-model", title="Test model", license="Apache-2.0", homepage="https://models.test",
                       asset=asset("decider.gguf", MODEL_URL, MODEL_BYTES, sha=sha), mode="labels",
-                      thresholds=Thresholds(choice=0.6, noul=0.6, score=0.5), context=512)
+                      thresholds=Thresholds(choice=0.6, noul=0.6, score=0.5), context=512, server=SERVER)
 
 
 class Gate(httpx.AsyncByteStream):
@@ -133,7 +136,7 @@ class Routed(httpx.AsyncBaseTransport):
 def manager(tmp_path: Path, downloads: Downloads, *, free: int = 10**12, idle_s: float = 300.0,
             local_model: LocalModel | None = None) -> LlamaServerManager:
     http = httpx.AsyncClient(transport=Routed(downloads))
-    return LlamaServerManager(tmp_path / "decisions", http, model=local_model or model(), server=SERVER,
+    return LlamaServerManager(tmp_path / "decisions", http, model=local_model or model(),
                               idle_s=idle_s, start_timeout_s=20.0, disk_free=lambda _path: free)
 
 
@@ -266,6 +269,71 @@ async def test_missing_download_and_failed_start_are_undecided(tmp_path: Path,
     await local.aclose()
 
 
+async def test_a_long_batch_is_not_cut_off_by_the_idle_timer(tmp_path: Path,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_LLAMA_DELAY", "0.15")
+    local = await installed(tmp_path, idle_s=0.3)
+    try:
+        answers = await LocalDecider(local, LlamaClient(local.http)).ask_many([QUESTION] * 6)
+        assert all(isinstance(answer, ChoiceAnswer) for answer in answers)
+        await until(lambda: local.status().state == "ready", timeout=5)
+    finally:
+        await local.aclose()
+
+
+async def test_a_hung_server_costs_one_wait_not_one_per_question(tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_LLAMA_DELAY", "30")
+    local = await installed(tmp_path)
+    try:
+        started = time.monotonic()
+        answers = await LocalDecider(local, LlamaClient(local.http, timeout_s=0.4)).ask_many([QUESTION] * 8)
+        assert answers == [Undecided(TOO_SLOW)] * 8 and time.monotonic() - started < 3
+        assert not local.running  # the next step starts a fresh one
+    finally:
+        await local.aclose()
+
+
+@pytest.mark.parametrize("how", ["cancel", "delete", "close"])
+async def test_a_model_that_still_loads_is_stopped_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                       how: str) -> None:
+    """A cancelled wiki job, Remove and quitting: none leaves a process with the model in memory."""
+    monkeypatch.setenv("FAKE_LLAMA_LOAD", "60")
+    local = await installed(tmp_path)
+    asked = asyncio.create_task(local.ensure_running())
+    await until(lambda: local._loading is not None)
+    process = local._loading
+    assert process is not None
+    if how == "cancel":
+        asked.cancel()
+    else:
+        await (local.delete() if how == "delete" else local.aclose())
+    with pytest.raises((asyncio.CancelledError, LocalUnavailable)):
+        await asked
+    assert process.returncode is not None and not local.running
+    assert local.status().reason is None  # stopped on purpose is no failure
+    await local.aclose()
+
+
+async def test_a_model_file_cut_short_can_be_downloaded_again(tmp_path: Path) -> None:
+    local = await installed(tmp_path)
+    local.model_path.write_bytes(MODEL_BYTES[:100])
+    assert local.status().state == "not_downloaded"
+    local.download()
+    assert (await local.wait_download()).state == "ready" and local.model_path.read_bytes() == MODEL_BYTES
+
+
+async def test_a_word_beside_the_offered_ones_is_no_answer(tmp_path: Path,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_LLAMA_TOP", json.dumps([["The", 0.9], ["yes", 0.08], ["no", 0.01]]))
+    local = await installed(tmp_path)
+    try:
+        answer = await LocalDecider(local, LlamaClient(local.http)).ask(YesNoQuestion("s", "Same concept?"))
+        assert answer == Undecided(NO_LABEL)
+    finally:
+        await local.aclose()
+
+
 async def test_delete_removes_everything(tmp_path: Path) -> None:
     local = await installed(tmp_path)
     await local.ensure_running()
@@ -284,7 +352,7 @@ def test_closing_the_app_stops_the_server(tmp_path: Path) -> None:
                      http_client=httpx.AsyncClient(transport=Routed(downloads)))
     service = app.state.runtime.kb_decisions
     service.manager = LlamaServerManager(config.data_dir / "decisions", service.http, model=model(),
-                                         server=SERVER, start_timeout_s=20.0, disk_free=lambda _path: 10**12)
+                                         start_timeout_s=20.0, disk_free=lambda _path: 10**12)
     headers = {"Authorization": f"Bearer {TOKEN}"}
     with TestClient(app, base_url="http://127.0.0.1", headers=headers) as client:
         assert client.put("/kb/decisions/provider", json={"provider": "local"}).status_code == 200
@@ -308,6 +376,42 @@ def test_closing_the_app_stops_the_server(tmp_path: Path) -> None:
 
 
 def test_product_thresholds_are_the_user_decision_b9() -> None:
-    """B9: Qwen3.5-4B at 0.7 — a doubtful choice goes to the writing model rather than a guess."""
-    assert LOCAL_MODEL.id == "qwen3.5-4b-q4_k_m"
-    assert (LOCAL_MODEL.thresholds.choice, LOCAL_MODEL.thresholds.noul) == (0.7, 0.7)
+    """B9: 0.7 — a doubtful choice goes to the writing model rather than a guess."""
+    assert LOCAL_MODEL is LOCAL_MODELS[0] and LOCAL_MODEL.id == "t-decision-1-2b-q4_k_m"
+    assert {(model.thresholds.choice, model.thresholds.noul) for model in LOCAL_MODELS} == {(0.7, 0.7)}
+    # Every file is pinned: a fixed revision and a checksum, never a moving branch of someone's repository.
+    for item in LOCAL_MODELS[:2]:
+        assert "/resolve/main/" not in item.asset.url and len(item.asset.sha256) == 64
+
+
+async def test_a_decision_model_takes_a_whole_passage_in_one_batch(tmp_path: Path) -> None:
+    """llama-server refuses a question longer than its physical batch, 512 tokens unless told otherwise."""
+    for mode, batched in (("native", True), ("labels", False)):
+        seen: list[Sequence[str]] = []
+
+        async def launch(argv: Sequence[str], _env: dict[str, str], _log: Path,
+                         seen: list[Sequence[str]] = seen) -> asyncio.subprocess.Process:
+            seen.append(argv)
+            raise OSError("not in this test")
+
+        local = LlamaServerManager(tmp_path / mode, httpx.AsyncClient(), launcher=launch,
+                                   model=replace(model(), mode=mode))  # type: ignore[arg-type]
+        with pytest.raises(LocalUnavailable):
+            await local._start()
+        assert ("-ub" in seen[0]) is batched
+        if batched:
+            assert seen[0][seen[0].index("-ub") + 1] == "512" == seen[0][seen[0].index("-c") + 1]
+
+
+async def test_another_model_keeps_the_files_of_the_first(tmp_path: Path) -> None:
+    local = await installed(tmp_path)
+    first = local.model
+    await local.ensure_running()
+    other = replace(first, id="other", asset=replace(first.asset, name="other.gguf"))
+    await local.select(other)
+    assert not local.running and local.status().state == "not_downloaded" and local.has_model(first)
+    await local.select(first)
+    assert local.status().state == "ready"
+    await local.select(other)
+    await local.remove(first)  # the server goes too: no downloaded model needs it
+    assert not local.has_model(first) and not local.server_dir.exists()

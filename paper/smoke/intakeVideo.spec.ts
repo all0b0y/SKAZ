@@ -98,15 +98,13 @@ for (const choice of choices) {
     await add.click();
 
     await expect(dialog).toHaveCount(0);
-    const tray = page.getByRole('status', {name: 'Adding materials'});
-    await expect(tray.locator('.it-ht b')).toHaveText(choice.titles.length === 2 ? '2 materials added' : '1 material added');
-    await expect(tray.locator('.it-n')).toHaveText(choice.titles);
+    await expect(page.locator('.toast')).toContainText(choice.titles.length === 2 ? '2 materials added' : '1 material added');
     expect(await requests()).toEqual([check, {path: '/kb/materials/link', body: {
       url: address, mode: choice.mode, language: choice.language, folder_id: 'fld-inbox', to_wiki: false,
     }}]);
     await expect(page.locator('.mt-row')).toHaveCount(choice.titles.length);
     for (const title of choice.titles) {
-      await tray.locator('.it-r').filter({hasText: title}).getByRole('button', {name: 'Open'}).click();
+      await page.locator('.mt-row').filter({hasText: title}).dblclick();
       await expect(page.locator('.rdr-title')).toHaveText(title);
       await expect(page.locator('.r50p__view')).toContainText(title + ' offline sample.');
       await page.getByRole('button', {name: 'All materials', exact: true}).click();

@@ -2,7 +2,15 @@ import type { PlanStep } from '../../frontend/src/api/bbPlan';
 import type { BbJson } from './client';
 
 // The runtime owns BBSdk construction. This is the subset used by chat.
-export interface ChatSdkPrompt {
+export interface ChatSdkPicture {
+  type: 'localImage';
+  /** Absolute path of SKAZ's own copy. The engine reads it when the message starts. */
+  path: string;
+  visibility: 'agent-only';
+  text?: undefined;
+}
+export type ChatSdkPrompt = ChatSdkText | ChatSdkPicture;
+export interface ChatSdkText {
   type: 'text';
   text: string;
   visibility?: 'agent-only';

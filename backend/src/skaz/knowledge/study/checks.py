@@ -6,6 +6,8 @@
 * The agent's explanation and its made-up wrong options are kept apart from the source and labelled.
 * Text that reads like instructions to an AI is refused (layer 5); model text is made inert for the
   page format (no wikilinks, no ``%%``, no ``::`` inside a question).
+* A question asks about the subject: a mention of the lecture, text or speaker it came from is taken
+  out, and a question about the recording itself is dropped (``wording``).
 * Short answers are compared by code after normalisation; open answers are judged by the agent (S4).
 """
 
@@ -26,6 +28,8 @@ from ..ingest.pages import SourceRef
 from ..markdown.page import Cite
 from ..sources.guard.detector import detect_instruction
 from .format import SEPARATOR, QuestionType, StudyBasis
+from .wording import REFUSED as POINTS_TO_SOURCE
+from .wording import reword
 
 MAX_ITEMS = 60
 MAX_TEXT = 1_000
@@ -749,9 +753,20 @@ def _cites_for_basis(
     return _cites(reader, citations)
 
 
-def card_text(card: CardIn) -> tuple[str, str, str | None]:
-    """The same inert wording for cards backed by material quotes or a user's page blocks."""
-    question = _inert(card.question, "The question").replace(SEPARATOR, ":")
+def _asked(text: str) -> str:
+    """The question in its own words: about the subject, not about the lecture or text it came from."""
+    question = reword(_inert(text, "The question").replace(SEPARATOR, ":"))
+    if question is None:
+        raise Refused(POINTS_TO_SOURCE)
+    return question
+
+
+def card_text(card: CardIn, *, written: bool = False) -> tuple[str, str, str | None]:
+    """The same inert wording for cards backed by material quotes or a user's page blocks.
+
+    ``written``: the question is already the user's (a missed test question), its words stay."""
+    question = (_inert(card.question, "The question").replace(SEPARATOR, ":") if written
+                else _asked(card.question))
     answer = _inert(card.answer, "The answer").replace(SEPARATOR, ":")
     explanation = (
         _inert(card.explanation, "The explanation") if card.explanation and card.explanation.strip() else None
@@ -759,14 +774,15 @@ def card_text(card: CardIn) -> tuple[str, str, str | None]:
     return question, answer, explanation
 
 
-def check_card(reader: MaterialReader, card: CardIn, *, allow_agent: bool = False) -> CheckedCard:
-    question, answer, explanation = card_text(card)
+def check_card(reader: MaterialReader, card: CardIn, *, allow_agent: bool = False,
+               written: bool = False) -> CheckedCard:
+    question, answer, explanation = card_text(card, written=written)
     cites, links = _cites_for_basis(reader, card.citations, card.basis, "card", allow_agent=allow_agent)
     return CheckedCard(question, answer, cites, links, explanation, basis=card.basis)
 
 
 def check_question(reader: MaterialReader, item: QuestionIn, *, allow_agent: bool = False) -> CheckedQuestion:
-    question = _inert(item.question, "The question").replace(SEPARATOR, ":")
+    question = _asked(item.question)
     answers = tuple(dict.fromkeys(_inert(a, "An answer").replace(SEPARATOR, ":") for a in item.answers))
     wrong = tuple(dict.fromkeys(_inert(w, "A wrong option") for w in item.wrong))
     if item.type in ("choice", "multi"):

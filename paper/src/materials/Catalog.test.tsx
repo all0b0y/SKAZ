@@ -1,10 +1,12 @@
 import {act, cleanup, fireEvent, render, renderHook, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
-import {get, go, invalidate, send} from '../core';
+import {get, go, invalidate, send, toast} from '../core';
 import {bytes, catalogDate, sizeOf} from './catalog';
 import type {Material} from './catalog';
 import Materials from './index';
-import Intake, {IntakeTray} from './Intake';
+import Intake, {IntakeWatch} from './Intake';
+import {Pending} from './Pending';
+import {resetQueue} from './queue';
 import {EditDialog, RemovalDialog} from './Controls';
 import {useMaterialProgress} from './actions';
 import {fromText, importItems, readActive} from './ingestion';
@@ -46,7 +48,7 @@ beforeEach(()=>{
   vi.stubGlobal('CSS',{escape:(s:string)=>s});
   HTMLElement.prototype.scrollIntoView=vi.fn();
 });
-afterEach(()=>{cleanup();invalidate('');document.body.innerHTML='';vi.useRealTimers();vi.unstubAllGlobals();});
+afterEach(()=>{cleanup();resetQueue();invalidate('');document.body.innerHTML='';vi.useRealTimers();vi.unstubAllGlobals();});
 const openIntake=()=>render(<Intake onClose={vi.fn()}/>);
 const noteInput=()=>screen.getByLabelText<HTMLTextAreaElement>('Link or any text');
 const renameInput=()=>screen.getByLabelText<HTMLInputElement>('Rename material',{selector:'input'});
@@ -179,7 +181,7 @@ it('keeps separate Wiki choices for text and direct PDF links',async()=>{
 });
 it('separates failed polls from failed imports, retries, and never opens missing entries',async()=>{
   vi.useFakeTimers();vi.mocked(get).mockRejectedValueOnce(new Error('offline'));
-  render(<IntakeTray/>);
+  render(<><IntakeWatch/><Pending/></>);
   const item={stage:'reading' as const,key:'x',id:'gone',name:'Missing',folder:'Inbox'};
   await act(async()=>{
     window.dispatchEvent(new CustomEvent('paper:intake-status',{detail:item}));
@@ -188,12 +190,12 @@ it('separates failed polls from failed imports, retries, and never opens missing
   await act(async()=>{
     await vi.advanceTimersByTimeAsync(2600);
   });
-  expect(screen.getByText('Retry')).toBeTruthy();
-  expect(sel('.it-head b').textContent).toContain('Reading');
-  fireEvent.click(screen.getByText('Retry'));
-  await act(async()=>{await vi.advanceTimersByTimeAsync(5000);});
-  expect(sel('.it-r').textContent).toContain('no longer available');
-  expect(screen.queryByText('Open')).toBeFalsy();
+  // A failed check is not a failed import: nothing is reported, the next check settles it.
+  expect(toast).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')).toBeNull();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(5100);});
+  expect(screen.getByRole('alert').textContent).toContain('no longer available');
+  expect(vi.mocked(toast).mock.calls).toEqual([[expect.stringContaining('Missing'),'error',expect.anything()]]);
   const [stored]=await readActive([{...item,id:'b'}]);
   expect(stored?.stage).not.toBe('failed');
 });
@@ -383,8 +385,21 @@ it('invalidates a queued draft when the user switches libraries',async()=>{
   expect(send).not.toHaveBeenCalled();
 });
 
-it('counts saved items separately from duplicates and keeps import errors after closing',async()=>{
-  render(<IntakeTray/>);
+async function step(key:string,stage:'waiting'|'saving'|'done'){
+  window.dispatchEvent(new CustomEvent('paper:intake-status',{detail:{key,name:key,id:stage==='done'?key:undefined,folder:'Inbox',stage}}));
+  await act(async()=>{await new Promise(resolve=>{requestAnimationFrame(resolve);});});
+}
+it('counts a batch together when its files finish one after another',async()=>{
+  render(<IntakeWatch/>);
+  await step('one','waiting');await step('two','waiting');
+  await step('one','saving');await step('one','done');
+  await step('two','saving');await step('two','done');
+  await waitFor(()=>expect(toast).toHaveBeenCalled());
+  expect(vi.mocked(toast).mock.calls.map(([text])=>text)).toEqual(['2 materials added']);
+});
+
+it('tells the result of a batch once and keeps refused files where they were added',async()=>{
+  render(<><IntakeWatch/><Pending/></>);
   const rows=[
     {stage:'done',id:'a'},{stage:'duplicate',id:'a'},{stage:'review',id:'b',info:'Wiki paused'},
     {stage:'failed',info:'Damaged PDF'},{stage:'rejected',info:'Unsupported format'},
@@ -392,12 +407,11 @@ it('counts saved items separately from duplicates and keeps import errors after 
   for(const [index,item] of rows.entries()){
     window.dispatchEvent(new CustomEvent('paper:intake-status',{detail:{...item,key:String(index),folder:'Inbox',name:'file '+index}}));
   }
-  await screen.findByText('2 materials added');
-  expect(screen.getByText('Wiki paused')).toBeTruthy();
-  fireEvent.click(screen.getByLabelText('Close'));
-  fireEvent.click(screen.getByText('Import issues · 3'));
-  expect(screen.getByText('Damaged PDF')).toBeTruthy();
+  await screen.findByText('Damaged PDF');
+  expect(vi.mocked(toast).mock.calls.map(([text])=>text)).toEqual(['1 material added, 3 need attention']);
   expect(screen.getByText('Unsupported format')).toBeTruthy();
+  // A material that exists shows its own state in its row.
+  expect(screen.queryByText('Wiki paused')).toBeNull();
   fireEvent.click(screen.getByLabelText('Dismiss file 3'));
   expect(screen.queryByText('Damaged PDF')).toBeNull();
 });

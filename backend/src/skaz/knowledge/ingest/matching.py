@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from ..agents.prompting import untrusted_block
+from ..decisions.ask import ask_layer
 from ..decisions.protocol import ChoiceAnswer, ChoiceQuestion, DecisionLayer, Undecided
 from ..service import KnowledgeService
 from .drafts import ConceptDraft
@@ -170,12 +171,9 @@ class AgentNeeded:
     reason: str
 
 
-async def decide_locally(draft: ConceptDraft, candidates: Sequence[Candidate],
-                         decisions: DecisionLayer | None) -> MatchDecision | AgentNeeded:
-    if not candidates:
-        return MatchDecision(None)
-    if decisions is None:
-        return AgentNeeded("no decision layer is set up")
+def _match_question(draft: ConceptDraft,
+                    candidates: Sequence[Candidate]) -> tuple[ChoiceQuestion, dict[str, str | None]]:
+    """The question about one concept, and the page each of its options stands for."""
     titles = [candidate.title for candidate in candidates]
     needs_suffix = len(set(titles)) < len(titles) or any(t == NEW_PAGE_OPTION for t in titles)
     labels = [
@@ -186,7 +184,6 @@ async def decide_locally(draft: ConceptDraft, candidates: Sequence[Candidate],
         label: candidate.page_id for label, candidate in zip(labels, candidates, strict=True)
     }
     option_to_page_id[NEW_PAGE_OPTION] = None
-    options = [*labels, NEW_PAGE_OPTION]
     described = [
         f"{label}: {candidate.describe()}" if needs_suffix else candidate.describe()
         for label, candidate in zip(labels, candidates, strict=True)
@@ -195,16 +192,25 @@ async def decide_locally(draft: ConceptDraft, candidates: Sequence[Candidate],
         untrusted_block("new concept", concept_state(draft)),
         untrusted_block("existing pages", "\n".join(described)),
     ])
-    question = ChoiceQuestion(state=state, options=options,
-                              question="Which existing wiki page is the same concept as the new one?")
-    try:
-        answer = await decisions.ask(question)
-    except Exception:  # an adapter failure is an explicit "undecided", never a guess
-        answer = Undecided("the decision layer failed")
-    if isinstance(answer, ChoiceAnswer) and answer.option in option_to_page_id:
-        return MatchDecision(option_to_page_id[answer.option])
-    return AgentNeeded(answer.reason if isinstance(answer, Undecided)
-                       else "the decision layer gave no usable answer")
+    return ChoiceQuestion(state=state, options=[*labels, NEW_PAGE_OPTION],
+                          question="Which existing wiki page is the same concept as the new one?"
+                          ), option_to_page_id
+
+
+async def decide_locally(items: Sequence[tuple[ConceptDraft, Sequence[Candidate]]],
+                         decisions: DecisionLayer | None) -> list[MatchDecision | AgentNeeded]:
+    """The decision layer's word for every concept, asked together. Without candidates it is a new page."""
+    asked = [(index, *_match_question(draft, candidates))
+             for index, (draft, candidates) in enumerate(items) if candidates]
+    decided: list[MatchDecision | AgentNeeded] = [MatchDecision(None) for _ in items]
+    answers = await ask_layer(decisions, [question for _index, question, _pages in asked])
+    for (index, _question, pages), answer in zip(asked, answers, strict=True):
+        if isinstance(answer, ChoiceAnswer) and answer.option in pages:
+            decided[index] = MatchDecision(pages[answer.option])
+        else:
+            decided[index] = AgentNeeded(answer.reason if isinstance(answer, Undecided)
+                                         else "the decision layer gave no usable answer")
+    return decided
 
 
 def agent_decision(draft: ConceptDraft, candidates: Sequence[Candidate], reason: str,

@@ -5,6 +5,49 @@ Every change to the chat rules (`chats/context.py`: `bb_instructions` and `instr
 starts with `<prompt_version>…</prompt_version>` from chat-v2 on. `test_chat_prompt_versions.py` fails
 when the text changes without a new version.
 
+## chat-v12 — 2026-12-24
+
+- SKAZ has its own skills, and the prompt says so: a `<skills>` section explains what a skill is, lists
+  `visuals`, `study`, `wiki`, `files` and `setup` with the moment to read each one, and tells the agent to choose
+  by itself. The rules for canvases and diagrams, tests and cards, and wiki changes moved out of the common
+  prompt into these skills (`skills/own/`). What is left in the prompt is needed in almost every answer or
+  protects data.
+- Installing a skill or connecting an MCP server starts from any link. The `setup` skill explains it. During such
+  an answer SKAZ closes the user's data in code (`mcp/bb_setup_mode.py`), and the prompt tells why.
+- The desktop prompt for old chats keeps its words.
+
+## chat-v11 — 2026-12-23
+
+- A `<memory>` section for the notes from earlier chats that come with a turn: the newest date is true now, a
+  noticed habit is a guess, a case that was solved before is offered in one sentence and never applied in
+  silence. In the measurement the agent had such a case in front of it and mentioned it in 40 % of replies.
+  Only in library-wide chats and only while the memory is on.
+
+## chat-v10 — 2026-12-23
+
+- What was said or decided in earlier chats is looked up with `skaz_chat_history`, before the library. In the
+  live check Codex searched only the library for "how did we decide to name the project" and answered that it
+  cannot see other chats. The rule is present only when the chat holds the tool: library-wide chats, unless
+  the user turned it off in Settings → Me.
+
+## chat-v9 — 2026-12-22
+
+- Before a test the agent shows its plan on a card: what it is about, topics, number and types of
+  questions. The user approves, changes or cancels it, and the questions are written by that version.
+  A plain "make a test" still gets the plan. SKAZ skips it only when the user's own words say so ("right
+  away", "without a plan"), or when they answer in words a plan shown earlier.
+- Questions and cards ask about the subject. They never mention the lecture, text or speaker and never say
+  what to use. Both prompts carry the same rule with examples, and SKAZ checks it in code.
+- Not part of the prompt text: a message sent from the chat beside a test carries the open question. Its note
+  asks for hints only until the user answers, then for a full explanation.
+
+## chat-v8 — 2026-12-22
+
+- Files attached to a message reach the agent directly, without the library: their text comes with the
+  message, `skaz_read_file` reads on, searches and recognizes words in a picture. They are named in words,
+  never cited as library references.
+- Attached pictures are sent as pictures. The agent looks at them itself, and says so if it cannot.
+
 ## chat-v7 — 2026-12-22
 
 - The agent talks about the user's question, not about how SKAZ works. It never names SKAZ's tools, their

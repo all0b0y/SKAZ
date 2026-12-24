@@ -135,7 +135,7 @@ function privacyRows({flows}: KbPrivacy) {
     const label = rows.find(row => row.id === id)?.label || (id === 'p-web' ? 'Websites' : first.where);
     const hint = !enabled.length ? 'Off' : id === 'p-agent'
       ? [...new Set(enabled.map(f => f.where.split(' · ')[0]))].join(', ') : '';
-    const data = id === 'p-agent' ? ['Messages, chat history and passages from your library', PRIVACY['p-agent'][1] + ' or add to the wiki', PRIVACY['p-agent'][2]]
+    const data = id === 'p-agent' ? ['Messages, chat history and passages from your library', PRIVACY['p-agent'][1] + ', add to the wiki' + (entries.some(f => f.enabled && f.when.startsWith('Ten minutes')) ? ', or finish a chat' : ''), PRIVACY['p-agent'][2]]
       : id === 'p-openrouter' ? ['Short excerpts for wiki decisions',...PRIVACY['p-openrouter'].slice(1)]
       : id === 'p-local' ? PRIVACY['p-local']
       : id === 'p-web' ? [first.what,'When you add a link','Per the website']

@@ -33,6 +33,8 @@ from typing import Any
 from ..agents.tools import ToolContext, ToolOutcome, ToolRegistry
 from ..skills import SKILL_READER
 from .bb_calculation import CALCULATE, CalculationCalls
+from .bb_files import READ_FILE
+from .bb_history import CHAT_HISTORY
 from .tokens import McpRunScope, McpTokens
 
 MODERN_VERSIONS: tuple[str, ...] = ("2026-07-28",)
@@ -128,7 +130,7 @@ class McpServer:
         params = message.get("params")
         name = params.get("name") if isinstance(params, dict) else None
         tool = self.registry.get(name) if isinstance(name, str) else None
-        return tool is not None and tool.interactive and name != CALCULATE
+        return tool is not None and tool.interactive and name not in {CALCULATE, READ_FILE, CHAT_HISTORY}
 
     def authorized(self, headers: Mapping[str, str]) -> bool:
         """Whether the request carries a live run token (checked before its body is read)."""
@@ -237,7 +239,7 @@ class McpServer:
 
     def _annotations(self, name: str) -> dict[str, bool]:
         tool = self.registry.get(name)
-        if tool is None or not tool.interactive or name in {CALCULATE, SKILL_READER}:
+        if tool is None or not tool.interactive or name in {CALCULATE, SKILL_READER, READ_FILE, CHAT_HISTORY}:
             return TOOL_ANNOTATIONS
         # Listing saved names is local. A connection-specific refresh can contact that service.
         if name in {"skaz_web_read", "skaz_mcp_list"}:

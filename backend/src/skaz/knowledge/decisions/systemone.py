@@ -1,15 +1,16 @@
-"""TypeSafe System One wire format and the OpenRouter + Jev decider.
+"""The decision wire format (TypeSafe's System One) and the OpenRouter decider.
 
-Request (docs.typesafe.ai «Choice», «Noul», «Score»; OpenRouter «Jev SDK»)::
+Request (docs.typesafe.ai «Choice», «Noul», «Score»; OpenRouter «Decisions»)::
 
-    POST https://openrouter.ai/api/v1/systemone
+    POST https://openrouter.ai/api/v1/decisions
     {"model": "...", "state": "...", "questions": {"<id>": {"type": "choice"|"noul"|"score",
       "instructions": "...", "criteria": {...} | [...]}}}
 
 Response: ``{"model": ..., "answers": {"<id>": {"type": "choice", "choice", "probabilities",
 "confidence"} | {"type": "noul", "noul"} | {"type": "score", "score", "probabilities",
-"confidence", "legend"}}, "usage": {...}}``. The same shape is served by
-``llama-server`` ``/v1/systemone`` for decision models (used by ``local.py``).
+"confidence", "legend"}}, "usage": {...}}``. Not every model on OpenRouter gives
+``probabilities``; ``confidence`` stands in for the chosen option then. The same shape is
+served by ``llama-server`` ``/v1/systemone`` for decision models (used by ``local.py``).
 
 One request carries one ``state``: questions of a batch are grouped by state.
 Every failure becomes ``Undecided`` with a plain reason — no retries, no
@@ -18,6 +19,7 @@ the user's consent to send wiki text to OpenRouter.
 """
 from __future__ import annotations
 
+import asyncio
 import math
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -40,11 +42,14 @@ from .protocol import (
     YesNoQuestion,
 )
 
-OPENROUTER_SYSTEMONE_URL = "https://openrouter.ai/api/v1/systemone"
-#: Pinned, not ``jev-latest``: a new release must not silently change decisions.
+OPENROUTER_DECISIONS_URL = "https://openrouter.ai/api/v1/decisions"
+#: Used until the user picks another model. Pinned, not ``jev-latest``: a new release must not silently
+#: change decisions.
 JEV_MODEL = "typesafe/jev-1.13"
 OPENROUTER_SECRET = "openrouter"
 DEFAULT_TIMEOUT_S = 20.0
+#: Requests in flight at once: every state is a request of its own.
+CLOUD_PARALLEL = 4
 
 UNREADABLE = "The decision service sent an answer SKAZ could not read."
 
@@ -119,15 +124,18 @@ def _parse_one(question: Question, raw: Any, option_keys: Mapping[str, str]) -> 
     if isinstance(question, ChoiceQuestion):
         if kind != "choice":
             raise WireError("wrong answer type")
+        choice = raw.get("choice")
+        if not isinstance(choice, str) or choice not in option_keys:
+            raise WireError("unknown choice")
         probabilities_raw = raw.get("probabilities")
+        if probabilities_raw is None:
+            # Never above the real probability, so a threshold on it is only stricter.
+            probabilities_raw = {choice: raw.get("confidence", 0.0)}
         if not isinstance(probabilities_raw, dict) or set(probabilities_raw) - set(option_keys):
             raise WireError("unknown option in probabilities")
         probabilities = {option_keys[key]: _probability(value) for key, value in probabilities_raw.items()}
         for option in option_keys.values():
             probabilities.setdefault(option, 0.0)
-        choice = raw.get("choice")
-        if not isinstance(choice, str) or choice not in option_keys:
-            raise WireError("unknown choice")
         return ChoiceAnswer(option=option_keys[choice], probabilities=probabilities,
                             confidence=_probability(raw.get("confidence", max(probabilities.values()))))
     if isinstance(question, YesNoQuestion):
@@ -185,15 +193,35 @@ def _http_reason(status: int) -> str:
     if status == 429:
         return "OpenRouter's rate limit was reached. Try again later."
     if status >= 500:
-        return f"OpenRouter or Jev is unavailable right now (HTTP {status})."
+        return f"OpenRouter or the decision model is unavailable right now (HTTP {status})."
     return f"OpenRouter rejected the decision request (HTTP {status})."
+
+
+class Outage:
+    """Asks no more once the service failed a few times with no answer between: every further question
+    would wait as long for the same reason. The writing model takes the rest."""
+
+    def __init__(self, limit: int = 3) -> None:
+        self._limit = limit
+        self._failed = 0
+        self._last: Undecided | None = None
+
+    def saw(self, batch: Sequence[Answer]) -> None:
+        first = batch[0] if batch else None
+        if isinstance(first, Undecided) and first.transient:
+            self._failed, self._last = self._failed + 1, first
+        else:
+            self._failed = 0
+
+    def instead(self, count: int) -> list[Answer] | None:
+        return [self._last] * count if self._last is not None and self._failed >= self._limit else None
 
 
 DecisionObserver = Callable[[DeciderId, str, Answer, int], None]
 
 
-class OpenRouterJevDecider:
-    """``DecisionLayer`` over OpenRouter's System One API with the pinned Jev model."""
+class OpenRouterDecider:
+    """``DecisionLayer`` over OpenRouter's decision API with the model the user chose."""
 
     def __init__(
         self,
@@ -202,7 +230,7 @@ class OpenRouterJevDecider:
         api_key: Callable[[], str | None],
         consent: Callable[[], bool],
         thresholds: Thresholds,
-        url: str = OPENROUTER_SYSTEMONE_URL,
+        url: str = OPENROUTER_DECISIONS_URL,
         model: str = JEV_MODEL,
         timeout_s: float = DEFAULT_TIMEOUT_S,
         observer: DecisionObserver | None = None,
@@ -225,14 +253,23 @@ class OpenRouterJevDecider:
 
     async def ask_many(self, questions: Sequence[Question]) -> Sequence[Answer]:
         answers: list[Answer] = [Undecided("Not asked.")] * len(questions)
-        for group in group_by_state(questions):
-            started = time.monotonic()
-            batch = await self._ask_group([questions[i] for i in group])
-            elapsed = int((time.monotonic() - started) * 1000)
+        slots = asyncio.Semaphore(CLOUD_PARALLEL)
+        outage = Outage()
+
+        async def one(group: list[int]) -> None:
+            async with slots:
+                started = time.monotonic()
+                batch = outage.instead(len(group)) or await self._ask_group([questions[i] for i in group])
+                outage.saw(batch)
+                elapsed = int((time.monotonic() - started) * 1000)
             for index, answer in zip(group, batch, strict=True):
                 answers[index] = answer
                 if self._observer is not None:
-                    self._observer(self.id, _primitive(questions[index]), answer, elapsed)
+                    self._observer(self.id, primitive_of(questions[index]), answer, elapsed)
+
+        async with asyncio.TaskGroup() as tasks:
+            for group in group_by_state(questions):
+                tasks.create_task(one(group))
         return answers
 
     async def _ask_group(self, questions: list[Question]) -> list[Answer]:
@@ -273,7 +310,7 @@ class OpenRouterJevDecider:
                 for question, answer in zip(questions, parse_response(request, body), strict=True)]
 
 
-def _primitive(question: Question) -> str:
+def primitive_of(question: Question) -> str:
     if isinstance(question, ChoiceQuestion):
         return "choice"
     if isinstance(question, YesNoQuestion):

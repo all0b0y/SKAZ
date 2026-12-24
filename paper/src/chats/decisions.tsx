@@ -6,12 +6,14 @@ import { bbAssistantMessageId } from '../../../frontend/src/api/bbCanvas'
 import { Icon, invalidate, mark, report, toast, useData, useIncrementalData } from '../core'
 import type {
   BbCapabilityRequest, BbCapabilityResponse, BbChatMessage, BbNativeAnswer, BbNativeInteraction, BbProductInteraction, BbResolvedApproval,
+  BbSetupCard, BbTestPlan, KbTestPlan,
 } from '../types'
 import { capability } from './model'
 import { useChangeNotice } from './undo'
 import { WikiChange, wikiTitle, wikiVerb } from './WikiChange'
 import { ru } from './workLabels'
 import type { FollowUp } from './question'
+import { TestPlan, planWords, readyPlan } from '../study/TestPlan'
 
 export type Decisions = {
   native: ReadonlyArray<BbNativeInteraction>
@@ -178,22 +180,59 @@ export function readPermission(part: Approval) {
 }
 
 /** Adding a skill or a connection. It changes every chat, so the card says what happens after Allow. */
-function setupCard(kind: 'mcp_connect' | 'skill_install', from?: { local: boolean; verified: boolean }) {
-  const publisher = from?.local ? (ru() ? 'Сервер работает на этом компьютере. ' : 'The server runs on this computer. ')
+function setupCard(kind: 'mcp_connect' | 'skill_install', from?: BbSetupCard) {
+  const publisher = from?.package ? (ru() ? 'SKAZ скачает эту программу и запустит её на этом компьютере. Издателя SKAZ не проверял. '
+    : 'SKAZ will download this program and run it on this computer. SKAZ has not verified the publisher. ')
+    : from?.local ? (ru() ? 'Сервер работает на этом компьютере. ' : 'The server runs on this computer. ')
     : from?.verified ? '' : (ru() ? 'SKAZ не проверял издателя. ' : 'SKAZ has not verified the publisher. ')
   if (kind === 'skill_install') {return ru() ? {
     title:'Установить навык?', action:'Установить',
-    note:'SKAZ скачает инструкции, проверит их и добавит навык для всех агентов. Вложенные скрипты не запускаются.',
+    note:'Навык появится у всех агентов. Издателя SKAZ не проверял. Вложенные скрипты не запускаются.',
   } : {
     title:'Install this skill?', action:'Install',
-    note:'SKAZ will download the instructions, check them and add the skill for all agents. Bundled scripts never run.',
+    note:'The skill is added for all agents. SKAZ has not verified the publisher. Bundled scripts never run.',
   }}
   if (ru()) {return {title:'Подключить приложение?', action:'Подключить',
-    note:publisher +
-      'SKAZ обратится по этому адресу и сохранит подключение для всех чатов. Передача данных требует отдельного разрешения.'}}
+    note:publisher + (from?.package ? '' : 'SKAZ обратится по этому адресу. ') +
+      'Подключение сохранится для всех чатов. Передача данных требует отдельного разрешения.'}}
   return {title:'Connect this app?', action:'Connect',
-    note:publisher +
-      'SKAZ will contact this address and save the connection for all chats. Sharing data needs separate permission.'}
+    note:publisher + (from?.package ? '' : 'SKAZ will contact this address. ') +
+      'The connection is saved for all chats. Sharing data needs separate permission.'}
+}
+
+/** What exactly is added: the skill in its own words, or everything the server is started with. */
+function SetupDetails({setup}: {setup: BbSetupCard}) {
+  const russian = ru()
+  const {files = 0, leftOut = 0} = setup
+  // A setting that is nothing but the key itself is already named by its field below.
+  const settings = setup.settings?.filter(row => row.value !== '{' + row.name + '}')
+  const parts = [
+    files ? (russian ? 'Файлов кроме SKILL.md: ' : 'Files besides SKILL.md: ') + files : '',
+    leftOut ? (russian ? 'Не добавятся (не текст или слишком большие): ' : 'Not added (not text or too large): ') + leftOut : '',
+  ].filter(Boolean)
+  return <>
+    {setup.name && <p className="perm__why"><b>{setup.name}</b>{setup.description && ' · ' + setup.description}</p>}
+    {!!parts.length && <small className="perm__note">{parts.join(' · ')}</small>}
+    {setup.warning && <p className="setup-warning" role="alert"><Icon name="triangle-alert" size={14}/><span>{setup.warning}</span></p>}
+    {!!settings?.length && <dl className="setup-settings">{settings.map(row =>
+      <div key={row.name}><dt>{row.name}</dt><dd>{row.value}</dd></div>)}</dl>}
+  </>
+}
+
+/** Keys only the user knows. They live in these inputs until the decision takes them. */
+function SetupKeys({fields, disabled, onReady, submit}: {
+  fields: ReadonlyArray<string>; disabled: boolean; onReady: (ready: boolean) => void; submit: () => void
+}) {
+  const russian = ru()
+  return <fieldset className="setup-keys" disabled={disabled} onInput={event =>
+    onReady([...event.currentTarget.querySelectorAll('input')].every(input => input.value.trim()))}>
+    <legend>{russian ? 'Ключи введите здесь, не в чате. Агент их не увидит, они уйдут только этому подключению.'
+      : 'Type the keys here, not in the chat. The agent never sees them. They go only to this connection.'}</legend>
+    {fields.map(name => <label key={name}><span>{name}</span>
+      <input type="password" name={name} autoComplete="off" spellCheck={false} maxLength={4000}
+        onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.repeat) {event.preventDefault(); submit()} }}/>
+    </label>)}
+  </fieldset>
 }
 
 export function approvalLabel(part: Approval) {
@@ -221,6 +260,15 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
   const memory = !native && item.memory
   const setup = !native && (item.kind === 'mcp_connect' || item.kind === 'skill_install')
     ? setupCard(item.kind, item.setup) : undefined
+  const asked = (!native && item.setup?.fields) || []
+  const box = useRef<HTMLDivElement>(null)
+  const [typed, setTyped] = useState(false)
+  function connect() {
+    const inputs = [...box.current?.querySelectorAll<HTMLInputElement>('.setup-keys input') ?? []]
+    if (disabled || !inputs.length || inputs.some(input => !input.value.trim())) {return}
+    commit({op:'product.decide', chatId, interactionId:item.id, decision:'allow',
+      values:Object.fromEntries(inputs.map(input => [input.name, input.value.trim()]))})
+  }
   const [scope, setScope] = useState<'this_chat' | 'all_chats'>()
   const needsScope = memory && memory.scope === 'choose'
   const read = native ? readPermission(item) : undefined
@@ -250,7 +298,7 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
   const buttons = item.decisions.filter(d => d !== 'allow_chat' || (native ? item.subject === 'tool_use' : !memory))
   const persistent = buttons.some(d => d === 'allow_chat')
   const always = russian ? 'Разрешить всегда в этом чате' : 'Always allow in this chat'
-  return <div className="perm perm--act" role="group" aria-label={title} data-kind={kind} data-live="">
+  return <div className="perm perm--act" role="group" aria-label={title} data-kind={kind} data-live="" ref={box}>
     <div className="perm__main">
       <div className="perm__eyebrow"><span className="perm__live" aria-hidden="true" />{russian ? 'Нужно ваше решение' : card.eyebrow}</div>
       <b className="perm__title">{title}</b>
@@ -300,6 +348,8 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
       </div> : !native && item.wiki ? <WikiChange card={item.wiki} title={item.title}/> : !read && !builtInTitle && item.detail && <div className={'perm__query ' + (command ? 'ap53__cmd' : 'ap53__tool')}>
         {command && <span className="ap53__ps" aria-hidden="true">$</span>}<span style={{ whiteSpace: 'pre-wrap' }}>{item.detail}</span>
       </div>}
+      {!native && setup && item.setup && <SetupDetails setup={item.setup}/>}
+      {!!asked.length && <SetupKeys fields={asked} disabled={disabled} onReady={setTyped} submit={connect}/>}
       {!native && item.webSearch?.query && item.webSearch.query !== item.detail && <div className="perm__query">{item.webSearch.query}</div>}
       {!read && note && <small className="perm__note">{note}</small>}
     </div>
@@ -326,7 +376,8 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
         const chat = d === 'allow_chat'
         const choose = () => {
           if (native && (d === 'allow_once' || deny || chat)) {commit({ op: 'interactions.resolve', chatId, interactionId: item.id, decision: d })}
-          if (!native && d !== 'allow_once' && (deny || !needsScope || scope)) {
+          if (!deny && asked.length) {connect()}
+          else if (!native && d !== 'allow_once' && (deny || !needsScope || scope)) {
             commit({ op: 'product.decide', chatId, interactionId: item.id, decision: d,
               ...(!deny && needsScope && scope && {memoryScope:scope}) })
           }
@@ -337,7 +388,7 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
         const row = card.acts.find(option => option[0] === action) ?? KIND.tool.acts.find(option => option[0] === action)
         if (!row) {return null}
         const [value, label, style] = row
-        return <button type="button" key={d} disabled={disabled || (!deny && !!needsScope && !scope)}
+        return <button type="button" key={d} disabled={disabled || (!deny && ((!!needsScope && !scope) || (!!asked.length && !typed)))}
           aria-keyshortcuts={deny ? 'N' : undefined} onClick={event => {
             if (event.detail <= 1 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {choose()}
           }} className={'btn ' + style + ' sm'}
@@ -348,6 +399,42 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
       })}
     </div>
   </div>
+}
+
+/** What a chat's test will be about. Approving it as it is sends the option; any change goes as words. */
+function PlanCard({ item, plan: offered, chatId, agent, commit, disabled }: {
+  item: Extract<BbProductInteraction, { kind: 'question' }>; plan: BbTestPlan
+  chatId: string; agent: string; commit: Commit; disabled: boolean
+}) {
+  const [plan, setPlan] = useState<KbTestPlan>(() => ({about:offered.about, topics:offered.topics, count:offered.count, types:offered.types}))
+  const [wish, setWish] = useState('')
+  const [first] = useState(plan)
+  const ready = readyPlan(plan)
+  const reply = (body: {text:string} | {optionIndex:number}) => {
+    if (!disabled) {commit({op:'product.answer', chatId, interactionId:item.id, ...body})}
+  }
+  function make() {
+    if (!ready) {return}
+    const changed = wish.trim() || JSON.stringify(ready) !== JSON.stringify(first)
+    reply(changed ? {text:planWords(ready, wish)} : {optionIndex:0})
+  }
+  return <section className="q53" aria-label={'Plan of the test ' + offered.title}>
+    {item.late ? <div className="q53__eyebrow">Test plan · your decision goes to {agent} as a new message</div>
+      : <div className="q53__eyebrow is-live"><span className="perm__live" aria-hidden="true"/>Test plan · {agent} is waiting for you</div>}
+    <b className="q53__title">{offered.title}</b>
+    <TestPlan plan={plan} onChange={setPlan} disabled={disabled} max={40}/>
+    {offered.knowledge && <p className="tplan-own">Some questions will come from {agent}’s own knowledge, not from your materials.</p>}
+    <label className="q53__other tplan-wish"><Icon name="pencil"/>
+      <input type="text" disabled={disabled} maxLength={1000} placeholder="Anything else to change…" aria-label="Anything else to change"
+        value={wish} onChange={e => setWish(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat) {e.preventDefault(); make()} }}/>
+      <kbd aria-label="Enter"><Icon name="corner-down-left" size={12}/></kbd></label>
+    <div className="tplan-acts">
+      <button type="button" className="btn fill sm" disabled={disabled || !ready} onClick={make}>
+        Make {plan.count} {plan.count === 1 ? 'question' : 'questions'}</button>
+      <button type="button" className="btn ghost sm" disabled={disabled} onClick={() => reply({optionIndex:1})}>Cancel</button>
+    </div>
+  </section>
 }
 
 function QuestionCard({ item, chatId, agent, commit, disabled }: {
@@ -489,8 +576,9 @@ function RequestList({ decisions, chatId, agent, onDecision, sendMessage }: {
     {multiple && <span className="work-requests" role="status">{pending.length} requests waiting for your decision</span>}
     <div className="work-decisions" tabIndex={multiple ? 0 : undefined} role={multiple ? 'region' : undefined}
       aria-label={multiple ? 'Pending requests' : undefined}>
-      {pending.map(({key,item}) => item.kind === 'question'
-        ? <QuestionCard key={key} item={item} chatId={chatId} agent={agent} disabled={sending} commit={request => void commit(request)} />
+      {pending.map(({key,item}) => 'plan' in item && item.plan
+        ? <PlanCard key={key} item={item} plan={item.plan} chatId={chatId} agent={agent} disabled={sending} commit={request => void commit(request)} />
+        : item.kind === 'question' ? <QuestionCard key={key} item={item} chatId={chatId} agent={agent} disabled={sending} commit={request => void commit(request)} />
         : <ApprovalCard key={key} item={item} chatId={chatId} disabled={sending} commit={request => void commit(request)} />)}
     </div>
   </div>

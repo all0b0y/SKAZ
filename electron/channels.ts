@@ -48,6 +48,9 @@ export const CHANNELS = {
   droppedMaterialFiles: 'app:dropped-material-files',
   validateClipboardImage: 'app:validate-clipboard-image',
   importMaterialSelection: 'app:import-material-selection',
+  addChatFile: 'app:add-chat-file',
+  chatFilePicture: 'app:chat-file-picture',
+  saveChatFile: 'app:save-chat-file',
   materialImagePreview: 'app:material-image-preview',
   // Library file actions (B20).
   chooseExportFolder: 'app:choose-export-folder',

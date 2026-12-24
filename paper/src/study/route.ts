@@ -10,9 +10,11 @@ export function studyRoute(part: Part): {block: string} | {test: string} | {d: s
   return part.kind === 'test' ? {test: page} : {d: page};
 }
 
-/** The chat card's main action: start the test or a pass through the cards right away. */
-export function studyStart(part: Part): {block: string} | {test: string} | {cards: string} {
+/** The chat card's main action: start the test or a pass through the cards right away. A test opens
+ * with the chat it was started from beside it. */
+export function studyStart(part: Part, chatId?: string) {
   const page = part.save.page_id;
-  if (!page) {return {block: part.id};}
-  return part.kind === 'test' ? {test: page} : {cards: page};
+  const beside = chatId && part.kind === 'test' ? {c: chatId} : {};
+  if (!page) {return {block: part.id, ...beside};}
+  return part.kind === 'test' ? {test: page, ...beside} : {cards: page};
 }

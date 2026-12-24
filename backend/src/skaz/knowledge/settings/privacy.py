@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING
 from ...native_io import disk_call
 from ..agents.engine import EngineId
 from ..agents.registry import ENGINE_IDS
+from ..memory.service import AGENT_KEY as MEMORY_AGENT
+from ..study.agent import study_agent
 
 if TYPE_CHECKING:  # pragma: no cover
     from ...runtime import Runtime
@@ -53,15 +55,26 @@ def _flows(runtime: Runtime) -> list[Flow]:
         Flow("Audio of recordings, imported media and dictation", "This Mac (Whisper)",
              "While recording, importing or dictating — nothing leaves this Mac",
              provider == "local-whisper"),
-        Flow("Short questions about where new knowledge goes, with short excerpts", "OpenRouter · Jev",
+        Flow("Short questions about where new knowledge goes, with short excerpts",
+             f"OpenRouter ({runtime.kb_decisions.cloud_model()})",
              "While materials are added to the wiki", decisions == "openrouter_jev"),
         Flow("Short questions about where new knowledge goes, with short excerpts",
              "This Mac (the local decision model)", "While materials are added to the wiki — nothing leaves "
              "this Mac", decisions == "local"),
     ]
+    decider = runtime.kb_decisions.agent()
+    if decider is not None:
+        flows.append(Flow(
+            "Short questions about where new knowledge goes, with short excerpts",
+            AGENT_DESTINATIONS[decider.engine], "While materials are added to the wiki",
+            decisions == "subscription"))
+    memory = study_agent(runtime.kb.settings, MEMORY_AGENT)
+    flows.append(Flow("Your messages and the beginning of the answers", AGENT_DESTINATIONS[memory.engine],
+                      "Ten minutes after a chat’s last message, to remember what matters",
+                      runtime.kb_memory.enabled()))
     for engine in ENGINE_IDS:
         flows.append(Flow(
-            "Your questions, the chat so far and the library excerpts the agent reads",
+            "Your questions, the chat so far, and the library excerpts and earlier chats the agent looks up",
             AGENT_DESTINATIONS[engine], "When you ask in a chat",
             engine == default_engine,
         ))

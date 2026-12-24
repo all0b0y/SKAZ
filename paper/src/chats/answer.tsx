@@ -273,7 +273,7 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
         notes.push(<div className="x-note x-study" key={index} data-kind={part.kind}><div className="x-note__l"><span className="x-note__k">Study</span>
           <span><b>{part.title}</b> · {part.total} {part.kind === 'deck' ? 'cards' : 'questions'}</span>
           {part.kind === 'deck' && part.save.page_id && <button type="button" className="x-note__a" onClick={() => go('study', studyRoute(part))}>Open deck</button>}
-          <button type="button" className="btn fill sm" data-act="study-start" onClick={() => go('study', studyStart(part))}>
+          <button type="button" className="btn fill sm" data-act="study-start" onClick={() => go('study', studyStart(part, writable ? chatId : undefined))}>
             {part.kind === 'deck' ? 'Study the cards' : 'Take the test'}</button>
         </div></div>)
         break

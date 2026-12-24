@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { ElectronApplication } from 'playwright'
 import type { BbChatSend } from '../src/types'
 import { chatTest as test, expect } from './fixture'
+import { chatMenu } from './navigate'
 
 async function sent(app: ElectronApplication) {
   return app.evaluate(() => {
@@ -25,6 +26,8 @@ test('only the typed question is submitted in the selected mode', async ({page,a
   expect(await sent(app)).toHaveLength(0)
   await field.press('Enter')
   await expect(page.locator('.turn .msg--user').first()).toContainText(question)
+  // The message is on screen before the engine has it.
+  await expect.poll(async () => (await sent(app)).length).toBe(1)
   expect((await sent(app))[0]).toMatchObject({providerId:'codex',searchRules:{mode:'materials'},input:{text:question}})
 })
 
@@ -219,26 +222,56 @@ test('a referenced material goes to BB once with its ID, an ordinary word does n
   expect((await sent(app))[1]?.input.mentions).toEqual([])
 })
 
-test('file staging and removal, local import to Inbox, then attach by ID', async ({page,app,dir}) => {
+test('a chosen file goes to this chat only, can be removed, and is saved to Materials on request', async ({page,app,dir}) => {
   const local = join(dir,'seminar-topic.txt')
   const other = join(dir,'discard-me.txt')
   await writeFile(local, 'A local note on the seminar topic.', 'utf8')
-  await writeFile(other, 'Remove this file before adding.', 'utf8')
+  await writeFile(other, 'Remove this file before sending.', 'utf8')
   await page.locator('.sd-list').getByText('Reading notes').click()
+  const total = () => page.evaluate(async () => {
+    const answer = await window.skaz.request<{total:number}>({method:'GET',path:'/kb/paper/materials/stats'})
+    return answer.ok ? answer.data.total : -1
+  })
+  const before = await total()
   await page.getByLabel('Reference a material').click()
   const panel = page.locator('.a9')
-  await panel.getByRole('tab',{name:'New material'}).click()
+  await panel.getByRole('tab',{name:'Files'}).click()
   await panel.getByLabel('Choose files').setInputFiles([local,other])
-  await expect(panel.locator('.a9__f')).toHaveCount(2)
-  await panel.getByLabel('Remove discard-me.txt').click()
-  await expect(panel.locator('.a9__f')).toHaveCount(1)
-  await panel.getByText('Add and reference').click()
-  await expect(page.locator('.cmp-mention')).toHaveCount(1)
+  await expect(panel).toHaveCount(0)
+  const files = page.locator('.cmp .cf')
+  await expect(files).toHaveCount(2)
+  await expect(files.first()).toContainText('TXT')
+  await page.getByLabel('Remove discard-me.txt').click()
+  await expect(files).toHaveCount(1)
+  expect(await total()).toBe(before)
+  await page.getByLabel('Save seminar-topic.txt to Materials').click()
+  await expect(page.locator('.toast')).toContainText('Saved to «Inbox»')
+  expect(await total()).toBe(before + 1)
   await page.locator('.cmp-go').click()
   await expect.poll(async () => (await sent(app))[0]?.input.attachments.length).toBe(1)
   const input = (await sent(app))[0]!.input
+  expect(input.attachments[0]).toMatch(/^file-[0-9a-f]{32}$/)
   expect(input.mentions).toEqual([])
   expect(JSON.stringify(input)).not.toContain(dir)
+  await chatMenu(page, 'Chat overview')
+  await expect(page.locator('.ov-list .cf')).toContainText('seminar-topic.txt')
+})
+
+test('a damaged file says why on itself and does not stop the others', async ({page,dir}) => {
+  const picture = join(dir,'dot.png')
+  const broken = join(dir,'broken.pdf')
+  await writeFile(picture, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64'))
+  await writeFile(broken, 'not a pdf', 'utf8')
+  await page.locator('.sd-list').getByText('Reading notes').click()
+  await page.getByLabel('Reference a material').click()
+  await page.locator('.a9').getByRole('tab',{name:'Files'}).click()
+  await page.locator('.a9').getByLabel('Choose files').setInputFiles([picture,broken])
+  const files = page.locator('.cmp .cf')
+  await expect(files.filter({hasText:'dot.png'}).locator('img')).toBeVisible()
+  const bad = files.filter({hasText:'broken.pdf'})
+  await expect(bad).toHaveAttribute('data-state','bad')
+  await expect(bad.getByRole('alert')).toContainText('broken.pdf')
+  await expect(page.locator('.cmp-alert')).toHaveCount(0)
 })
 
 test('a selection travels with a follow-up and a separate draft stays intact', async ({page,app}) => {

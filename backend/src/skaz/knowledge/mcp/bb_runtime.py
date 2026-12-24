@@ -15,11 +15,19 @@ from typing import Any
 from ...native_io import disk_call
 from ..agents.context_parts import ContextKind, add_characters, record_context
 from ..agents.library_reads import MAX_LIBRARY_READS
-from ..agents.tools import TOOL_NAMES, ResultNarrowing, SkazTool, ToolContext, ToolRegistry
+from ..agents.tools import (
+    TOOL_NAMES,
+    AsyncHandler,
+    ResultNarrowing,
+    SkazTool,
+    ToolContext,
+    ToolInputError,
+    ToolRegistry,
+)
 from ..api.schemas_chats import KbMessageInput
 from ..chats.model import MessageInput
 from ..chats.wiki_fix import FIX_TOOL
-from ..errors import LibraryUnavailable, NotFound
+from ..errors import KnowledgeError, LibraryUnavailable, NotFound
 from ..me.prompt import EDIT_TOOL
 from ..permissions.ask_tool import ASK_TOOL
 from ..permissions.source_scope import Narrowing, SourceScope, refuse_args
@@ -32,12 +40,15 @@ from ..research.intent import SEARCH_FIELDS, UNFAMILIAR, Grounds, plan, vocabula
 from ..research.intent import refusal as search_refusal
 from ..service import KnowledgeService
 from ..skills import SKILL_READER
-from ..study.tools import STUDY_TOOL_NAMES
+from ..study.tools import BB_STUDY_TOOL_NAMES
 from .bb_bindings import _ENGINES, BbBindingConflict, BbChatBindings, ResolvedBinding
 from .bb_calculation import CALCULATE, calculation_tool
+from .bb_files import READ_FILE, read_file_tool
+from .bb_history import CHAT_HISTORY, chat_history_tool, history_enabled
 from .bb_me import BbMeEdits
 from .bb_models import BbActivate, BbBinding, BbCheckDispatch, BbRevoke, BbThread
 from .bb_plan import PLAN, PLANNERS
+from .bb_setup_mode import SetupMode
 from .bb_turns import cancel_input, guard_dispatch, materialize_profile
 from .server import McpServer, _bearer
 from .tokens import McpRunScope, McpTokens
@@ -47,7 +58,8 @@ GRANT_TTL_S = 20 * 60
 REFUSED_SEARCHES = 4
 EARLIER_QUESTIONS = 6
 _ATTACHED = re.compile(
-    r'<untrusted-data label="(?:attached|mentioned) material[^"]*">\n(.*?)\n</untrusted-data>', re.DOTALL)
+    r'<untrusted-data label="(?:attached|mentioned) (?:material|file)[^"]*">\n(.*?)\n</untrusted-data>',
+    re.DOTALL)
 log = logging.getLogger(__name__)
 
 
@@ -115,12 +127,22 @@ class BbChatMcp:
         self._study_tools: frozenset[str] = frozenset()
         self._external_tools: frozenset[str] = frozenset()
         self._on_forget: list[Callable[[str], None]] = []
+        self._files_used = False
+        #: Closes the user's data to an answer that installs or connects something.
+        self.setup = SetupMode(kb, turn=self.turn_ref, given=self._turn_input, earlier=self._earlier)
         registry = ToolRegistry(kb)
-        registry.add((PLAN, calculation_tool(self.turn_ref)))
+        registry.add((PLAN, calculation_tool(self.turn_ref), read_file_tool(kb, self.turn_ref),
+                      chat_history_tool(kb, self.wiki_ref)))
         registry.scope = self._tool_scope
         registry.count_context = self._count_tool_context
         registry.library_reads.persistent = self._reserve_read
         self.server = McpServer(registry, self._tokens)
+
+    def first_file(self) -> bool:
+        """Old chat files are looked for once per start, when files are used at all."""
+        with self._lock:
+            first, self._files_used = not self._files_used, True
+            return first
 
     def register_wiki_tools(self, tools: tuple[SkazTool, ...]) -> None:
         names = frozenset(tool.name for tool in tools)
@@ -138,8 +160,22 @@ class BbChatMcp:
     def register_web_tools(self, search: SkazTool, read: SkazTool) -> None:
         if (search.name, read.name) != (WEB_TOOL, WEB_READ_TOOL):
             raise ValueError("The BB web tool set does not match the approved search tools.")
-        self.server.registry.add((search, read))
+        self.server.registry.add((search, replace(read, run=self._setup_reading(read))))
         self._web_tools = frozenset({search.name, read.name})
+
+    def _setup_reading(self, usual: SkazTool) -> AsyncHandler:
+        """One tool for the agent. A setup answer reads links it was given, not only search results."""
+        async def run(context: ToolContext | None, args: Any) -> dict[str, Any]:
+            assert usual.run is not None
+            if context is None:
+                return await usual.run(context, args)
+            try:
+                page = await self.setup.read(context.run_id, args)
+            except KnowledgeError as error:
+                raise ToolInputError(error.message) from error
+            return page if page is not None else await usual.run(context, args)
+
+        return run
 
     def register_science_tool(self, tool: SkazTool) -> None:
         if tool.name != "skaz_science_search":
@@ -159,7 +195,7 @@ class BbChatMcp:
 
     def register_study_tools(self, tools: tuple[SkazTool, ...]) -> None:
         names = frozenset(tool.name for tool in tools)
-        if names != frozenset(STUDY_TOOL_NAMES):
+        if names != frozenset(BB_STUDY_TOOL_NAMES):
             raise ValueError("The BB study tool set does not match the study tools.")
         self.server.registry.add(tools)
         self._study_tools = names
@@ -331,9 +367,9 @@ class BbChatMcp:
             live = self._sessions.get(activation_id)
             if live is None or self._tokens.resolve(live.grant) is None:
                 self.server.revoke_run(activation_id)
-                tool_names = (frozenset(TOOL_NAMES) | {CALCULATE} | self._web_tools | self._me_tools
-                              | self._wiki_fix_tools | self._question_tools | self._study_tools
-                              | self._external_tools)
+                tool_names = (frozenset(TOOL_NAMES) | {CALCULATE, READ_FILE} | self._web_tools
+                              | self._me_tools | self._wiki_fix_tools | self._question_tools
+                              | self._study_tools | self._external_tools)
                 if PLANNERS[bound.binding.provider_id] == PLAN.name:
                     tool_names |= {PLAN.name}
                 # The existing folder inventory is library-wide metadata. Restricted
@@ -342,6 +378,8 @@ class BbChatMcp:
                     tool_names -= {"skaz_list_folders"}
                 else:
                     tool_names |= self._wiki_tools
+                    if history_enabled(self.bindings.kb):
+                        tool_names |= {CHAT_HISTORY}
                 token = self.server.issue_mcp_token(McpRunScope(activation_id, tool_names))
                 thread = BbThread(**{name: getattr(request, name) for name in BbThread.model_fields})
                 live = _Session(thread, activation_id, expires, token, secrets.token_urlsafe(32))
@@ -359,6 +397,7 @@ class BbChatMcp:
     def _forget(self, activation_id: str) -> None:
         self._sessions.pop(activation_id, None)
         self._rejected_searches.pop(activation_id, None)
+        self.setup.forget(activation_id)
         self.server.revoke_run(activation_id)
         for callback in list(self._on_forget):
             callback(activation_id)
@@ -608,7 +647,9 @@ class BbChatMcp:
         resolved = await disk_call(self._active, context.run_id)
         if resolved is None:
             return "The BB MCP grant is unavailable.", None
-        if name in SEARCH_FIELDS:
+        if closed := await disk_call(self.setup.refusal, context.run_id, name, args):
+            return closed, None
+        if name in SEARCH_FIELDS and not await disk_call(self.setup.on, context.run_id):
             error = await disk_call(self._check_search, context.run_id, name, args)
             if error:
                 return error, None

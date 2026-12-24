@@ -27,7 +27,7 @@ export interface BbChatBinding extends BbChatTuple {
   discuss_finding?: KbDiscussFinding | null;
   recording_material_id?: string | null;
 }
-export type PreparedInput = string | {text:string; question?:string; evidence?:string} | null;
+export type PreparedInput = string | {text:string; question?:string; evidence?:string; pictures?:Array<string>} | null;
 export interface BbChatBindings {
   find(chatId: string): Promise<BbChatBinding | null>;
   adoption?(chatId: string): Promise<{ title: string; scope: BbChatScope; provider_id?: BbChatProvider;

@@ -8,13 +8,16 @@ import json
 import secrets
 import sqlite3
 import time
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
 from ...native_io import disk_call
+from ...secrets import MemorySecretStore, SecretStore
 from ..chats.model import FilePart
 from ..errors import NameRejected, NameTaken, NotFound
 from ..ids import new_id
@@ -23,9 +26,12 @@ from ..service import KnowledgeService
 from ..skills import skill
 from ..skills.settings import is_enabled, set_enabled
 from .consent import clean_text, public_recipient
+from .folders import MAIN_FILE, SkillFolders
+from .github import GitHub, GitHubBusy, Place, pick, place, skills_in
 from .results import ChatResults
-from .skill_source import MAX_SKILL, assess, download_url
-from .transport import BeforeSend, Transport, address, local
+from .skill_source import MAX_SKILL, assess, direct_url
+from .stdio import command_line
+from .transport import BeforeSend, McpSession, Transport, address, local
 
 # Trust roots ship with SKAZ. No unapproved URL becomes an endorsed publisher automatically.
 SKILL_SOURCES: dict[str, dict[str, str]] = {}
@@ -59,73 +65,133 @@ class Check:
     details: dict[str, Any]
     instructions: str
     expires: float
+    #: What is stored as the source when it is more exact than the link itself.
+    source: str = ""
+    #: A skill's other files by their path inside its folder.
+    files: Mapping[str, bytes] = field(default_factory=dict)
+    #: ``{"env": {name: value}}`` or ``{"headers": {name: value}}``. Goes to the vault only.
+    keys: Mapping[str, dict[str, str]] = field(default_factory=dict, repr=False)
+
+
+@dataclass(frozen=True)
+class SkillChoice:
+    """A repository with several skills: ``name`` and ``url`` of each."""
+
+    skills: list[dict[str, str]]
+
+
+@dataclass
+class _Removed:
+    """Everything a removal took away, held in memory while it can be undone."""
+
+    row: sqlite3.Row
+    files: dict[str, bytes]
+    keys: str | None = field(repr=False)
+
+
+def _server_name(source: str) -> str:
+    return "mcp:" + source
 
 
 class Extensions:
-    def __init__(self, kb: KnowledgeService) -> None:
+    def __init__(self, kb: KnowledgeService, vault: SecretStore | None = None) -> None:
         self.kb = kb
         self.transport = Transport()
+        self.folders = SkillFolders(kb.data_dir)
+        #: Keys of connected apps, encrypted next to the provider keys.
+        self.vault: SecretStore = vault or MemorySecretStore()
+        #: Values the user typed on an open card, by its id. Read once by the waiting call.
+        self.typed: dict[str, dict[str, str]] = {}
         self.results = ChatResults()
         self.skill_sources = SKILL_SOURCES
         self.mcp_sources = MCP_SOURCES
         self._checks: dict[str, Check] = {}
         self._catalogs = KeyedLocks()
         # The event loop owns these short-lived snapshots. No source or credential goes to Paper.
-        self._removals: dict[str, tuple[sqlite3.Row, asyncio.TimerHandle]] = {}
+        self._removals: dict[str, tuple[_Removed, asyncio.TimerHandle]] = {}
 
     async def check_desktop(self, kind: str, url: str) -> dict[str, Any]:
         """Only the desktop tool chooser can check local packages and selected SKILL.md files."""
         if kind == "skill" and url.startswith("file:///"):
             details, instructions = await disk_call(_local_skill, url)
-            return self._ticket(url, details, instructions)
+            return self._ticket(Check(url, details, instructions, 0))
         if kind == "mcp" and url.startswith(("npx ", "uvx ")):
-            async with self.transport.session(url) as remote:
-                tools = await remote.tools()
-            return self._ticket(url, {
-                "kind": kind, "name": remote.name[:200], "recipient": url, "trust": "unverified",
-                "warning": "This package runs on your computer when its tools are read or used.",
-                "tools": tools,
-            }, "")
+            return self._ticket(await self.check_server(url))
         return await self.check(kind, url)
 
     async def check(self, kind: str, url: str) -> dict[str, Any]:
         address(url)
-        instructions = ""
         if kind == "mcp":
-            async with self.transport.session(url, discover=True) as remote:
-                tools = await remote.tools()
-                trust = (
-                    "local"
-                    if local(remote.url)
-                    else "verified"
-                    if remote.url in self.mcp_sources
-                    else "unverified"
-                )
-                details: dict[str, Any] = {
-                    "kind": kind,
-                    "name": remote.name[:200],
-                    "recipient": remote.url,
-                    "trust": trust,
-                    "tools": tools,
-                    "warning": "Unverified MCP publisher." if trust == "unverified" else None,
-                }
-        elif kind == "skill":
-            packet = await self.transport.request(download_url(url), limit=MAX_SKILL)
-            details, instructions = await disk_call(
-                assess, packet.content, packet.url, self.skill_sources.get(url)
-            )
-        else:
+            return self._ticket(await self.check_server(url))
+        if kind != "skill":
             raise NameRejected("Unknown source type.")
-        return self._ticket(url, details, instructions)
+        found = await self.find_skill(url)
+        if isinstance(found, SkillChoice):
+            names = ", ".join(item["name"] for item in found.skills[:12])
+            raise NameRejected(f"This repository has {len(found.skills)} skills: {names}. "
+                               "Use the link to the folder of one of them.")
+        return self._ticket(found)
 
-    def _ticket(self, url: str, details: dict[str, Any], instructions: str) -> dict[str, Any]:
+    async def check_server(self, source: str, keys: Mapping[str, dict[str, str]] | None = None) -> Check:
+        """Start or reach a server once and read what it can do."""
+        package = source.startswith(("npx ", "uvx "))
+        exact = command_line(source) if package else address(source)
+        given = {name: value for name, value in (keys or {}).items() if value}
+        async with self.transport.session(exact, discover=True, **given) as remote:  # type: ignore[arg-type]
+            tools = await remote.tools()
+        trust = ("unverified" if package else "local" if local(remote.url)
+                 else "verified" if remote.url in self.mcp_sources else "unverified")
+        return Check(source, {
+            "kind": "mcp", "name": remote.name[:200], "recipient": exact if package else remote.url,
+            "trust": trust, "tools": tools,
+            "warning": ("This package runs on your computer when its tools are read or used." if package
+                        else "Unverified MCP publisher." if trust == "unverified" else None),
+            **({"keys": sorted(name for part in given.values() for name in part)} if given else {}),
+        }, "", 0, source=exact, keys=given)
+
+    async def find_skill(self, url: str) -> Check | SkillChoice:
+        """Everything of the skill behind a link. Nothing is saved yet."""
+        at = place(address(url))
+        pin = self.skill_sources.get(url)
+        if at is None:
+            packet = await self.transport.request(direct_url(url), limit=MAX_SKILL)
+            details, text = await disk_call(assess, packet.content, packet.url, pin)
+            return Check(url, details, text, 0)
+        if at.file and at.path.rpartition("/")[2].casefold() != MAIN_FILE.casefold():
+            raise NameRejected("This file is not a skill. Use the link to a SKILL.md or to its folder.")
+        github = GitHub(self.transport)
+        folder = at.path.rpartition("/")[0] if at.file else at.path
+        try:
+            entries = await github.files(at)
+        except GitHubBusy:
+            if not at.file:
+                raise
+            main, left_out = at.path, None
+            files = {MAIN_FILE: await github.text(at, at.path, limit=MAX_SKILL)}
+        else:
+            skills = skills_in(entries, folder)
+            if not skills:
+                raise NameRejected("There is no SKILL.md behind this link.")
+            chosen = pick(Place(at.owner, at.repo, at.ref, folder), skills)
+            if chosen is None:
+                return SkillChoice([{"name": item.folder.rpartition("/")[2] or at.repo,
+                                     "url": at.folder(item.folder)} for item in skills])
+            main, folder = chosen.main, chosen.folder
+            files, left_out = await github.package(at, chosen, entries)
+        raw = files.pop(MAIN_FILE)
+        details, text = await disk_call(assess, raw, at.raw(main), pin, files)
+        details["left_out"] = left_out
+        return Check(url, details, text, 0, source=at.folder(folder), files=files)
+
+    def _ticket(self, checked: Check) -> dict[str, Any]:
         now = time.monotonic()
         self._checks = {k: v for k, v in self._checks.items() if v.expires > now}
         if len(self._checks) >= 128:
             self._checks.pop(next(iter(self._checks)))
         token = secrets.token_urlsafe(24)
-        self._checks[token] = Check(url, details, instructions, now + 300)
-        return {**details, "check_id": token}
+        checked.expires = now + 300
+        self._checks[token] = checked
+        return {**checked.details, "check_id": token}
 
     async def add(self, url: str, check_id: str, acknowledge: bool) -> dict[str, Any]:
         checked = self._checks.get(check_id)
@@ -134,26 +200,64 @@ class Extensions:
         if checked.details["kind"] == "mcp" and checked.details["trust"] == "unverified" and not acknowledge:
             raise NameRejected("Confirm the unverified MCP publisher before connecting.")
         self._checks.pop(check_id)
-        return await disk_call(self._insert, checked)
+        return await disk_call(self.save, checked)
 
-    def install_attachment(self, ident: str, raw: bytes) -> dict[str, Any]:
+    @staticmethod
+    def attached_skill(ident: str, raw: bytes) -> Check:
         source = f"attachment:{ident}"
         details, instructions = assess(raw, source, None)
         details["recipient"] = "SKILL.md"
-        return self._insert(Check(source, details, instructions, 0))
+        return Check(source, details, instructions, 0)
 
-    def _insert(self, checked: Check) -> dict[str, Any]:
+    def save(self, checked: Check) -> dict[str, Any]:
+        """Put a checked source into the profile: files into the skills folder, keys into the vault."""
         ident = new_id("ext")
-        details = checked.details
+        details = dict(checked.details)
+        source = checked.source or checked.url
+        if self.find(details["kind"], source):
+            raise NameTaken("This source has already been added.")
+        if details["kind"] == "skill":
+            details["files"] = sorted(checked.files)
+            details["folder"] = self.folders.save(
+                details["name"], {**checked.files, MAIN_FILE: checked.instructions.encode()})
+        if checked.keys:
+            self.vault.set(_server_name(ident), json.dumps(dict(checked.keys)))
+        try:
+            self._insert(ident, source, details, checked.instructions)
+        except BaseException:
+            self._drop_files(ident, details)
+            raise
+        return {**details, "id": ident, "url": source, "active": True}
+
+    def _drop_files(self, ident: str, details: Mapping[str, Any]) -> None:
+        if folder := details.get("folder"):
+            self.folders.remove(folder)
+        if details.get("keys"):
+            self.vault.delete(_server_name(ident))
+
+    def _insert(self, ident: str, source: str, details: dict[str, Any], instructions: str) -> None:
         try:
             with self.kb.db.write() as db:
                 db.execute(
                     "INSERT INTO external_tools(id,kind,url,details,instructions) VALUES(?,?,?,?,?)",
-                    (ident, details["kind"], checked.url, json.dumps(details), checked.instructions),
+                    (ident, details["kind"], source, json.dumps(details), instructions),
                 )
         except sqlite3.IntegrityError as error:
             raise NameTaken("This source has already been added.") from error
-        return {**details, "id": ident, "url": checked.url, "active": True}
+
+    @asynccontextmanager
+    async def open(self, item: Mapping[str, Any], *,
+                   before_send: BeforeSend | None = None) -> AsyncIterator[McpSession]:
+        """A session with a connected app. Its keys leave the vault only for this."""
+        keys: dict[str, dict[str, str]] = {}
+        if item.get("keys"):
+            stored = await disk_call(self.vault.get, _server_name(item["id"]))
+            if stored is None:
+                raise NameRejected("The saved key of this app could not be read. Connect it again.")
+            keys = json.loads(stored)
+        async with self.transport.session(
+                item["recipient"], before_send=before_send, **keys) as remote:  # type: ignore[arg-type]
+            yield remote
 
     def settings_view(self) -> dict[str, list[dict[str, Any]]]:
         human = skill("humanizer")
@@ -220,7 +324,7 @@ class Extensions:
             async with asyncio.timeout(CATALOG_TIMEOUT_S), self._catalogs.hold(ident):
                 item = await disk_call(self.active_mcp, ident)
                 recipient = item["recipient"]
-                async with self.transport.session(recipient, before_send=before_send) as remote:
+                async with self.open(item, before_send=before_send) as remote:
                     tools = await remote.tools()
                 return await disk_call(self._save_catalog, ident, recipient, tools, item.get("revision"))
         except TimeoutError as error:
@@ -272,7 +376,16 @@ class Extensions:
         return self.get(ident)
 
     def remove(self, ident: str) -> None:
-        self._delete_row(ident)
+        self._take(ident)
+
+    def _take(self, ident: str) -> _Removed:
+        row = self._delete_row(ident)
+        details = json.loads(row["details"])
+        removed = _Removed(
+            row, self.folders.load(details.get("folder", "")),
+            self.vault.get(_server_name(ident)) if details.get("keys") else None)
+        self._drop_files(ident, details)
+        return removed
 
     def _delete_row(self, ident: str) -> sqlite3.Row:
         with self.kb.db.write() as db:
@@ -295,26 +408,40 @@ class Extensions:
     async def remove_for_paper(self, ident: str) -> str:
         loop = asyncio.get_running_loop()
         undo_id = secrets.token_urlsafe(24)
-        row = await disk_call(self._delete_row, ident)
+        removed = await disk_call(self._take, ident)
         if len(self._removals) >= PAPER_UNDO_LIMIT:
             self._discard_removal(next(iter(self._removals)))
         expiry = loop.call_later(PAPER_UNDO_SECONDS, self._discard_removal, undo_id)
-        self._removals[undo_id] = (row, expiry)
+        self._removals[undo_id] = (removed, expiry)
         return undo_id
 
     async def undo_removal(self, ident: str, undo_id: str) -> None:
         pending = self._removals.get(undo_id)
-        if pending is None or pending[0]["id"] != ident:
+        if pending is None or pending[0].row["id"] != ident:
             raise NotFound("This undo is no longer available.")
-        row, expiry = pending
+        removed, expiry = pending
         deadline = expiry.when()
         # Claim before yielding so concurrent requests cannot reuse the same authorization.
         self._discard_removal(undo_id)
         if asyncio.get_running_loop().time() >= deadline:
             raise NotFound("This undo is no longer available.")
-        await disk_call(self._restore_row, row)
+        await disk_call(self._restore, removed)
 
-    def _restore_row(self, row: sqlite3.Row) -> None:
+    def _restore(self, removed: _Removed) -> None:
+        row = dict(removed.row)
+        details = json.loads(row["details"])
+        if removed.files:
+            details["folder"] = self.folders.save(details["name"], removed.files)
+            row["details"] = json.dumps(details)
+        if removed.keys is not None:
+            self.vault.set(_server_name(row["id"]), removed.keys)
+        try:
+            self._restore_row(row)
+        except BaseException:
+            self._drop_files(row["id"], details)
+            raise
+
+    def _restore_row(self, row: dict[str, Any]) -> None:
         # SQLite may have reused the last rowid. Only the display position can change.
         # Keep the original id and let both uniqueness constraints protect newer installs.
         try:
@@ -323,7 +450,7 @@ class Extensions:
                     "INSERT INTO external_tools(rowid,id,kind,url,details,instructions,active) VALUES("
                     "CASE WHEN EXISTS(SELECT 1 FROM external_tools WHERE rowid=:position) "
                     "THEN NULL ELSE :position END, :id,:kind,:url,:details,:instructions,:active)",
-                    dict(row),
+                    row,
                 )
         except sqlite3.IntegrityError:
             raise NameTaken("This connection or skill has already been added.") from None
@@ -355,7 +482,8 @@ class Extensions:
             })
         return catalog
 
-    def skill_instructions(self, ident: str) -> tuple[str, str]:
+    def skill_text(self, ident: str, file: str | None = None) -> tuple[str, str, list[str]]:
+        """Name, the text of ``SKILL.md`` or of another file, and the other files there are."""
         with self.kb.db.read() as db:
             row = db.execute(
                 "SELECT details,instructions FROM external_tools WHERE id=? AND kind='skill' AND active=1",
@@ -363,7 +491,18 @@ class Extensions:
             ).fetchone()
         if row is None:
             raise NotFound("This skill is disabled or unavailable.")
-        return str(json.loads(row["details"])["name"]), str(row["instructions"])
+        details = json.loads(row["details"])
+        folder, files = str(details.get("folder", "")), list(details.get("files", []))
+        if file and file != MAIN_FILE:
+            if file not in files:
+                raise NotFound("This skill has no such file. Its files are listed when you read the skill.")
+            text = self.folders.read(folder, file).decode("utf-8", errors="replace")
+        else:
+            try:
+                text = self.folders.read(folder, MAIN_FILE).decode("utf-8", errors="replace")
+            except (NotFound, OSError):
+                text = str(row["instructions"])  # installed before SKAZ had the folder, or it was cleaned
+        return str(details["name"]), text, files
 
     def skill_is_enabled(self, ident: str) -> bool:
         with self.kb.db.read() as db:

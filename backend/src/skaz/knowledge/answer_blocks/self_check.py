@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
+from ..study.wording import reword
 from . import md
 from .base import MAX_CITES, BlockIn, BlockSpec, ItemIn, Items, KbBlockItem, clean, required, tokens
 
@@ -30,6 +31,8 @@ class SelfCheckIn(BlockIn, ItemIn):
                 self.basis = None
             else:
                 self.basis = "agent"
+        # An answer is not refused over its wording; the introduction («Согласно лекции…») just goes.
+        self.question = reword(self.question) or self.question
         self.options = [clean(value) for value in self.options]
         if not all(self.options) or len(set(self.options)) != len(self.options):
             raise ValueError("Each option must be nonempty and distinct.")

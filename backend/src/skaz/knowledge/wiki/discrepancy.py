@@ -20,7 +20,7 @@ from ...native_io import disk_call
 from ..agents.prompting import untrusted_block
 from ..errors import KnowledgeError
 from ..ids import new_id
-from ..ingest.checks import clean_text
+from ..ingest.checks import clean_text, without_numbers
 from ..ingest.pages import insert_into_section, spaced
 from ..ingest.prompts import instructions_for
 from ..markdown.page import Block, PageDocument
@@ -38,7 +38,7 @@ from .prompts import (
     discrepancy_prompt,
 )
 from .repeats import Repeats
-from .statements import Statement, page_statements
+from .statements import Statement, page_statements, statement_text
 
 KIND = "discrepancy"
 QUESTION = (
@@ -301,7 +301,7 @@ class Discrepancies:
                     f"“{check.title}”: {verdict.reason}; the writing agent's finding of a disagreement "
                     "was kept."
                 )
-            explanation = clean_text(conflict.explanation)
+            explanation = without_numbers(clean_text(conflict.explanation), (conflict.new, conflict.existing))
             if explanation and self.ctx.flagged(explanation):
                 explanation = ""
             await disk_call(self._report, page_id, side_old, side_new, explanation, check.language)
@@ -421,6 +421,7 @@ class Discrepancies:
             page_id,
             str(loser.get("block_id")),
             str(winner.get("material_title") or "the other source"),
+            str(loser.get("text") or ""),
         )
 
     def _locked(self, function: Callable[..., object], *args: object, **kwargs: object) -> object:
@@ -430,7 +431,7 @@ class Discrepancies:
     def _has_block(self, page_id: str, block_id: str) -> bool:
         return any(block.block_id == block_id for block in self.ctx.kb.page_repo.blocks(page_id))
 
-    def _supersede(self, page_id: str, loser_id: str, winner_title: str) -> None:
+    def _supersede(self, page_id: str, loser_id: str, winner_title: str, said: str = "") -> None:
         """The losing statement is retired visibly, as the user's decision (QA C16).
 
         It stays where it was, with its source (the source did say it), but struck through and
@@ -458,6 +459,8 @@ class Discrepancies:
                 text = _CITATION_LINK.sub("", loser.body).strip()
                 if loser.retired:
                     return document
+                if said and statement_text(loser.body) != said:
+                    raise SideGone("That statement was changed after this notice. Edit it on the page.")
                 note = _labels(language)["superseded"].format(winner=winner_title)
                 body = f"~~{text}~~ {note}{links}"
                 attrs = tuple(item for item in loser.attrs if item[0] != "retired")

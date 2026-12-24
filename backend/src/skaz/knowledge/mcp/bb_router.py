@@ -5,15 +5,17 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Annotated, ParamSpec, TypeVar, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
+from ...native_io import disk_call
 from ..agents.context_parts import ContextKind
 from ..api.deps import kb_call
 from ..api.schemas import KbCitation
 from ..api.schemas_chats import KbSavedAnalysis
 from ..chats.context import BB_REPLY_CHECK, bb_instructions
 from ..ingest.settings import read_settings
+from ..memory.switch import memory_enabled
 from ..skills.settings import is_enabled
 from .bb_adoptions import BbAdoption
 from .bb_batch_export import router as batch_export_router
@@ -23,15 +25,21 @@ from .bb_chat_actions import BbChatExport, BbExportTranscript, export, save
 from .bb_citations import resolve_citations, visible_activity
 from .bb_compose import Preview, compose, preview
 from .bb_deletions import deletion_action, pending_deletions
+from .bb_files import chat_file_ids, file_store, forget_files, save_to_library, thumbnail
+from .bb_history import fill_history, history_enabled, keep_answer, open_chats, turn_memory
 from .bb_models import (
     BbActivate,
+    BbAddFile,
     BbBind,
     BbBinding,
     BbCheckDispatch,
     BbCitations,
     BbComplete,
     BbCompose,
+    BbFile,
+    BbHistory,
     BbMaterialActivity,
+    BbOpenChats,
     BbPreview,
     BbRelease,
     BbRevoke,
@@ -46,6 +54,7 @@ from .bb_models import (
 from .bb_plan import PLANNERS
 from .bb_research import prepare
 from .bb_runtime import BbChatMcp, _wall_time_ms
+from .bb_setup_mode import is_setup
 from .bb_tool_grants import ToolAction, tool_grants
 from .bb_turns import TurnInputs, check_dispatch, complete_turn, remember_input, turn_inputs
 
@@ -157,11 +166,39 @@ async def cancel_delete(request: BbThread, runtime: BbRuntime) -> Response:
 @router.post("/deletions/finish", status_code=204)
 async def finish_delete(request: BbThread, runtime: BbRuntime, app_request: Request) -> Response:
     await _control(deletion_action, runtime.bindings, request, "finish")
+    files = await _control(chat_file_ids, runtime.bindings.kb, request.chat_id)
     runtime.forget_chat(request.chat_id)
     _clear_chat_refs(app_request, request.chat_id)
     await app_request.app.state.runtime.kb_chats.delete(request.chat_id, keep_experience=True)
     app_request.app.state.runtime.kb_extensions.results.forget(request.chat_id)
+    await _control(forget_files, runtime.bindings.kb, files)
     return Response(status_code=204)
+
+
+@router.post("/files", status_code=201)
+async def add_file(request: BbAddFile, runtime: BbRuntime) -> BbFile:
+    """Keep a private copy of a file the user gave to a chat. It does not enter the library."""
+    kb = runtime.bindings.kb
+    if runtime.first_file():
+        await _control(forget_files, kb, set())
+    store = file_store(kb)
+    added = await _control(store.add_bytes, request.data, request.name) if request.data else await _control(
+        store.add, request.path or "", name=request.name, expected_size=request.expected_size)
+    return BbFile(id=added.id, name=added.name, size=added.size, kind=added.kind)
+
+
+@router.get("/files/{file_id}/picture")
+async def file_picture(file_id: str, runtime: BbRuntime) -> Response:
+    picture = await _control(thumbnail, runtime.bindings.kb, file_id)
+    return Response(picture, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/files/{file_id}/save", status_code=201)
+async def save_file(file_id: str, runtime: BbRuntime, app_request: Request) -> BbFile:
+    """Put an attached file into the user's Inbox, only when they ask for it."""
+    sources = app_request.app.state.runtime.kb_sources
+    saved = await _control(save_to_library, runtime.bindings.kb, sources, file_id)
+    return BbFile(id=saved.material_id, name=saved.title, size=0, kind="material")
 
 
 @router.post("/citations")
@@ -182,14 +219,17 @@ async def preview_turn(request: BbPreview, runtime: BbRuntime, app_request: Requ
 
 
 @router.post("/compose")
-async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Request) -> dict[str, str]:
+async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Request) -> dict[str, object]:
     app = app_request.app.state.runtime
-    notes, counts = await _control(
+    composed = await _control(
         compose, runtime.bindings, app.kb_study, app.kb_ingest.text_layer, request,
         review=app.kb_bb_wiki_fixes.existing_note if request.plan_change else app.kb_bb_wiki_fixes.note,
         sources=app.kb_sources,
     )
-    study = await _control(prepare, runtime.bindings, request)
+    notes, counts = composed.text, composed.counts
+    # Nothing of the user's goes into an answer that installs a skill or connects an app.
+    setup = not request.plan_change and is_setup(request.input)
+    study = None if setup else await _control(prepare, runtime.bindings, request)
     evidence = None
     source_chars: Counter[ContextKind] = Counter()
     original_size = len(notes)
@@ -205,8 +245,11 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
     # An edit steers the same request. Keep the selected wiki sources and the user's own words.
     if not request.plan_change:
         _clear_chat_refs(app_request, request.chat_id, keep_request_id=request.request_id)
+    memory = "" if request.plan_change or setup else await _control(
+        turn_memory, runtime.bindings, app.kb_memory, request, me)
     # The delivery check stays the last thing the agent reads, after every per-turn note.
-    text = notes if deferred else "\n\n".join(part for part in (notes, me, BB_REPLY_CHECK) if part)
+    text = "\n\n".join(part for part in (
+        notes, memory, *(() if deferred else (me, BB_REPLY_CHECK))) if part)
     if request.request_id:
         # Measure the composed prompt once. The separate activity receipt is metadata,
         # and instructions (including a no-match notice) are not source excerpts.
@@ -217,7 +260,8 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
                        study.evidence if study else None)
     question = study.question() if study else None
     return {"text": text, **({"question": question} if question else {}),
-            **({"evidence": evidence} if evidence else {})}
+            **({"evidence": evidence} if evidence else {}),
+            **({"pictures": [str(path) for path in composed.pictures]} if composed.pictures else {})}
 
 
 @router.post("/turn-inputs")
@@ -242,8 +286,20 @@ async def verify_dispatch(request: BbRelease, runtime: BbRuntime, app_request: R
 
 
 @router.post("/complete-turn", status_code=204)
-async def finish_turn(request: BbComplete, runtime: BbRuntime) -> Response:
+async def finish_turn(request: BbComplete, runtime: BbRuntime, later: BackgroundTasks) -> Response:
     await _control(complete_turn, runtime.bindings, request)
+    later.add_task(disk_call, keep_answer, runtime.bindings, request)
+    return Response(status_code=204)
+
+
+@router.get("/history")
+async def chats_to_fill(runtime: BbRuntime) -> BbOpenChats:
+    return await _control(open_chats, runtime.bindings)
+
+
+@router.post("/history", status_code=204)
+async def fill_chat_history(request: BbHistory, runtime: BbRuntime) -> Response:
+    await _control(fill_history, runtime.bindings, request)
     return Response(status_code=204)
 
 
@@ -272,6 +328,8 @@ async def activate(
     settings = await _control(read_settings, runtime.bindings.kb.settings)
     has_browser = getattr(app_request.app.state.runtime, "kb_bb_browser", None) is not None
     has_me = getattr(app_request.app.state.runtime, "kb_bb_me", None) is not None
+    has_history = await _control(history_enabled, runtime.bindings.kb)
+    has_memory = await _control(memory_enabled, runtime.bindings.kb)
 
     def instructions(library_wide: bool) -> str:
         return bb_instructions(
@@ -282,6 +340,8 @@ async def activate(
             has_science=runtime.has_science_tool,
             has_browser=has_browser,
             has_me=has_me,
+            has_history=library_wide and has_history,
+            has_memory=library_wide and has_memory,
         )
 
     activation = await _control(runtime.activate, request, instructions=instructions)

@@ -53,7 +53,7 @@ from ..agents.prompting import untrusted_block
 from ..ids import utc_now
 from ..index.search import fts_query
 from ..ingest.checkpoints import fingerprint
-from ..ingest.checks import clean_text
+from ..ingest.checks import clean_text, without_numbers
 from ..ingest.pages import insert_into_section, spaced
 from ..ingest.prompts import instructions_for
 from ..logsafe import error_note
@@ -656,7 +656,7 @@ class Connections:
             first, second = pairs[found.pair - 1]
             mine = [flat[n - 1] for n in dict.fromkeys(found.first_side) if owner.get(n) == first]
             theirs = [flat[n - 1] for n in dict.fromkeys(found.second_side) if owner.get(n) == second]
-            text = clean_text(found.text)
+            text = without_numbers(clean_text(found.text), {*found.first_side, *found.second_side})
             if not mine or not theirs or not text:
                 malformed.add(found.pair)
                 continue
@@ -691,7 +691,8 @@ class Connections:
                 if target.id in targets or target.id in removed or self.ctx.graph.connected(
                         page_id, target.id):
                     continue  # one connection per pair, never a second one, never a deleted one
-                block = self._block(target, text, mine, theirs)
+                now = self.ctx.kb.page_repo.get(target.id)  # deleted or renamed while this run was asking
+                block = self._block(now, text, mine, theirs) if now is not None else None
                 if block is not None:
                     blocks.append(block)
                     targets.append(target.id)

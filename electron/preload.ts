@@ -9,6 +9,8 @@ import type {
   BridgeApi,
   BridgeRequest,
   CaptureState,
+  ChatFileResult,
+  ChatFilesApi,
   JsonResponse,
   NativeIntakeApi,
   PaperReaderApi,
@@ -40,6 +42,9 @@ type InvokeMethods = {
   [CHANNELS.dictate]: BridgeApi['dictate'];
   [CHANNELS.saveTextFile]: BridgeApi['saveTextFile'];
   [CHANNELS.chooseMaterialFiles]: BridgeApi['chooseMaterialFiles'];
+  [CHANNELS.addChatFile]: (file: { name: string; path: string } | { name: string; bytes: ArrayBuffer }) => Promise<ChatFileResult>;
+  [CHANNELS.chatFilePicture]: ChatFilesApi['picture'];
+  [CHANNELS.saveChatFile]: ChatFilesApi['save'];
   [CHANNELS.openLogsFolder]: BridgeApi['openLogsFolder'];
   [CHANNELS.openSystemAudioSettings]: BridgeApi['openSystemAudioSettings'];
   [CHANNELS.mediaAccess]: BridgeApi['mediaAccess'];
@@ -133,6 +138,16 @@ const api: BridgeApi = {
   saveTextFile: (file) => invoke(CHANNELS.saveTextFile, { suggested_name: file.suggested_name, text: file.text }),
   chooseMaterialFiles: () => invoke(CHANNELS.chooseMaterialFiles),
   nativeIntake,
+  chatFiles: {
+    async add(file) {
+      const path = webUtils.getPathForFile(file);
+      // A pasted picture has no file on disk, so its bytes are sent instead.
+      return invoke(CHANNELS.addChatFile, path ? { path, name: file.name }
+        : { bytes: await file.arrayBuffer(), name: file.name });
+    },
+    picture: (id) => invoke(CHANNELS.chatFilePicture, id),
+    save: (id) => invoke(CHANNELS.saveChatFile, id),
+  },
   openLogsFolder: () => invoke(CHANNELS.openLogsFolder),
   restartBackend: () => invoke(CHANNELS.restartBackend),
   chooseExportFolder: () => invoke(CHANNELS.chooseExportFolder),

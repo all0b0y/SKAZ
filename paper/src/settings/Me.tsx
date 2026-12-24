@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, formatDate, get, Icon, invalidate, send, toast, useData } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
-import type { KbGraphEntries, KbGraphEntry, KbGraphHistory, KbGraphMe, KbMe } from '../types';
+import type { KbChatHistory, KbGraphEntries, KbGraphEntry, KbGraphHistory, KbGraphMe, KbMe } from '../types';
 import { Failure, Row, Switch, useJob, useProgress } from './controls';
 import { RequestError } from '../shared/network';
+import { Memory, MemorySwitch, refreshMemory } from './Memory';
 
 import { AREA as areas, STATUS } from './paperObjects';
 const states = {...STATUS, needs_context:'Needs context'};
@@ -163,6 +164,21 @@ const controls = [
 
 function refresh() { invalidate('settings:me'); }
 
+/** Separate from Me: it reads past chats and learns nothing about the user. */
+function EarlierChats() {
+  const key = 'settings:chat-history', path = '/kb/settings/chat-history';
+  const setting = useData(key, () => get<KbChatHistory>(path));
+  const { busy, run } = useJob();
+  return <Row id="chat-history" label="Search earlier chats"
+    hint={setting.error ? 'Couldn’t load this setting.' : 'Agents can look up what you discussed in other chats.'}>
+    {setting.error ? <button type="button" className="s51-link" onClick={setting.reload}>Try again</button>
+      : <Switch label="Search earlier chats" value={setting.data?.enabled ?? false} disabled={busy || !setting.data}
+        onChange={enabled => run(async () => {
+          try { await send('PUT', path, { enabled }); } finally { invalidate(key); }
+        })}/>}
+  </Row>;
+}
+
 export default function Me() {
   const me = useData('settings:me', () => get<KbGraphMe|KbMe>('/kb/me'));
   const [erase, setErase] = useState(false);
@@ -183,7 +199,7 @@ export default function Me() {
   function update(key: 'enabled'|'study'|'chat'|'personal', value: boolean) {
     run(async () => {
       try { await send('PUT',key === 'enabled' ? '/kb/me':'/kb/me/learning',{expected_revision:data?.revision,[key]:value}); }
-      finally { refresh(); }
+      finally { refresh(); refreshMemory(); }
     });
   }
   return <>
@@ -192,27 +208,30 @@ export default function Me() {
       <Row id="me-enabled" label="Use Me in chats" hint={data.enabled ? 'What shapes your answers in chat.' : 'Personalization is off.'}>
         <Switch label="Use Me in chats" value={data.enabled} disabled={disabled} onChange={v => update('enabled',v)}/>
       </Row>
+      <EarlierChats/>
+      <MemorySwitch me={data.enabled}/>
     </div></section>
     <div className={'s51-meg' + (data.enabled ? '' : ' is-off')}>
       <Entries key={data.revision} revision={data.revision} refresh={refresh} disabled={disabled} learn={learn}/>
+      <Memory/>
       <section className="set-g"><div className="s51-pv__h"><h3 className="set-grp">Access &amp; learning</h3><span className="t-meta">{summary}</span></div>
         <div className="set-list">{controls.map(([key,label,hint]) => <Row key={key} label={label} hint={hint}>
           <Switch label={label} value={data[key]} disabled={disabled || !data.enabled} onChange={v => update(key,v)}/>
         </Row>)}
-          <Row label="Erase Me data" hint="Remove entries, observations and their history.">
+          <Row label="Erase Me data" hint="Remove entries, observations, what SKAZ noted from chats and their history.">
             <button type="button" className="btn ghost sm s51-danger" onClick={() => setErase(true)}>Erase…</button>
           </Row>
         </div>
       </section>
     </div>
     {erase && <Dialog title="Erase Me data?" onClose={() => !busy && setErase(false)}>
-      <p>Every entry, every observation and their history are removed. Agents start without knowing you. This can’t be undone.</p>
+      <p>Every entry, every observation, everything noted from your chats and their history are removed. The chats stay. Agents start without knowing you. This can’t be undone.</p>
       <div className="dialog__foot"><button type="button" className="btn ghost" onClick={() => setErase(false)}>Cancel</button>
         <button type="button" className="btn danger" disabled={disabled} onClick={() => run(async () => {
           try {
             await send('DELETE','/kb/me/data',undefined,{expected_revision:data.revision});
             setErase(false); toast('Me data erased');
-          } finally { refresh(); }
+          } finally { refresh(); refreshMemory(); }
         })}>Erase</button>
       </div>
     </Dialog>}

@@ -9,6 +9,7 @@ import type { PaperChatListener } from '../paperContract';
 import { createBbBatchExport } from './batchExport';
 import { createBbChatWatch } from './chatWatch';
 import { createChatActivity } from './chatActivity';
+import { createBbChatHistory } from './chatHistory';
 import { bbChatContent } from './content';
 import { createProductBbChatService } from './chatProduct';
 import { registerBbIpc } from './ipc';
@@ -29,10 +30,11 @@ interface FeatureOptions {
 }
 
 export function startBbFeatures({ bootstrap, backend, profileDirectory, expectedId, invalidate, consumeTarget, onAccountsChanged, warn }: FeatureOptions) {
-  const activity = createChatActivity(bootstrap, invalidate);
+  const activity = createChatActivity(bootstrap, (...change) => { invalidate(...change); history.wake(); });
   const chats = createProductBbChatService({
     bootstrap, backend, warn, observe:activity.observe, journalPath: path.join(profileDirectory, 'bb-chat-outbox.sqlite'),
   });
+  const history = createBbChatHistory({ bootstrap, backend, warn, read: (request) => chats.snapshotForContent(request) });
   const capabilities = createProductBbCapabilities({ bootstrap, backend });
   const providers = createBbProviders({
     profileDirectory, getContext: () => bootstrap.getProviderContext(), terminalCwd: path.join(profileDirectory, 'bb-provider-setup'),
@@ -102,7 +104,7 @@ export function startBbFeatures({ bootstrap, backend, profileDirectory, expected
       activity.stop();
       events.stop();
       for (const remove of unbusy) { remove(); }
-      const results = await Promise.allSettled([background.stop(), providers.close()]);
+      const results = await Promise.allSettled([background.stop(), providers.close(), history.stop()]);
       await chats.close();
       for (const result of results) {
         if (result.status === 'rejected') { throw result.reason; }

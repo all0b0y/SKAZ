@@ -12,7 +12,7 @@ import { bytes, INBOX, useFolder } from './catalog';
 import { duplicate, embeddedChoices, fromText, importItems, inputs, isLinks, native } from './ingestion';
 import type { Input } from './ingestion';
 
-export { IntakeTray } from './Tray';
+export { IntakeWatch } from './IntakeWatch';
 export { DropZone } from './DropZone';
 
 type Props = {folderId?: string; onClose: () => void; files?: Array<File>};

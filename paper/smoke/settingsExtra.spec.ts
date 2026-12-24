@@ -121,7 +121,7 @@ onboardingTest('Welcome keyboard loop, empty keys and first file passed to revie
   expect(await nativeCalls()).toEqual(['library:open']);
   await switchOff(review.getByRole('switch',{name:'Add to wiki after reading'}));
   await review.locator('[data-act=ai-add]').click();
-  await page.locator('.it-tray').getByRole('button',{name:'Open',exact:true}).click();
+  await page.locator('.toast').getByRole('button',{name:'Show',exact:true}).click();
   await expect(page.locator('.r50p__txt').first()).toContainText('A willow seedling needs moist soil.');
 });
 
@@ -451,4 +451,22 @@ test('Isolated IPC handles Obsidian restart, Open log, Check now and the project
   await expect(updates).toContainText('Up to date');
   await row(page,'github').getByRole('button',{name:'all0b0y/skaz'}).click();
   await expect.poll(nativeCalls).toEqual(['library:open','library:open','library:restart','logs','updates','project']);
+});
+
+test('chooses who answers the wiki’s small decisions and shows what the checks counted', async ({page},info) => {
+  await settings(page,'models');
+  const decisions = row(page,'decisions');
+  await decisions.scrollIntoViewIfNeeded();
+  await expect(decisions.getByRole('radio')).toHaveText(['This computer','OpenRouter','Subscription','Wiki model']);
+  await page.screenshot({path:info.outputPath('decisions.png')});
+  await decisions.getByRole('radio',{name:'This computer'}).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await page.screenshot({path:info.outputPath('decisions-download.png')});
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  await expect(dialog).toBeHidden();
+  await section(page,'wiki');
+  await row(page,'wiki-quality').getByRole('button',{name:'Open'}).click();
+  await expect(page.getByRole('dialog',{name:'Wiki quality'})).toContainText('Corrected by you');
+  await page.screenshot({path:info.outputPath('quality.png')});
 });

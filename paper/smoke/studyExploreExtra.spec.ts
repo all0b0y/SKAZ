@@ -161,9 +161,10 @@ test('quiz multiline draft survives navigation and skipped answers can be discus
   await page.locator('[data-act=tst-skip]').click();
   await expect(page.locator('.tst-sum li[data-v=skipped]')).toHaveCount(4);
   await page.getByText('Ask about the misses').click();
-  const draft = page.locator('textarea.cmp__field');
-  await expect(draft).toHaveValue(/Разбери мои ошибки/);
-  expect(await draft.inputValue()).toContain('Describe the flower');
+  // The chat opens beside the results. The questions go with the message, so they are not repeated in the field.
+  await expect(page.locator('.tst-chat textarea.cmp__field')).toHaveValue(/^Разбери мои ошибки в тесте «[^»]+»\.$/);
+  await expect(page.locator('.tst-chat .cmp__mentions')).toContainText('Your results');
+  await expect(page.locator('.tst-sum li[data-v=skipped]')).toHaveCount(4);
   await expect(page.locator('.turn .msg--user')).toHaveCount(0);
 });
 

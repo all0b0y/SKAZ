@@ -8,6 +8,7 @@ import type { KbFolder } from '../types';
 import { label, quantity } from './labels';
 import { copyTitles, modifyOne, requestRemoval } from './actions';
 import type { Named } from './actions';
+import { Pending } from './Pending';
 import { catalog, collectMaterials, kindOf, stageLabel, useDelayed, useFolder, useFolders, usePages } from './catalog';
 import type { Counts, Material, Page, Stats } from './catalog';
 import { KINDS as kinds, SORTS as sorts, statuses } from './reference';
@@ -242,6 +243,7 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag, onCounts}
           {(shelf || visible) && <HalftoneSymbol cover/>}
           {!!busyCount && (!query.status || query.status==='processing') && <Processing total={busyCount} scope={scope}
             showAll={()=>update({st:'processing',focus:undefined,sel:undefined})}/>}
+          <Pending folderId={p.f}/>
           <div className="m50t">
             <YearFilter value={range} change={changeYears}/>
             <Picker label="Kind" selected={kind[0]} caption={kind[1]}

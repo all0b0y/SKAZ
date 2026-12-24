@@ -39,6 +39,9 @@ class Sources:
             return httpx.Response(307, headers={"Location": "http://127.0.0.1:4150/mcp"})
         if req.url.path == "/direct":
             return httpx.Response(307, headers={"Location": "/mcp"})
+        if host == "api.github.com":
+            return httpx.Response(200, json={"tree": [
+                {"path": "SKILL.md", "type": "blob", "size": len(self.skill_bytes)}]})
         if req.url.path.endswith("/SKILL.md"):
             return httpx.Response(200, content=self.skill_bytes, headers={"Content-Type": "text/markdown"})
         body = json.loads(req.content)

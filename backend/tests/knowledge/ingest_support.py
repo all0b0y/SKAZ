@@ -16,7 +16,9 @@ from skaz.knowledge.agents.fake import FakeEngine, Gate, ScriptItem
 from skaz.knowledge.decisions.protocol import Answer, Question
 from skaz.knowledge.ingest import prompts
 from skaz.knowledge.ingest.jobs import JobRecord
+from skaz.knowledge.ingest.selection import SELECTION_SCHEMA_TITLE
 from skaz.knowledge.ingest.service import IngestService
+from skaz.knowledge.ingest.support import SUPPORT_SCHEMA_TITLE
 from skaz.knowledge.markdown.source import FragmentInput, MaterialKind
 from skaz.knowledge.service import KnowledgeService
 
@@ -83,6 +85,9 @@ W2_EMPTY_ANSWERS: dict[str, str] = {
     "skaz_discrepancies": json.dumps({"conflicts": []}),
     "skaz_connections": json.dumps({"connections": []}),
     "skaz_folder_overview": json.dumps({"blocks": []}),
+    # Nothing judged: every statement and every concept page stays.
+    SUPPORT_SCHEMA_TITLE: json.dumps({"statements": []}),
+    SELECTION_SCHEMA_TITLE: json.dumps({"concepts": []}),
 }
 
 

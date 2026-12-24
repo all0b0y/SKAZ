@@ -1,10 +1,10 @@
-import type { BbMcpAction, BbMcpFile, BbProductInteraction, BbWikiCard } from '../../frontend/src/api/bbCapabilities';
+import type { BbMcpAction, BbMcpFile, BbProductInteraction, BbSetupCard, BbTestPlan, BbWikiCard } from '../../frontend/src/api/bbCapabilities';
 import type { KbWebLink, KbWebSearchPart } from '../../frontend/src/api/kb/types.gen';
 import type { BbBootstrap, BbSession } from './bootstrap';
 import type { BbBackend } from './backend';
 import { saveMcpFile, saveWorkspaceArtifact } from './artifacts';
 import { count, record, text } from './capabilityValues';
-import { createBbCapabilities, parseBbCapabilityRequest, question } from './interactions';
+import { createBbCapabilities, parseBbCapabilityRequest, question, setupField } from './interactions';
 import type { BbCapabilityBinding } from './interactions';
 
 const ROOT = '/kb/internal/bb';
@@ -103,6 +103,43 @@ function decisionTime(value: unknown) {
     (value.includes('.') ? value : value.replace('Z', '.000Z'))) {return ms;}
 }
 
+const questionTypes = ['choice', 'multi', 'short', 'open'] as const;
+
+function testPlan(value: unknown): BbTestPlan | null {
+  const plan = record(value);
+  const title = text(plan?.title, 200);
+  const about = text(plan?.about, 300);
+  const amount = count(plan?.count);
+  const topics = Array.isArray(plan?.topics) ? plan.topics.flatMap(topic => text(topic, 160) ?? []) : [];
+  const chosen = Array.isArray(plan?.types) ? plan.types : [];
+  const types = questionTypes.filter(type => chosen.includes(type));
+  if (!title || !about || !amount || amount > 60 || !topics.length || topics.length > 12 || !types.length) {return null;}
+  return { title, about, topics, count: amount, types, knowledge: plan?.knowledge === true };
+}
+
+/** `null`: a part the user has to see is unreadable, so there is nothing to agree to. */
+function setupCard(value: unknown): BbSetupCard | null {
+  const setup = record(value);
+  const words = { name: text(setup?.name, 600), description: text(setup?.description, 600),
+    warning: text(setup?.warning, 600), failure: text(setup?.failure, 500) };
+  const files = count(setup?.files);
+  const leftOut = count(setup?.leftOut);
+  const listed = Array.isArray(setup?.settings) ? setup.settings : [];
+  const settings = listed.flatMap(candidate => {
+    const row = record(candidate);
+    const name = text(row?.name, 200);
+    const given = text(row?.value, 1000);
+    return name && given ? [{ name, value: given }] : [];
+  });
+  const asked = Array.isArray(setup?.fields) ? setup.fields : [];
+  const fields = asked.filter(setupField);
+  if (settings.length !== listed.length || fields.length !== asked.length) {return null;}
+  return { local: setup?.local === true, verified: setup?.verified === true,
+    ...Object.fromEntries(Object.entries(words).filter(([, word]) => word)),
+    ...(files && { files }), ...(leftOut && { leftOut }), ...(setup?.package === true && { package: true }),
+    ...(settings.length && { settings }), ...(fields.length && { fields }) };
+}
+
 function productRows(value: unknown): Array<BbProductInteraction> {
   const rows = record(value)?.interactions;
   if (!Array.isArray(rows)) {throw new Error('Invalid SKAZ decisions.');}
@@ -133,7 +170,10 @@ function productRows(value: unknown): Array<BbProductInteraction> {
       // A choice crosses IPC as an index. Never renumber bad/missing options.
       const card = parsed && parsed.options.length <= 4 && parsed.options.every((o, i) => o.value === String(i))
         ? parsed : { id, prompt: title, options: [], multiSelect: false, required: true, allowFreeText: true };
+      // Without a readable plan the question still works: its words hold the plan, its options stay.
+      const plan = item.purpose === 'study_plan' && card.options.length === 2 ? testPlan(item.plan) : null;
       return [{ ...owner, id, kind, title, status, detail: null, effect: null, decisions: [], undoable: false,
+        ...(plan && { purpose: 'study_plan' as const, plan }),
         questions: [card], late: item.late === true, answer: text(item.answer, 10_000) }];
     }
     if ((kind !== 'web_search' && kind !== 'wiki_edit' && kind !== 'me_edit' && kind !== 'mcp_call'
@@ -157,11 +197,10 @@ function productRows(value: unknown): Array<BbProductInteraction> {
       if (status === 'pending' && !entry.detail) { entry.decisions = ['deny']; }
     }
     if (kind === 'mcp_connect' || kind === 'skill_install') {
-      const setup = record(item.setup);
-      const failure = text(setup?.failure, 500);
-      entry.setup = { local: setup?.local === true, verified: setup?.verified === true, ...(failure && { failure }) };
+      const setup = setupCard(item.setup);
+      entry.setup = setup ?? { local: false, verified: false };
       // One decision adds one source. Without its address there is nothing to agree to.
-      entry.decisions = entry.detail ? decisions.filter(d => d !== 'allow_chat') : decisions.filter(d => d === 'deny');
+      entry.decisions = entry.detail && setup ? decisions.filter(d => d !== 'allow_chat') : decisions.filter(d => d === 'deny');
       entry.undoable = false;
     }
     const memory = kind === 'me_edit' ? record(item.memory) : null;
@@ -299,10 +338,10 @@ export function createProductBbCapabilities({ bootstrap, backend }: {
         },
         saveFile: (chatId, id, fileId) => saveMcpFile(backend,
           ROOT + '/product/' + chatId + '/' + id + '/files/' + fileId, () => assertSession(bootstrap, session)),
-        decide: async (chatId, id, decision, memoryScope) => {
+        decide: async (chatId, id, decision, more) => {
           assertSession(bootstrap, session);
           await backend.request('POST', ROOT + '/product/' + chatId + '/' + id + '/decide',
-            { decision, ...(memoryScope && { memoryScope }) });
+            { decision, ...more });
         },
         undo: async (chatId, id) => {
           assertSession(bootstrap, session);

@@ -259,15 +259,15 @@ class SettingsHealth:
                 return [Problem("decisions-local", "models", "warning", "The decision model isn't downloaded",
                                 "You chose wiki decisions on this Mac, but the model isn't there yet.",
                                 still, stopped, actions=(ProblemAction("download", "Download", True),
-                                                         ProblemAction("use_cloud", "Use OpenRouter · Jev")))]
+                                                         ProblemAction("use_cloud", "Use OpenRouter")))]
             if local.state == "failed":
                 return [Problem("decisions-local", "models", "error", "The decision model couldn't be set up",
                                 local.message or "The download or start failed.", still, stopped,
                                 actions=(ProblemAction("retry", "Try again", True),
-                                         ProblemAction("use_cloud", "Use OpenRouter · Jev")))]
+                                         ProblemAction("use_cloud", "Use OpenRouter")))]
         if view.provider == "openrouter_jev" and not view.openrouter_key:
             return [Problem("decisions-openrouter", "models", "error", "No OpenRouter key",
-                            "Wiki decisions go to OpenRouter · Jev, but no OpenRouter key is stored.",
+                            "Wiki decisions go to OpenRouter, but no OpenRouter key is stored.",
                             still, stopped, actions=(ProblemAction("use_local", "Decide on this Mac"),))]
         return []
 
@@ -398,6 +398,6 @@ class SettingsHealth:
 def _key_stops(provider: KeyProvider) -> str:
     return {
         "soniox": "Speech recognition with Soniox (recordings, imports, dictation).",
-        "openrouter": "Wiki decisions through OpenRouter · Jev.",
+        "openrouter": "Wiki decisions through OpenRouter.",
         "openai": "Anything that uses OpenAI with this key.",
     }[provider]

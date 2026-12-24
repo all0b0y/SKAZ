@@ -276,6 +276,30 @@ describe('Connected apps and memory', () => {
     expect(JSON.stringify(result)).not.toContain('secret');
   });
 
+  it('shows how a server is started and sends the typed keys only with the decision', async () => {
+    const setup = { local: false, verified: false, package: true, files: 0, leftOut: 0,
+      settings: [{ name: 'NOTES_TOKEN', value: '{NOTES_TOKEN}' }], fields: ['NOTES_TOKEN'] };
+    const row = { id: 'perm1', title: 'Connect an app', kind: 'mcp_connect', status: 'pending',
+      detail: 'npx @acme/notes', setup, decisions: ['allow', 'deny'] };
+    const skill = { ...row, id: 'perm2', kind: 'skill_install', setup: { local: false, verified: false, name: 'pdf',
+      description: 'Works with pdf files', files: 3, leftOut: 1, warning: 'Look at this before installing.' } };
+    const { call, post } = fixture([row, skill, { ...row, id: 'perm3', setup: { ...setup, fields: ['a b'] } },
+      { ...row, id: 'perm4', setup: { ...setup, settings: [{ name: 'PATH' }] } }]);
+    expect(await call({ op: 'product.list', chatId })).toMatchObject({ interactions: [
+      { setup: { package: true, settings: setup.settings, fields: setup.fields }, decisions: ['allow', 'deny'] },
+      { setup: skill.setup, decisions: ['allow', 'deny'] }, { decisions: ['deny'] }, { decisions: ['deny'] },
+    ] });
+    const action = { op: 'product.decide', chatId, interactionId, decision: 'allow', values: { NOTES_TOKEN: ' private ' } };
+    await call(action);
+    expect(post).toHaveBeenCalledWith('/kb/internal/bb/product/chat-paper/q-pick/decide',
+      { decision: 'allow', values: { NOTES_TOKEN: 'private' } });
+    for (const wrong of [{ decision: 'deny' }, { values: {} }, { values: { 'a b': 'x' } }, { values: { a: ' ' } }]) {
+      const refused = call({ ...action, ...wrong });
+      await expect(refused).rejects.toThrow('Invalid agent capability request.');
+      await expect(refused).rejects.not.toThrow('private');
+    }
+  });
+
   it('loads older records and keeps only one copy of overlapping decisions', async () => {
     const { call, request } = fixture();
     const row = { id: 'perm1', title: 'read', kind: 'mcp_call', status: 'denied', decisions: [] };
@@ -294,6 +318,33 @@ describe('Connected apps and memory', () => {
     expect(post).toHaveBeenCalledWith('/kb/internal/bb/product/chat-paper/q-pick/decide',
       { decision: 'allow', memoryScope: 'this_chat' });
     await expect(call({ ...action, decision: 'deny' })).rejects.toThrow();
+  });
+});
+
+describe('Plan of a test', () => {
+  const plan = { title: 'Entropy', about: 'What entropy is.', topics: ['Definition', 'Second law'], count: 4,
+    types: ['short', 'choice'], knowledge: true };
+  const options = [{ value: '0', label: 'Make the test' }, { value: '1', label: 'Cancel' }];
+  const row = { id: interactionId, kind: 'question', title: 'Entropy · 4 questions', purpose: 'study_plan', plan,
+    status: 'pending', questions: [{ ...question, options }], late: false };
+
+  it('reaches Paper with its topics, and a changed plan goes back as words', async () => {
+    const { call, post } = fixture([{ ...row, plan: { ...plan, extra: 'x' } }]);
+    const listed = await call({ op: 'product.list', chatId });
+    expect(listed).toMatchObject({ interactions: [{ purpose: 'study_plan', plan: { ...plan, types: ['choice', 'short'] } }] });
+    expect(JSON.stringify(listed)).not.toContain('extra');
+    await call({ ...target, text: 'Only the definition' });
+    expect(post).toHaveBeenCalledWith('/kb/internal/bb/product/chat-paper/q-pick/answer', { text: 'Only the definition' });
+  });
+
+  it.each([
+    ['no topics', { ...plan, topics: [] }], ['a missing plan', null], ['too many questions', { ...plan, count: 900 }],
+    ['an unknown type', { ...plan, types: ['essay'] }],
+  ])('stays an ordinary question with %s', async (_, broken) => {
+    const { call } = fixture([{ ...row, plan: broken }]);
+    const listed = await call({ op: 'product.list', chatId });
+    expect(listed).toMatchObject({ interactions: [{ kind: 'question', status: 'pending', questions: [{ options }] }] });
+    expect(JSON.stringify(listed)).not.toContain('study_plan');
   });
 });
 

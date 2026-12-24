@@ -61,8 +61,9 @@ async def test_ingest_pins_wiki_profile_instead_of_following_a_later_setting(
     assert execution["profile"] == {
         "engine": "codex", "model": "profile-model", "effort": "high", "language": "en",
     }
-    assert execution["usage"]["calls"] == 2
-    assert execution["usage"]["unknown_usage_calls"] == 2
+    # Without a decision layer the agent also checks the statements and places the concepts.
+    assert execution["usage"]["calls"] == 4
+    assert execution["usage"]["unknown_usage_calls"] == 4
     assert execution["usage"]["input_tokens"] is None  # unknown is never reported as free
     assert execution["usage"]["output_tokens"] is None
     assert execution["usage"]["instruction_characters"] > 0
@@ -154,11 +155,12 @@ async def test_provider_reported_usage_is_accounted_without_saving_source_text(
     response = await kb_client.post(f"/kb/materials/{material_id}/ingest")
     await settle(lambda: not runtime.kb_ingest.active_jobs())
     execution = (await kb_client.get(f"/kb/jobs/{response.json()['id']}")).json()["execution"]
-    assert execution["usage"]["calls"] == 2
-    assert execution["usage"]["input_tokens"] == 20
-    assert execution["usage"]["output_tokens"] == 10
+    # Notes, Concepts and, without a decision layer, the agent's check of statements and concepts.
+    assert execution["usage"]["calls"] == 4
+    assert execution["usage"]["input_tokens"] == 40
+    assert execution["usage"]["output_tokens"] == 20
     assert execution["usage"]["unknown_usage_calls"] == 0
-    assert len(execution["stages"]) == 2
+    assert len(execution["stages"]) == 4
     assert execution["observed_model"] is None  # the fake reports usage, not an actual model id
 
 
