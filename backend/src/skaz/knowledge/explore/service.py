@@ -26,7 +26,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, Protocol, TypeVar, cast
 
 from ...native_io import disk_call
@@ -89,7 +89,7 @@ from ..freshness.protocols import PublicationDates
 from ..freshness.store import FreshnessStore
 from ..ids import new_id
 from ..permissions.search_rules import ActiveRules
-from ..science.ids import work_keys
+from ..science.ids import gist_of, work_keys
 from ..science.protocols import (
     ScienceClient,
     ScienceConsentRequired,
@@ -110,7 +110,7 @@ from .novelty import (
 )
 from .order import Liked, taste, weight, why_here
 from .planning import TERM_CHARS, SearchPlanner
-from .portions import Portions
+from .portions import WATCHED, Portions
 from .protocols import NoveltyChecker
 from .query_agent import (
     SHOWN_PAPERS,
@@ -151,6 +151,8 @@ T = TypeVar("T")
 
 #: Works compared with the wiki in one search. "Search wider" adds as many again.
 BUDGET_LIMIT = 15
+#: Nobody waits for a check of a watched topic, so it gives OpenAlex this long before it takes arXiv alone.
+WATCH_PATIENCE = timedelta(hours=3)
 #: Papers of other topics a search points to: only close ones, and only a few.
 CLOSE_FIT, MAX_ELSEWHERE = 4, 5
 #: Corrections one search takes. More of them is another request.
@@ -312,6 +314,25 @@ class ExploreFunnel:
     async def start(self, body: KbFunnelStart, *, free_only: bool = False) -> KbFunnelRun:
         # Weekly maintenance is the only producer of free-only searches.
         return await self._start("weekly" if free_only else "explore", None, None, body, free_only=free_only)
+
+    async def watch(self, topic_id: str, *, title: str, query: str, rounds: Sequence[Round],
+                    notes: Sequence[Mapping[str, str]], since: date) -> str:
+        """Look for what is new in a watched topic. The words are those of its searches, so the catalogues are
+        asked without a model, and it judges only papers the topic has not had."""
+        self.ensure_ready()
+        budget = KbRunBudget(unit="candidate", limit=BUDGET_LIMIT, used=0, remaining=BUDGET_LIMIT,
+                             total_used=0, batch=1, free_only=False)
+        plan = [KbSearchPlanItem(area_id=None, label=title, terms=round_["terms"])
+                for round_ in rounds if round_["terms"]]
+        job = await disk_call(self.job_store.create, "explore", title, "collect", budget)
+        await disk_call(
+            self.store.create_run, job.id, area_id=None, task_id=None, topic_id=topic_id, request={
+                "query": query, "channels": ["search"], "origin": {"kind": "search"}, "in_rounds": True,
+                "watch": True, "plan": [_dump(item) for item in plan], "rounds": list(rounds),
+                "notes": list(notes), "notes_read": len(notes),
+                "dates": _dump(KbDateWindow(from_date=since)), "today": self._today().isoformat()})
+        self._spawn(job.id)
+        return job.id
 
     async def from_chat(
         self, chat_id: str, search_id: str, query: str, works: Sequence[KbScienceWork]
@@ -523,8 +544,14 @@ class ExploreFunnel:
     async def _set_dismissed(self, finding_id: str, dismissed: bool) -> KbFinding:
         self.ensure_ready()
         row = await disk_call(self._finding_row, finding_id)
-        await disk_call(self.store.set_dismissed, row.work_id, dismissed)
+        await disk_call(self.set_aside, row, dismissed)
         return await self.finding(finding_id)
+
+    def set_aside(self, row: FindingRow, aside: bool, reason: str = "") -> None:
+        """Blocking. The dossier keeps a short trace of the paper: what it was, its gist and the reason."""
+        run = self.store.run(row.run_id)
+        self.store.set_dismissed(row.work_id, aside, topic_id=run.topic_id if run else None,
+                                 gist=gist_of(row.theses), reason=reason)
 
     async def add_to_materials(self, finding_id: str) -> KbFindingImported:
         self.ensure_ready()
@@ -569,6 +596,7 @@ class ExploreFunnel:
                 and job.stop_reason == "app_exit"
                 and (run := await disk_call(self.store.run, job.id)) is not None
                 and self._has_plan(run)
+                and not run.request.get("watch")  # ``Watcher`` goes on with its own
             ):
                 if job.checkpoint is None:
                     continue
@@ -1111,25 +1139,46 @@ class ExploreFunnel:
         return await self._change(run, {"rounds": rounds, "notes_read": notes})
 
     async def _ask_rounds(self, run: RunRow) -> None:
-        done = set(await disk_call(self.job_store.completed, run.id, "collect"))
+        """A catalogue that does not answer is left out, and the card says so. OpenAlex is asked again when
+        the search goes on: while it asks to wait, that costs nothing. With no paper at all it stops."""
+        marks = await disk_call(self._marks, run.id)
+        refused: ScienceStop | None = None
         for index, round_ in enumerate(cast(list[Round], run.request["rounds"])):
             for part in parts_of(round_):
-                if (key := mark(index, part)) in done:
+                known = marks.get(key := mark(index, part))
+                if known is not None and (part == "arxiv" or not known.get("silent")):
                     continue
                 await self._progress(run, "collect")
-                ids: list[str] = []
+                await self._open_gate(run.id)
+                ids: list[str] = list(known["ids"]) if known else []
                 silent = False
                 try:
                     page = await self._ask_catalogue(run, round_, part, limit_of(index, part))
-                    ids = await disk_call(self._record_round, run.id, page.works[: limit_of(index, part)])
+                    more = await disk_call(self._record_round, run.id, page.works[: limit_of(index, part)])
+                    ids = list(dict.fromkeys([*ids, *more]))
                     _raise_partial(page)
-                except ScienceUnavailable:
+                except (ScienceUnavailable, ScienceDailyLimit) as stop:
                     if part != "arxiv":
-                        raise
-                    silent = True  # the search goes on with OpenAlex, and its card says so
-                await disk_call(self.job_store.complete, run.id, key, "collect",
-                                _json({"ids": ids, "silent": silent}))
+                        if await self._waits_for_openalex(run):
+                            raise
+                        refused = stop
+                    silent = True
+                save = self.job_store.complete if known is None else self.job_store.amend
+                await disk_call(save, run.id, key, "collect", _json({"ids": ids, "silent": silent}))
                 await self._progress(run, "collect")
+        if refused is not None and not await disk_call(self._candidates, run.id):
+            raise refused
+
+    async def _waits_for_openalex(self, run: RunRow) -> bool:
+        if not run.request.get("watch"):
+            return False
+        return datetime.now(UTC) - (await disk_call(self._job, run.id)).created_at < WATCH_PATIENCE
+
+    async def _open_gate(self, run_id: str) -> None:
+        """Start waits to learn that the user allowed the catalogues, not for a busy one to answer."""
+        gate, store = self._gates.get(run_id), getattr(self._client(), "store", None)
+        if gate is not None and store is not None and await disk_call(store.enabled) and not gate.done():
+            gate.set_result(True)
 
     async def _ask_catalogue(self, run: RunRow, round_: Round, part: Part, limit: int) -> KbScienceResults:
         science, window = self._client(), _window(run.request)
@@ -1174,7 +1223,11 @@ class ExploreFunnel:
 
     def _brought(self, run_id: str) -> dict[str, list[str]]:
         """What each finished request of the rounds brought, best first."""
-        return {key: json.loads(raw)["ids"] for key, raw in self.job_store.results(run_id, "collect").items()
+        return {key: answer["ids"] for key, answer in self._marks(run_id).items()}
+
+    def _marks(self, run_id: str) -> dict[str, dict[str, Any]]:
+        """The requests of the rounds that were made: the papers each brought, and whether nobody answered."""
+        return {key: json.loads(raw) for key, raw in self.job_store.results(run_id, "collect").items()
                 if key.startswith("@round:")}
 
     async def _collect_ids(self, run: RunRow, ids: list[str], done: set[str]) -> None:
@@ -1319,7 +1372,8 @@ class ExploreFunnel:
                 run.id,
                 cid,
                 "rules",
-                _json({"kept": reason in (None, "other_topic"), "reason": reason, "material_id": material_id,
+                _json({"kept": reason is None or (reason == "other_topic" and not run.request.get("watch")),
+                       "reason": reason, "material_id": material_id,
                        **({"shown_as": shown_as} if shown_as else {})}),
             )
 
@@ -1436,6 +1490,8 @@ class ExploreFunnel:
         await self._progress(run, "novelty")
         collected = await disk_call(self._candidates, run.id)
         while pending:
+            if run.request.get("watch") and budget.used >= WATCHED:
+                return True  # more than that would have no place anyway
             if budget.remaining == 0:
                 await self._enrich_checked(run)
                 await self._bring(run)
@@ -1588,7 +1644,10 @@ class ExploreFunnel:
         if run.request.get("in_rounds"):
             await self.portions.fold(run, self.agents)
             await self._progress(run, (await disk_call(self._job, run.id)).stage)
-            await disk_call(self.portions.bring, run)
+            if run.request.get("watch"):
+                await self._change(run, {"brought": await disk_call(self.portions.bring_watched, run)})
+            else:
+                await disk_call(self.portions.bring, run)
 
     async def _finish(self, run: RunRow) -> None:
         await self._progress(run, "ready")
@@ -1598,7 +1657,8 @@ class ExploreFunnel:
 
     async def _notify_finished(self, run: RunRow) -> None:
         job = await disk_call(self._job, run.id)
-        if job.owner in _RUN_OWNERS and not run.request.get("free_only"):
+        # All watched topics are told about in one message.
+        if job.owner in _RUN_OWNERS and not run.request.get("free_only") and not run.request.get("watch"):
             counters = await disk_call(self._counters, run.id)
             await disk_call(
                 self.kb.notify,
@@ -1768,8 +1828,7 @@ class ExploreFunnel:
         rounds = cast(list[Round], run.request.get("rounds") or [])
         if not rounds:
             return []
-        marks = {key: json.loads(raw) for key, raw in self.job_store.results(run.id, "collect").items()
-                 if key.startswith("@round:")}
+        marks = self._marks(run.id)
         seen: set[str] = set()
         views = []
         for index, round_ in enumerate(rounds):
@@ -1778,7 +1837,8 @@ class ExploreFunnel:
             views.append(KbSearchRound(
                 kind=round_["kind"], terms=round_["terms"], found=len(ids - seen),
                 done=all(answer is not None for answer in asked.values()),
-                silent=["arxiv"] if (asked.get("arxiv") or {}).get("silent") else [],
+                silent=sorted({"arxiv" if part == "arxiv" else "openalex"
+                               for part, answer in asked.items() if answer and answer.get("silent")}),
             ))
             seen |= ids
         return views
@@ -1971,6 +2031,7 @@ class ExploreFunnel:
                     id=run.id,
                     name=self.job_store.title(run.id) or "Find what's new",
                     owner="weekly" if job.owner == "weekly" else "explore",
+                    watch=bool(run.request.get("watch")),
                     origin=origins[run.id],
                     area_id=run.area_id,
                     query=str(run.request.get("query") or ""),

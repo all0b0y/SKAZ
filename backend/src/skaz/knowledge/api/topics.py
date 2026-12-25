@@ -6,9 +6,11 @@ from typing import Annotated, cast
 from fastapi import APIRouter, Depends, Path, Query, Request
 
 from ..explore.topics import TopicDesk
+from ..explore.watching import Watcher
 from .contract_routes import ERROR_RESPONSES, ContractRoute, service_for
 from .schemas_explore_common import KbAcknowledged
 from .schemas_topics import (
+    KbAsideReturn,
     KbExploreOverview,
     KbTopic,
     KbTopicChat,
@@ -22,6 +24,8 @@ from .schemas_topics import (
     KbTopicPapersShow,
     KbTopics,
     KbTopicUpdate,
+    KbWatchReports,
+    KbWatchReportsShow,
 )
 
 router = APIRouter(prefix="/kb/explore", tags=["kb-explore"], route_class=ContractRoute,
@@ -30,6 +34,10 @@ router = APIRouter(prefix="/kb/explore", tags=["kb-explore"], route_class=Contra
 
 def get_topics(request: Request) -> TopicDesk:
     return cast(TopicDesk, service_for(request, "topics"))
+
+
+def get_watcher(request: Request) -> Watcher:
+    return cast(Watcher, service_for(request, "watcher"))
 
 
 Topics = Annotated[TopicDesk, Depends(get_topics)]
@@ -68,7 +76,7 @@ async def next_papers(topic_id: EntityPath, topics: Topics) -> KbTopicNext:
 
 @router.put("/topics/{topic_id}", response_model=KbTopic)
 async def update_topic(topic_id: EntityPath, body: KbTopicUpdate, topics: Topics) -> KbTopic:
-    """Name, question, face, pin and archive. What is not sent stays as it is."""
+    """Name, question, face, pin, archive and watching. What is not sent stays as it is."""
     return await topics.update(topic_id, body)
 
 
@@ -107,6 +115,18 @@ async def restore_note(topic_id: EntityPath, note_id: EntityPath, topics: Topics
     return await topics.restore_note(topic_id, note_id)
 
 
+@router.post("/topics/{topic_id}/nights/{night_id}/undo", response_model=KbAcknowledged)
+async def undo_night(topic_id: EntityPath, night_id: EntityPath, topics: Topics) -> KbAcknowledged:
+    """Puts back what SKAZ tidied in the dossier. No later night does it again."""
+    return await topics.undo_night(topic_id, night_id)
+
+
+@router.post("/topics/{topic_id}/aside/return", response_model=KbAcknowledged)
+async def return_paper(topic_id: EntityPath, body: KbAsideReturn, topics: Topics) -> KbAcknowledged:
+    """A paper that was set aside may be offered again."""
+    return await topics.return_paper(topic_id, body.work_id)
+
+
 @router.post("/topics/{topic_id}/chat", response_model=KbTopicChat)
 async def open_topic_chat(topic_id: EntityPath, topics: Topics) -> KbTopicChat:
     """The conversation with the topic's specialist, the same one every time."""
@@ -117,3 +137,10 @@ async def open_topic_chat(topic_id: EntityPath, topics: Topics) -> KbTopicChat:
 async def open_main_chat(topics: Topics) -> KbTopicChat:
     """An empty conversation with the main agent of Explore."""
     return await topics.open_main_chat()
+
+
+@router.post("/reports", response_model=KbWatchReports)
+async def show_reports(body: KbWatchReportsShow, watcher: Annotated[Watcher, Depends(get_watcher)]
+                       ) -> KbWatchReports:
+    """What watching brought, for a conversation with the main agent. A new one joins the first that asks."""
+    return await watcher.show(body.chat_id)

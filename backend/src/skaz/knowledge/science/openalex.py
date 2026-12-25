@@ -32,6 +32,8 @@ from .protocols import TaxonomyNode
 API = "https://api.openalex.org"
 API_HOST = "api.openalex.org"
 CONTENT_HOST = "content.openalex.org"
+#: OpenAlex's own example. One work by its id is free, and it answers 401 to a key it does not know.
+KNOWN_WORK = "W2741809807"
 COST_SINGLE = 0.0
 COST_LIST = 0.0001
 COST_SEARCH = 0.001

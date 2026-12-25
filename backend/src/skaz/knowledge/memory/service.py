@@ -1,4 +1,7 @@
-"""The memory in the background: read chats that have paused, and once a day tidy what was kept."""
+"""The memory in the background: read chats that have paused, and once a day tidy what was kept.
+
+The dossiers of Explore are tidied here too, with the same model and the same pauses, one piece of work at a
+time. They hold what papers say and not what the user said, so they do not depend on the switch in Me."""
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +9,7 @@ import contextlib
 import logging
 import sqlite3
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
 
@@ -16,6 +19,8 @@ from ...native_io import disk_call
 from ..agents.background_registry import BackgroundLookup
 from ..agents.engine import AgentTurn, Failed, TurnMessage, background_effort, collect
 from ..errors import KnowledgeError
+from ..explore import nights
+from ..explore.night_store import NightStore
 from ..ingest.model import AnswerInvalid, parse_answer
 from ..logsafe import error_note
 from ..service import KnowledgeService
@@ -45,6 +50,7 @@ TIMEOUT_S = 300.0
 _NIGHT = -1
 
 M = TypeVar("M", bound=BaseModel)
+T = TypeVar("T")
 
 
 class MemoryUnavailable(KnowledgeError):
@@ -63,8 +69,9 @@ class ChatMemory:
         self._busy = asyncio.Lock()
         self._pause_until: datetime | None = None
         self._failures = 0  # in a row, whatever the reason
-        #: What could not be used, and how often: the first message of a batch, or ``_NIGHT``.
-        self._unusable: tuple[int, int] = (0, 0)
+        #: What could not be used, and how often: the first message of a batch, ``_NIGHT``, or a topic.
+        self._unusable: tuple[int | str, int] = (0, 0)
+        self._dossiers = NightStore(kb.db)
         self._tidied = ""
         self._state = 0  # changes when the user erases or switches the memory
         self.problem: str | None = None
@@ -157,17 +164,22 @@ class ChatMemory:
         """One piece of work at most. Returns what was done."""
         now = self._clock()
         library = await disk_call(self.library)
-        if (library is None or not await disk_call(self.enabled)
-                or (self._pause_until is not None and now < self._pause_until)):
+        if library is None or (self._pause_until is not None and now < self._pause_until):
             return None
         async with self._busy:
             try:
-                if await self.read_next(library, now):
+                enabled = await disk_call(self.enabled)
+                if enabled and await self.read_next(library, now):
                     return "read"
-                if await disk_call(self._night_due, now):
+                if await disk_call(self._talking, now):
+                    return None
+                if enabled and await disk_call(self._night_due, now):
                     await self.dream(library, now)
                     return "night"
-                await disk_call(self._tidy, now)
+                if await self.tidy_dossier(now):
+                    return "dossier"
+                if enabled:
+                    await disk_call(self._tidy, now)
             except Exception as error:
                 self.problem = ("The model did not answer in time." if isinstance(error, TimeoutError)
                                 else str(error) if isinstance(error, (KnowledgeError, AnswerInvalid))
@@ -186,14 +198,22 @@ class ChatMemory:
                 drop_erased(connection, self._stamp(now - timedelta(days=UNDO_DAYS)))
             self._tidied = today
 
-    def _gave_up(self, work: int) -> bool:
-        return self._unusable[0] == work and self._unusable[1] >= ATTEMPTS
-
-    def _count_unusable(self, work: int) -> None:
-        self._unusable = (work, self._unusable[1] + 1 if self._unusable[0] == work else 1)
-
-    def _done(self) -> None:
+    async def _use(self, work: int | str, answer: Callable[[], Awaitable[M]], write: Callable[[M], T],
+                   nothing: M) -> T:
+        """Ask and carry out. What gave no usable answer ``ATTEMPTS`` times is closed with ``nothing``."""
+        key, attempts = self._unusable
+        if key == work and attempts >= ATTEMPTS:
+            result = await disk_call(write, nothing)
+        else:
+            try:
+                result = await disk_call(write, await answer())
+            except (KnowledgeError, TimeoutError):
+                raise  # the agent, not this work
+            except Exception:
+                self._unusable = (work, attempts + 1 if key == work else 1)
+                raise
         self.problem, self._failures, self._unusable = None, 0, (0, 0)
+        return result
 
     def _unread(self, library: str, now: datetime) -> list[reading.Exchange]:
         with self.kb.db.read() as connection:
@@ -216,34 +236,27 @@ class ChatMemory:
                     reading.apply(connection, batch, given, library=library, today=today)
                     dreaming.note_reading(connection)
 
-        if self._gave_up(batch[0].id):
-            await disk_call(write, reading.Reading(episodes=[], facts=[]))
-            self._done()
-            return len(batch)
-
         def known() -> list[Fact]:
             with self.kb.db.read() as connection:
                 return current_facts(connection, library, today)[:reading.KNOWN]
 
-        prompt = reading.prompt(batch, await disk_call(known), now.astimezone().date())
-        try:
-            await disk_call(write, await self._ask(reading.INSTRUCTIONS, prompt, reading.SCHEMA,
-                                                   reading.Reading))
-        except (KnowledgeError, TimeoutError):
-            raise  # the agent, not these messages
-        except Exception:
-            self._count_unusable(batch[0].id)
-            raise
-        self._done()
+        async def read() -> reading.Reading:
+            prompt = reading.prompt(batch, await disk_call(known), now.astimezone().date())
+            return await self._ask(reading.INSTRUCTIONS, prompt, reading.SCHEMA, reading.Reading)
+
+        await self._use(batch[0].id, read, write, reading.Reading(episodes=[], facts=[]))
         return len(batch)
+
+    def _talking(self, now: datetime) -> bool:
+        with self.kb.db.read() as connection:
+            return connection.execute(
+                "SELECT 1 FROM chat_exchanges WHERE datetime(asked_at) > datetime(?) LIMIT 1",
+                (self._stamp(now - QUIET),)).fetchone() is not None
 
     def _night_due(self, now: datetime) -> bool:
         with self.kb.db.read() as connection:
             last = connection.execute("SELECT max(at) FROM memory_nights").fetchone()[0]
-            busy = connection.execute(
-                "SELECT 1 FROM chat_exchanges WHERE datetime(asked_at) > datetime(?) LIMIT 1",
-                (self._stamp(now - QUIET),)).fetchone()
-            return (busy is None and (last is None or last < self._stamp(now - NIGHT_AFTER))
+            return ((last is None or last < self._stamp(now - NIGHT_AFTER))
                     and dreaming.anything_new(connection))
 
     async def dream(self, library: str, now: datetime) -> int | None:
@@ -267,20 +280,19 @@ class ChatMemory:
                 fresh, still = dreaming.material(connection, library, today)
                 return dreaming.apply(connection, fresh, still, given, now=now)
 
-        if self._gave_up(_NIGHT):
-            night = await disk_call(write, dreaming.Dream(same=[], replaced=[], erase=[], habits=[]))
-            self._done()
-            return night
-        try:
-            night = await disk_call(write, await self._ask(
-                dreaming.INSTRUCTIONS, dreaming.prompt(facts, past, today), dreaming.SCHEMA, dreaming.Dream))
-        except (KnowledgeError, TimeoutError):
-            raise
-        except Exception:
-            self._count_unusable(_NIGHT)
-            raise
-        self._done()
-        return night
+        return await self._use(_NIGHT, lambda: self._ask(
+            dreaming.INSTRUCTIONS, dreaming.prompt(facts, past, today), dreaming.SCHEMA, dreaming.Dream),
+            write, dreaming.Dream(same=[], replaced=[], erase=[], habits=[]))
+
+    async def tidy_dossier(self, now: datetime) -> bool:
+        """One night of one topic of Explore, when a dossier has got a new line."""
+        night = await disk_call(self._dossiers.due, now)
+        if night is None:
+            return False
+        await self._use(night.topic_id, lambda: self._ask(
+            nights.INSTRUCTIONS, night.prompt(), nights.SCHEMA, nights.Tidying),
+            lambda given: self._dossiers.write(night, given, now), nights.Tidying(same=[], answered=[]))
+        return True
 
     async def _ask(self, instructions: str, prompt: str, schema: Mapping[str, Any], model: type[M]) -> M:
         agent = await disk_call(self._agent)

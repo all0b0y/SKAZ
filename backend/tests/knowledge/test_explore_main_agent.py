@@ -8,9 +8,12 @@ from typing import Any
 
 import pytest
 
+from skaz.knowledge.agents.fake import Gate
+from skaz.knowledge.api.schemas_explore_common import KbRunBudget
 from skaz.knowledge.api.schemas_science import KbScienceText
 from skaz.knowledge.api.schemas_topics import KbTopicNoteCreate
 from skaz.knowledge.chats.explore_prompt import COPY_RULES
+from skaz.knowledge.explore import main_tools
 from tests.knowledge.chat_support import limit_failure, text
 from tests.knowledge.test_b2_funnel import FakeDeciders, FakeLayer, FakeNovelty, FakeScience, work
 from tests.knowledge.test_explore_agents import Papers, Talk, main_agent, specialist, topics
@@ -54,6 +57,17 @@ async def page(env: Any, topic_id: str) -> dict[str, Any]:
 
 async def step(env: Any, call: dict[str, Any], what: str, **body: Any) -> Any:
     return await env.client.post(f"/kb/explore/calls/{call['id']}/{what}", json=body or None)
+
+
+def another_topic(env: Any, name: str, number: int, title: str, abstract: str) -> None:
+    """A finished search with one paper, which made a topic of its own."""
+    store = env.runtime.kb_explore.store
+    job = env.runtime.kb_jobs.create("explore", name, "collect", KbRunBudget(
+        unit="candidate", limit=30, used=0, remaining=30, total_used=0, batch=1, free_only=True))
+    store.create_run(job.id, area_id=None, task_id=None, request={"query": name})
+    found = work(number, title=title, abstract=abstract, topics=["T1"])
+    store.add_finding(run_id=job.id, task_id=None, area_id=None, work_id=found.id, channel="search",
+                      label="new", reason="new", theses=[], details={"work": found.model_dump(mode="json")})
 
 
 def allow(env: Any, monkeypatch: pytest.MonkeyPatch, *works: Any) -> FakeScience:
@@ -100,6 +114,31 @@ async def test_a_copy_answers_and_the_topic_does_not_change(
     assert card["answer"]["conclusion"] == "Для длинных задач это заметно."
     # No trace in the topic: no line, no conversation, not even a newer date.
     assert await page(env, topic["id"]) == before
+
+
+async def test_a_paper_is_found_by_its_words_when_the_user_names_no_topic(
+    env: Any, topic: dict[str, Any]
+) -> None:
+    for number, title, abstract in (
+        (2, "Evening Screens and Melatonin", "Adults fell asleep later after screens."),
+        (3, "Warm Lamps in Bedrooms", "Evening melatonin was not measured in these forty homes."),
+        (4, "Leaf Shape in Wind", "Narrow leaves lose less water.")):
+        another_topic(env, f"Topic {number}", number, title, abstract)
+    talk = await main_agent(env)
+    await talk.ask("Save the melatonin paper to my materials")
+
+    result = await talk.data("skaz_topics", words="melatonin evening screen")
+    # What the title says goes first, and each paper names its topic: the next step needs no other look.
+    assert [(paper["title"], paper["topic"]) for paper in result["papers_found"]] == [
+        ("Evening Screens and Melatonin", "Topic 2"), ("Warm Lamps in Bedrooms", "Topic 3")]
+    assert result["papers_found"][0]["work_id"] == "work-2" and result["papers_found"][0]["topic_id"]
+    assert "topics" not in result
+
+    nothing = await talk.data("skaz_topics", words="безумные коты")
+    assert nothing["papers_found"] == [] and "English" in nothing["note"]
+    # Within one topic the words choose among its papers.
+    other = await talk.data("skaz_topics", topic_id=topic["id"], words="melatonin")
+    assert other["paper_list"] == [] and other["title"] == topic["title"]
 
 
 async def test_the_main_agent_remembers_whom_it_asked_and_what_came_back(
@@ -296,6 +335,106 @@ async def test_an_action_needs_the_users_own_words_and_can_be_undone(env: Any, t
     assert not back["pinned"] and not back["archived"]
 
 
+async def test_words_that_fit_two_topics_equally_are_asked_about_first(
+    env: Any, topic: dict[str, Any]
+) -> None:
+    another_topic(env, "Tools of agents", 2, "Small tool sets", "Fewer tools, fewer wrong calls.")
+    (tools,) = [one for one in await topics(env) if one["id"] != topic["id"]]
+    talk = await main_agent(env)
+
+    async def pin(topic_id: str, words: str) -> tuple[str, bool]:
+        return await talk.call("skaz_topic_action", action="pin", topic_id=topic_id, request=words)
+
+    await talk.ask("Pin the one about agents")
+    reason, refused = await pin(topic["id"], "Pin the one about agents")
+    assert refused and "Tools of agents" in reason and "skaz_ask_user" in reason
+    # The user has chosen in between: the same words are enough now.
+    assert not (await pin(topic["id"], "Pin the one about agents"))[1]
+
+    # Copying fewer words does not go around it: then the whole message is looked at.
+    await talk.ask("Go to the agents")
+    reason, refused = await talk.call("skaz_open_topic", topic_id=topic["id"], note="Go on with agents",
+                                      request="Go to")
+    assert refused and "Tools of agents" in reason and not [
+        one for one in await calls(env, talk) if one["kind"] == "open"]
+
+    # One of them fits better, or nothing in the words is a name: the agent's understanding stands.
+    await talk.ask("Pin the tools of agents")
+    assert not (await pin(tools["id"], "Pin the tools of agents"))[1]
+    await talk.ask("Открой ту, где дешевле")
+    _, refused = await talk.call("skaz_open_topic", topic_id=topic["id"], note="Что дешевле?",
+                                 request="Открой ту, где дешевле")
+    assert not refused
+
+
+async def test_words_that_stand_only_in_two_dossiers_are_asked_about_too(
+    env: Any, topic: dict[str, Any]
+) -> None:
+    another_topic(env, "Spaced reviews", 2, "Learning cards", "Two days between reviews.")
+    (cards,) = [one for one in await topics(env) if one["id"] != topic["id"]]
+    for topic_id, line in ((topic["id"], "Когда память пора забывать?"),
+                           (cards["id"], "Повтор через два дня мешает забывать.")):
+        note = KbTopicNoteCreate(kind="unclear", text=line)
+        assert (await env.client.post(
+            f"/kb/explore/topics/{topic_id}/notes", json=note.model_dump(mode="json"))).status_code == 200
+    talk = await main_agent(env)
+    await talk.ask("Открой ту тему про забывание")
+    reason, refused = await talk.call("skaz_open_topic", topic_id=topic["id"], note="Про забывание",
+                                      request="Открой ту тему про забывание")
+    assert refused and "Spaced reviews" in reason and await calls(env, talk) == []
+
+
+async def test_a_question_to_a_topic_that_the_words_do_not_mean_is_held_back_once(
+    env: Any, topic: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(env.runtime.kb_explore, "science", Papers(FULL))
+    answers(env, said())
+    another_topic(env, "Finding old chats of agents", 2, "Search by meaning", "Two readers marked the chats.")
+    (chats,) = [one for one in await topics(env) if one["id"] != topic["id"]]
+    talk = await main_agent(env)
+    await talk.ask("How did they find the right chats of agents?")
+    question = "How did they find the right ones?"
+    reason, refused = await talk.call("skaz_ask_specialist", topic_id=topic["id"], question=question)
+    assert refused and chats["id"] in reason and not env.turns and await calls(env, talk) == []
+    # The agent may still know better.
+    assert (await talk.data("skaz_ask_specialist", topic_id=topic["id"], question=question))["status"]
+
+    # A comparison asks both at once, and neither is held back.
+    await talk.ask("Compare the chats of agents with the agents")
+    both = await asyncio.gather(*(
+        talk.call("skaz_ask_specialist", topic_id=topic_id, question=question)
+        for topic_id in (topic["id"], chats["id"])))
+    assert [refused for _, refused in both] == [False, False]
+
+
+async def test_a_topic_is_watched_at_the_users_word_and_undo_brings_the_last_state_back(
+    env: Any, topic: dict[str, Any]
+) -> None:
+    talk = await main_agent(env)
+    await talk.ask("Следи за агентами")
+    said = {"topic_id": topic["id"], "request": "Следи за агентами"}
+    _, refused = await talk.call("skaz_topic_action", action="watch", topic_id=topic["id"], request="follow")
+    assert refused
+    done = await talk.data("skaz_topic_action", action="watch", **said)
+    assert done["status"] == "done" and "next check" in done["note"]
+    assert (await topics(env))[0]["watch"]["every"] == "week"
+
+    await talk.ask("Нет, каждый день")
+    assert (await talk.data("skaz_topic_action", action="watch", every="day", topic_id=topic["id"],
+                            request="каждый день"))["status"] == "done"
+    turn = await talk.ask("Больше не следи")
+    assert '"watched": "every day"' in turn
+    await talk.data("skaz_topic_action", action="unwatch", topic_id=topic["id"], request="Больше не следи")
+    assert (await topics(env))[0]["watch"] is None
+
+    weekly, daily, stopped = await calls(env, talk)
+    assert [one["every"] for one in (weekly, daily, stopped)] == ["week", "day", None]
+    for card, left in ((stopped, "day"), (daily, "week"), (weekly, None)):
+        assert (await step(env, card, "undo")).json()["state"] == "undone"
+        watch = (await topics(env))[0]["watch"]
+        assert (watch and watch["every"]) == left
+
+
 async def test_a_search_waits_for_permission_and_then_makes_a_topic_that_undo_removes(
     env: Any, topic: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -415,6 +554,29 @@ async def test_a_paper_goes_to_materials_and_undo_takes_only_what_was_added(
     assert again["status"] == "unchanged"
     assert (await step(env, card, "undo")).json()["state"] == "undone"
     assert env.runtime.kb.material_repo.get(card["material_id"]) is None
+
+
+async def test_a_question_that_is_cut_off_or_never_answered_does_not_stay_running(
+    env: Any, topic: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(env.runtime.kb_explore, "science", Papers(FULL))
+    for engine in list(env.agents.scripts):
+        env.agents.scripts[engine] = lambda turn: [Gate(asyncio.Event())]
+    talk = await main_agent(env)
+    await talk.ask("What does routing save?")
+    asking = asyncio.create_task(talk.call(
+        "skaz_ask_specialist", topic_id=topic["id"], question="What does routing save?"))
+    async with asyncio.timeout(5):
+        while [one["state"] for one in await calls(env, talk)] != ["running"]:
+            await asyncio.sleep(0.01)
+    asking.cancel()
+    await asyncio.wait([asking], timeout=5)
+    assert [one["state"] for one in await calls(env, talk)] == ["failed"]
+
+    monkeypatch.setattr(main_tools, "_ASK_TIMEOUT_S", 0.2)
+    reason, refused = await talk.call("skaz_ask_specialist", topic_id=topic["id"], question="And the limits?")
+    assert refused and "too long" in reason
+    assert [one["state"] for one in await calls(env, talk)] == ["failed", "failed"]
 
 
 async def test_what_was_running_when_skaz_stopped_is_marked_as_failed(

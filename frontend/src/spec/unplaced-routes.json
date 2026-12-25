@@ -142,7 +142,6 @@
   "PUT /kb/explore/searches/{run_id}/name": "unplaced: list of past Explore searches (api/explore.ts)",
   "PUT /kb/materials/{material_id}/read-mark": "unplaced: useful mark on a material (api/areas.ts)",
   "PUT /kb/me/skills/{skill_id}": "unplaced: Paper cannot edit the content of a profile skill.",
-  "PUT /kb/settings/science/openalex-key": "unplaced: The science consent screen has no OpenAlex key field.",
   "PUT /kb/settings/skills/{skill_id}": "internal: The composer uses bbCapability.skills.setEnabled.",
   "PUT /kb/settings/weekly-check": "unplaced: weekly check setting (api/maintenance.ts)",
   "PUT /kb/wiki/pages/{page_id}/blocks/{block_id}": "unplaced: Notes use PUT /kb/wiki/paper/note without a general block editor."

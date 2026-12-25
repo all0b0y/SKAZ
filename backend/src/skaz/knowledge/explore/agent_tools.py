@@ -12,6 +12,7 @@ from pydantic import Field, model_validator
 
 from ...native_io import disk_call
 from ..agents.tools import SkazTool, ToolContext, ToolInputError, _Args
+from ..answer_blocks.canvas import plain
 from ..api.contract_routes import ContractFailure
 from ..api.schemas_explore import KbFinding
 from ..api.schemas_topics import (
@@ -26,7 +27,7 @@ from ..api.schemas_topics import (
 from ..errors import KnowledgeError
 from .paper_texts import PaperTexts
 from .reading import is_real_abstract
-from .topics import TopicDesk
+from .topics import TopicDesk, matches
 
 if TYPE_CHECKING:
     from ..permissions.store import RunRef
@@ -36,6 +37,9 @@ TOPIC_PAPER = "skaz_topic_paper"
 TOPIC_NOTE = "skaz_topic_note"
 
 PAPERS_AT_ONCE = 25
+PAPERS_BY_WORDS = 10
+NOT_FOUND = ("No paper of any topic has these words in its title or abstract. Try other words, in English "
+             "too, or look into the topic it may belong to.")
 #: Characters of a paper in one reading. The next part comes with ``offset``.
 TEXT_CHARS = 24_000
 
@@ -43,6 +47,10 @@ TEXT_CHARS = 24_000
 class TopicsArgs(_Args):
     topic_id: str | None = Field(default=None, max_length=128,
                                  description="One topic: its dossier, searches, papers. Omit to list topics.")
+    words: str | None = Field(
+        default=None, min_length=1, max_length=200,
+        description="Find papers by words of their title or abstract: in all topics, or in topic_id. Most "
+                    "papers are in English, so give the words in English too.")
     papers: KbTopicPapersShow = Field(
         default="all", description="Which papers: open (new or seen), added (in Materials), dismissed, all.")
     offset: int = Field(default=0, ge=0, le=10_000, description="Continue the papers from next_offset.")
@@ -92,6 +100,9 @@ def topic_line(topic: KbTopic) -> dict[str, Any]:
         line["earlier_names"] = topic.past_titles
     if topic.archived:
         line["archived"] = True
+    if topic.watch is not None:
+        line["watched"] = "stopped by itself: nobody opened what it found" if topic.watch.asleep \
+            else f"every {topic.watch.every}"
     if topic.asked_at:
         line["user_last_wrote"] = f"{topic.asked_at:%Y-%m-%d %H:%M}"
     return line
@@ -102,6 +113,8 @@ def note_line(note: KbTopicNote) -> dict[str, Any]:
                             "date": f"{note.created_at:%Y-%m-%d}"}
     if note.papers:
         line["papers"] = [{"work_id": paper.work_id, "title": paper.title} for paper in note.papers]
+    if note.canvas is not None:
+        line["drawing_the_user_kept"] = plain(note.canvas)[:600]
     if note.also:
         line["same_idea_in"] = [paper.title for paper in note.also]
     return line
@@ -134,7 +147,8 @@ class ExploreTools:
     def tools(self) -> tuple[SkazTool, ...]:
         return (
             SkazTool(TOPICS, "The user's Explore topics. Without topic_id: all of them with what became of "
-                     "their papers. With topic_id: that topic's dossier, searches and papers.",
+                     "their papers. With topic_id: that topic's dossier, searches and papers. With words: "
+                     "papers found by their title or abstract.",
                      TopicsArgs, run=self._topics, timeout_s=15.0, max_output_bytes=64_000,
                      untrusted_result=True, user_file=True),
             SkazTool(TOPIC_PAPER, "Read one paper of a topic: its card and its full text when a free copy "
@@ -162,6 +176,11 @@ class ExploreTools:
             raise ToolInputError(error.message) from error
 
     def _read_topics(self, ref: RunRef, args: TopicsArgs) -> dict[str, Any]:
+        if args.topic_id is None and args.words:
+            names = {topic.id: topic.title for topic in self.desk.store.topics(archived=None)}
+            found = [{**paper_line(paper), "topic_id": topic_id, "topic": names.get(topic_id, "")}
+                     for paper, topic_id in self.desk.find_papers(args.words, PAPERS_BY_WORDS)]
+            return {"status": "ok", "papers_found": found, **({} if found else {"note": NOT_FOUND})}
         if args.topic_id is None:
             own = self._own_topic(ref.chat_id)
             lines = [{**topic_line(topic), **({"this_topic": True} if topic.id == own else {})}
@@ -169,7 +188,8 @@ class ExploreTools:
             shown = lines[args.offset : args.offset + PAPERS_AT_ONCE]
             return {"status": "ok", "topics": shown, "total": len(lines), **_next(args.offset, lines)}
         page = self.desk.page(args.topic_id)
-        papers = [paper_line(paper) for paper in self.desk.paper_views(page.topic.id, args.papers)]
+        papers = [paper_line(paper) for paper in self.desk.paper_views(page.topic.id, args.papers)
+                  if not args.words or any(matches(args.words, paper.work.model_dump()))]
         shown = papers[args.offset : args.offset + PAPERS_AT_ONCE]
         searches = [{"request": item.query or item.name, "terms": item.terms, "state": item.state,
                      "looked_at": item.found, "on_topic": item.fit, "papers_waiting": item.waiting,

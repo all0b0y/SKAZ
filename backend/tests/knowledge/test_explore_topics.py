@@ -175,7 +175,7 @@ def test_searches_made_before_topics_become_topics() -> None:
         for _ in range(2):  # an upgrade that was cut before its version row runs again
             db.execute("UPDATE schema_versions SET version = 4 WHERE name = 'explore'")
             apply_schemas(db)
-            assert applied_versions(db)["explore"] == 6
+            assert applied_versions(db)["explore"] == 8
             rows = db.execute("SELECT id, title, ask, created_at FROM explore_topics ORDER BY created_at")
             topics = {row[0]: tuple(row[1:]) for row in rows}
             assert list(topics.values()) == [
@@ -186,6 +186,48 @@ def test_searches_made_before_topics_become_topics() -> None:
             long_context, rag = topics
             assert placed == {"one": long_context, "again": long_context, "gap": rag, "check": rag,
                               "chat": None, "week": None}
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_calls_and_removed_papers_of_the_last_version_stay_after_the_upgrade() -> None:
+    with sqlite3.connect(":memory:") as db:
+        apply_schemas(db)
+        db.executescript(
+            "ALTER TABLE explore_work_states DROP COLUMN reason;"
+            "ALTER TABLE explore_work_states DROP COLUMN topic_id;"
+            "ALTER TABLE explore_notes DROP COLUMN block_json; DROP TABLE explore_reports;"
+            "DROP TABLE explore_nights;"
+            "DROP TABLE explore_calls;"
+            "CREATE TABLE explore_calls(id TEXT PRIMARY KEY,"
+            " chat_id TEXT NOT NULL REFERENCES chat_threads(id)"
+            " ON DELETE CASCADE, request_id TEXT NOT NULL,"
+            " kind TEXT NOT NULL CHECK(kind IN ('ask','search')), state TEXT NOT NULL,"
+            " topic_id TEXT REFERENCES explore_topics(id) ON DELETE SET NULL,"
+            " details_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL);"
+            "INSERT INTO chat_threads(id, title, engine, created_at, updated_at)"
+            " VALUES ('chat', 'Main', 'opencode', 'now', 'now');"
+            "INSERT INTO explore_topics(id, title, face_json, created_at, updated_at)"
+            " VALUES ('topic', 'Agents', '{}', 'now', 'now');"
+            "INSERT INTO explore_calls VALUES"
+            " ('call','chat','request','ask','done','topic','{\"text\":\"?\"}','now');"
+        )
+        _old_run(db, "run", "2026-01-01T00:00:00Z", query="agents")
+        db.execute("UPDATE explore_runs SET topic_id = 'topic'")
+        thesis = {"text": "Routing helps small models.", "label": "new", "wiki_refs": []}
+        db.execute("INSERT INTO explore_findings VALUES"
+                   " ('f','run',NULL,NULL,'W1','search','new','',?,'{}',NULL,'now')", (json.dumps([thesis]),))
+        db.execute("INSERT INTO explore_work_states(work_id, dismissed_at, paper_json)"
+                   " VALUES ('W1', 'now', '{\"title\": \"Routing\"}')")
+        for _ in range(2):
+            db.execute("UPDATE schema_versions SET version = 6 WHERE name = 'explore'")
+            apply_schemas(db)
+            call = db.execute("SELECT id, kind, topic_id, details_json FROM explore_calls").fetchone()
+            assert tuple(call) == ("call", "ask", "topic", '{"text":"?"}')
+            topic_id, paper = db.execute("SELECT topic_id, paper_json FROM explore_work_states").fetchone()
+            assert topic_id == "topic"
+            assert json.loads(paper) == {"title": "Routing", "gist": "Routing helps small models."}
+        db.execute("INSERT INTO explore_calls VALUES ('new','chat','r','watch','done',NULL,'{}','now')")
+        db.execute("UPDATE explore_topics SET watch = 'week'")
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 

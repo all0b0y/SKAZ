@@ -325,7 +325,9 @@ export const FEATURES: ReadonlyArray<Feature> = [
       r('GET /kb/explore/topics/{topic_id}/papers'), r('POST /kb/explore/topics/{topic_id}/chat'), r('POST /kb/explore/topics/{topic_id}/merge'),
       r('POST /kb/explore/topics/{topic_id}/next'), r('POST /kb/explore/runs/{run_id}/notes'), r('DELETE /kb/explore/runs/{run_id}/notes/{note_id}'),
       r('POST /kb/explore/topics/{topic_id}/notes'), r('PUT /kb/explore/topics/{topic_id}/notes/{note_id}'),
-      r('DELETE /kb/explore/topics/{topic_id}/notes/{note_id}'), r('POST /kb/explore/topics/{topic_id}/notes/{note_id}/restore')] },
+      r('DELETE /kb/explore/topics/{topic_id}/notes/{note_id}'), r('POST /kb/explore/topics/{topic_id}/notes/{note_id}/restore'),
+      r('POST /kb/explore/reports'), r('POST /kb/explore/topics/{topic_id}/sorting'), r('POST /kb/explore/topics/{topic_id}/sort'),
+      r('POST /kb/explore/topics/{topic_id}/aside/return'), r('POST /kb/explore/topics/{topic_id}/nights/{night_id}/undo')] },
 
   // notifications ----------------------------------------------------------------------------------------------
   { id: 'notifications.feed', screen: 'notifications', does: 'Read, resolve and dismiss notifications; open what they are about',
@@ -356,7 +358,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
       r('GET /kb/decisions/cloud-models'), r('PUT /kb/decisions/local/model'), r('POST /kb/decisions/test'),
       r('DELETE /kb/decisions/local'), r('DELETE /kb/settings/speech/local-model'), r('GET /kb/settings/about'),
       r('GET /kb/settings/privacy'), r('GET /kb/settings/search'), r('PUT /kb/settings/search'),
-      r('GET /kb/settings/science'), r('PUT /kb/settings/science'), legacy('PUT /kb/settings/science/openalex-key'),
+      r('GET /kb/settings/science'), r('PUT /kb/settings/science'), r('PUT /kb/settings/science/openalex-key'),
       r('POST /kb/export'), r('GET /kb/export/target'), r('POST /kb/wiki/connections/find'),
       paper('GET /logs'), paper('GET /settings'), paper('PUT /settings'), paper('GET /kb/paper/language'),
       paper('PUT /kb/paper/language'), r('POST /kb/settings/health/{problem_id}/{action_id}')] },

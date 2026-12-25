@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import { studyTest as test, expect } from './fixture';
-import { installExploreChats, seedCalls, seedSearch } from './exploreChat';
+import { installExploreChats, seedCalls, seedNight, seedSearch } from './exploreChat';
 import { openFoundByChats } from './navigate';
 import { CHANNELS } from '../../electron/channels';
 import type { BridgeRequest, KbFindings, KbTopicPage, KbTopics } from '../src/types';
@@ -85,6 +85,30 @@ test('a paper opens beside the conversation, prepares a question, is set aside a
   await expect(pane).toHaveCount(0);
 });
 
+test('a search without OpenAlex says so and leads to the field for the key', async ({ page, dir }) => {
+  await seedSearch(dir, 'arxiv');
+  await openExplore(page);
+  await openTopic(page, 'Blue light');
+  const card = page.locator('.x-find').filter({ hasText: 'light in the evening' });
+  await expect(card.locator('.x-main__t')).toHaveText('Evening lamps and sleep onset');
+  await expect(card.locator('[data-note=arxiv]')).toContainText('this is from arXiv only');
+  await card.getByRole('button', { name: 'Steps of the search' }).click();
+  await expect(card.locator('.x-rounds')).toContainText('OpenAlex did not answer');
+  await page.screenshot({ path: '.dev/r059/arxiv-only.png' });
+  await card.getByRole('button', { name: 'Add a free key' }).click();
+  const row = page.locator('[data-row=openalex-key], #set-openalex-key').first();
+  await expect(row.getByLabel('OpenAlex key', { exact: true })).toBeVisible();
+  // Science search was not allowed here, so the invented key is kept without asking OpenAlex about it.
+  await row.getByLabel('OpenAlex key', { exact: true }).fill('invented-key');
+  await row.getByRole('button', { name: 'Check' }).click();
+  await expect(row).toContainText('Saved');
+  await expect(page.locator('body')).not.toContainText('invented-key');
+  await page.screenshot({ path: '.dev/r059/openalex-key.png' });
+  await row.getByRole('button', { name: 'Remove' }).click();
+  await expect(row.getByLabel('OpenAlex key', { exact: true })).toHaveValue('');
+  await expect(row.getByRole('link', { name: 'Get a free key' })).toBeVisible();
+});
+
 test('a search shows four papers, folds what repeats and brings the next ones on request', async ({ page, dir }) => {
   await seedSearch(dir, 'found');
   await openExplore(page);
@@ -116,6 +140,84 @@ test('a search shows four papers, folds what repeats and brings the next ones on
   await page.locator('[data-act=x-next]').getByText('Search wider').click();
   await expect(page.getByRole('dialog')).toContainText('Look for more papers');
   await page.getByRole('dialog').getByText('Cancel').click();
+});
+
+test('papers that piled up are sorted in one go, and Undo brings them back', async ({ page, dir }) => {
+  await seedSearch(dir, 'piled');
+  await openExplore(page);
+  await openTopic(page, 'Blue light');
+  const offer = page.locator('.x-offer');
+  await expect(offer).toContainText('papers wait for your decision');
+  await page.screenshot({ path: '.dev/r060/offer.png' });
+  await offer.getByText('Sort papers').click();
+  const pane = page.locator('.tp-pane');
+  await expect(pane.locator('h2')).toContainText('wait for you');
+  const all = await pane.locator('.x-sort > li').count();
+  expect(all).toBeGreaterThan(15);
+  await expect(pane).toContainText('It measures sleep after lamps.');
+  // The user leaves everything for later but two papers.
+  for (const [n, choice] of (await pane.locator('.x-sort > li').evaluateAll(rows => rows.map(row => row.getAttribute('data-choice')))).entries()) {
+    if (choice !== 'later') {await pane.locator('.x-sort > li').nth(n).getByText('Later').click();}
+  }
+  await expect(pane.getByRole('button', { name: 'Nothing is marked' })).toBeDisabled();
+  const first = pane.locator('.x-sort > li').filter({ hasText: 'Evening lamps and sleep onset' });
+  await first.getByText('Remove').click();
+  await pane.locator('.x-sort > li').filter({ hasText: 'Light at work' }).getByText('Remove').click();
+  // Reading a paper and closing it leads back to the marks.
+  await first.locator('.t').click();
+  await expect(page.locator('.tp-pane h2')).toHaveText('Evening lamps and sleep onset');
+  await page.getByRole('button', { name: 'Close the paper' }).click();
+  await expect(pane.locator('.x-sort li[data-choice=remove]')).toHaveCount(2);
+  await page.screenshot({ path: '.dev/r060/sort.png' });
+  await pane.getByText('Remove 2').click();
+  await expect(pane).toHaveCount(0);
+  const step = page.locator('.x-act').filter({ hasText: 'Sorted: 2 removed from the topic' });
+  await expect(step).toBeVisible();
+  // What was left for later is not offered again at once.
+  await expect(offer).toHaveCount(0);
+  await expect.poll(async () => (await pageOf(page, 'Blue light')).aside?.length).toBe(2);
+
+  await page.locator('.tp-bar').getByText('Dossier').click();
+  await pane.locator('.x-aside > summary').click();
+  await expect(pane.locator('.x-trace li')).toHaveCount(2);
+  const trace = pane.locator('.x-trace li').filter({ hasText: 'Evening lamps and sleep onset' });
+  await expect(trace).toContainText('Seen in the field: evening lamps and sleep onset.');
+  await expect(trace).toContainText('Why: Another waiting paper already says this.');
+  await trace.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '.dev/r060/trace.png' });
+  await trace.getByText('Bring back').click();
+  await expect(pane.locator('.x-trace li')).toHaveCount(1);
+  await step.getByText('Undo').click();
+  await expect(page.locator('.x-act--off')).toContainText('undone');
+  await expect.poll(async () => (await pageOf(page, 'Blue light')).aside?.length).toBe(0);
+});
+
+test('a watched topic says so, tells what a check brought and stops at a click', async ({ page, dir }) => {
+  await seedSearch(dir, 'watched');
+  await openExplore(page);
+  const news = page.locator('.x-start .x-rep');
+  await expect(news).toContainText('New papers in 1 watched topic');
+  await expect(news.locator('.x-near > li')).toHaveCount(4);
+  await news.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '.dev/r060/report.png' });
+  await news.locator('.x-rep__h').click();
+  await expect(page.locator('.x-find').filter({ hasText: 'New while watching' })).toHaveCount(1);
+  const chip = page.locator('[data-act=x-watch]');
+  await expect(chip).toHaveText('Weekly');
+  await chip.click();
+  const settings = page.getByRole('dialog', { name: 'Watching for new papers' });
+  await expect(settings).toContainText('Next check');
+  await settings.getByText('Daily').click();
+  await expect(settings.getByText('Daily')).toHaveAttribute('aria-pressed', 'true');
+  await page.screenshot({ path: '.dev/r060/watch.png' });
+  await settings.getByText('Stop watching').click();
+  await expect(chip).toHaveCount(0);
+  await expect.poll(async () => (await pageOf(page, 'Blue light')).topic.watch).toBeNull();
+  // Beginning again asks the catalogues, so the user is asked first.
+  await choose(page, 'Watch for new papers');
+  await expect(page.getByRole('dialog')).toContainText('Watch «Blue light» for new papers');
+  await page.getByRole('dialog').getByText('Cancel').click();
+  await expect(chip).toHaveCount(0);
 });
 
 test('the field corrects a search while it works', async ({ page, dir }) => {
@@ -192,6 +294,28 @@ test('the user corrects the dossier line by line', async ({ page }) => {
   await expect.poll(notes).toHaveLength(1);
   await pane.getByRole('button', { name: 'Done' }).click();
   await expect(known).toContainText('Blue light in the evening');
+});
+
+test('the dossier says what a night has tidied and takes it back', async ({ page, dir }) => {
+  await seedNight(dir);
+  await openExplore(page);
+  await openTopic(page, 'Blue light');
+  await page.locator('.tp-bar').getByRole('button', { name: 'Dossier' }).click();
+  const pane = page.locator('.tp-pane'), night = pane.locator('.x-tidy');
+  await expect(night).toHaveCount(1);
+  await expect(night.locator('summary')).toHaveText('Tidied today: 1 repeat merged, 1 question answered');
+  const known = pane.getByRole('region', { name: 'What we know' });
+  await expect(known.getByRole('listitem')).toHaveCount(2);
+  // The line that stays rests on the papers of both.
+  await expect(known.getByRole('listitem').first().locator('.x-name')).toHaveCount(2);
+  await expect(pane.getByRole('region', { name: 'Still unclear' })).toContainText('No open questions.');
+  await night.locator('summary').click();
+  await expect(night.getByRole('listitem')).toHaveText([/^Bright screens in the last hour move sleep\.Says the same as «Bright/, /^Do warm lamps.*Answered by «Warm lamps/]);
+  await night.getByRole('button', { name: 'Undo the tidying' }).click();
+  await expect(page.locator('.toast')).toContainText('Put back as it was.');
+  await expect(night).toHaveCount(0);
+  await expect(known.getByRole('listitem')).toHaveCount(3);
+  await expect(pane.getByRole('region', { name: 'Still unclear' })).toContainText('Do warm lamps in the evening change sleep?');
 });
 
 test('a topic is renamed, pinned, archived with Undo, merged and deleted', async ({ page }) => {

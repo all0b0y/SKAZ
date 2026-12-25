@@ -7,7 +7,7 @@ import { Chips, Dropdown, Failure, Sheet, Switch, useJob } from './controls';
 import { getDevices, observeMeter, setDevices } from './device';
 import { LocalDecisionFiles } from './Decisions';
 import { WikiQuality } from './WikiQuality';
-import { AnswerLanguage, Cards, InterfaceLanguage, saveSpeech, saveWiki, Secret, SpeechService, useSpeech, useWiki, Whisper, WikiLanguage } from './options';
+import { AnswerLanguage, Cards, CatalogueKey, InterfaceLanguage, saveSpeech, saveWiki, Secret, SpeechService, useSpeech, useWiki, Whisper, WikiLanguage } from './options';
 
 function Recording() {
   const meter = useRef<HTMLSpanElement>(null);
@@ -139,7 +139,7 @@ function Search() {
     'search-never': sites('never'),
     'search-only': <>{!data.data?.only?.length && <span className="set-v t-meta">Any site</span>}{sites('only')}</>,
     'search-prefer': sites('prefer'),
-  }}/></>;
+  }}/><Sheet tab="search" controls={{ 'openalex-key': <CatalogueKey/> }}/></>;
 }
 
 export default function Work({tab}: {tab: 'conn'|'rec'|'wiki'|'language'|'search'}) {

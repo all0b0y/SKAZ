@@ -18,12 +18,15 @@ from pydantic import TypeAdapter
 
 from ..agents.prompting import untrusted_block
 from ..agents.tools import TOOL_NAMES
+from ..api.schemas_topics import KbWatchReport
 from ..errors import NotFound
 from ..explore.agent_tools import TOPIC_NOTE, TOPIC_PAPER, TOPICS, note_line, paper_line, topic_line
 from ..explore.calls import CallStore, from_agent
 from ..explore.main_tools import AGENT_CHAT, MAIN_ONLY, TOPIC_SEARCH, step_line
 from ..explore.resume import where_stopped
 from ..explore.topic_rules import live_topic
+from ..explore.watch_store import WatchStore
+from ..explore.watching import report_view
 from ..memory.recall import AGAIN_AFTER, turns_before
 from ..service import KnowledgeService
 from .bb_models import BbCompose, BindingScope, ExploreSources, TopicSources
@@ -32,8 +35,7 @@ if TYPE_CHECKING:
     from ..explore.topics import TopicDesk
 
 _SCOPE: TypeAdapter[BindingScope] = TypeAdapter(BindingScope)
-#: Canvases and other answer blocks come to Explore together with its own screen for them.
-LIBRARY_TOOLS = frozenset(TOOL_NAMES) - {"skaz_answer_blocks"}
+LIBRARY_TOOLS = frozenset(TOOL_NAMES)
 SPECIALIST_TOOLS = LIBRARY_TOOLS | {TOPICS, TOPIC_PAPER, TOPIC_NOTE, TOPIC_SEARCH, AGENT_CHAT}
 MAIN_TOOLS = LIBRARY_TOOLS | {TOPICS} | MAIN_ONLY
 EXPLORE_TOOLS = (SPECIALIST_TOOLS | MAIN_TOOLS) - frozenset(TOOL_NAMES)
@@ -86,7 +88,8 @@ class ExploreTurns:
         if scope is None:
             return ""
         try:
-            header, body = self._topic(scope.topic_id) if isinstance(scope, TopicSources) else self._topics()
+            header, body = self._topic(scope.topic_id) if isinstance(scope, TopicSources) \
+                else self._topics(request.chat_id)
         except NotFound:
             return ""
         handed = _FROM_AGENT if isinstance(scope, TopicSources) and self._handed(request) else ""
@@ -159,12 +162,28 @@ class ExploreTurns:
         }
         if last and last.state in ("paused", "error") and last.stop_reason not in (None, "budget"):
             body["last_search_stopped"] = last.stop_reason
+        if last and any("openalex" in round_.silent for round_ in last.rounds):
+            body["last_search_without_openalex"] = True
         return _SPECIALIST, body
 
-    def _topics(self) -> tuple[str, dict[str, Any]]:
+    def _topics(self, chat_id: str) -> tuple[str, dict[str, Any]]:
         topics = self.desk.store.topics(archived=False)
-        return _MAIN, {"topics": [_steady(topic_line(topic)) for topic in topics[:TURN_TOPICS]],
-                       "total": len(topics)}
+        body: dict[str, Any] = {"topics": [_steady(topic_line(topic)) for topic in topics[:TURN_TOPICS]],
+                                "total": len(topics)}
+        if reports := WatchStore(self.desk.kb.db).reports(chat_id):
+            body["new_papers_of_watched_topics"] = _report_line(report_view(self.desk, reports[-1]))
+        return _MAIN, body
+
+
+def _report_line(report: KbWatchReport) -> dict[str, Any]:
+    return {
+        "date": f"{report.created_at:%Y-%m-%d}",
+        "topics": [{"topic_id": topic.topic_id, "title": topic.title,
+                    "papers": [{"work_id": paper.work.id, "title": paper.work.title, "state": paper.state}
+                               for paper in topic.papers]} for topic in report.topics],
+        "nothing_new_in": [topic.title for topic in report.quiet],
+        "stopped_because_nobody_opened_them": [topic.title for topic in report.asleep],
+    }
 
 
 def _steady(line: dict[str, Any]) -> dict[str, Any]:

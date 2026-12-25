@@ -5,6 +5,17 @@ Every change to the chat rules (`chats/context.py`: `bb_instructions` and `instr
 starts with `<prompt_version>…</prompt_version>` from chat-v2 on. `test_chat_prompt_versions.py` fails
 when the text changes without a new version.
 
+## explore-v4 — 2026-12-25
+
+- The main agent watches a topic for new papers or stops that (`watch`, `unwatch`), at the user's word and with
+  Undo, and knows what SKAZ told the user last about watched topics. The specialist points to `/watch`.
+- Both may draw a canvas. Its rules come with `skaz_answer_blocks`; here is only when to draw, that a number
+  names its paper, and that numbers made up for an example say so.
+- The specialist learns that OpenAlex did not answer the last search (`last_search_without_openalex`).
+- The main agent finds a paper the user names without its topic (`skaz_topics` with `words`).
+- The main agent no longer says whether a paper was read in full: it read none, and the card shows it. One
+  statement of a copy is one fact, and its passage proves all of it.
+
 ## explore-v3 — 2026-12-24
 
 - The main agent shows the next papers of a topic (`next_papers`) and corrects a search that runs

@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     from .service import DecisionChoice, ExploreFunnel
 
 EXPLORE_FINISHED = "explore_finished"
+#: One message about all watched topics.
+EXPLORE_WATCH = "explore_watch"
 
 
 class DecisionChoices:
@@ -46,20 +48,15 @@ class DecisionChoices:
 
 
 def register_notifications(kb: Any) -> None:
-    """``explore_finished``: one navigation button; resolving it changes nothing."""
+    """One navigation button each; resolving it changes nothing."""
     from ..notifications.actions import ActionSpec
-
-    if EXPLORE_FINISHED in kb.notification_actions.kinds:
-        return
 
     async def handle(_kb: Any, _notification: Any, _action: str, _text: str | None) -> None:
         return None
 
-    kb.notification_actions.register(
-        EXPLORE_FINISHED,
-        lambda _record: (ActionSpec("open_explore", "Open in Explore", primary=True),),
-        handle,
-    )
+    for kind in {EXPLORE_FINISHED, EXPLORE_WATCH} - set(kb.notification_actions.kinds):
+        kb.notification_actions.register(
+            kind, lambda _record: (ActionSpec("open_explore", "Open in Explore", primary=True),), handle)
 
 
 def build_explore(runtime: Any) -> tuple[SqliteJobStore, ExploreFunnel]:

@@ -4,8 +4,9 @@ First broad words, then up to three further phrases for what those missed, then 
 that answer best. Every round asks OpenAlex and arXiv, and only short phrases and public ids leave.
 
 A round is saved with the run before it is asked (``request["rounds"]``) and each of its requests leaves a
-mark with the ids it brought, so a paused search goes on from the next request. A correction of the user adds
-one more round of words. The rules here are pure; ``service`` does the asking.
+mark with the ids it brought, so a paused search goes on from the next request. When one catalogue does not
+answer, the search goes on with the other. A correction of the user adds one more round of words. The rules
+here are pure; ``service`` does the asking.
 """
 from __future__ import annotations
 

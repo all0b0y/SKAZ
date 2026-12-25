@@ -819,12 +819,13 @@ async def test_continue_waits_for_the_stopping_runner_and_never_runs_two(parts: 
     """Review R1-03: one runner per run id, even when Continue lands while the old runner is ending."""
     paused = await _paused_by_daily_limit(parts)
     assert paused.checkpoint is not None
+    asked = parts.science.count("search")
     ending = asyncio.get_running_loop().create_future()
     parts.funnel._tasks[paused.id] = ending  # the runner that paused is still finishing
     body = KbContinue(checkpoint_id=paused.checkpoint.id, revision=paused.checkpoint.revision)
     resuming = asyncio.ensure_future(parts.funnel.resume(paused.id, body))
     await asyncio.sleep(0.05)
-    assert not resuming.done() and parts.science.count("search") == 1  # no second runner yet
+    assert not resuming.done() and parts.science.count("search") == asked  # no second runner yet
     ending.set_result(None)
     await resuming
     done = await parts.funnel.settled(paused.id)

@@ -13,9 +13,12 @@ import { openPaper } from './panes';
 import { brief, enough, progress } from './progress';
 import { languageOf, question } from './questions';
 import { useFollowedRun } from './SearchCard';
+import { Watching } from './Watch';
 
 /** `here`: the searches of the topic when the step stands in its own conversation. There the topic is not named. */
-type Props = { call: KbExploreCall; topics: ReadonlyArray<KbTopic>; allow: Allow; here?: ReadonlyArray<KbSearch> };
+type Props = { call: KbExploreCall; topics: ReadonlyArray<KbTopic>; allow: Allow; here?: ReadonlyArray<KbSearch>
+  /** The last step of this kind about the topic. Only this one shows how things stand now. */
+  last?: boolean };
 /** From this question in a row to one topic it is easier to go there. */
 const OFTEN = 3;
 
@@ -134,12 +137,37 @@ function Done({ call, allow }: Props) {
     <span>{word} {what}{call.kind === 'add' && ' to Materials'}{call.state === 'undone' && ' · undone'}</span>{call.can_undo && <Undo call={call}/>}</div>;
 }
 
-const views: Partial<Record<KbExploreCall['kind'], typeof Done>> = { ask: Asked, open: Opened, search: Started };
+/** The agent has begun or stopped watching at the user's word. */
+function Watched({ call, topics, allow, last }: Props) {
+  const topic = topics.find(item => item.id === call.topic_id);
+  const on = call.kind === 'watch';
+  const undone = call.state === 'undone';
+  return <div className="x-call" data-kind="watch"><div className={'x-act' + (undone ? ' x-act--off' : '')}><Icon name={undone ? 'undo-2' : on ? 'bell-ring' : 'bell'}/>
+    <span>{on ? 'Watching' : 'Stopped watching'} «{call.topic_title}»{on && ' for new papers'}{undone && ' · undone'}</span>{call.can_undo && <Undo call={call}/>}</div>
+    {last && on && !undone && topic?.watch && <div className="x-offer"><Watching topic={topic} allow={allow}/></div>}</div>;
+}
+
+/** What the user decided about many papers at once. */
+function Sorted({ call }: Props) {
+  if (!call.sorted) {return <></>;}
+  const { to_keep: chosen, kept, failed, removed } = call.sorted;
+  if (call.state === 'running') {return <div className="x-act" role="status"><Icon name="list-checks"/><span>Adding papers to Materials: {kept + failed} of {chosen}…</span></div>;}
+  const missed = chosen - kept;
+  const did = [kept && kept + ' to Materials', removed && removed + ' removed from the topic'].filter(Boolean).join(', ');
+  return <div className={'x-act' + (call.state === 'undone' ? ' x-act--off' : '')}><Icon name={call.state === 'undone' ? 'undo-2' : 'list-checks'}/>
+    <span>{did ? 'Sorted: ' + did : 'Nothing was added'}{missed > 0 && '. ' + missed + ' could not be added and still ' + (missed === 1 ? 'waits' : 'wait')}{call.state === 'undone' ? ' · undone' : removed > 0 && '. The dossier keeps a trace.'}</span>
+    {call.can_undo && <Undo call={call}/>}</div>;
+}
+
+const views: Partial<Record<KbExploreCall['kind'], typeof Done>> = { ask: Asked, open: Opened, search: Started, watch: Watched, unwatch: Watched, sort: Sorted };
+const watching = (call: KbExploreCall) => call.kind === 'watch' || call.kind === 'unwatch';
 /** The steps of an agent, each under the message it was done for and above the agent's own words. */
 export function callCards(calls: ReadonlyArray<KbExploreCall> | undefined, topics: ReadonlyArray<KbTopic>, allow: Allow, here?: ReadonlyArray<KbSearch>): Array<Card> {
+  const latest = new Map((calls ?? []).filter(watching).map(call => [call.topic_id, call.id]));
   return (calls ?? []).filter(call => call.kind !== 'open' || call.text).map(call => {
     const View = views[call.kind] ?? Done;
-    return { key: call.id, at: Date.parse(call.created_at), inside: true, node: <View call={call} topics={topics} allow={allow} here={here}/> };
+    // Sorting is the user's own step. It answers no message.
+    return { key: call.id, at: Date.parse(call.created_at), inside: call.kind !== 'sort', node: <View call={call} topics={topics} allow={allow} here={here} last={latest.get(call.topic_id) === call.id}/> };
   });
 }
 

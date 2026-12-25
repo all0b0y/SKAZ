@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 
+from skaz.knowledge.api.contract_routes import ContractFailure
 from skaz.knowledge.api.schemas_science import (
     KbOpenAlexKeyUpdate,
     KbSciencePayload,
@@ -22,6 +23,7 @@ from skaz.knowledge.api.schemas_science import (
     KbScienceSettingsUpdate,
 )
 from skaz.knowledge.errors import KnowledgeError, NotFound
+from skaz.knowledge.science.arxiv import search_params
 from skaz.knowledge.science.client import KEY_NAME, ScienceGateway, paid_copy
 from skaz.knowledge.science.ids import (
     arxiv_of_work_id,
@@ -31,6 +33,7 @@ from skaz.knowledge.science.ids import (
     split_arxiv,
     taxonomy_id,
 )
+from skaz.knowledge.science.openalex import KNOWN_WORK
 from skaz.knowledge.science.protocols import (
     ScienceConsentRequired,
     ScienceDailyLimit,
@@ -223,6 +226,44 @@ async def test_key_lives_in_the_secret_store_and_never_comes_back(
     settings = await gateway.set_key(KbOpenAlexKeyUpdate(key=""))  # type: ignore[arg-type]
     assert settings.openalex_key_configured is False
     assert secrets.get(KEY_NAME) is None
+
+
+def test_arxiv_is_asked_for_the_words_of_a_phrase_and_not_for_the_phrase_alone() -> None:
+    body = search("light of the evening", "sleep")
+    asked = search_params(body.model_copy(update={"order": "relevance"}), [])["search_query"]
+    assert asked == 'all:"light of the evening" OR (all:"light" AND all:"evening") OR all:"sleep"'
+    # By date there is no best answer to put first, so only the phrase itself counts.
+    assert search_params(body, [])["search_query"] == 'all:"light of the evening" OR all:"sleep"'
+
+
+async def test_a_key_is_checked_before_it_is_saved(
+    gateway: ScienceGateway, bases: Bases, secrets: MemorySecretStore
+) -> None:
+    await enable(gateway)
+    known = f"/works/{KNOWN_WORK}"
+    gateway.store.block_until(NOW + timedelta(hours=5), NOW)  # without the key OpenAlex asked to wait
+    bases.on("api.openalex.org", known, status(401))
+    with pytest.raises(ContractFailure) as refused:
+        await gateway.set_key(KbOpenAlexKeyUpdate(key=SECRET))  # type: ignore[arg-type]
+    assert refused.value.status == 422 and secrets.get(KEY_NAME) is None
+    bases.on("api.openalex.org", known, ok_json({"id": f"https://openalex.org/{KNOWN_WORK}"}))
+    settings = await gateway.set_key(KbOpenAlexKeyUpdate(key=SECRET))  # type: ignore[arg-type]
+    assert (settings.openalex_key_configured, settings.openalex_key_works) == (True, True)
+    assert bases.requests[-1].headers["authorization"] == f"Bearer {SECRET}"
+    assert SECRET not in (await gateway.journal()).model_dump_json()
+    # The wait was meant for requests without a key.
+    bases.on("api.openalex.org", "/works", ok_json(fixture_json("openalex_list.json")))
+    assert (await gateway.search(search("sleep"))).works
+
+
+async def test_a_key_openalex_forgot_is_told_in_settings(gateway: ScienceGateway, bases: Bases) -> None:
+    await enable(gateway)
+    await gateway.set_key(KbOpenAlexKeyUpdate(key=SECRET))  # type: ignore[arg-type]
+    assert (await gateway.settings()).openalex_key_works is None  # OpenAlex could not say
+    bases.on("api.openalex.org", "/works", status(401))
+    with pytest.raises(ScienceUnavailable):
+        await gateway.search(search("sleep"))
+    assert (await gateway.settings()).openalex_key_works is False
 
 
 # -- search, journal ------------------------------------------------------------------------------

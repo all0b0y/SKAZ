@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { ReactNode } from 'react'
 import { go } from '../core'
-import type { KbOpenContext, KbSelection } from '../types'
+import type { KbCanvasBlock, KbOpenContext, KbSelection } from '../types'
 import type { ChatCommand } from '../composer/commands'
 
 /** What the user has open beside the chat. It goes with every message until it is taken off. */
@@ -51,6 +51,14 @@ export interface Beside {
   stepped?: (steps: string) => void
   /** Opens the dossier of the topic on screen. */
   dossier?: () => void
+  /** Shows the papers that wait for a decision with the advice of the specialist. */
+  sort?: () => void
+  /** Begins to look for new papers of the topic by itself, or stops. */
+  watch?: () => void
+  /** Stands in the bar of the field and says how the topic is watched. */
+  chip?: ReactNode
+  /** Drawings of an answer can stay in the dossier of the topic. */
+  drawings?: { kept: (block: KbCanvasBlock) => boolean; keep: (block: KbCanvasBlock) => Promise<void> }
   /** Commands that make no sense here. */
   without?: ReadonlyArray<ChatCommand>
   /** Names of papers in an answer open them. */

@@ -346,6 +346,21 @@ it('renders optional midpoint labels on Scene lines and keeps valid shapes when 
   expect(container.textContent).toContain('Tokens')
 })
 
+it('keeps a Scene heading inside the picture and leaves one that fits where it is', () => {
+  const headings: KbCanvasBlock = { kind: 'canvas', title: null, components: [
+    { id: 'root', component: 'Scene', width: 900, height: 200, elements: [
+      { shape: 'text', x: 20, y: 28, text: 'CASCADES · сначала малая модель, затем проверка' },
+      { shape: 'text', x: 450, y: 60, text: 'In the middle' },
+      { shape: 'text', x: 890, y: 90, text: 'A heading at the right edge', align: 'start' },
+    ] },
+  ] }
+  const { container } = render(<ReadyCanvas block={headings} />)
+  const [left, middle, right] = [...container.querySelectorAll('.cv-scene text')].map(text => Number(text.getAttribute('x')))
+  expect(left).toBeGreaterThan(180)
+  expect(middle).toBe(450)
+  expect(right).toBeLessThan(690)
+})
+
 it('wraps and scales long Scene labels into multi-line tspan elements to fit narrow boxes', () => {
   const narrow: KbCanvasBlock = {
     kind: 'canvas',

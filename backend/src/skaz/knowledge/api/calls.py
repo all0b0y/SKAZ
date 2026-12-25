@@ -15,7 +15,9 @@ from .schemas_calls import (
     KbTopicHandoffs,
     KbTopicHandoffTaken,
     KbTopicNoteToSpecialist,
+    KbTopicSort,
 )
+from .schemas_topics import KbTopicSorting, KbTopicSortingAsk
 from .topics import EntityPath
 
 router = APIRouter(prefix="/kb/explore", tags=["kb-explore"], route_class=ContractRoute,
@@ -76,3 +78,15 @@ async def topic_handoffs(topic_id: EntityPath, actions: Actions) -> KbTopicHando
 async def hand_over(topic_id: EntityPath, body: KbTopicHandoffCreate, actions: Actions) -> KbExploreCall:
     """The user pressed the way into a topic: its specialist gets this note."""
     return (await actions.handoff(body.chat_id, topic_id, body.text)).view()
+
+
+@router.post("/topics/{topic_id}/sorting", response_model=KbTopicSorting)
+async def waiting_papers(topic_id: EntityPath, body: KbTopicSortingAsk, actions: Actions) -> KbTopicSorting:
+    """Papers that wait for a decision, with what the specialist would do. Nothing is changed by it."""
+    return await actions.sorter.sorting(topic_id, advise=body.advise)
+
+
+@router.post("/topics/{topic_id}/sort", response_model=KbExploreCall)
+async def sort_papers(topic_id: EntityPath, body: KbTopicSort, actions: Actions) -> KbExploreCall:
+    """What the user has decided. Papers to keep are added one by one: the step is running meanwhile."""
+    return (await actions.sorter.sort(topic_id, body)).view()

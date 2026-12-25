@@ -5,6 +5,7 @@ import type { KbDecisions, KbFunnelRun } from '../types';
 import { CheckActions } from './ChatPapers';
 import { running, stopHint } from './data';
 import type { DecisionChoice } from './data';
+import { KeyOffer } from './KeyOffer';
 import { progress, searchWords, told } from './progress';
 
 /** The first check on this computer may have to fetch its model. */
@@ -48,6 +49,7 @@ export function Stopped({ run, busy, resume }: Check & { run: KbFunnelRun }) {
     {choose ? <CheckActions checking={false} disabled={busy || !run.checkpoint} check={resume}/> : <div className="x-stop__acts">
       {run.state === 'paused' && run.checkpoint && <button type="button" className="btn line sm" data-act="x-continue" disabled={busy}
         onClick={() => resume()}>Continue</button>}
+      {(run.stop_reason === 'provider_unavailable' || run.stop_reason === 'openalex_daily_limit') && <KeyOffer/>}
       {run.stop_reason === 'agent_required' && <button type="button" className="btn ghost sm"
         onClick={() => go('settings', { tab: 'models', row: 'decisions' })}>Settings</button>}
     </div>}

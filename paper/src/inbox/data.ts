@@ -56,13 +56,16 @@ export const field = (n:Notice, key:string) => {
 };
 export const material = (n:Notice) => n.subject?.type === 'material' ? n.subject.id : field(n, 'material_id');
 export const pageId = (n:Notice) => n.subject?.type === 'page' ? n.subject.id : field(n, 'page_id');
-export const hasTarget = (n:Notice) => !!(n.subject || material(n) || pageId(n) ||
+export const hasTarget = (n:Notice) => !!(n.kind === 'explore_watch' || n.subject || material(n) || pageId(n) ||
   (n.kind === 'export_done' && field(n,'path') && api.showInFinder));
 
 export async function open(n:Notice) {
   const subject = n.subject;
   if (n.kind === 'export_done' && field(n,'path')) {
     if (!await api.showInFinder?.({kind:'export', path:field(n,'path')})) {throw new Error('The export is no longer available.');}
+  } else if (n.kind === 'explore_watch') {
+    // The report stands in the window of the agent.
+    go('explore', {});
   } else if (pageId(n)) {
     go('wiki', {p:pageId(n), seg:field(n,'explanation_block_id') || subject?.block_id || undefined});
   } else if (material(n)) {

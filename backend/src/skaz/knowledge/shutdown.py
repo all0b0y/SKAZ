@@ -65,6 +65,10 @@ class KnowledgeRuntime(Protocol):
     @property
     def kb_explore(self) -> _AsyncCloses: ...
     @property
+    def kb_watcher(self) -> _AsyncCloses: ...
+    @property
+    def kb_calls(self) -> _AsyncCloses: ...
+    @property
     def kb_repeats(self) -> _AsyncCloses: ...
     @property
     def kb_freshness(self) -> _AsyncCloses: ...
@@ -96,6 +100,10 @@ async def close_knowledge(runtime: KnowledgeRuntime, *, deadline_s: float = DEAD
         ("wiki", runtime.kb_wiki.close), ("chats", runtime.kb_chats.close),
         ("ingest", runtime.kb_ingest.close), ("codex", runtime.kb_codex.close),
         ("decisions", runtime.kb_decisions.aclose), ("agents", runtime.kb_agents.aclose),
+        # Before the runs it waits for: it must not begin the next one.
+        ("watching", runtime.kb_watcher.aclose),
+        # Papers that were not added to Materials yet go on waiting in their topic.
+        ("sorting", runtime.kb_calls.aclose),
         # 0.4.0: running Explore runs pause with ``app_exit``; repeat checks stop their background task.
         ("explore", runtime.kb_explore.aclose), ("repeats", runtime.kb_repeats.aclose),
         ("freshness", runtime.kb_freshness.aclose),

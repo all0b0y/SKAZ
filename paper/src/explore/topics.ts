@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { archiveConversation, deleteArchivedConversation, readConversation } from '../chats/model';
 import { get, invalidate, report, send, toast, useData } from '../core';
-import type { KbExploreOverview, KbFinding, KbFunnelRun, KbTopic, KbTopicChat, KbTopicNext, KbTopicNote, KbTopicPage, KbTopicPapers, KbTopicUpdate } from '../types';
+import type { KbAsidePaper, KbCanvasBlock, KbExploreCall, KbExploreOverview, KbFinding, KbFunnelRun, KbTopic, KbTopicChat, KbTopicNext, KbTopicNote, KbTopicPage, KbTopicPapers, KbTopicSort, KbTopicSorting, KbTopicUpdate } from '../types';
 import { topicsOf } from './data';
 
 export const topicPath = (id: string) => '/kb/explore/topics/' + encodeURIComponent(id);
@@ -28,7 +28,7 @@ export function useTopicPapers(id: string) {
 
 /** After anything that changes what a topic holds. */
 export function refreshTopics() {
-  for (const key of ['explore:topic', 'explore:overview', 'explore:results']) {invalidate(key);}
+  for (const key of ['explore:topic', 'explore:overview', 'explore:results', 'explore:sorting:', 'explore:reports:']) {invalidate(key);}
 }
 
 export async function changeTopic(id: string, body: KbTopicUpdate) {
@@ -81,7 +81,7 @@ export async function dropCorrection(runId: string, noteId: string) {
   corrected(await send<KbFunnelRun>('DELETE', '/kb/explore/runs/' + encodeURIComponent(runId) + '/notes/' + encodeURIComponent(noteId)));
 }
 
-type NoteText = { kind: KbTopicNote['kind']; text: string; work_ids?: Array<string> };
+type NoteText = { kind: KbTopicNote['kind']; text: string; work_ids?: Array<string>; canvas?: KbCanvasBlock };
 export async function addNote(topicId: string, body: NoteText) {
   await send<KbTopicNote>('POST', topicPath(topicId) + '/notes', body);
   invalidate('explore:topic:' + topicId);
@@ -100,6 +100,27 @@ export async function removeNote(topicId: string, note: KbTopicNote) {
   await send('DELETE', notePath(topicId, note.id));
   invalidate('explore:topic:' + topicId);
   toast('Line removed', 'info', { label: 'Undo', onClick: () => restoreNote(topicId, note.id) });
+}
+
+/** Every line comes back as it was, and no later night does the same again. */
+export async function undoNight(topicId: string, nightId: string) {
+  await send('POST', topicPath(topicId) + '/nights/' + encodeURIComponent(nightId) + '/undo');
+  invalidate('explore:topic:' + topicId);
+  toast('Put back as it was.', 'ok');
+}
+
+/** A paper set aside once may be offered again. Its trace is gone with that. */
+export async function returnPaper(topicId: string, paper: KbAsidePaper) {
+  await send('POST', topicPath(topicId) + '/aside/return', { work_id: paper.work_id });
+  refreshTopics();
+}
+
+/** Papers without a decision. `advise` asks the specialist about those it has not advised on yet, which takes a while. */
+export const sortingOf = (topicId: string, advise: boolean) => send<KbTopicSorting>('POST', topicPath(topicId) + '/sorting', { advise });
+export async function sortPapers(topicId: string, body: KbTopicSort) {
+  await send<KbExploreCall>('POST', topicPath(topicId) + '/sort', body);
+  invalidate('explore:calls:' + body.chat_id);
+  refreshTopics();
 }
 
 /** The conversation with a topic's specialist: the same one every time the topic is opened. */

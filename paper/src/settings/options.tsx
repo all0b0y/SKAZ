@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
-import { Dialog, get, Icon, invalidate, send, toast, useData } from '../core';
+import { Dialog, get, Icon, invalidate, RequestError, send, toast, useData } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
-import type { KbDecisions, KbKeys, KbKeyStatus, KbSpeechSettings, KbSpeechSettingsUpdate, KbStudySettings, KbWikiSettings, KbWikiSettingsUpdate } from '../types';
+import { useScience } from '../shared/science';
+import type { KbDecisions, KbKeys, KbKeyStatus, KbScienceSettings, KbSpeechSettings, KbSpeechSettingsUpdate, KbStudySettings, KbWikiSettings, KbWikiSettingsUpdate } from '../types';
 import { LANGS } from './paperObjects';
 import { languages } from './catalog';
 import { Dropdown, Failure, Seg, State, useJob, useProgress } from './controls';
@@ -74,46 +75,82 @@ export function Cards({tour}: {tour?: boolean}) {
   </div></>;
 }
 
-export function Secret({provider}: {provider: 'soniox'|'openrouter'}) {
-  const keys = useKeys();
-  const status = keys.data?.providers.find(k => k.id === provider);
+type Key = {
+  label: string; placeholder: string; configured: boolean; valid: boolean | null; remove?: () => Promise<void>;
+  /** Saves and checks. Answers with what is wrong, in words that hold nothing of the key. */
+  save: (key: string) => Promise<string | undefined>;
+};
+export function KeyField({label, placeholder, configured, valid, save, remove}: Key) {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const { busy, run } = useJob();
-  const label = provider === 'soniox' ? 'Soniox API key' : 'OpenRouter key';
   function check() {
     const field = input.current;
     if (!field?.value.trim()) { field?.focus(); return; }
     run(async () => {
-      const path = '/kb/settings/keys/' + provider;
       setError('');
       try {
-        await send('PUT', path, { key: field.value.trim() });
+        const wrong = await save(field.value.trim());
         field.value = '';
-        const result = await send<KbKeyStatus>('POST', path + '/check');
-        if (result.valid === true) {setEditing(false);}
-        else {setError(result.valid === false ? 'The key was refused.' : 'The service did not verify the key.');}
+        if (wrong) {setError(wrong);}
+        else {setEditing(false);}
       } catch {
         // Keep secrets and the provider's raw error out of notifications.
         setError('Could not save or verify the key.');
-      } finally {
-        invalidate('settings:keys');
-        invalidate('decisions');
       }
     });
   }
-  if (!status) {return <Failure {...keys}/>;}
-  if (status.configured && !editing && !error) {return <>
+  if (configured && !editing && !error) {return <>
     <span className="set-key">••••••••</span>
-    <State tone={status.valid ? 'ok' : undefined}>{status.valid === null ? 'Saved' : status.valid ? 'Works' : 'Invalid'}</State>
+    <State tone={valid ? 'ok' : undefined}>{valid === null ? 'Saved' : valid ? 'Works' : 'Invalid'}</State>
     <button type="button" className="btn ghost sm" onClick={() => setEditing(true)}>Change</button>
+    {remove && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(remove)}>Remove</button>}
   </>;}
   return <><span className="o51-key"><input type="password" autoComplete="off" autoFocus={editing} spellCheck={false} ref={input}
-    aria-label={label} disabled={busy} placeholder={provider === 'soniox' ? 'Paste the key' : 'sk-or-…'}
+    aria-label={label} disabled={busy} placeholder={placeholder}
     onKeyDown={e => { if (e.key === 'Enter') {check();} if (e.key === 'Escape') { e.stopPropagation(); setEditing(false); setError(''); } }}/>
     <button type="button" className="btn line sm" title="Save to the system keychain and verify with the provider" disabled={busy} onClick={check}>{busy ? 'Checking' : 'Check'}</button>
   </span>{error && <span role="alert" className="t-meta">{error}</span>}</>;
+}
+
+export function Secret({provider}: {provider: 'soniox'|'openrouter'}) {
+  const keys = useKeys();
+  const status = keys.data?.providers.find(k => k.id === provider);
+  if (!status) {return <Failure {...keys}/>;}
+  const path = '/kb/settings/keys/' + provider;
+  async function save(key: string) {
+    try {
+      await send('PUT', path, { key });
+      const { valid } = await send<KbKeyStatus>('POST', path + '/check');
+      return valid === true ? undefined : valid === false ? 'The key was refused.' : 'The service did not verify the key.';
+    } finally {
+      invalidate('settings:keys');
+      invalidate('decisions');
+    }
+  }
+  return <KeyField label={provider === 'soniox' ? 'Soniox API key' : 'OpenRouter key'} placeholder={provider === 'soniox' ? 'Paste the key' : 'sk-or-…'}
+    configured={status.configured} valid={status.valid} save={save}/>;
+}
+
+async function putCatalogueKey(key: string) {
+  await send<KbScienceSettings>('PUT', '/kb/settings/science/openalex-key', { key });
+  invalidate('settings:science');
+}
+async function saveCatalogueKey(key: string) {
+  try { await putCatalogueKey(key); return; }
+  catch (error) {
+    if (error instanceof RequestError && error.status === 422) {return 'OpenAlex does not know this key. It was not saved.';}
+    throw error;
+  }
+}
+/** OpenAlex often refuses to search without a key. The key is free, and only the user can get one. */
+export function CatalogueKey() {
+  const science = useScience();
+  if (!science.data) {return <Failure {...science}/>;}
+  const { openalex_key_configured: configured, openalex_key_works: works = null } = science.data;
+  return <>{!configured && <a className="btn ghost sm" href="https://openalex.org/settings/api-key" target="_blank" rel="noreferrer">Get a free key<Icon name="arrow-up-right"/></a>}
+    <KeyField label="OpenAlex key" placeholder="Paste the key" configured={configured} valid={works} save={saveCatalogueKey} remove={() => putCatalogueKey('')}/></>;
 }
 
 // Legacy OpenAI speech used the same storage flag. Do not carry consent across providers.

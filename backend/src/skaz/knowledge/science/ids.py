@@ -27,6 +27,9 @@ _ARXIV = re.compile(r"^(\d{4}\.\d{4,5}|[a-z][a-z.-]*(?:\.[A-Z]{2})?/\d{7})(v\d+)
 _ARXIV_URL = re.compile(r"arxiv\.org/(?:abs|pdf|html)/([^?#\s]+?)(?:\.pdf)?/?$", re.IGNORECASE)
 _ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+)$", re.IGNORECASE)
 
+#: What the trace of a removed paper keeps of its content.
+GIST_CHARS = 240
+
 TaxonomyLevel = Literal["domain", "field", "subfield", "topic"]
 CHILD_LEVEL: dict[str, tuple[str, TaxonomyLevel]] = {
     "domains": ("fields", "field"),
@@ -183,6 +186,12 @@ def paper_trace(work: Mapping[str, Any]) -> dict[str, Any]:
         "authors": list(work.get("authors") or ())[:1],
         "publication": {"year": mapping(work.get("publication")).get("year")},
     }
+
+
+def gist_of(theses: Sequence[Mapping[str, Any]]) -> str:
+    """One line about a paper: the first thing it was found to say."""
+    said = next((str(thesis["text"]) for thesis in theses if thesis.get("text")), "")
+    return " ".join(said.split())[:GIST_CHARS]
 
 
 def taxonomy_id(value: str) -> str | None:

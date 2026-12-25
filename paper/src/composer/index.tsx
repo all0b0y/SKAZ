@@ -319,12 +319,15 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
   const openChat = useOpenChat()
   const compacting = busy && !!chat?.compacting
   const offered = (command: ChatCommand) => !beside?.without?.includes(command) &&
-    (command !== '/compact' || !!chat?.canCompact) && (command !== FIND || !!beside?.find) && (command !== '/dossier' || !!beside?.dossier)
+    (command !== '/compact' || !!chat?.canCompact) && (command !== FIND || !!beside?.find) && (command !== '/dossier' || !!beside?.dossier) &&
+    (command !== '/sort' || !!beside?.sort) && (command !== '/watch' || !!beside?.watch)
   const run = (command: ChatCommand) => {
     close()
     setDraft(old => ({...old,text:'',tokens:[]}))
     if (command === '/new') {openChat();return}
     if (command === '/dossier') {beside?.dossier?.();return}
+    if (command === '/sort') {beside?.sort?.();return}
+    if (command === '/watch') {beside?.watch?.();return}
     if (command === FIND) {
       setDraft(old => ({...old,text:FIND + ' '}))
       caret.current = FIND.length + 1
@@ -722,6 +725,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
           aria-haspopup="dialog" data-tip="Focus — what this chat answers from" onClick={e => toggle('focus',e.currentTarget)}>
           <Icon name="focus"/><span>{focus.label}</span></button>
         <button type="button" className="cmp-skills" data-act="skills" aria-expanded={open?.name === 'tools'} aria-haspopup="dialog" onClick={e => toggle('tools',e.currentTarget)}><Icon name="wrench"/><span>Tools</span></button>
+        {beside?.chip}
         <span className="sp"/>
         {finder && <button type="button" className="cmp-skills cmp-find" data-act={finder.correct ? 'x-correct' : 'x-find'} disabled={finder.busy || finding}
           data-tip={finder.correct ? 'Change the search that is at work' : hasText || finder.usual ? 'Look in science catalogues' : 'Write what to look for'}

@@ -604,8 +604,8 @@ it('runs a SKAZ command instead of sending it to the agent, and waits with a mes
 })
 
 it('gives the words after /find to the search and opens the dossier only where there is one', async () => {
-  const start = vi.fn(async () => true), dossier = vi.fn()
-  const {onSend} = besideTest({find:{busy:false,start},dossier},sender(),chat)
+  const start = vi.fn(async () => true), dossier = vi.fn(), sort = vi.fn(), watch = vi.fn()
+  const {onSend} = besideTest({find:{busy:false,start},dossier,sort,watch},sender(),chat)
   type('/find leaf shape')
   await act(async()=>{submit()})
   expect(start).toHaveBeenCalledWith('leaf shape')
@@ -613,6 +613,11 @@ it('gives the words after /find to the search and opens the dossier only where t
   type('/dossier')
   await act(async()=>{submit()})
   expect(dossier).toHaveBeenCalledOnce()
+  type('/sort')
+  await act(async()=>{submit()})
+  type('/watch')
+  await act(async()=>{submit()})
+  expect([sort.mock.calls.length,watch.mock.calls.length]).toEqual([1,1])
   expect(onSend).not.toHaveBeenCalled()
   cleanup()
   const elsewhere = besideTest({},sender(),chat)

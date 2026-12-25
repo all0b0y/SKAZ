@@ -125,8 +125,9 @@ def test_schema_append_is_idempotent_and_preserves_existing_database(existing: b
     versions = applied_versions(connection)
     # EX2 step 0: areas v2 (own topics), EX3 S4: areas v3 (why a topic has no OpenAlex label);
     # Explore v3 indexes publication corrections across searches, v4 keeps what a removed paper is known by,
-    # v5 adds topics, v6 the steps of the main agent.
-    expected = {"areas": 3, "explore": 6, "freshness": 2}
+    # v5 adds topics, v6 the steps of the main agent, v7 watching, v8 the nights
+    # of dossiers.
+    expected = {"areas": 3, "explore": 8, "freshness": 2}
     assert connection.execute("PRAGMA index_info(explore_findings_work)").fetchone()[2] == "work_id"
     assert all(versions[area] == expected.get(area, 1) for area in AREAS)
     if existing:
@@ -156,7 +157,7 @@ def test_publication_correction_index_upgrades_v2_and_retries_an_interrupted_upg
         for _ in range(2):
             db.execute("UPDATE schema_versions SET version=2 WHERE name='explore'")
             apply_schemas(db)
-            assert applied_versions(db)["explore"] == 6
+            assert applied_versions(db)["explore"] == 8
             assert db.execute("PRAGMA index_info(explore_findings_work)").fetchone()[2] == "work_id"
 
 
@@ -181,7 +182,8 @@ def test_papers_removed_before_v4_keep_their_identity_and_the_upgrade_can_repeat
             )
         # W1 removed, W2 only opened, W3 removed and its search deleted since.
         db.executemany(
-            "INSERT INTO explore_work_states VALUES (?,'now',?)", [("W1", "now"), ("W2", None), ("W3", "now")]
+            "INSERT INTO explore_work_states(work_id, seen_at, dismissed_at) VALUES (?,'now',?)",
+            [("W1", "now"), ("W2", None), ("W3", "now")],
         )
         for _ in range(2):
             db.execute("UPDATE schema_versions SET version=3 WHERE name='explore'")
@@ -190,7 +192,7 @@ def test_papers_removed_before_v4_keep_their_identity_and_the_upgrade_can_repeat
             assert saved["W2"] is None and saved["W3"] is None
             assert json.loads(saved["W1"]) == {
                 "id": "W1", "doi": "10.1234/x", "arxiv_id": None, "title": "A paper", "authors": ["Ann Lee"],
-                "publication": {"year": 2024}, "publication_type": "article",
+                "publication": {"year": 2024}, "publication_type": "article", "gist": "",
             }
 
 

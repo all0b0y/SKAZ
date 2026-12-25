@@ -986,12 +986,22 @@ function strokeProps(stroke: string, tone: Tone, strokeWidth?: number | null) {
   }
 }
 
+/** An agent often centres a heading on the left edge. Such a text moves inside, one that fits stays where it is. */
+function textInside(x: number, text: string, size: number, align: string, width: number): number {
+  const wide = text.length * size * 0.58
+  const left = align === 'start' ? x : align === 'end' ? x - wide : x - wide / 2
+  if (left < 4) {return x + 4 - left}
+  return x - Math.min(Math.max(0, left + wide - (width - 4)), left - 4)
+}
+
 function renderSceneElements(
   elements: ReadonlyArray<SceneElement>,
   context: ComponentContext,
   defsId: string,
   edit?: (id: string, value: unknown, path: string) => void,
   prefix = 'e',
+  /** Unknown inside a group: it has its own coordinates. */
+  width?: number,
 ): Array<ReactNode> {
   return elements.map((el, idx) => {
     const key = `${prefix}-${idx}`
@@ -1051,12 +1061,15 @@ function renderSceneElements(
     } : {}
 
     if (leaf.shape === 'text') {
-      const x = numVal(leaf.x, context)
+      const at = numVal(leaf.x, context)
       const y = numVal(leaf.y, context)
       const text = oneLine(resolveDyn(leaf.text, context))
-      return <text key={key} x={x} y={y} textAnchor={leaf.align ?? 'middle'}
+      const size = leaf.size === 'lg' ? 16 : leaf.size === 'sm' ? 11.5 : 13.5
+      const align = leaf.align ?? 'middle'
+      const x = width === undefined ? at : textInside(at, text, size, align, width)
+      return <text key={key} x={x} y={y} textAnchor={align}
         fill={TONE_COLOR[tone]} opacity={op}
-        fontSize={leaf.size === 'lg' ? 16 : leaf.size === 'sm' ? 11.5 : 13.5}
+        fontSize={size}
         fontWeight={leaf.weight === 'bold' ? 650 : 450}
         {...interactiveProps}>{text}</text>
     }
@@ -1169,8 +1182,8 @@ function Scene({ props, context }: Parameters<View<'Scene'>>[0]) {
   const title = props.title !== null && props.title !== undefined ? oneLine(props.title) : ''
 
   const renderedSignal = useMemo(
-    () => computed(() => renderSceneElements(elements, context, defsId,local?.edit)),
-    [elements, context, defsId,local],
+    () => computed(() => renderSceneElements(elements, context, defsId, local?.edit, 'e', width)),
+    [elements, context, defsId, local, width],
   )
   const nodes = useSignalValue(renderedSignal)
 

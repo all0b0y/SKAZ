@@ -153,6 +153,14 @@ form.x-says__e { margin-top: 8px; padding-left: 16px; }
 .x-aside > summary { display: flex; align-items: center; gap: 6px; margin-top: 14px; color: var(--kb-muted-strong); font-size: 13px; list-style: none; cursor: pointer; --is: 14px; }
 .x-aside > summary::-webkit-details-marker { display: none; }
 .x-aside:not([open]) > summary .i { rotate: -90deg; }
+.x-tidy { display: flex; align-items: flex-start; gap: 12px; margin-top: 10px; color: var(--kb-muted-strong); font-size: 13px; line-height: 1.45; }
+.x-tidy > details { flex: 1; min-width: 0; }
+.x-tidy summary { display: flex; align-items: flex-start; gap: 7px; list-style: none; cursor: pointer; --is: 14px; }
+.x-tidy summary::-webkit-details-marker { display: none; }
+.x-tidy summary .i { flex: none; margin-top: 2px; color: var(--kb-muted); }
+.x-tidy details:not([open]) > summary > .i:last-child { rotate: -90deg; }
+.x-tidy ul { display: grid; gap: 8px; margin: 8px 0 4px; padding: 0 0 0 21px; list-style: none; overflow-wrap: anywhere; }
+.x-tidy small { display: block; margin-top: 1px; color: var(--kb-muted); font-size: 12.5px; }
 .x-full { display: flex; align-items: center; gap: 12px; margin-top: 26px; padding: 12px 14px; border-radius: calc(14px * var(--sqk)); corner-shape: squircle; background: var(--kb-bg); box-shadow: var(--edge-line); --is: 18px; }
 .x-full > .i { flex: none; color: var(--kb-muted); }
 .x-full > span { flex: 1; min-width: 0; }
@@ -283,6 +291,67 @@ form.x-says__e { margin-top: 8px; padding-left: 16px; }
 .x-runc__p i { height: 4px; border-radius: 4px; background: var(--kb-line-strong); }
 .x-runc__p i[data-state=done] { background: var(--kb-muted); }
 .x-runc__p i[data-state=now] { background: var(--kb-text); }
+
+/* a proposal in the conversation, and how a topic is watched */
+.x-offer { display: flex; align-items: center; gap: 14px; padding: 13px 14px 13px 16px; border-radius: calc(18px * var(--sqk)); corner-shape: squircle; background: var(--kb-pane); box-shadow: var(--edge-line); line-height: 1.4; --is: 18px; }
+.ch-col > .x-offer, .ch-col > .x-rep { margin: 24px 0; }
+.ch-col > .x-act { margin: 14px 0 18px; }
+.x-call > .x-offer { margin-top: 8px; }
+.x-offer > .i { flex: none; color: var(--kb-muted); }
+.x-offer > div { flex: 1; min-width: 0; }
+.x-offer > .btn { flex: none; }
+.x-offer b { display: block; font-size: 14.5px; font-weight: 580; }
+.x-offer small { color: var(--kb-muted-strong); font-size: 13px; }
+.x-watch { font-size: 13.5px; }
+.x-watch__r { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.x-watch__r + .x-watch__r { margin-top: 12px; }
+.x-watch__r > span { min-width: 0; }
+.x-watch__r .btn { flex: none; }
+.x-watch__r small { display: block; color: var(--kb-muted); font-size: 12.5px; }
+.x-watch__l { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; color: var(--kb-muted-strong); font-size: 13px; line-height: 1.45; list-style: none; }
+.x-watch__l li { position: relative; padding-left: 14px; }
+.x-watch__l li::before { content: ''; position: absolute; left: 1px; top: .6em; width: 4px; height: 4px; border-radius: 50%; background: var(--kb-muted); }
+.pop.x-watching { display: grid; gap: 12px; width: 400px; max-width: 400px; padding: 16px; }
+.x-watching > b { font-size: 14.5px; font-weight: 580; }
+.x-watching > .btn { justify-content: center; }
+.x-chip { --is: 14px; }
+.x-chip[data-off] { color: var(--kb-muted); }
+
+/* what the checks brought */
+.x-rep__t { margin-top: 14px; }
+.x-rep__h { display: flex; align-items: center; gap: 10px; max-width: 100%; padding: 0; font-size: 14.5px; text-align: left; --is: 14px; }
+.x-rep__h b { min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.x-rep__h > .i { flex: none; color: var(--kb-muted); }
+.x-rep__h:hover b { text-decoration: underline; text-decoration-color: var(--kb-line-strong); text-underline-offset: 3px; }
+.x-rep .x-near, .x-rep__t > .t-meta { margin: 4px 0 0 26px; }
+.x-start .x-rep { margin: 0 0 40px; }
+
+/* sorting: every paper that waits, with the advice of the specialist */
+.x-sort { margin: 14px 0 0; padding: 0; list-style: none; }
+.x-sort li { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 4px; padding: 14px 0; border-top: 1px solid var(--kb-line); }
+.x-sort .t { padding: 0; font-size: 14.5px; font-weight: 580; line-height: 1.35; text-align: left; overflow-wrap: anywhere; }
+.x-sort .t:hover { text-decoration: underline; text-decoration-color: var(--kb-line-strong); text-underline-offset: 3px; }
+.x-sort p { margin: 2px 0 0; color: var(--kb-muted-strong); font-size: 13.5px; line-height: 1.5; text-wrap: pretty; }
+.x-sort .seg { margin-top: 6px; }
+.x-sort li[data-choice=remove] .t { color: var(--kb-muted-strong); }
+.x-sort__f { flex: none; display: grid; gap: 10px; padding: 14px 24px 18px; border-top: 1px solid var(--kb-line); }
+.x-sort__f small { color: var(--kb-muted); font-size: 12.5px; line-height: 1.45; }
+.x-sort__f .btn { justify-content: center; }
+
+/* the dossier: explanations the user kept, and what is left of papers set aside */
+.x-kept { margin: 0; padding: 12px 16px; border-radius: calc(18px * var(--sqk)); corner-shape: squircle; background: var(--kb-bg); box-shadow: var(--edge-line); }
+.x-kept + .x-kept { margin-top: 10px; }
+.x-kept > figcaption { margin-bottom: 6px; font-size: 13.5px; font-weight: 580; overflow-wrap: anywhere; }
+.x-trace { margin: 0; padding: 0; list-style: none; }
+.x-trace li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--kb-line); font-size: 13.5px; line-height: 1.45; }
+.x-trace li:first-child { border-top: 0; }
+.x-trace div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.x-trace b { font-weight: 580; }
+.x-trace small { display: block; margin-top: 2px; color: var(--kb-muted); font-size: 12.5px; }
+.x-trace .btn { flex: none; }
+.x-trace .x-lnk { font-weight: 450; }
+.x-aside > .t-meta { margin: 6px 0 2px; }
+@container (max-width: 560px) { .x-offer { flex-wrap: wrap; } }
 
 /* a note of the main agent for the specialist: it comes from the side the agent is on */
 .x-note { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px 14px; border-radius: calc(18px * var(--sqk)); corner-shape: squircle; background: var(--kb-pane); box-shadow: var(--edge-line); --is: 16px; animation: x-note-in 420ms var(--ease); }

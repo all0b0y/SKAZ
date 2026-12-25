@@ -30,6 +30,7 @@ ENABLED = "science.enabled"
 CONSENT_AT = "science.consent_at"
 HINT_DISMISSED = "science.full_text_hint_dismissed"
 LEDGER = "science.openalex.ledger"
+KEY_WORKS = "science.openalex.key_works"
 TAXONOMY = "science.taxonomy."
 TAXONOMY_MAX_AGE = timedelta(days=30)
 _LEDGER_LOCK = threading.Lock()
@@ -89,6 +90,14 @@ class ScienceStore:
     def dismiss_hint(self) -> None:
         self.settings.set(HINT_DISMISSED, True)
 
+    def key_works(self) -> bool | None:
+        """What OpenAlex last said about the saved key. ``None``: it was not asked."""
+        works = self.settings.get(KEY_WORKS)
+        return works if isinstance(works, bool) else None
+
+    def set_key_works(self, works: bool | None) -> None:
+        self.settings.set(KEY_WORKS, works)
+
     # -- the OpenAlex day ledger -----------------------------------------------------------------------
 
     def _ledger(self, now: datetime) -> dict[str, Any]:
@@ -124,6 +133,13 @@ class ScienceStore:
             ledger = self._ledger(now)
             ledger["blocked_until"] = stamp(until)
             self.settings.set(LEDGER, ledger)
+
+    def unblock(self) -> None:
+        """Another key has its own limits: what OpenAlex said without it does not hold any more."""
+        with _LEDGER_LOCK:
+            raw = self.settings.get(LEDGER, {})
+            if isinstance(raw, dict) and raw.get("blocked_until"):
+                self.settings.set(LEDGER, {**raw, "blocked_until": None})
 
     def spent_today(self, now: datetime) -> float:
         return float(self._ledger(now).get("usd") or 0.0)

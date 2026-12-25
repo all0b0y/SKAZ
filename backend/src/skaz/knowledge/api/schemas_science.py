@@ -110,6 +110,8 @@ class KbScienceSettings(BaseModel):
     enabled: bool
     consent_at: datetime | None
     openalex_key_configured: bool
+    #: What OpenAlex last said about the key. ``None``: it was not asked yet.
+    openalex_key_works: bool | None = None
     full_text_hint_dismissed: bool
 
 

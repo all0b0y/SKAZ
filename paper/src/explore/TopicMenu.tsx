@@ -4,13 +4,16 @@ import { AnimalLoader } from '../shared/AnimalLoader';
 import { Face } from '../shared/face/Face';
 import { chooseFace } from '../shared/face/looks';
 import type { KbTopic } from '../types';
+import type { Allow } from './consent';
+import { openBeside } from './panes';
 import { archiveTopic, changeTopic, deleteTopic, mergeTopic, sortTopics } from './topics';
+import { stopWatching, watched, watchTopic } from './Watch';
 
 export type MenuAt = { topic: KbTopic; anchor: HTMLElement };
 type Step = 'rename' | 'merge' | 'delete';
 
 /** Everything that can be done with a topic. What cannot be taken back is asked about first. */
-export function TopicMenu({ at, topics, current, close }: { at: MenuAt; topics: ReadonlyArray<KbTopic>; current: boolean; close: () => void }) {
+export function TopicMenu({ at, topics, current, allow, close }: { at: MenuAt; topics: ReadonlyArray<KbTopic>; current: boolean; allow: Allow; close: () => void }) {
   const { topic, anchor } = at;
   const [step, show] = useState<Step>();
   const leave = () => { if (current) {go('explore');} };
@@ -25,6 +28,9 @@ export function TopicMenu({ at, topics, current, close }: { at: MenuAt; topics: 
       <Icon name="pin"/><span className="t">{topic.pinned ? 'Unpin' : 'Pin'}</span></button>}
     <button type="button" className="mi" role="menuitem" onClick={() => show('rename')}><Icon name="pencil"/><span className="t">Rename</span></button>
     <button type="button" className="mi" role="menuitem" onClick={() => { close(); chooseFace(topic.id); }}><Icon name="sparkles"/><span className="t">Character</span></button>
+    {!topic.archived && <button type="button" className="mi" role="menuitem" onClick={() => { close(); void (watched(topic) ? stopWatching(topic) : watchTopic(topic, allow)); }}>
+      <Icon name={watched(topic) ? 'bell' : 'bell-ring'}/><span className="t">{watched(topic) ? 'Stop watching' : 'Watch for new papers'}</span></button>}
+    {topic.counts.new + topic.counts.seen > 0 && <button type="button" className="mi" role="menuitem" onClick={() => { close(); openBeside(topic.id, { kind: 'sort' }); }}><Icon name="list-checks"/><span className="t">Sort papers</span></button>}
     {!topic.archived && topics.length > 1 && <button type="button" className="mi" role="menuitem" onClick={() => show('merge')}><Icon name="layers"/><span className="t">Merge into another topic</span></button>}
     <div className="hr"/>
     <button type="button" className="mi" role="menuitem" onClick={() => act(() => archiveTopic(topic, leave))}>

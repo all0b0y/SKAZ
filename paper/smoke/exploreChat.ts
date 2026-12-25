@@ -16,9 +16,12 @@ declare global {
 export const seedCalls = (dir: string, what: 'steps' | 'own' | 'asking' | 'answered' | 'go', chatId: string, when: number) =>
   promisify(execFile)(python, [join(root, 'paper', 'smoke', 'calls_seed.py'), dir, what, chatId, String(when)], { cwd: root, env: environment(dir) });
 
-/** A search in rounds in the topic «Blue light»: with its papers, or still at work. */
-export const seedSearch = (dir: string, what: 'found' | 'working') =>
+/** A search in rounds in the topic «Blue light»: with its papers, still at work, with a pile of papers, or made by watching. */
+export const seedSearch = (dir: string, what: 'found' | 'arxiv' | 'working' | 'piled' | 'watched') =>
   promisify(execFile)(python, [join(root, 'paper', 'smoke', 'search_seed.py'), dir, what], { cwd: root, env: environment(dir) });
+
+/** A night has tidied the dossier of «Blue light»: a repeat went over to the fuller line, a question has its answer. */
+export const seedNight = (dir: string) => promisify(execFile)(python, [join(root, 'paper', 'smoke', 'night_seed.py'), dir], { cwd: root, env: environment(dir) });
 
 /** The conversations of Explore without an agent: the window sends and reads, this process keeps the words. Everything else is the real local service. */
 export async function installExploreChats(app: ElectronApplication, page: Page) {

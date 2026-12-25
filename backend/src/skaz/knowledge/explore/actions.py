@@ -15,12 +15,13 @@ from ..api.schemas_calls import KbCallKind, KbTopicHandoffs
 from ..api.schemas_explore import KbFunnelStart, KbSearchCorrection
 from ..api.schemas_topics import NOTE_CHARS, NOTE_PAPERS, KbTopic, KbTopicUpdate
 from ..errors import KnowledgeError, NotFound
-from ..ids import utc_now_ms
 from ..permissions.store import RunRef
 from .calls import Call, CallStore
+from .sorting import Sorter
 from .specialist_copy import SpecialistCopy
 from .topic_store import TopicConflict, paper_ref
 from .topics import TopicDesk
+from .watch_store import Every
 
 #: The state of a topic each action leads to, and the one Undo returns to.
 _TOPIC_STATE: dict[KbCallKind, tuple[str, bool]] = {
@@ -36,6 +37,10 @@ class AgentActions:
         self.calls = calls
         self.copies = copies
         self._remove_material = remove_material
+        self.sorter = Sorter(desk, calls, remove_material)
+
+    async def aclose(self) -> None:
+        await self.sorter.aclose()
 
     # -- a one-time question ---------------------------------------------------------------------------
 
@@ -134,6 +139,17 @@ class AgentActions:
         return await disk_call(self.calls.add, chat_id=ref.chat_id, request_id=ref.message_id, kind=kind,
                                topic_id=topic.id, title=topic.title)
 
+    async def watch(self, ref: RunRef, topic_id: str, every: Every | None) -> Call | None:
+        """``every``: how often to look for new papers, ``None``: no more. ``None`` back: it is like that."""
+        topic = await disk_call(self.desk.store.topic, topic_id)
+        now = topic.watch.every if topic.watch is not None and not topic.watch.asleep else None
+        if now == every and (every is not None or topic.watch is None):
+            return None
+        await disk_call(self.desk.store.update, topic.id, KbTopicUpdate(watch=every or "off"))
+        return await disk_call(self.calls.add, chat_id=ref.chat_id, request_id=ref.message_id,
+                               kind="watch" if every else "unwatch", topic_id=topic.id, title=topic.title,
+                               every=every, was=now)
+
     async def search(self, ref: RunRef, query: str, topic_id: str | None) -> Call:
         topic: KbTopic | None = None
         if topic_id is not None:
@@ -211,12 +227,9 @@ class AgentActions:
                                                        topic_id=call.topic_id))
                 return await disk_call(self.calls.change, call.id, "done", topic_id=run.topic_id,
                                        run_id=run.id, new_topic=run.topic_id not in before)
-            started = utc_now_ms()
-            saved = await funnel.add_to_materials(call.details["finding_id"])
-            material = await disk_call(self.desk.kb.material_repo.get, saved.material_id or "")
-            # The library may have had this paper already. Undo must not take that copy away.
-            fresh = material is not None and material.created_at[:19] >= started[:19]
-            return await disk_call(self.calls.change, call.id, "done", material_id=saved.material_id,
+            material_id, fresh = await self.desk.add_paper(call.details["finding_id"])
+            # Undo must not take away a copy that was there before.
+            return await disk_call(self.calls.change, call.id, "done", material_id=material_id,
                                    lasting=not fresh)
         except ContractFailure as error:
             state = "waiting" if error.code == "consent_required" else "failed"
@@ -240,6 +253,11 @@ class AgentActions:
         elif call.kind == "add":
             if material_id := call.details.get("material_id"):
                 await self._remove_material(material_id)
+        elif call.kind == "sort":
+            await self.sorter.take_back(call)
+        elif call.kind in ("watch", "unwatch") and call.topic_id is not None:
+            was = KbTopicUpdate.model_validate({"watch": call.details.get("was") or "off"})
+            await disk_call(self.desk.store.update, call.topic_id, was)
         elif call.topic_id is not None:
             field, wanted = _TOPIC_STATE[call.kind]
             await disk_call(self.desk.store.update, call.topic_id,

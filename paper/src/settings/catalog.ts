@@ -53,7 +53,7 @@ export const rows = [
   R('decisions', 'models', 'Wiki', 'Wiki decisions', 'Short questions while the wiki is written: does a statement follow from its source, does a concept need a page, are two pages the same', 'openrouter local subscription decision model check'),
   R('redraw-model', 'models', 'Reader', 'Redraw model', 'Only the diagram crop and text inside it are shared when you request a redraw.', 'reader material drawing redraw image diagram chart model agent vision'),
   R('study-model', 'models', 'Study', 'Study model', 'Makes decks and tests, checks the answers in tests', 'model effort reasoning cards deck test quiz check answers judge'),
-  R('memory-model', 'models', 'Memory', 'Memory model', 'Reads finished chats for Me and tidies what was noted; a small fast model is enough', 'model effort memory remember facts episodes'),
+  R('memory-model', 'models', 'Memory', 'Memory model', 'Reads finished chats for Me, tidies what was noted and the dossiers of Explore; a small fast model is enough', 'model effort memory remember facts episodes dossier night'),
   R('recognition-check', 'models', 'Recordings', 'Recognition check', 'Finds recognition errors in recordings', 'model corrections agent off'),
   R('mic', 'rec', 'Sound', 'Microphone', 'Default for new recordings', 'input device level permission'),
   R('system-audio', 'rec', 'Sound', 'Computer audio', 'Record together with the microphone (Zoom, video)', 'system sound permission'),
@@ -114,6 +114,7 @@ export const rows = [
   R('search-beta', 'search', 'Experimental', 'Beta search features', 'When off, these rules are paused for new searches. Your lists are kept.', 'beta experimental web search'),
   R('search-never', 'search', 'Never search', 'Blocked sites', 'Always, in every chat. Links from these sites are removed before the agent sees them.', 'web search block never sites'),
   R('search-only', 'search', 'Search only', 'Only these sites', 'Links from other sites are removed. A chat can change this from the message field.', 'web search allow only sites'),
+  R('openalex-key', 'search', 'Scientific catalogues', 'OpenAlex key', 'Free. Without it OpenAlex often refuses to search, and Explore has only arXiv.', 'science papers explore api key catalogue'),
   R('search-prefer', 'search', 'Prefer', 'Preferred sites', 'A hint to the agent, shown on the search card. It may still search elsewhere.', 'web search prefer scholar arxiv'),
 ];
 export const languages = [['en', 'English'], ['ru', 'Русский', 'Russian'], ['de', 'Deutsch', 'German'], ['es', 'Español', 'Spanish'], ['fr', 'Français', 'French'], ['it', 'Italiano', 'Italian'],

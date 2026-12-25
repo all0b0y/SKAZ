@@ -21,8 +21,8 @@ const D = {};
     ['Exports', 'When an export finishes or fails', true],
   ];
 
-  const TONE = { link_failed: 'danger', discrepancy: 'warn', material_ready: 'accent', doubtful_corrections: 'warn', connections_found: 'accent', export_done: '', concept_updated: 'accent' };
-  const OPEN = { material_ready: 'Open', connections_found: 'See the link', export_done: 'Show in folder', concept_updated: 'Open the page' };
+  const TONE = { link_failed: 'danger', discrepancy: 'warn', material_ready: 'accent', doubtful_corrections: 'warn', connections_found: 'accent', export_done: '', concept_updated: 'accent', explore_watch: 'accent' };
+  const OPEN = { material_ready: 'Open', connections_found: 'See the link', export_done: 'Show in folder', concept_updated: 'Open the page', explore_watch: 'See the papers' };
   const DAY = (w) => (/ago|Today|Just now/.test(w) ? 'Today' : w === 'Yesterday' ? 'Yesterday' : 'Earlier this week');
   const DAYS = ['Today', 'Yesterday', 'Earlier this week'];
 export { TONE, OPEN, DAY, DAYS };

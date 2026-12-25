@@ -1,11 +1,16 @@
 """Topics for the screen and the agents: what the user does with them, their dossier and conversations."""
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+import re
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
+from typing import Any
+
+from pydantic import ValidationError
 
 from ...native_io import disk_call
 from ..agents.engine import EngineId
+from ..answer_blocks.canvas import KbCanvasBlock
 from ..api.contract_routes import ContractFailure
 from ..api.schemas_explore import KbFinding, KbFunnelStart
 from ..api.schemas_explore_common import KbAcknowledged, KbContinue
@@ -26,10 +31,15 @@ from ..api.schemas_topics import (
     KbTopics,
     KbTopicUpdate,
 )
+from ..ids import utc_now_ms
+from ..memory.words import folded, stems
+from .night_store import NightStore
 from .service import ExploreFunnel, _offset
 from .topic_store import TopicConflict, TopicStore, paper_ref
 
 MAIN_CHAT_TITLE = "Explore"
+#: A drawing in a dossier. An answer has never come near it.
+CANVAS_CHARS = 120_000
 _SHOW: dict[KbTopicPapersShow, frozenset[str]] = {
     "all": frozenset({"new", "seen", "importing", "materials", "dismissed"}),
     "open": frozenset({"new", "seen", "importing"}),
@@ -38,11 +48,33 @@ _SHOW: dict[KbTopicPapersShow, frozenset[str]] = {
 }
 
 
+def _canvas(raw: dict[str, Any] | None) -> KbCanvasBlock | None:
+    if raw is None:
+        return None
+    try:
+        block = KbCanvasBlock.model_validate(raw)
+    except ValidationError as error:
+        raise ContractFailure(422, "invalid_request") from error
+    if len(block.model_dump_json()) > CANVAS_CHARS:
+        raise ContractFailure(422, "invalid_request")
+    return block
+
+
+def matches(words: str, work: Mapping[str, Any]) -> tuple[int, int]:
+    """How many of the words the title of a paper has, and how many its abstract."""
+    wanted = stems(words)
+    title, abstract = (re.findall(r"\w+", folded(str(work.get(part) or "")).casefold())
+                       for part in ("title", "abstract"))
+    return (sum(any(word.startswith(stem) for word in title) for stem in wanted),
+            sum(any(word.startswith(stem) for word in abstract) for stem in wanted))
+
+
 class TopicDesk:
     def __init__(self, funnel: ExploreFunnel, *, engine: Callable[[], Awaitable[EngineId]]) -> None:
         self.funnel = funnel
         self.kb = funnel.kb
         self.store = TopicStore(funnel.kb.db)
+        self.nights = NightStore(funnel.kb.db)
         #: The agent a new conversation starts with. The user can change it in the chat.
         self._engine = engine
 
@@ -67,20 +99,21 @@ class TopicDesk:
         return KbTopicPage(
             topic=topic, notes=self._notes(topic.id),
             searches=self.funnel.search_views([runs[run_id] for run_id in run_ids if run_id in runs]),
-            chat_ids=self.store.chat_ids(topic.id),
+            chat_ids=self.store.chat_ids(topic.id), aside=self.store.aside(topic.id),
+            nights=self.nights.shown(topic.id, datetime.now(UTC)),
         )
 
     def _notes(self, topic_id: str) -> list[KbTopicNote]:
         """The dossier. A line also names the papers with the same idea as those it rests on."""
-        folded: dict[str, list[KbTopicPaperRef]] = {}
+        twins: dict[str, list[KbTopicPaperRef]] = {}
         for row in self.store.papers(topic_id):
             if same_as := row.details.get("same_as"):
                 paper = paper_ref(row.details["work"], row.details.get("read_url"))
-                folded.setdefault(same_as, []).append(paper)
+                twins.setdefault(same_as, []).append(paper)
         notes = []
         for note in self.store.notes(topic_id):
             own = {paper.work_id for paper in note.papers}
-            also = [paper for top in note.papers for paper in folded.get(top.work_id, [])
+            also = [paper for top in note.papers for paper in twins.get(top.work_id, [])
                     if paper.work_id not in own]
             notes.append(note.model_copy(update={"also": also}))
         return notes
@@ -113,6 +146,7 @@ class TopicDesk:
         for run_id in run_ids:
             if run_id in runs and (portion := await disk_call(self.funnel.portions.bring, runs[run_id])):
                 return KbTopicNext(did="papers", run_id=run_id, portion=portion)
+        run_ids = [run_id for run_id in run_ids if run_id in runs and not runs[run_id].request.get("watch")]
         newest = await disk_call(self.funnel.job_store.get, run_ids[0]) if run_ids else None
         if newest is not None and newest.state == "paused" and newest.checkpoint is not None:
             if newest.retry_at is not None and newest.retry_at > datetime.now(UTC):
@@ -124,7 +158,7 @@ class TopicDesk:
                 checkpoint_id=newest.checkpoint.id, revision=newest.checkpoint.revision))
             return KbTopicNext(did="wider", run_id=newest.id)
         topic = await disk_call(self.store.topic, live)
-        queries = (str(runs[run_id].request.get("query") or "") for run_id in run_ids if run_id in runs)
+        queries = (str(runs[run_id].request.get("query") or "") for run_id in run_ids)
         query = next(filter(None, queries), topic.ask or topic.title)[:SCIENCE_TOPIC_CHARS]
         run = await self.funnel.start(KbFunnelStart(query=query, channels=["search"], topic_id=live))
         return KbTopicNext(did="search", run_id=run.id)
@@ -132,6 +166,21 @@ class TopicDesk:
     def paper_views(self, topic_id: str, show: KbTopicPapersShow = "all") -> list[KbFinding]:
         rows = self.store.papers(self.store.resolve(topic_id))
         return [paper for paper in self.funnel.finding_views(rows) if paper.state in _SHOW[show]]
+
+    def find_papers(self, words: str, limit: int) -> list[tuple[KbFinding, str]]:
+        """Papers of all topics with these words, each with its topic. What a title says goes first."""
+        found = [(marks, row, topic_id) for row, topic_id in self.store.everywhere()
+                 if any(marks := matches(words, row.details["work"]))]
+        found.sort(key=lambda one: one[0], reverse=True)
+        papers = self.funnel.finding_views([row for _, row, _ in found[:limit]])
+        return list(zip(papers, [topic_id for *_, topic_id in found[:limit]], strict=True))
+
+    async def add_paper(self, finding_id: str) -> tuple[str | None, bool]:
+        """The copy in Materials, and whether it is a new one: the library may have had the paper already."""
+        started = utc_now_ms()
+        saved = await self.funnel.add_to_materials(finding_id)
+        material = await disk_call(self.kb.material_repo.get, saved.material_id or "")
+        return saved.material_id, material is not None and material.created_at[:19] >= started[:19]
 
     # -- the user's hand -------------------------------------------------------------------------------
 
@@ -150,7 +199,7 @@ class TopicDesk:
         live = await disk_call(self.store.resolve, topic_id)
         if await disk_call(self.store.chat_ids, live):
             raise ContractFailure(409, "conflict")
-        await self.funnel.halt(await disk_call(self.store.run_ids, live))
+        await self.funnel.halt(await disk_call(lambda: self.store.run_ids(live, quiet=True)))
         await disk_call(self.store.delete, live)
         return KbAcknowledged()
 
@@ -163,7 +212,7 @@ class TopicDesk:
     def write_note(self, topic_id: str, body: KbTopicNoteCreate, author: str) -> KbTopicNote:
         live = self.store.resolve(topic_id)
         return self.store.add_note(live, kind=body.kind, text=body.text, author=author,
-                                   papers=self._refs(live, body.work_ids))
+                                   papers=self._refs(live, body.work_ids), canvas=_canvas(body.canvas))
 
     async def change_note(self, topic_id: str, note_id: str, body: KbTopicNoteChange) -> KbTopicNote:
         self.funnel.ensure_ready()
@@ -174,7 +223,7 @@ class TopicDesk:
         before = self.store.note(live, note_id).note
         papers = before.papers if body.work_ids is None else self._refs(live, body.work_ids, before.papers)
         return self.store.add_note(live, kind=body.kind or before.kind, text=body.text or before.text,
-                                   papers=papers, author=author, replaces=note_id)
+                                   papers=papers, author=author, replaces=note_id, canvas=before.canvas)
 
     async def remove_note(self, topic_id: str, note_id: str) -> KbAcknowledged:
         self.funnel.ensure_ready()
@@ -185,6 +234,20 @@ class TopicDesk:
         """Undo of a change or a removal."""
         self.funnel.ensure_ready()
         return await disk_call(self.store.restore_note, topic_id, note_id)
+
+    async def undo_night(self, topic_id: str, night_id: str) -> KbAcknowledged:
+        self.funnel.ensure_ready()
+        await disk_call(self.nights.undo, topic_id, night_id, datetime.now(UTC))
+        return KbAcknowledged()
+
+    async def return_paper(self, topic_id: str, work_id: str) -> KbAcknowledged:
+        """A paper that was set aside may be offered again, also after its search was deleted."""
+        self.funnel.ensure_ready()
+        live = await disk_call(self.store.resolve, topic_id)
+        if work_id not in {paper.work_id for paper in await disk_call(self.store.aside, live)}:
+            raise ContractFailure(404, "not_found")
+        await disk_call(self.funnel.store.set_dismissed, work_id, False)
+        return KbAcknowledged()
 
     def _refs(self, topic_id: str, work_ids: Sequence[str],
               kept: Sequence[KbTopicPaperRef] = ()) -> list[KbTopicPaperRef]:

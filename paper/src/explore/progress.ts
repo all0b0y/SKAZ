@@ -20,10 +20,16 @@ export function searchWords({ plan, rounds }: Pick<Run, 'plan' | 'rounds'>) {
   const asked = rounds?.length ? rounds.flatMap(round => round.terms) : plan.flatMap(item => item.terms);
   return [...new Set(asked)];
 }
+const catalogues = { openalex: 'OpenAlex', arxiv: 'arXiv' } as const;
+/** OpenAlex refused every request of the search, so its papers come from arXiv alone. */
+export const arxivOnly = (rounds: ReadonlyArray<KbSearchRound> | undefined) => {
+  const asked = (rounds ?? []).filter(round => round.kind === 'words' && round.done);
+  return asked.length > 0 && asked.every(round => round.silent?.includes('openalex'));
+};
 /** What one round of a search was for, and what it brought. */
 export function told(round: KbSearchRound, index: number) {
   const what = round.kind === 'citations' ? 'Citations of the closest papers' : index ? 'More words, for what was missed' : 'First words';
-  return { what, note: round.done ? '+' + round.found : 'asking…', silent: round.silent?.length ? 'arXiv did not answer' : undefined };
+  return { what, note: round.done ? '+' + round.found : 'asking…', silent: round.silent?.length ? round.silent.map(name => catalogues[name]).join(' and ') + ' did not answer' : undefined };
 }
 
 function note(id: Step, { counters }: Run) {

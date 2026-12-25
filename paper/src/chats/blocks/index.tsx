@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Icon, report, toast } from '../../core'
 import { AnimalLoader } from '../../shared/AnimalLoader'
-import type { KbAnswerBlockPart } from '../../types'
+import type { KbAnswerBlockPart, KbCanvasBlock } from '../../types'
+import { useBeside } from '../beside'
 import { copy } from '../model'
 import type { Block, Evidence } from './types'
 import Compare from './compare'
@@ -90,6 +91,17 @@ function Broken({ part, chatId }: Pick<Props, 'part' | 'chatId'>) {
   </div>
 }
 
+/** In a topic of Explore a drawing can stay in the dossier. */
+function KeepDrawing({block,ru}:{block:KbCanvasBlock;ru:boolean}) {
+  const drawings = useBeside()?.drawings
+  const [busy,wait] = useState(false)
+  if (!drawings) {return null}
+  const kept = drawings.kept(block)
+  const label = kept ? (ru ? 'Уже в досье' : 'In the dossier') : ru ? 'Оставить в досье' : 'Keep in the dossier'
+  return <button type="button" className="ib xs" data-act="x-keep" aria-label={label} data-tip={label} disabled={busy || kept}
+    onClick={() => { wait(true); void drawings.keep(block).catch(report).finally(() => wait(false)) }}><Icon name={kept ? 'check' : 'bookmark-plus'} /></button>
+}
+
 function BlockActions({part,chatId,session}:Pick<Props,'part'|'chatId'> & {session:Session}) {
   const ru = useCanvasLanguage() === 'ru'
   const copyLabel = ru ? 'Копировать' : 'Copy'
@@ -100,6 +112,7 @@ function BlockActions({part,chatId,session}:Pick<Props,'part'|'chatId'> & {sessi
       onClick={() => void copy(text()).catch(report)}><Icon name="copy" /></button>
     {chatId && <button type="button" className="ib xs" aria-label={askLabel} data-tip={askLabel}
       onClick={() => appendToDraft(chatId, '«' + text() + '»\n')}><Icon name="message-square-quote" /></button>}
+    {part.block?.kind === 'canvas' && <KeepDrawing block={part.block} ru={ru}/>}
   </div>
 }
 

@@ -10,6 +10,12 @@ v5: topics. A search belongs to a topic, a topic has one conversation and a doss
 earlier search from the Explore page becomes a topic (``explore.topic_rules``).
 
 v6: ``explore_calls``: whom the main agent called, what it asked or did for the user, and what came back.
+
+v7: a topic can be watched for new papers, and ``explore_reports`` keeps the one message about all watched
+topics. A removed paper keeps the reason, the topic it was removed from and its gist (``paper_json``). A line
+of a dossier can hold a canvas. ``explore_calls`` leaves the kinds of a step to ``KbCallKind``.
+
+v8: ``explore_nights``: what a night did in a dossier, so that the user can take it back.
 """
 
 from __future__ import annotations
@@ -19,10 +25,10 @@ import sqlite3
 from collections.abc import Callable
 
 from ...explore.topic_rules import adopt_searches
-from ...science.ids import paper_trace
+from ...science.ids import gist_of, paper_trace
 
 NAME = "explore"
-VERSION = 6
+VERSION = 8
 
 _TOPICS = """
 CREATE TABLE IF NOT EXISTS explore_topics (
@@ -39,10 +45,17 @@ CREATE TABLE IF NOT EXISTS explore_topics (
     -- A merged topic stays as a signpost: its conversation still opens and leads to the other topic.
     merged_into TEXT REFERENCES explore_topics(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    -- How often new papers are looked for, since when, and up to which moment the catalogues were asked.
+    watch TEXT CHECK(watch IN ('week','day')),
+    watch_from TEXT,
+    watched_at TEXT,
+    -- Nobody opened what watching brought, so it stopped by itself.
+    watch_asleep_at TEXT
 );
 CREATE INDEX IF NOT EXISTS explore_topics_merged ON explore_topics(merged_into);
 -- The dossier. A line is never rewritten: a new version replaces it and the old one is ended.
+-- ``block_json`` is a canvas the user kept from an answer, as the agent wrote it.
 CREATE TABLE IF NOT EXISTS explore_notes (
     id TEXT PRIMARY KEY,
     topic_id TEXT NOT NULL REFERENCES explore_topics(id) ON DELETE CASCADE,
@@ -53,7 +66,8 @@ CREATE TABLE IF NOT EXISTS explore_notes (
     author TEXT NOT NULL CHECK(author IN ('specialist','user','night')),
     replaces TEXT REFERENCES explore_notes(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL,
-    ended_at TEXT
+    ended_at TEXT,
+    block_json TEXT CHECK(block_json IS NULL OR json_valid(block_json))
 );
 CREATE INDEX IF NOT EXISTS explore_notes_topic ON explore_notes(topic_id, ended_at);
 CREATE INDEX IF NOT EXISTS explore_notes_replaces ON explore_notes(replaces);
@@ -66,7 +80,8 @@ CREATE TABLE IF NOT EXISTS explore_calls (
     chat_id TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
     -- The user's message it was done for.
     request_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('ask','open','search','add','pin','unpin','archive','restore','peek')),
+    -- ``KbCallKind``.
+    kind TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('running','waiting','done','failed','undone')),
     topic_id TEXT REFERENCES explore_topics(id) ON DELETE SET NULL,
     details_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(details_json)),
@@ -75,10 +90,36 @@ CREATE TABLE IF NOT EXISTS explore_calls (
 CREATE INDEX IF NOT EXISTS explore_calls_chat ON explore_calls(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS explore_calls_topic ON explore_calls(topic_id);
 """
+_REPORTS = """
+-- One message about all watched topics: which of them have new papers and which fell asleep.
+CREATE TABLE IF NOT EXISTS explore_reports (
+    id TEXT PRIMARY KEY,
+    -- The conversation with the main agent that has shown it. It stays there.
+    chat_id TEXT REFERENCES chat_threads(id) ON DELETE CASCADE,
+    body_json TEXT NOT NULL CHECK(json_valid(body_json)),
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS explore_reports_chat ON explore_reports(chat_id, created_at);
+"""
+_NIGHTS = """
+-- A night of a dossier. The text of a line stays in ``explore_notes``: a night only ends lines.
+CREATE TABLE IF NOT EXISTS explore_nights (
+    id TEXT PRIMARY KEY,
+    topic_id TEXT NOT NULL REFERENCES explore_topics(id) ON DELETE CASCADE,
+    at TEXT NOT NULL,
+    -- Ids of the lines it has looked at. Only a line that is not among them is a reason for another night.
+    seen_json TEXT NOT NULL CHECK(json_valid(seen_json)),
+    -- ``did``, the ``line`` that went, ``by`` which one, and the version of that one it ``made``, if any.
+    changes_json TEXT NOT NULL CHECK(json_valid(changes_json)),
+    undone_at TEXT
+);
+CREATE INDEX IF NOT EXISTS explore_nights_topic ON explore_nights(topic_id);
+"""
+_STATE_TOPIC = "topic_id TEXT REFERENCES explore_topics(id) ON DELETE SET NULL"
 _RUN_TOPIC = "topic_id TEXT REFERENCES explore_topics(id) ON DELETE SET NULL"
 _RUN_TOPIC_INDEX = "CREATE INDEX IF NOT EXISTS explore_runs_topic ON explore_runs(topic_id);"
 
-SQL = _TOPICS + _CALLS + f"""
+SQL = _TOPICS + _CALLS + _REPORTS + _NIGHTS + f"""
 CREATE TABLE IF NOT EXISTS explore_jobs (
     id TEXT PRIMARY KEY,
     owner TEXT NOT NULL CHECK(owner IN ('explore','research','links','weekly','repeats')),
@@ -151,7 +192,9 @@ CREATE TABLE IF NOT EXISTS explore_work_states (
     work_id TEXT PRIMARY KEY,
     seen_at TEXT,
     dismissed_at TEXT,
-    paper_json TEXT
+    paper_json TEXT,
+    reason TEXT,
+    {_STATE_TOPIC}
 );
 """
 
@@ -201,4 +244,49 @@ def _v6(connection: sqlite3.Connection) -> None:
     connection.executescript(_CALLS)
 
 
-UPGRADES: dict[int, Callable[[sqlite3.Connection], None]] = {2: _v2, 3: _v3, 4: _v4, 5: _v5, 6: _v6}
+def _add_columns(connection: sqlite3.Connection, table: str, *columns: str) -> None:
+    there = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+    for column in columns:
+        if column.split(" ", 1)[0] not in there:
+            connection.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+
+
+def _v7(connection: sqlite3.Connection) -> None:
+    """Every part of it finds its own work done after a start that was cut."""
+    _add_columns(connection, "explore_topics", "watch TEXT CHECK(watch IN ('week','day'))", "watch_from TEXT",
+                 "watched_at TEXT", "watch_asleep_at TEXT")
+    _add_columns(connection, "explore_notes",
+                 "block_json TEXT CHECK(block_json IS NULL OR json_valid(block_json))")
+    _add_columns(connection, "explore_work_states", "reason TEXT", _STATE_TOPIC)
+    connection.executescript(_REPORTS)
+    calls = connection.execute("SELECT sql FROM sqlite_master WHERE name = 'explore_calls'").fetchone()
+    if calls is not None and "CHECK(kind" in calls[0]:
+        connection.executescript(
+            "BEGIN; DROP TABLE IF EXISTS explore_calls_v7;"
+            + _CALLS.split("CREATE INDEX", 1)[0].replace("explore_calls", "explore_calls_v7")
+            + "INSERT INTO explore_calls_v7 SELECT id, chat_id, request_id, kind, state, topic_id,"
+            " details_json, created_at FROM explore_calls ORDER BY rowid; DROP TABLE explore_calls;"
+            " ALTER TABLE explore_calls_v7 RENAME TO explore_calls;" + _CALLS + "COMMIT;")
+    _trace_removed(connection)
+
+
+def _trace_removed(connection: sqlite3.Connection) -> None:
+    """Papers removed before v7 take their topic and gist from the search that found them, if it is kept."""
+    rows = connection.execute(
+        "SELECT s.work_id, s.paper_json, f.theses_json, r.topic_id FROM explore_work_states s"
+        " JOIN explore_findings f ON f.rowid = (SELECT max(n.rowid) FROM explore_findings n"
+        "   JOIN explore_runs o ON o.id = n.run_id WHERE n.work_id = s.work_id AND o.topic_id IS NOT NULL)"
+        " JOIN explore_runs r ON r.id = f.run_id WHERE s.dismissed_at IS NOT NULL AND s.topic_id IS NULL"
+    ).fetchall()
+    for work_id, paper, theses, topic_id in rows:
+        trace = {**json.loads(paper or "{}"), "gist": gist_of(json.loads(theses))}
+        connection.execute("UPDATE explore_work_states SET paper_json = ?, topic_id = ? WHERE work_id = ?",
+                           (json.dumps(trace, ensure_ascii=False), topic_id, work_id))
+
+
+def _v8(connection: sqlite3.Connection) -> None:
+    connection.executescript(_NIGHTS)
+
+
+UPGRADES: dict[int, Callable[[sqlite3.Connection], None]] = {
+    2: _v2, 3: _v3, 4: _v4, 5: _v5, 6: _v6, 7: _v7, 8: _v8}

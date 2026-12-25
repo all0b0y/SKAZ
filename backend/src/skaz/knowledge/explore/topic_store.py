@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from ..answer_blocks.canvas import KbCanvasBlock
 from ..api.schemas_topics import (
+    KbAsidePaper,
     KbExploreFunnel,
     KbExploreOverview,
     KbExploreShown,
@@ -19,12 +21,14 @@ from ..api.schemas_topics import (
     KbTopicPaperRef,
     KbTopicState,
     KbTopicUpdate,
+    KbTopicWatch,
 )
 from ..errors import KnowledgeError, NotFound
 from ..ids import new_id, utc_now_ms
 from ..store.database import KnowledgeDatabase
 from .store import _FOR_YOU, READABLE, FindingRow, _finding
 from .topic_rules import live_topic, rename_topic
+from .watch_store import LOUD, next_check
 
 #: A dossier is one page. Lines above this are merged or removed first.
 MAX_NOTES = 60
@@ -63,12 +67,33 @@ def _when(stamp: str) -> datetime:
     return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
 
+def _watch(row: sqlite3.Row, held: str | None) -> KbTopicWatch | None:
+    if row["watch"] is None:
+        return None
+    asleep = row["watch_asleep_at"] is not None
+    return KbTopicWatch(every=row["watch"], asleep=asleep, held_by=held,  # type: ignore[arg-type]
+                        next_at=None if asleep else next_check(row["watch"], _when(row["watched_at"])))
+
+
 def _note(row: sqlite3.Row) -> NoteRow:
     return NoteRow(
         KbTopicNote(id=row["id"], kind=row["kind"], text=row["text"], papers=json.loads(row["papers_json"]),
-                    author=row["author"], replaces=row["replaces"], created_at=row["created_at"]),
+                    author=row["author"], replaces=row["replaces"], created_at=row["created_at"],
+                    canvas=json.loads(row["block_json"]) if row["block_json"] else None),
         row["topic_id"], row["ended_at"] is not None,
     )
+
+
+def _aside(row: sqlite3.Row) -> KbAsidePaper:
+    paper = json.loads(row["paper_json"])
+    named = paper_ref({**paper, "id": row["work_id"]})
+    arxiv = paper.get("arxiv_id")
+    return KbAsidePaper(
+        work_id=named.work_id, title=named.title,
+        url=f"https://arxiv.org/abs/{arxiv}" if arxiv else named.url,
+        author=next(iter(paper.get("authors") or ()), None),
+        year=(paper.get("publication") or {}).get("year"),
+        gist=paper.get("gist") or "", reason=row["reason"] or "", at=_when(row["dismissed_at"]))
 
 
 class TopicStore:
@@ -101,7 +126,7 @@ class TopicStore:
             )}
             runs: dict[str, list[sqlite3.Row]] = {}
             for row in connection.execute(
-                "SELECT r.topic_id, j.state, j.stop_reason, j.updated_at,"
+                f"SELECT r.topic_id, j.state, j.stop_reason, j.updated_at, {LOUD} AS loud,"
                 " coalesce(json_extract(j.counters_json, '$.checked'), 0) AS found"
                 " FROM explore_runs r JOIN explore_jobs j ON j.id = r.id WHERE r.topic_id IS NOT NULL"
                 " ORDER BY j.created_at DESC, r.rowid DESC"
@@ -158,6 +183,10 @@ class TopicStore:
     @staticmethod
     def _view(row: sqlite3.Row, papers: sqlite3.Row | None, runs: Sequence[sqlite3.Row],
               asked: str | None) -> KbTopic:
+        # A check of a watched topic is not the user's search until it brings something.
+        held = next((run["stop_reason"] for run in runs
+                     if not run["loud"] and run["state"] == "paused"), None)
+        runs = [run for run in runs if run["loud"]]
         states = {str(run["state"]) for run in runs}
         # A search that has compared its fifteen papers is over until the user asks for more.
         newest = "" if not runs or runs[0]["stop_reason"] == "budget" else str(runs[0]["state"])
@@ -175,6 +204,7 @@ class TopicStore:
                 **{name: int(papers[name]) if papers else 0
                    for name in ("papers", "new", "seen", "added", "dismissed")},
             ),
+            watch=_watch(row, held),
             created_at=row["created_at"], active_at=max(stamps), asked_at=_when(asked) if asked else None,
         )
 
@@ -192,8 +222,19 @@ class TopicStore:
             for column, on in (("pinned_at", body.pinned), ("archived_at", body.archived)):
                 if on is not None:
                     changes[column] = now if on else None
+            if body.watch is not None:
+                changes |= self._watching(connection, live, body.watch, now)
             for column, value in changes.items():
                 connection.execute(f"UPDATE explore_topics SET {column} = ? WHERE id = ?", (value, live))
+
+    @staticmethod
+    def _watching(connection: sqlite3.Connection, topic_id: str, watch: str, now: str) -> dict[str, Any]:
+        if watch == "off":
+            return {"watch": None, "watch_asleep_at": None}
+        awake = connection.execute("SELECT 1 FROM explore_topics WHERE id = ? AND watch IS NOT NULL"
+                                   " AND watch_asleep_at IS NULL", (topic_id,)).fetchone()
+        begun = {} if awake else {"watch_from": now, "watched_at": now, "watch_asleep_at": None}
+        return {"watch": watch, **begun}
 
     def merge(self, topic_id: str, into: str) -> str:
         """Searches and dossier move. The merged topic stays only as a signpost for its conversation."""
@@ -208,6 +249,14 @@ class TopicStore:
             kept = [name for name in dict.fromkeys([*past, *old_past, old_title]) if name != title]
             connection.execute("UPDATE explore_runs SET topic_id = ? WHERE topic_id = ?", (target, source))
             connection.execute("UPDATE explore_notes SET topic_id = ? WHERE topic_id = ?", (target, source))
+            connection.execute("UPDATE explore_nights SET topic_id = ? WHERE topic_id = ?", (target, source))
+            connection.execute("UPDATE explore_work_states SET topic_id = ? WHERE topic_id = ?",
+                               (target, source))
+            # The topic goes on being watched when either of them was.
+            connection.execute(
+                "UPDATE explore_topics SET (watch, watch_from, watched_at, watch_asleep_at) = (SELECT watch,"
+                " watch_from, watched_at, watch_asleep_at FROM explore_topics WHERE id = ?)"
+                " WHERE id = ? AND watch IS NULL", (source, target))
             connection.execute("UPDATE explore_topics SET merged_into = ? WHERE id = ? OR merged_into = ?",
                                (target, source, source))
             connection.execute(
@@ -215,10 +264,12 @@ class TopicStore:
                 " WHERE id = ?", (json.dumps(kept, ensure_ascii=False), utc_now_ms(), target))
         return target
 
-    def run_ids(self, topic_id: str) -> list[str]:
+    def run_ids(self, topic_id: str, *, quiet: bool = False) -> list[str]:
+        """Searches of the topic, the newest first. ``quiet``: also checks that brought nothing."""
         with self.db.read() as connection:
             return [str(row[0]) for row in connection.execute(
                 "SELECT r.id FROM explore_runs r JOIN explore_jobs j ON j.id = r.id WHERE r.topic_id = ?"
+                f" AND {'1' if quiet else LOUD}"
                 " ORDER BY j.created_at DESC, r.rowid DESC", (topic_id,))]
 
     def chat_ids(self, topic_id: str) -> list[str]:
@@ -256,6 +307,16 @@ class TopicStore:
             ).fetchall()
         return [_finding(row) for row in rows]
 
+    def everywhere(self) -> list[tuple[FindingRow, str]]:
+        """The newest finding of every paper of every topic, with that topic."""
+        with self.db.read() as connection:
+            rows = connection.execute(
+                "SELECT f.*, r.topic_id FROM explore_findings f JOIN explore_runs r ON r.id = f.run_id"
+                " WHERE f.rowid IN (SELECT max(f.rowid) FROM explore_findings f"
+                f" JOIN explore_runs r ON r.id = f.run_id WHERE r.topic_id IS NOT NULL AND {_SHOWN}"
+                " GROUP BY f.work_id) ORDER BY f.rowid DESC").fetchall()
+        return [(_finding(row), row["topic_id"]) for row in rows]
+
     def paper(self, work_id: str) -> tuple[FindingRow, str | None] | None:
         """The newest finding of a paper in any topic, with that topic."""
         with self.db.read() as connection:
@@ -264,6 +325,15 @@ class TopicStore:
                 " WHERE f.work_id = ? AND r.topic_id IS NOT NULL ORDER BY f.rowid DESC LIMIT 1", (work_id,)
             ).fetchone()
         return None if row is None else (_finding(row), row["topic_id"])
+
+    def aside(self, topic_id: str) -> list[KbAsidePaper]:
+        """Traces of the papers that were set aside in the topic, the newest first."""
+        with self.db.read() as connection:
+            rows = connection.execute(
+                "SELECT f.work_id, f.dismissed_at, f.reason, f.paper_json FROM explore_work_states f"
+                " WHERE f.topic_id = ? AND f.dismissed_at IS NOT NULL AND f.paper_json IS NOT NULL"
+                f" AND NOT {_ADDED} ORDER BY f.dismissed_at DESC, f.rowid DESC", (topic_id,)).fetchall()
+        return [_aside(row) for row in rows]
 
     # -- the dossier -----------------------------------------------------------------------------------
 
@@ -286,7 +356,8 @@ class TopicStore:
         return _note(row)
 
     def add_note(self, topic_id: str, *, kind: str, text: str, papers: Sequence[KbTopicPaperRef],
-                 author: str, replaces: str | None = None) -> KbTopicNote:
+                 author: str, replaces: str | None = None, canvas: KbCanvasBlock | None = None
+                 ) -> KbTopicNote:
         """A new line, or a new version of one: the version before is ended, never rewritten."""
         note_id, now = new_id("note"), utc_now_ms()
         with self.db.write() as connection:
@@ -302,10 +373,10 @@ class TopicStore:
                 raise TopicConflict(f"The dossier has {MAX_NOTES} lines. Merge or remove some first.")
             connection.execute(
                 "INSERT INTO explore_notes(id, topic_id, kind, text, papers_json, author, replaces,"
-                " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                " created_at, block_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (note_id, live, kind, text,
                  json.dumps([paper.model_dump() for paper in papers], ensure_ascii=False),
-                 author, replaces, now))
+                 author, replaces, now, canvas.model_dump_json(by_alias=True) if canvas else None))
             self._touch(connection, live, now)
             return self._one(connection, live, note_id).note
 

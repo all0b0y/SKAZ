@@ -8,6 +8,7 @@ answered, and can be undone.
 """
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, Self
 
@@ -22,6 +23,7 @@ from ..errors import KnowledgeError
 from .actions import AgentActions
 from .calls import Call
 from .own_request import own_request
+from .which_topic import marks, names, rivals
 
 if TYPE_CHECKING:
     from ..permissions.store import RunRef
@@ -41,6 +43,7 @@ SUGGEST_GOING = 3
 LOOK_BACK = 8
 LOOK_CHARS = 1_500
 _ASK_TIMEOUT_S = 280.0
+_SIDE_BY_SIDE_S = 0.4
 
 _Request = Field(min_length=2, max_length=500,
                  description="The user's own words from the message you are answering that ask for exactly "
@@ -51,7 +54,8 @@ class AskSpecialistArgs(_Args):
     topic_id: str = Field(min_length=1, max_length=128)
     question: str = Field(min_length=3, max_length=1_000, description=(
         "One question that stands on its own, in the user's language: the copy does not see this "
-        "conversation."))
+        "conversation. Only what the user wants to know: the screen names the papers and says what was "
+        "read."))
     work_ids: list[str] = Field(default_factory=list, max_length=4, description=(
         "Papers the question is about, when you know their work_id. They are read in full when possible."))
 
@@ -70,7 +74,7 @@ class OpenTopicArgs(_Args):
 
 class TopicActionArgs(_Args):
     action: Literal["search", "next_papers", "correct_search", "add_paper", "pin", "unpin", "archive",
-                    "restore"]
+                    "restore", "watch", "unwatch"]
     request: str = _Request
     topic_id: str | None = Field(default=None, min_length=1, max_length=128, description=(
         "The topic. For search: omit it to start a new topic. For correct_search: omit it when one search "
@@ -80,6 +84,8 @@ class TopicActionArgs(_Args):
         "topic. correct_search: what the user wants changed, in their words."))
     work_id: str | None = Field(default=None, min_length=1, max_length=128,
                                 description="add_paper: which one.")
+    every: Literal["week", "day"] = Field(default="week", description=(
+        "watch: how often to look for new papers. day only when the user says so."))
 
     @model_validator(mode="after")
     def complete(self) -> Self:
@@ -131,6 +137,8 @@ def step_line(call: Call) -> dict[str, Any]:
         line["step"] = {"next": "next papers", "correct": "corrected the search"}.get(act or "", "search")
         if call.text:
             line["correction" if act == "correct" else "looked_for"] = call.text[:200]
+    elif call.kind == "watch":
+        line["every"] = call.details.get("every")
     elif call.kind == "add":
         line["paper"] = (call.details.get("paper") or {}).get("title")
     if call.state != "done":
@@ -156,6 +164,8 @@ class MainTools:
         self._turn = turn
         self._message = message
         self._own_topic = own_topic
+        #: Messages whose words name another topic too, and whether that was said about a question.
+        self._told: set[tuple[str, bool]] = set()
 
     def tools(self) -> tuple[SkazTool, ...]:
         return (
@@ -171,8 +181,8 @@ class MainTools:
             SkazTool(TOPIC_ACTION, "Do one thing the user asked for in this message: search the paper "
                      "catalogues (a new topic, or something else for one), show the next papers of a topic "
                      "(it searches wider by itself when none wait), correct a search that runs, add a paper "
-                     "of a topic to Materials, pin, unpin, archive or restore a topic. The user sees it with "
-                     "Undo.",
+                     "of a topic to Materials, pin, unpin, archive or restore a topic, watch it for new "
+                     "papers or stop that. The user sees it with Undo.",
                      TopicActionArgs, run=self._act, timeout_s=90.0),
             SkazTool(TOPIC_SEARCH, "Search the paper catalogues for this topic, as the user asked in this "
                      "message: something new to look for, the next papers (it searches wider by itself when "
@@ -201,6 +211,39 @@ class MainTools:
             raise ToolInputError("This message is a note from the main agent, not the user's words. Offer "
                                  "it in words and wait for their answer.")
 
+    async def _which(self, ref: RunRef, topic_id: str | None, request: str | None = None) -> None:
+        """Whether the user's words name the topic the agent took. An action (with ``request``) on one of
+        two topics that they name equally well is for the user to settle. A question goes out at once unless
+        another topic is named better. Either is said once for a message, and then the agent decides."""
+        told = (ref.message_id, request is None)
+        if topic_id is None or told in self._told:
+            return
+        topics = await disk_call(names, self.actions.desk.store)
+        chosen = next((topic for topic in topics if topic.id == topic_id), None)
+        if chosen is None:
+            return
+        words = request
+        if words is None or not marks(words, chosen.about):
+            words = await disk_call(self._message, ref)
+        others = rivals(words or "", chosen, topics, better=request is None)
+        if not others:
+            return
+        if request is None:
+            # A comparison asks several topics at once: the question to the other one may be on its way.
+            await asyncio.sleep(_SIDE_BY_SIDE_S)
+            asked = {step.topic_id for step in await self._steps(ref) if step.kind == "ask"}
+            if any(topic.id in asked for topic in others):
+                return
+        self._told.add(told)
+        named = ", ".join(f"“{topic.title}” ({topic.id})" for topic in others[:3])
+        if request is None:
+            raise ToolInputError(
+                f"Nobody was asked yet: the user's words name another topic better: {named}. Ask that one. "
+                f"If they do mean “{chosen.title}”, call this again as it is.")
+        raise ToolInputError(
+            f"Nothing was done: the user's words fit “{chosen.title}” and just as well {named}. Unless they "
+            "have said which one, ask now with skaz_ask_user, then call this again with their choice.")
+
     async def _own(self, ref: RunRef) -> str:
         topic_id = await disk_call(self._own_topic, ref.chat_id)
         if topic_id is None:
@@ -217,8 +260,13 @@ class MainTools:
         if sum(1 for step in await self._steps(ref) if step.kind == "ask") >= ASKS_A_MESSAGE:
             raise ToolInputError(
                 f"At most {ASKS_A_MESSAGE} questions for one message. Answer with what you have.")
+        await self._which(ref, args.topic_id)
         try:
-            call = await self.actions.ask(ref, args.topic_id, args.question, args.work_ids)
+            # Nothing else limits a tool that waits for an agent, and a copy may never answer.
+            async with asyncio.timeout(_ASK_TIMEOUT_S):
+                call = await self.actions.ask(ref, args.topic_id, args.question, args.work_ids)
+        except TimeoutError as error:
+            raise ToolInputError("The specialist took too long and was stopped. Tell the user so.") from error
         except KnowledgeError as error:
             raise ToolInputError(
                 f"The specialist did not answer: {error.message} Tell the user so.") from error
@@ -234,6 +282,7 @@ class MainTools:
         ref = await self._active(context)
         if args.request is not None:
             await self._asked(ref, args.request)
+            await self._which(ref, args.topic_id, args.request)
         if any(step.kind == "open" for step in await self._steps(ref)):
             raise ToolInputError("The way into a topic is on the screen already. One is enough.")
         try:
@@ -250,6 +299,7 @@ class MainTools:
     async def _act(self, context: ToolContext | None, args: TopicActionArgs) -> dict[str, Any]:
         ref = await self._active(context)
         await self._asked(ref, args.request)
+        await self._which(ref, args.topic_id, args.request)
         return await self._once(ref, args)
 
     async def _search(self, context: ToolContext | None, args: TopicSearchArgs) -> dict[str, Any]:
@@ -276,6 +326,9 @@ class MainTools:
         if call.state != "done":
             raise ToolInputError("It did not work. Tell the user so.")
         done: dict[str, Any] = {"status": "done", "topic": call.title, "undo": "on the screen"}
+        if call.kind == "watch":
+            done["note"] = ("SKAZ looks for new papers by itself while it is open and tells the user here. "
+                            "The first ones come at the next check, not now.")
         if call.details.get("act") == "correct":
             done["note"] = ("The search goes on with it, from this step on. What it has compared already "
                             "stays.")
@@ -294,6 +347,8 @@ class MainTools:
         if act is not None:  # one search for a new topic, and one for each topic that is there
             return (step.kind == "search" and step.details.get("act", "start") == act
                     and (args.topic_id is None or step.topic_id == args.topic_id))
+        if args.action == "watch" and step.details.get("every") != args.every:
+            return False
         if args.action == "add_paper":
             return step.kind == "add" and (step.details.get("paper") or {}).get("work_id") == args.work_id
         return step.kind == args.action and step.topic_id == args.topic_id
@@ -312,6 +367,9 @@ class MainTools:
             assert args.work_id is not None
             return await self.actions.add_paper(ref, args.work_id)
         assert args.topic_id is not None
+        if args.action in ("watch", "unwatch"):
+            every = args.every if args.action == "watch" else None
+            return await self.actions.watch(ref, args.topic_id, every)
         return await self.actions.change_topic(ref, args.action, args.topic_id)
 
     async def _peek(self, context: ToolContext | None, args: AgentChatArgs) -> dict[str, Any]:

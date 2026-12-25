@@ -5,6 +5,8 @@ export const chatCommands = [
   {command:'/new', icon:'square-pen', note:'Start with a clean window'},
   {command:'/find', icon:'search', note:'Find papers: /find and what to look for'},
   {command:'/dossier', icon:'book-open', note:'What this topic has established'},
+  {command:'/sort', icon:'list-checks', note:'Go through the papers that wait'},
+  {command:'/watch', icon:'bell-ring', note:'Look for new papers by itself, or stop'},
 ] as const
 /** Takes the words after it, so choosing it leaves the field open for them. */
 export const FIND = '/find'

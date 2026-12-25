@@ -24,9 +24,11 @@ function useHints() {
   return hints.filter((hint, i) => hint.q.length <= 300 && hints.findIndex(row => row.q === hint.q) === i);
 }
 
-type Props = { composer: ReactNode; topics: ReadonlyArray<KbTopic> | undefined; mood: Mood; start: (query: string) => Promise<boolean>; shown: (here: boolean) => void };
+type Props = { composer: ReactNode; topics: ReadonlyArray<KbTopic> | undefined; mood: Mood; start: (query: string) => Promise<boolean>; shown: (here: boolean) => void
+  /** What the last check of the watched topics brought. */
+  news?: ReactNode };
 /** The agent before the first message: the character, its guests, the field, up to three suggestions and the numbers. */
-export function Entrance({ composer, topics, mood, start, shown }: Props) {
+export function Entrance({ composer, topics, mood, start, shown, news }: Props) {
   const look = useMainFace();
   const face = useRef<HTMLButtonElement>(null);
   const [typingHost, typing] = useTyping();
@@ -45,6 +47,7 @@ export function Entrance({ composer, topics, mood, start, shown }: Props) {
         <button type="button" className="ib sm" aria-label={'Not interested in «' + hint.q + '»'} data-tip="Not interested" onClick={() => { declined.add(hint.q); hide(n => n + 1); }}><Icon name="x"/></button></li>)}</ul>}
       {topics?.length === 0 && <p className="t-meta x-hero__n">Write what to look for and press Find papers. The search becomes a topic with its own specialist.</p>}
     </section>
+    {news}
     {!!topics?.length && overview.data && <Numbers topics={topics} overview={overview.data}/>}
     {overview.error && <p role="alert">{overview.error.message} <button type="button" className="btn line sm" onClick={overview.reload}>Retry</button></p>}
   </div></div>;

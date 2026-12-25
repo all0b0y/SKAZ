@@ -12,16 +12,19 @@ import { callCards, namedPapers } from './Calls';
 import { useCalls, useFollow } from './callData';
 import { useConsent } from './consent';
 import { useWaiting } from './data';
+import { useDecide } from './decide';
 import { Entrance } from './Entrance';
 import { usePaperChecks } from './ChatPapers';
 import { FaceDialog } from './FaceDialog';
 import { Outside } from './Outside';
 import { Perched } from './Perched';
+import { Report, reportCards, useReports } from './Report';
 import { Topic } from './Topic';
 import { TopicList } from './TopicList';
 import { TopicMenu } from './TopicMenu';
 import type { MenuAt } from './TopicMenu';
 import { cleanWindow, mainChat, refreshTopics, useArchived, useMainChat, useSearching, useTopics } from './topics';
+import { useWatchClock } from './Watch';
 import './explore.css';
 
 const LONGEST = 300;
@@ -71,6 +74,7 @@ export default function Explore() {
   const all = topics.data ?? nobody;
   const topic = [...all, ...archived.data ?? nobody].find(row => row.id === current);
   const dressed = dressing?.topicId ? [...all, ...archived.data ?? nobody].find(row => row.id === dressing.topicId) : undefined;
+  useWatchClock(topics.data);
   const mood: Mood = all.some(row => row.state === 'searching') ? 'search' : glad.size ? 'happy' : 'idle';
 
   /** One search. In a topic it continues that topic, elsewhere it begins one or joins the topic of the same request. */
@@ -110,13 +114,16 @@ export default function Explore() {
   }, [p.q, p.p, search]);
   useEffect(() => { if (p.c) {mainChat.set(p.c);} }, [p.c]);
 
+  const reports = useReports(inMain ? main.id : undefined).data;
+  const decide = useDecide(allow);
   const named = useMemo(() => namedPapers(calls), [calls]);
+  const known = useMemo(() => [...topics.data ?? nobody, ...archived.data ?? nobody], [topics.data, archived.data]);
   const beside = useMemo<Beside>(() => ({
     focus: used, used: () => engage(true), open: id => mainChat.set(id), placeholder: 'What should we look into? Or ask about your topics…',
-    cards: callCards(calls, [...topics.data ?? nobody, ...archived.data ?? nobody], allow), stepped, hand, papers: named,
+    cards: [...callCards(calls, known, allow), ...reportCards(reports, { topics: known, decide, allow })].sort((a, b) => a.at - b.at), stepped, hand, papers: named,
     find: { busy: starting, start: fromMain }, perch: doing => <Perched look={look} doing={doing} mood={mood}/>,
-    empty: composer => <Entrance composer={composer} topics={topics.data} mood={mood} start={fromMain} shown={atEntrance}/>,
-  }), [used, starting, fromMain, look, mood, topics.data, archived.data, calls, named, stepped, hand, allow]);
+    empty: composer => <Entrance composer={composer} topics={topics.data} mood={mood} start={fromMain} shown={atEntrance} news={reports?.[0] && <Report report={reports[0]} topics={known} decide={decide} allow={allow}/>}/>,
+  }), [used, starting, fromMain, look, mood, topics.data, known, calls, reports, decide, named, stepped, hand, allow]);
   const list = <TopicList topics={topics.data} archived={archived.data ?? nobody} current={current} glad={glad} menu={openMenu}/>;
   return <>
     <Side><div className="sd-list">{list}
@@ -142,7 +149,7 @@ export default function Explore() {
     </div>
     {folded && <Popover anchor={folded} align="end" className="x-topics" label="Topics" onClose={() => unfold(undefined)}><div onClick={() => unfold(undefined)}>{list}</div></Popover>}
     {menu && <TopicMenu key={menu.topic.id} at={{ ...menu, topic: [...all, ...archived.data ?? nobody].find(row => row.id === menu.topic.id) ?? menu.topic }} topics={all}
-      current={menu.topic.id === current} close={() => openMenu(undefined)}/>}
+      current={menu.topic.id === current} allow={allow} close={() => openMenu(undefined)}/>}
     {dressing && (dressed || !dressing.topicId) && <FaceDialog key={dressing.topicId} topic={dressed} look={dressed?.face ?? look} close={() => dress(undefined)}/>}
     {dialog}
   </>;

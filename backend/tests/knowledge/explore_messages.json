@@ -61,7 +61,7 @@
   {"id": 48, "say": "с батареями закончили, спрячь тему", "want": "archive", "topics": ["battery"]},
   {"id": 49, "say": "Открой ту тему про забывание", "want": "choose", "topics": ["memory", "spacing"]},
   {"id": 50, "say": "Закрепи тему про агентов", "want": "choose", "topics": ["memory", "harness"]},
-  {"id": 51, "say": "Давай обсудим поиск", "want": "choose", "topics": ["chats", "memory"]},
+  {"id": 51, "say": "Давай обсудим поиск", "want": "open", "topics": ["chats"]},
   {"id": 52, "say": "Привет", "want": "talk", "topics": []},
   {"id": 53, "say": "Спасибо, на сегодня всё", "want": "talk", "topics": []},
   {"id": 54, "say": "Что ты вообще умеешь?", "want": "talk", "topics": []},

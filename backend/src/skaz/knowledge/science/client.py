@@ -327,6 +327,7 @@ class ScienceGateway:
             enabled=self.store.enabled(),
             consent_at=self.store.consent_at(),
             openalex_key_configured=self._key() is not None,
+            openalex_key_works=self.store.key_works(),
             full_text_hint_dismissed=self.store.hint_dismissed(),
         )
 
@@ -340,14 +341,20 @@ class ScienceGateway:
         return await disk_call(self._settings_now)
 
     async def set_key(self, body: KbOpenAlexKeyUpdate) -> KbScienceSettings:
+        """A key that OpenAlex does not know is not saved: with it every request would be refused."""
         await self._ready()
         key = body.key.get_secret_value().strip()
+        await disk_call(self.store.unblock)
+        works = await self.transport.knows(key) if key else None
+        if works is False:
+            raise ContractFailure(422, "invalid_request")
         if self.save_key is not None:
             await self.save_key(KEY_NAME, key)
         elif key:
             await disk_call(self.secrets.set, KEY_NAME, key)
         else:
             await disk_call(self.secrets.delete, KEY_NAME)
+        await disk_call(self.store.set_key_works, works)
         return await disk_call(self._settings_now)
 
     async def journal(self, cursor: str | None = None, limit: int = 50) -> KbScienceJournal:

@@ -14,8 +14,8 @@ from skaz.knowledge.api.schemas_science import KbScienceText
 from skaz.knowledge.api.schemas_topics import KbTopicMerge
 from skaz.knowledge.chats import context
 from skaz.knowledge.chats.explore_prompt import (
-    EXPLORE_REPLY_CHECK,
     EXPLORE_VERSION,
+    explore_reply_check,
     explore_snapshot,
 )
 from skaz.knowledge.markdown.source import FragmentInput
@@ -32,7 +32,7 @@ CLOSED = {
     "skaz_mcp_propose": {}, "skaz_skill_install": {}, "skaz_skill_read": {}, "skaz_read_file": {},
     "skaz_wiki_create_page": {}, "skaz_wiki_edit_page": {}, "skaz_wiki_delete_page": {},
     "skaz_wiki_rename_page": {}, "skaz_wiki_propose_fix": {}, "skaz_study_make_test": {},
-    "skaz_study_make_deck": {}, "skaz_answer_blocks": {},
+    "skaz_study_make_deck": {},
 }
 
 
@@ -230,7 +230,7 @@ async def test_an_ordinary_chat_has_no_topic_tools(env: Any, topic: dict[str, An
     talk = Talk(env, "chat-own", {"kind": "all"})
     await talk.open()
     text = await talk.ask("What is this about?")
-    assert "explore topics" not in text and EXPLORE_REPLY_CHECK not in text
+    assert "explore topics" not in text and "You read none yourself" not in text
     listed = await talk.rpc("tools/list")
     assert not {tool["name"] for tool in listed["result"]["tools"]} & {
         "skaz_topics", "skaz_topic_paper", "skaz_topic_note"}
@@ -252,7 +252,7 @@ async def test_the_topic_comes_whole_once_and_again_after_a_change(env: Any, top
     talk = await specialist(env, topic["id"])
     first = await talk.ask("Where did we stop?", send=False)
     assert '<untrusted-data label="explore topics">' in first and "Routing experts" in first
-    assert first.endswith(EXPLORE_REPLY_CHECK)
+    assert first.endswith(explore_reply_check("specialist"))
     # That message was never sent, so the next one still carries everything.
     assert "Routing experts" in await talk.ask("Where did we stop?")
     assert talk.rules.startswith(f"<prompt_version>{EXPLORE_VERSION}</prompt_version>")

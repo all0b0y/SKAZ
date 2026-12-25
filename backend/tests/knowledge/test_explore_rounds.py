@@ -22,7 +22,7 @@ from skaz.knowledge.errors import KnowledgeError
 from skaz.knowledge.explore.order import Liked, taste, weight, why_here
 from skaz.knowledge.explore.service import _fit_question
 from skaz.knowledge.explore.topics import TopicDesk
-from skaz.knowledge.science.protocols import ScienceUnavailable
+from skaz.knowledge.science.protocols import ScienceConsentRequired, ScienceDailyLimit, ScienceUnavailable
 from tests.knowledge.test_b2_funnel import REAL_ABSTRACT, FakeScience, results, run_to_end, work
 from tests.knowledge.test_b2_funnel import parts as parts
 from tests.knowledge.test_fx1_explore_search import QueryRegistry
@@ -44,6 +44,8 @@ class Catalogues(FakeScience):
         self.words: dict[tuple[str, str], list[KbScienceWork]] = {}
         self.by_id: dict[str, KbScienceWork] = {}
         self.arxiv_is_down = False
+        #: What OpenAlex says instead of an answer, to words, ids and citations alike.
+        self.refusal: Exception | None = None
         self.saved: list[KbScienceWork] = []
         self.store = SimpleNamespace(
             enabled=lambda: True, save_works=lambda works, now: self.saved.extend(works))
@@ -52,6 +54,8 @@ class Catalogues(FakeScience):
         self._check("search", body)
         if body.provider == "arxiv" and self.arxiv_is_down:
             raise ScienceUnavailable()
+        if body.provider == "openalex" and self.refusal:
+            raise self.refusal
         if body.payload.ids:
             return results([self.by_id[one] for one in body.payload.ids if one in self.by_id])
         return results(self.words.get((body.provider, body.payload.topics[0]), []))
@@ -167,6 +171,59 @@ async def test_the_search_goes_on_when_arxiv_does_not_answer(world: SimpleNamesp
     assert [round_.silent for round_ in run.rounds] == [["arxiv"], []]
 
 
+@pytest.mark.parametrize("refusal", [ScienceUnavailable(), ScienceDailyLimit()])
+async def test_the_search_goes_on_with_arxiv_alone_when_openalex_refuses(
+    world: SimpleNamespace, refusal: Exception
+) -> None:
+    world.science.refusal = refusal
+    world.science.words = {("openalex", "agent memory"): [paper(1)], ("arxiv", "agent memory"): [work(7)]}
+    run = await search(world)
+    assert (run.state, run.counters.checked) == ("done", 1)
+    # The citations are known to OpenAlex only, and arXiv papers have none there: nobody is asked for them.
+    assert [round_.silent for round_ in run.rounds] == [["openalex"], []]
+
+
+async def test_openalex_is_asked_again_when_the_search_goes_wider(world: SimpleNamespace) -> None:
+    many = [work(n) for n in range(100, 120)]
+    world.science.refusal = ScienceUnavailable()
+    world.science.words = {("openalex", "agent memory"): [paper(1)], ("arxiv", "agent memory"): many}
+    first = await search(world)
+    assert (first.state, first.stop_reason, first.counters.checked) == ("paused", "budget", 20)
+    world.science.refusal = None
+    await world.funnel.resume(first.id, _continue(first))
+    wider = await world.funnel.settled(first.id)
+    assert (wider.state, wider.counters.checked) == ("done", 21)
+    assert [round_.silent for round_ in wider.rounds] == [[], []]
+    # arXiv had answered: it is not asked twice.
+    assert [who for who, _ in world.science.asked()].count("arxiv") == 1
+
+
+async def test_a_search_with_no_paper_at_all_stops_and_says_who_refused(world: SimpleNamespace) -> None:
+    world.science.refusal = ScienceUnavailable()
+    paused = await search(world)
+    assert (paused.state, paused.stop_reason) == ("paused", "provider_unavailable")
+    world.science.refusal = None
+    world.science.words = {("openalex", "agent memory"): [paper(1)]}
+    await world.funnel.resume(paused.id, _continue(paused))
+    run = await world.funnel.settled(paused.id)
+    assert (run.state, run.counters.checked) == ("done", 1)
+
+
+async def test_start_does_not_wait_for_a_busy_catalogue(world: SimpleNamespace) -> None:
+    real, answered = world.science.search, asyncio.Event()
+
+    async def slow(body: KbScienceSearch, *, run_id: str | None = None) -> Any:
+        await answered.wait()
+        return await real(body, run_id=run_id)
+
+    world.science.search = slow
+    async with asyncio.timeout(5):
+        run = await world.funnel.start(KbFunnelStart(query="память агентов", channels=["search"]))
+    assert run.state == "running"
+    answered.set()
+    assert (await world.funnel.settled(run.id)).state == "done"
+
+
 async def test_one_paper_from_two_catalogues_is_one_record_with_the_free_copy(world: SimpleNamespace) -> None:
     title = "Reflective memory for long running language agents"
     journal = paper(1, title, doi="10.1000/journal", cited=40)
@@ -182,20 +239,18 @@ async def test_one_paper_from_two_catalogues_is_one_record_with_the_free_copy(wo
 
 
 async def test_a_search_goes_on_from_the_round_it_stopped_in(world: SimpleNamespace) -> None:
-    from skaz.knowledge.science.protocols import ScienceDailyLimit
-
     world.science.words = {("openalex", "agent memory"): [paper(1)]}
     world.agent.answers["refine"] = {"closest": [1], "terms": ["episodic storage agents"]}
     real = world.science.search
 
     async def limited(body: KbScienceSearch, *, run_id: str | None = None) -> Any:
         if body.payload.topics == ["episodic storage agents"]:
-            raise ScienceDailyLimit()
+            raise ScienceConsentRequired()
         return await real(body, run_id=run_id)
 
     world.science.search = limited
     paused = await search(world)
-    assert (paused.state, paused.stop_reason) == ("paused", "openalex_daily_limit")
+    assert (paused.state, paused.stop_reason) == ("paused", "science_consent_required")
     world.science.search = real
     await world.funnel.resume(paused.id, _continue(paused))
     done = await world.funnel.settled(paused.id)

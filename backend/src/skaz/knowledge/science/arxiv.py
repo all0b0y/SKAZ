@@ -21,6 +21,11 @@ HTML_HOST = "arxiv.org"
 _ATOM = "{http://www.w3.org/2005/Atom}"
 _ARXIV = "{http://arxiv.org/schemas/atom}"
 _OPENSEARCH = "{http://a9.com/-/spec/opensearch/1.1/}"
+#: arXiv does not keep these words: asked for one of them as well, it finds nothing at all.
+_UNKEPT = frozenset([
+    "a", "an", "and", "are", "as", "at", "by", "for", "from", "in", "into", "is", "of", "on", "or", "the",
+    "to", "vs", "with",
+])
 
 
 @dataclass(frozen=True)
@@ -122,8 +127,17 @@ def _clean(text: str) -> str:
     return " ".join(text.replace('"', " ").replace("(", " ").replace(")", " ").split())
 
 
+def _phrase(topic: str, wide: bool) -> str:
+    """The phrase, or also all of its words in any place: arXiv has a whole phrase in very few papers, and
+    puts those first when it orders by relevance."""
+    phrase = f'all:"{topic}"'
+    words = [f'all:"{word}"' for word in topic.split() if word.lower() not in _UNKEPT]
+    return f"{phrase} OR ({' AND '.join(words)})" if wide and len(words) > 1 else phrase
+
+
 def search_params(body: KbScienceSearch, arxiv_ids: Sequence[str]) -> dict[str, str]:
-    parts = [f'all:"{clean}"' for topic in body.payload.topics if (clean := _clean(topic))]
+    wide = body.order == "relevance"
+    parts = [_phrase(clean, wide) for topic in body.payload.topics if (clean := _clean(topic))]
     query = " OR ".join(parts)
     if body.dates is not None and (body.dates.from_date or body.dates.to_date):
         start = body.dates.from_date.strftime("%Y%m%d") + "0000" if body.dates.from_date else "199101010000"

@@ -11,9 +11,10 @@ from pydantic import BaseModel, Field
 from ..api.chats import to_input
 from ..api.schemas_chats import KbMessageInput, KbOpenContext, KbSend
 from ..chats.context import BB_REPLY_CHECK
-from ..chats.explore_prompt import EXPLORE_REPLY_CHECK
+from ..chats.explore_prompt import explore_reply_check
 from ..chats.history import record_question
 from ..chats.model import Message, TextPart
+from ..explore.calls import from_agent
 from ..ids import material_timestamp
 from ..me import MeError
 from ..me.access import graph_store
@@ -229,8 +230,9 @@ def guard_dispatch(connection: sqlite3.Connection, bindings: BbChatBindings, cha
             "confirmed_study = ? "
             "WHERE id = ? AND dispatched_at IS NULL", (now, me_epoch, learn, confirmed, row["id"]),
         )
-        record_question(connection, chat_id, row["request_id"], now, _saved_input(row).text,
-                        remember=memory_enabled(bindings.kb))
+        text = _saved_input(row).text
+        record_question(connection, chat_id, row["request_id"], now, text,
+                        remember=memory_enabled(bindings.kb) and not from_agent(connection, chat_id, text))
 
 
 def check_dispatch(bindings: BbChatBindings, request: BbCheckDispatch,
@@ -249,7 +251,9 @@ def _saved_input(row: sqlite3.Row) -> KbSend:
 
 def reply_check(scope: BindingScope) -> str:
     """The last thing the agent reads with every message."""
-    return EXPLORE_REPLY_CHECK if scope.kind in ("topic", "explore") else BB_REPLY_CHECK
+    if scope.kind not in ("topic", "explore"):
+        return BB_REPLY_CHECK
+    return explore_reply_check("specialist" if scope.kind == "topic" else "main")
 
 
 def materialize_profile(bindings: BbChatBindings, thread: BbThread, receipt: str,

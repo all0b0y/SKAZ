@@ -395,9 +395,11 @@ class Runtime:
         from .knowledge.explore.paper_texts import PaperTexts
         from .knowledge.explore.specialist_copy import SpecialistCopy
         from .knowledge.explore.topics import TopicDesk
+        from .knowledge.explore.watching import Watcher
         from .knowledge.mcp.bb_explore import ExploreTurns, own_topic
 
         self.kb_topics = TopicDesk(self.kb_explore, engine=lambda: chat_engine(self.kb_chats))
+        self.kb_watcher = Watcher(self.kb_topics)
         texts = PaperTexts(self.kb_explore)
         calls = CallStore(self.kb.db)
         calls.recover()

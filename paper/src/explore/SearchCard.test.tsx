@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { Fragment } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import type { KbFinding, KbFunnelRun, KbSearch } from '../types';
+import type { KbFinding, KbFunnelRun, KbScienceSettings, KbSearch } from '../types';
 import type { Decide } from './decide';
 import { searchCards } from './SearchCard';
 
@@ -9,8 +9,9 @@ const api = vi.hoisted(() => ({
   go: vi.fn(), get: vi.fn(), send: vi.fn(() => Promise.resolve({})), invalidate: vi.fn(), report: vi.fn(), toast: vi.fn(),
   next: vi.fn(() => Promise.resolve()), drop: vi.fn(() => Promise.resolve()),
   run: undefined as KbFunnelRun | undefined,
+  science: undefined as Partial<KbScienceSettings> | undefined,
 }));
-vi.mock('../core', () => ({ ...api, Icon: () => null, useData: (key: string | null) => ({ data: key?.startsWith('explore:run:') ? api.run : undefined, reload: vi.fn() }) }));
+vi.mock('../core', () => ({ ...api, Icon: () => null, useData: (key: string | null) => ({ data: key?.startsWith('explore:run:') ? api.run : key === 'settings:science' ? api.science : undefined, reload: vi.fn() }) }));
 vi.mock('../shared/AnimalLoader', () => ({ AnimalLoader: () => <i className="animal-loader"/> }));
 vi.mock('./topics', () => ({ refreshTopics: vi.fn(), nextPapers: api.next, dropCorrection: api.drop }));
 vi.mock('./ChatPapers', () => ({ CheckActions: ({ check }: { check: (choice: string) => void }) =>
@@ -43,7 +44,7 @@ const allow = vi.fn(() => Promise.resolve(true));
 const page = (searches: Array<KbSearch>, items: Array<KbFinding> = []) => render(<>{searchCards({ topicId: 'topic', searches, items, decide, allow, open })
   .map(card => <Fragment key={card.key}>{card.node}</Fragment>)}</>);
 const show = (changes: Partial<KbSearch>, items: Array<KbFinding> = []) => page([{ ...search, ...changes }], items);
-beforeEach(() => { vi.clearAllMocks(); api.run = undefined; });
+beforeEach(() => { vi.clearAllMocks(); api.run = undefined; api.science = undefined; });
 
 it('tells the step in one line and opens all of them with the words that left', () => {
   api.run = { ...run, rounds: [
@@ -63,6 +64,24 @@ it('tells the step in one line and opens all of them with the words that left', 
   expect(view.container.querySelectorAll('.animal-loader')).toHaveLength(1);
   fireEvent.click(screen.getByText('Pause'));
   expect(api.send).toHaveBeenCalledWith('POST', '/kb/explore/runs/run/pause');
+});
+
+it('says that the papers are from arXiv alone and leads to the key', () => {
+  const silent: KbSearch['rounds'] = [{ kind: 'words', terms: ['blue light'], found: 9, done: true, silent: ['openalex'] }, { kind: 'citations', terms: [], found: 0, done: true }];
+  api.science = { openalex_key_configured: false };
+  const view = show({ rounds: silent });
+  expect(view.container.querySelector('[data-note=arxiv]')?.textContent).toContain('this is from arXiv only');
+  fireEvent.click(screen.getByText('Add a free key'));
+  expect(api.go).toHaveBeenCalledWith('settings', { tab: 'search', row: 'openalex-key' });
+  view.unmount();
+  // The key is there and works: OpenAlex was just busy.
+  api.science = { openalex_key_configured: true, openalex_key_works: true };
+  const keyed = show({ rounds: silent });
+  expect(keyed.container.querySelector('[data-note=arxiv] button')).toBeNull();
+  keyed.unmount();
+  // OpenAlex answered one round, so the papers are not from arXiv alone.
+  const mixed = show({ rounds: [...silent, { kind: 'words', terms: ['evening lamps'], found: 4, done: true }] });
+  expect(mixed.container.querySelector('[data-note=arxiv]')).toBeNull();
 });
 
 it('keeps a correction in the card, with Undo only while it can still change the search', () => {

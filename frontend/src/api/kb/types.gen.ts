@@ -415,6 +415,22 @@ export interface KbAreaUpdate {
   pinned?: boolean | null;
 }
 
+/** The trace of a paper that was set aside. It stays when its search is deleted, and the paper is not offered again under any of its ids. */
+export interface KbAsidePaper {
+  work_id: string;
+  title: string;
+  author: string | null;
+  year: number | null;
+  url: string | null;
+  gist: string;
+  reason: string;
+  at: string;
+}
+
+export interface KbAsideReturn {
+  work_id: string;
+}
+
 export interface KbAxis {
   label: string | null;
   scale: "linear" | "log" | "category";
@@ -531,6 +547,14 @@ export interface KbCallAnswer {
 export interface KbCallRead {
   paper: KbTopicPaperRef;
   full_text: boolean;
+}
+
+/** What became of the papers the user went through. */
+export interface KbCallSorted {
+  to_keep: number;
+  kept: number;
+  failed: number;
+  removed: number;
 }
 
 /** What a paper says. ``checked``: SKAZ found the quoted passage in the text the copy was given. */
@@ -1507,7 +1531,7 @@ export interface KbExcludedFragment {
 export interface KbExploreCall {
   id: string;
   chat_id: string;
-  kind: "ask" | "open" | "search" | "add" | "pin" | "unpin" | "archive" | "restore" | "peek";
+  kind: "ask" | "open" | "search" | "add" | "pin" | "unpin" | "archive" | "restore" | "watch" | "unwatch" | "sort" | "peek";
   state: "running" | "waiting" | "done" | "failed" | "undone";
   topic_id: string | null;
   topic_title: string;
@@ -1521,6 +1545,8 @@ export interface KbExploreCall {
   run_id?: string | null;
   act?: "start" | "next" | "correct";
   new_topic?: boolean;
+  every?: "week" | "day" | null;
+  sorted?: KbCallSorted | null;
   paper?: KbTopicPaperRef | null;
   material_id?: string | null;
   can_undo?: boolean;
@@ -2974,6 +3000,11 @@ export interface KbPaperElsewhere {
   topic_title: string;
 }
 
+export interface KbPaperRemoved {
+  work_id: string;
+  reason?: string;
+}
+
 export interface KbParagraphRepeat {
   paragraph_id: string;
   fragment_ids: Array<number>;
@@ -3257,6 +3288,12 @@ export interface KbRepeatCheckStart {
   area_id: string;
 }
 
+export interface KbReportTopic {
+  topic_id: string;
+  title: string;
+  papers: Array<KbFinding>;
+}
+
 export interface KbRescanResult {
   pages_changed: number;
 }
@@ -3377,6 +3414,7 @@ export interface KbScienceSettings {
   enabled: boolean;
   consent_at: string | null;
   openalex_key_configured: boolean;
+  openalex_key_works?: boolean | null;
   full_text_hint_dismissed: boolean;
 }
 
@@ -3419,6 +3457,7 @@ export interface KbSearch {
   id: string;
   name: string;
   owner: "explore" | "weekly";
+  watch?: boolean;
   origin: KbFindingOrigin;
   area_id: string | null;
   query: string;
@@ -3500,7 +3539,7 @@ export interface KbSearchRound {
   terms: Array<string>;
   found: number;
   done: boolean;
-  silent?: Array<"arxiv">;
+  silent?: Array<"openalex" | "arxiv">;
 }
 
 /** Global web rules and the feature flag for Only/Prefer (off by default). */
@@ -3642,6 +3681,12 @@ export interface KbSlides {
 export interface KbSnippetPart {
   text: string;
   match: boolean;
+}
+
+export interface KbSortPaper {
+  paper: KbFinding;
+  advice: "keep" | "remove" | null;
+  why: string;
 }
 
 export interface KbSourceKept {
@@ -4169,6 +4214,7 @@ export interface KbTopic {
   chat_id: string | null;
   state: "searching" | "paused" | "failed" | "idle";
   counts: KbTopicCounts;
+  watch?: KbTopicWatch | null;
   created_at: string;
   active_at: string;
   asked_at: string | null;
@@ -4229,11 +4275,29 @@ export interface KbTopicMerge {
   into: string;
 }
 
+export interface KbTopicName {
+  topic_id: string;
+  title: string;
+}
+
 /** What "next papers" did. ``papers``: a portion that was waiting is shown. ``wider``: the search goes on with more papers. ``search``: a new search with other words. ``running``: one is at work already. */
 export interface KbTopicNext {
   did: "papers" | "wider" | "search" | "running";
   run_id: string;
   portion?: number | null;
+}
+
+/** What SKAZ tidied in the dossier while the user was away. It can be taken back. */
+export interface KbTopicNight {
+  id: string;
+  at: string;
+  changes: Array<KbTopicNightChange>;
+}
+
+export interface KbTopicNightChange {
+  did: "merged" | "answered";
+  text: string;
+  by: string;
 }
 
 export interface KbTopicNote {
@@ -4244,6 +4308,7 @@ export interface KbTopicNote {
   author: "specialist" | "user" | "night";
   replaces: string | null;
   also?: Array<KbTopicPaperRef>;
+  canvas?: KbCanvasBlock | null;
   created_at: string;
 }
 
@@ -4257,6 +4322,7 @@ export interface KbTopicNoteCreate {
   kind: "known" | "unclear" | "saved";
   text: string;
   work_ids?: Array<string>;
+  canvas?: Record<string, KbJsonValue> | null;
 }
 
 export interface KbTopicNoteToSpecialist {
@@ -4268,6 +4334,8 @@ export interface KbTopicPage {
   notes: Array<KbTopicNote>;
   searches: Array<KbSearch>;
   chat_ids: Array<string>;
+  aside?: Array<KbAsidePaper>;
+  nights?: Array<KbTopicNight>;
 }
 
 /** The name stays with the note, also when the search that found the paper is deleted. */
@@ -4282,12 +4350,38 @@ export interface KbTopicPapers {
   next_cursor: string | null;
 }
 
+export interface KbTopicSort {
+  chat_id: string;
+  keep?: Array<string>;
+  remove?: Array<KbPaperRemoved>;
+}
+
+/** Papers of a topic that wait for the user's decision. */
+export interface KbTopicSorting {
+  items: Array<KbSortPaper>;
+  total: number;
+  silent?: boolean;
+}
+
+export interface KbTopicSortingAsk {
+  advise?: boolean;
+}
+
 export interface KbTopicUpdate {
   title?: string | null;
   ask?: string | null;
   face?: KbTopicFace | null;
   pinned?: boolean | null;
   archived?: boolean | null;
+  watch?: "week" | "day" | "off" | null;
+}
+
+/** SKAZ looks for new papers of this topic by itself, while it is open. */
+export interface KbTopicWatch {
+  every: "week" | "day";
+  next_at: string | null;
+  asleep: boolean;
+  held_by?: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
 }
 
 export interface KbTopics {
@@ -4355,6 +4449,23 @@ export interface KbVisualPreflightResponse {
   draft_preserved: boolean;
   locator: KbVisualLocator | null;
   compatible_models: Array<KbCompatibleModel>;
+}
+
+/** One message about every watched topic. */
+export interface KbWatchReport {
+  id: string;
+  created_at: string;
+  topics: Array<KbReportTopic>;
+  quiet: Array<KbTopicName>;
+  asleep: Array<KbTopicName>;
+}
+
+export interface KbWatchReports {
+  items: Array<KbWatchReport>;
+}
+
+export interface KbWatchReportsShow {
+  chat_id: string;
 }
 
 export interface KbWebCitePart {
@@ -5350,6 +5461,13 @@ export interface KbEndpoints {
     response: KbRepeatCheck;
     status: 200;
   };
+  "POST /kb/explore/reports": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbWatchReportsShow;
+    response: KbWatchReports;
+    status: 200;
+  };
   "POST /kb/explore/runs": {
     path: Record<string, never>;
     query: Record<string, never>;
@@ -5476,6 +5594,13 @@ export interface KbEndpoints {
     response: KbAcknowledged;
     status: 200;
   };
+  "POST /kb/explore/topics/{topic_id}/aside/return": {
+    path: { topic_id: string };
+    query: Record<string, never>;
+    body: KbAsideReturn;
+    response: KbAcknowledged;
+    status: 200;
+  };
   "POST /kb/explore/topics/{topic_id}/chat": {
     path: { topic_id: string };
     query: Record<string, never>;
@@ -5511,6 +5636,13 @@ export interface KbEndpoints {
     response: KbTopicNext;
     status: 200;
   };
+  "POST /kb/explore/topics/{topic_id}/nights/{night_id}/undo": {
+    path: { topic_id: string; night_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbAcknowledged;
+    status: 200;
+  };
   "POST /kb/explore/topics/{topic_id}/notes": {
     path: { topic_id: string };
     query: Record<string, never>;
@@ -5544,6 +5676,20 @@ export interface KbEndpoints {
     query: { show?: "all" | "open" | "added" | "dismissed"; cursor?: string | null; limit?: number };
     body: never;
     response: KbTopicPapers;
+    status: 200;
+  };
+  "POST /kb/explore/topics/{topic_id}/sort": {
+    path: { topic_id: string };
+    query: Record<string, never>;
+    body: KbTopicSort;
+    response: KbExploreCall;
+    status: 200;
+  };
+  "POST /kb/explore/topics/{topic_id}/sorting": {
+    path: { topic_id: string };
+    query: Record<string, never>;
+    body: KbTopicSortingAsk;
+    response: KbTopicSorting;
     status: 200;
   };
   "POST /kb/export": {

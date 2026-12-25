@@ -7,13 +7,21 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from ..api.schemas_calls import KbCallAnswer, KbCallKind, KbCallState, KbExploreCall, KbTopicHandoff
+from ..api.schemas_calls import (
+    KbCallAnswer,
+    KbCallKind,
+    KbCallSorted,
+    KbCallState,
+    KbExploreCall,
+    KbTopicHandoff,
+)
 from ..errors import NotFound
 from ..ids import new_id, utc_now_ms
 from ..store.database import KnowledgeDatabase
 
 #: These change something of the user's, and only at the user's request.
-CHANGES: frozenset[KbCallKind] = frozenset({"search", "add", "pin", "unpin", "archive", "restore"})
+CHANGES: frozenset[KbCallKind] = frozenset({
+    "search", "add", "pin", "unpin", "archive", "restore", "watch", "unwatch", "sort"})
 MAX_SHOWN = 400
 _ROWS = """
     SELECT c.*, coalesce(t.merged_into, t.id) AS live_topic,
@@ -47,12 +55,21 @@ class Call:
     def can_undo(self) -> bool:
         return self.state == "done" and self.kind in CHANGES and not self.details.get("lasting")
 
+    @property
+    def sorted(self) -> KbCallSorted | None:
+        if self.kind != "sort":
+            return None
+        return KbCallSorted(to_keep=self.details["to_keep"], kept=len(self.details["added"]),
+                            failed=self.details["failed"], removed=len(self.details["removed"]))
+
     def view(self) -> KbExploreCall:
-        names = ("in_a_row", "go", "others", "run_id", "act", "new_topic", "paper", "material_id")
+        names = ("in_a_row", "go", "others", "run_id", "act", "new_topic", "paper", "material_id",
+                 "every")
         return KbExploreCall(
             id=self.id, chat_id=self.chat_id, kind=self.kind, state=self.state, topic_id=self.topic_id,
             topic_title=self.title, text=self.text, created_at=self.created_at,  # type: ignore[arg-type]
-            answer=self.answer, saved=bool(self.details.get("saved")), can_undo=self.can_undo,
+            answer=self.answer, sorted=self.sorted, saved=bool(self.details.get("saved")),
+            can_undo=self.can_undo,
             **{name: self.details[name] for name in names if name in self.details},
         )
 
@@ -149,9 +166,11 @@ class CallStore:
         return self.get(call_id).text if taken else None
 
     def recover(self) -> None:
-        """What was running when SKAZ stopped will not finish."""
+        """What was running when SKAZ stopped will not finish. Of sorted papers, those that were not added
+        by then go on waiting."""
         with self.db.write() as connection:
-            connection.execute("UPDATE explore_calls SET state = 'failed' WHERE state = 'running'")
+            connection.execute("UPDATE explore_calls SET state = CASE kind WHEN 'sort' THEN 'done'"
+                               " ELSE 'failed' END WHERE state = 'running'")
 
 
 def from_agent(connection: sqlite3.Connection, chat_id: str, text: str) -> bool:

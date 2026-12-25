@@ -24,6 +24,7 @@ from ..chats.history_sql import EXAMPLES, TABLES, HistoryQueryError, query_histo
 from ..chats.resolve import MaterialReader
 from ..chats.text import plain_text
 from ..errors import KnowledgeError
+from ..explore.calls import from_agent
 from ..memory.switch import memory_enabled
 from ..permissions.source_scope import SourceScope
 from ..service import KnowledgeService
@@ -147,7 +148,8 @@ def fill_history(bindings: BbChatBindings, request: BbHistory) -> None:
         for item in request.answers:
             if item.question and item.asked_at:
                 record_question(connection, request.chat_id, item.request_id,
-                                item.asked_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), item.question)
+                                item.asked_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), item.question,
+                                remember=not from_agent(connection, request.chat_id, item.question))
     _keep(bindings, request.chat_id, sources,
           [(item.request_id, item.text) for item in request.answers if item.text],
           whole_chat=not request.partial)

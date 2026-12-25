@@ -11,7 +11,8 @@ from .schemas_topics import KbTopicPaperRef
 
 #: ask: a one-time copy of a specialist answered. open: the way into a topic. peek: a specialist looked into
 #: the conversation with the main agent. The others change something and can be taken back.
-KbCallKind = Literal["ask", "open", "search", "add", "pin", "unpin", "archive", "restore", "peek"]
+KbCallKind = Literal["ask", "open", "search", "add", "pin", "unpin", "archive", "restore", "watch", "unwatch",
+                     "sort", "peek"]
 #: waiting: the user has to allow the paper catalogues first.
 KbCallState = Literal["running", "waiting", "done", "failed", "undone"]
 NOTE_TO_SPECIALIST_CHARS = 600
@@ -40,6 +41,17 @@ class KbCallAnswer(BaseModel):
     read: list[KbCallRead] = Field(default_factory=list)
 
 
+class KbCallSorted(BaseModel):
+    """What became of the papers the user went through."""
+
+    #: To go to Materials, and how many of them are there.
+    to_keep: KbCount
+    kept: KbCount
+    #: They could not be added and go on waiting.
+    failed: KbCount
+    removed: KbCount
+
+
 class KbExploreCall(BaseModel):
     id: KbEntityId
     chat_id: str
@@ -65,6 +77,9 @@ class KbExploreCall(BaseModel):
     act: Literal["start", "next", "correct"] = "start"
     #: search: the topic did not exist before.
     new_topic: bool = False
+    #: watch: how often.
+    every: Literal["week", "day"] | None = None
+    sorted: KbCallSorted | None = None
     paper: KbTopicPaperRef | None = None
     material_id: str | None = None
     can_undo: bool = False
@@ -95,6 +110,19 @@ class KbTopicNoteToSpecialist(KbContractRequest):
 class KbTopicHandoffCreate(KbTopicNoteToSpecialist):
     #: The conversation with the main agent the user comes from.
     chat_id: str = Field(min_length=1, max_length=200)
+
+
+class KbPaperRemoved(KbContractRequest):
+    work_id: KbEntityId
+    #: Why, for the trace in the dossier. Empty: the user's own choice without a word.
+    reason: str = Field(default="", max_length=400)
+
+
+class KbTopicSort(KbContractRequest):
+    #: The conversation of the topic, where the step stands.
+    chat_id: str = Field(min_length=1, max_length=200)
+    keep: list[KbEntityId] = Field(default_factory=list, max_length=100)
+    remove: list[KbPaperRemoved] = Field(default_factory=list, max_length=100)
 
 
 class KbTopicHandoffTaken(BaseModel):

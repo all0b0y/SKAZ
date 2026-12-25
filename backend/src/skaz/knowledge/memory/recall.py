@@ -20,6 +20,11 @@ CASES_CHARS = 2_400
 FITTING = 4
 #: A single shared word means something only if few records have it.
 RARE = 3
+#: Records looked at for a question, the best first.
+NEAR = 60
+#: What was worked out in a topic of Explore stays in its dossier. Its specialist answers for it.
+_NOT_A_TOPIC = ("NOT EXISTS (SELECT 1 FROM bb_chat_bindings t WHERE t.chat_id = e.chat_id"
+                " AND json_extract(t.scope, '$.kind') = 'topic')")
 
 
 def _hits(connection: sqlite3.Connection, table: str, wanted: Sequence[str]) -> list[int]:
@@ -84,7 +89,8 @@ def memory_block(connection: sqlite3.Connection, library: str, today: str, quest
         first = [fact for fact in facts if fact.kind == "rule" or fact.always]
         habits = [fact for fact in facts if fact.kind == "habit"]
         rest = [fact for fact in facts if fact not in first and fact.kind != "habit"]
-        solved = [one for one in episodes(connection, library, limit=200, where="e.outcome <> ''")
+        solved = [one for one in episodes(connection, library, limit=200,
+                                               where=f"e.outcome <> '' AND {_NOT_A_TOPIC}")
                   if one.chat_id != chat_id] if with_cases else []
         cases = _fill(map(case_line, solved), CASES_CHARS)
         room = BLOCK_CHARS - sum(len(line) + 1 for line in cases)
@@ -101,10 +107,11 @@ def memory_block(connection: sqlite3.Connection, library: str, today: str, quest
     fitting = [fact_line(fact) for fact in facts_by_id(
         connection, library, [key for key in _hits(connection, "memory_fact_fts", wanted)[:20]
                               if ("fact", key) not in shown])]
-    keys = [key for key in _hits(connection, "memory_episode_fts", wanted)[:20]
+    keys = [key for key in _hits(connection, "memory_episode_fts", wanted)[:NEAR]
             if ("episode", key) not in shown] if with_cases else []
     found = {one.id: one for one in episodes(
-        connection, library, limit=20, where=f"e.id IN ({','.join(map(str, keys))})")} if keys else {}
+        connection, library, limit=NEAR,
+        where=f"e.id IN ({','.join(map(str, keys))}) AND {_NOT_A_TOPIC}")} if keys else {}
     chats = [case_line(found[key]) for key in keys if key in found and found[key].chat_id != chat_id]
     parts += _section("May fit this question:", [*fitting[:FITTING], *chats[:FITTING]])
     if not parts:

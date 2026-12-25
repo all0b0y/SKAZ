@@ -22,6 +22,13 @@ export function useCalls(chatId: string | undefined) {
     const timer = setInterval(() => { if (!isPageHidden()) {invalidate(key(chatId));} }, 1200);
     return () => clearInterval(timer);
   }, [chatId, steps]);
+  // Papers the user kept are added one after another, without any answer on screen.
+  const adding = !!data?.some(call => call.kind === 'sort' && call.state === 'running');
+  useEffect(() => {
+    if (!chatId || !adding) {return;}
+    const timer = setTimeout(() => invalidate(key(chatId)), 1200);
+    return () => clearTimeout(timer);
+  }, [chatId, adding, data]);
   const mark = data?.map(call => call.id + call.state).join();
   const before = useRef<string>();
   useEffect(() => {
@@ -42,7 +49,7 @@ export async function changeCall(call: KbExploreCall, what: keyof typeof changes
   try {
     await changes[what](call.id);
     refreshTopics();
-    if (call.kind === 'add') {invalidate('materials');}
+    if (call.kind === 'add' || call.kind === 'sort') {invalidate('materials');}
   } catch (error) { report(error); }
   finally { invalidate(key(call.chat_id)); }
 }

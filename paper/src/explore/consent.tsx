@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Dialog, get, report, send } from '../core';
+import { Dialog, get, invalidate, report, send } from '../core';
 import type { KbScienceSettings } from '../types';
 
 type Question = { what: string; answer: (allowed: boolean) => void };
@@ -21,6 +21,7 @@ export function useConsent() {
     wait(true);
     try {
       await send<KbScienceSettings>('PUT', '/kb/settings/science', { enabled: true, consent: 'topics_dois_ids' });
+      invalidate('settings:science');
       close(true);
     } catch (error) { report(error); }
     finally { wait(false); }

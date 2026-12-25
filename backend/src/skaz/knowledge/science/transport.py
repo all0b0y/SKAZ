@@ -215,6 +215,8 @@ class ScienceTransport:
                         wait = await self._rate_limited(call, response, attempt, patience)
                     else:
                         await self._close(record_id, "failed", status)
+                        if key and status == 401:
+                            await disk_call(self.store.set_key_works, False)  # Settings says so
                         logger.warning(
                             "Science request failed: %s %s %s", call.provider, call.operation, status
                         )
@@ -227,6 +229,23 @@ class ScienceTransport:
                 raise ScienceUnavailable() from error
             await self.sleep(wait)
         raise ScienceUnavailable()  # pragma: no cover - the second 429 always raises
+
+    async def knows(self, key: str) -> bool | None:
+        """Whether OpenAlex knows this key: one free request. ``None``: it can't be asked now."""
+        call = Call("openalex", "metadata", f"{openalex.API}/works/{openalex.KNOWN_WORK}",
+                    KbSciencePayload(ids=[openalex.KNOWN_WORK]), params={"select": "id"})
+        try:
+            record_id = await self._open(call, None, key)
+        except ScienceStop:
+            return None
+        headers = {"Accept": call.accept, "User-Agent": USER_AGENT, "Authorization": f"Bearer {key}"}
+        try:
+            answer = await self.http.get(call.url, params=dict(call.params), headers=headers, timeout=TIMEOUT)
+        except httpx.HTTPError:
+            await self._close(record_id, "failed", None)
+            return None
+        await self._close(record_id, "succeeded" if answer.is_success else "failed", answer.status_code)
+        return True if answer.is_success else False if answer.status_code == 401 else None
 
     async def _read(self, response: httpx.Response) -> bytes:
         chunks: list[bytes] = []

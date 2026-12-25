@@ -1,5 +1,5 @@
 import type { KbFinding, KbSearch } from '../types';
-import { isAside } from './decide';
+import { isAside, isOpen } from './decide';
 
 /** Papers of one search that came to the screen together: one to start with and up to three beside it. */
 export interface Portion { n: number; at?: string; papers: ReadonlyArray<KbFinding> }
@@ -13,6 +13,12 @@ export function foldedUnder(items: ReadonlyArray<KbFinding>) {
     under.set(item.same_as, [...under.get(item.same_as) ?? [], item]);
   }
   return under;
+}
+
+/** Papers that wait for a decision and have a place of their own. */
+export function undecided(items: ReadonlyArray<KbFinding>) {
+  const shown = new Set(items.map(item => item.work.id));
+  return items.filter(item => isOpen(item) && !item.importing && !(item.same_as && shown.has(item.same_as)));
 }
 
 /** The first portion is there even when it is empty: the card of the search stands on it. A search of an earlier version has one. */

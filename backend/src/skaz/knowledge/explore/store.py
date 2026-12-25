@@ -425,6 +425,14 @@ class ExploreStore:
             ).fetchall()
         return [_finding(row) for row in rows]
 
+    def in_order(self, finding_ids: Sequence[str]) -> list[FindingRow]:
+        """Findings of different searches in the order "For you"."""
+        with self.db.read() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM explore_findings WHERE id IN ({_marks(finding_ids)})"
+                f" ORDER BY {_FOR_YOU} created_at, rowid", tuple(finding_ids)).fetchall()
+        return [_finding(row) for row in rows]
+
     def findings(
         self,
         *,
@@ -547,11 +555,14 @@ class ExploreStore:
                 (work_id, utc_now_ms()),
             )
 
-    def set_dismissed(self, work_id: str, dismissed: bool) -> None:
-        """For the paper, not one listing of it: every id it was found under changes together."""
+    def set_dismissed(self, work_id: str, dismissed: bool, *, topic_id: str | None = None, gist: str = "",
+                      reason: str = "") -> None:
+        """For the paper, not one listing of it: every id it was found under changes together. The topic, the
+        gist and the reason stay with the id it was removed by: that is the trace the dossier shows."""
         now = utc_now_ms()
         with self.db.write() as connection:
             papers = self._same_paper(connection, work_id)
+            papers[work_id] = {**papers[work_id], "gist": gist}
             connection.executemany(
                 "INSERT INTO explore_work_states(work_id, seen_at, dismissed_at, paper_json)"
                 " VALUES (?, ?, ?, ?) ON CONFLICT(work_id) DO UPDATE SET"
@@ -562,6 +573,9 @@ class ExploreStore:
                     for wid, trace in papers.items()
                 ],
             )
+            connection.execute(
+                "UPDATE explore_work_states SET topic_id = ?, reason = ? WHERE work_id = ?",
+                (topic_id, reason or None, work_id) if dismissed else (None, None, work_id))
 
     @staticmethod
     def _traces(connection: sqlite3.Connection, where: str) -> dict[str, dict[str, Any]]:

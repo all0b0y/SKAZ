@@ -10,10 +10,11 @@ import type { DecisionChoice } from './data';
 import { Decision, isAside } from './decide';
 import type { Decide } from './decide';
 import { titleHead } from './names';
+import { KeyOffer } from './KeyOffer';
 import { openPaper } from './panes';
 import { foldedUnder, portionsOf } from './portions';
 import type { Portion } from './portions';
-import { brief, enough, progress } from './progress';
+import { arxivOnly, brief, enough, progress } from './progress';
 import { Steps, Stopped } from './Steps';
 import { dropCorrection, nextPapers, refreshTopics } from './topics';
 
@@ -61,7 +62,7 @@ export const byline = ({ work }: KbFinding) => {
 
 type Papers = { items: ReadonlyArray<KbFinding>; current?: string; decide: Decide; open: (workId: string) => void };
 /** Papers with the idea of the one above them. They take no place of their own. */
-function Same({ papers: folded, decide, open }: Pick<Papers, 'decide' | 'open'> & { papers: ReadonlyArray<KbFinding> }) {
+export function Same({ papers: folded, decide, open }: Pick<Papers, 'decide' | 'open'> & { papers: ReadonlyArray<KbFinding> }) {
   const [first] = folded;
   if (!first) {return <></>;}
   return <details className="x-same"><summary><Icon name="layers"/>
@@ -163,12 +164,13 @@ export function SearchCard({ search, portion, items, current, decide, allow, ope
     finally { wait(false); }
   }
   return <section className="x-find" data-run={search.id} aria-label={'Search: ' + search.query}>
-    <header className="x-find__h"><Icon name="search"/><span className="t">{search.query}</span>
+    <header className="x-find__h"><Icon name={search.watch ? 'bell-ring' : 'search'}/><span className="t">{search.watch ? 'New while watching' : search.query}</span>
       {active && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void pause()}><Icon name="pause"/>Pause</button>}
       <button type="button" className="ib sm x-find__s" aria-label="Steps of the search" data-tip="Steps of the search" aria-expanded={steps} onClick={() => showSteps(!steps)}><Icon name="chevron-down"/></button></header>
     {!stopped && !(active && steps) && <p className="x-find__n" role={active ? 'status' : undefined}>{line(search, run, active, { shown, aside })}</p>}
     {active && run && !steps && <span className="x-runc__p" aria-hidden="true">{progress(run).map(step => <i key={step.id} data-state={step.state}/>)}</span>}
     {steps && (run ? <div className="x-work"><Steps run={run}/></div> : <AnimalLoader size="inline"/>)}
+    {!active && !stopped && arxivOnly(search.rounds) && <p className="x-yn" data-note="arxiv"><Icon name="info"/><span>OpenAlex did not answer, so this is from arXiv only.</span><KeyOffer/></p>}
     <Corrections run={run ?? search} open={active || !!stopped}/>
     {active && steps && !(run?.notes?.length) && <p className="x-yn"><Icon name="pencil"/><span>You can correct it while it works, for example «skip surveys».</span></p>}
     {stopped && <Stopped run={run} busy={busy} resume={choice => void resume(choice)}/>}

@@ -231,7 +231,7 @@ test('offline Explore consent, a paused search in its topic, continuation and Ad
   const topic = (await read<KbTopics>(page, '/kb/explore/topics')).items.find(item => item.title === 'Blue light');
   if (!topic) {throw new Error('Missing seeded topic');}
   const at = '/kb/explore/topics/' + topic.id;
-  const sample = {page:await read<KbTopicPage>(page, at), papers:(await read<KbTopicPapers>(page, at + '/papers')).items,
+  const sample = {page:await read<Omit<KbTopicPage,'notes'>>(page, at), papers:(await read<KbTopicPapers>(page, at + '/papers')).items,
     chat:await read<KbTopicChat>(page, at + '/chat', 'POST'), main:await read<KbTopicChat>(page, '/kb/explore/chat', 'POST')};
   const chats = await Promise.all([sample.chat, sample.main].map(async ({chat_id}) => [chat_id, await read<{id:string}>(page, '/kb/chats/' + chat_id)] as const));
   const text = 'Offline plant observations';

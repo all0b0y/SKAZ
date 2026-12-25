@@ -122,7 +122,7 @@ class KbSearchRound(BaseModel):
     found: int
     done: bool
     #: Catalogues that did not answer. The search went on without them.
-    silent: list[Literal["arxiv"]] = Field(default_factory=list)
+    silent: list[Literal["openalex", "arxiv"]] = Field(default_factory=list)
 
 
 class KbSearchNote(BaseModel):
@@ -247,6 +247,8 @@ class KbSearch(BaseModel):
     id: KbEntityId
     name: str
     owner: Literal["explore", "weekly"]
+    #: SKAZ started it by itself, because the user watches the topic.
+    watch: bool = False
     origin: KbFindingOrigin
     area_id: KbEntityId | None
     query: str
