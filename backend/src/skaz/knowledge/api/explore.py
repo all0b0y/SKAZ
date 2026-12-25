@@ -22,6 +22,7 @@ from .schemas_explore import (
     KbFunnelRun,
     KbFunnelStart,
     KbSearch,
+    KbSearchCorrection,
     KbSearches,
     KbSearchPlan,
     KbSearchPlanRequest,
@@ -63,6 +64,17 @@ async def resume(run_id: EntityPath, body: KbContinue, service: ServiceDep) -> K
 @router.post("/explore/runs/{run_id}/cancel", response_model=KbFunnelRun)
 async def cancel(run_id: EntityPath, service: ServiceDep) -> KbFunnelRun:
     return await service.cancel(run_id)
+
+
+@router.post("/explore/runs/{run_id}/notes", response_model=KbFunnelRun)
+async def correct(run_id: EntityPath, body: KbSearchCorrection, service: ServiceDep) -> KbFunnelRun:
+    """A correction of the user while the search works. What was compared stays."""
+    return await service.correct(run_id, body)
+
+
+@router.delete("/explore/runs/{run_id}/notes/{note_id}", response_model=KbFunnelRun)
+async def drop_note(run_id: EntityPath, note_id: EntityPath, service: ServiceDep) -> KbFunnelRun:
+    return await service.drop_note(run_id, note_id)
 
 
 @router.get("/explore/jobs", response_model=KbJobs)

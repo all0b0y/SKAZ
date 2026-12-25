@@ -371,6 +371,34 @@ async def test_per_second_429_waits_once_then_asks_again(
     assert [r.outcome for r in (await gateway.journal()).records] == ["succeeded", "rate_limited"]
 
 
+async def test_a_busy_catalogue_is_waited_for_by_a_search_and_is_not_called_a_spent_day(
+    gateway: ScienceGateway, bases: Bases, sleeps: list[float]
+) -> None:
+    await enable(gateway)
+    busy = status(429, **{"Retry-After": "30"})
+    bases.on("api.openalex.org", "/works", [busy, ok_json(fixture_json("openalex_list.json")), busy, busy])
+    found = await gateway.search(search("agents"), run_id="job-1")
+    assert len(found.works) == 2 and sleeps == [30.0]
+    # It waits once. After that the search stands still for half a minute and not until tomorrow.
+    with pytest.raises(ScienceUnavailable) as stop:
+        await gateway.search(search("tools"), run_id="job-1")
+    assert stop.value.retry_at == NOW + timedelta(seconds=30) and sleeps == [30.0, 30.0]
+    sent = len(bases.requests)
+    with pytest.raises(ScienceUnavailable):
+        await gateway.citing(["W1"])
+    assert len(bases.requests) == sent
+
+
+async def test_an_answer_in_a_chat_does_not_hang_on_a_busy_catalogue(
+    gateway: ScienceGateway, bases: Bases, sleeps: list[float]
+) -> None:
+    await enable(gateway)
+    bases.on("api.openalex.org", "/works", status(429, **{"Retry-After": "30"}))
+    with pytest.raises(ScienceUnavailable) as stop:
+        await gateway.search(search("agents"))
+    assert stop.value.retry_at == NOW + timedelta(seconds=30) and sleeps == []
+
+
 async def test_provider_failure_is_honest_and_journalled(gateway: ScienceGateway, bases: Bases) -> None:
     await enable(gateway)
     bases.on("api.openalex.org", "/works", status(503))

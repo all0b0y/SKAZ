@@ -196,7 +196,7 @@ async def test_from_chat_saves_works_forget_material_clears_finding_and_filters_
     mid = mat.manifest.id
 
     work = _work("W-crossref-1", "Crossref Result")
-    monkeypatch.setattr(funnel, "_science_enabled", lambda: asyncio.sleep(0, result=True))
+    monkeypatch.setattr(funnel, "science_enabled", lambda: asyncio.sleep(0, result=True))
     await funnel.from_chat("chat-x", "ws-x", "query", [work])
     assert runtime.kb_science.store.work("W-crossref-1") is not None
 

@@ -300,11 +300,14 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'GET', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}(?:\/papers)?$/ },
   { method: 'PUT', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}$/ },
   { method: 'DELETE', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}$/ },
-  { method: 'POST', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/(?:merge|chat|notes)$/ },
+  { method: 'POST', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/(?:merge|chat|notes|next)$/ },
   { method: 'PUT', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/notes\/[a-zA-Z0-9_-]{1,128}$/ },
   { method: 'DELETE', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/notes\/[a-zA-Z0-9_-]{1,128}$/ },
   { method: 'POST', pattern: /^\/kb\/explore\/topics\/[a-zA-Z0-9_-]{1,128}\/notes\/[a-zA-Z0-9_-]{1,128}\/restore$/ },
   { method: 'POST', pattern: /^\/kb\/explore\/chat$/ },
+  // The user's own words for a search that is at work, and the way back.
+  { method: 'POST', pattern: /^\/kb\/explore\/runs\/[a-zA-Z0-9_-]{1,128}\/notes$/ },
+  { method: 'DELETE', pattern: /^\/kb\/explore\/runs\/[a-zA-Z0-9_-]{1,128}\/notes\/[a-zA-Z0-9_-]{1,128}$/ },
   // Steps of its agent: the cards with Undo, and the notes it writes for the specialists.
   { method: 'GET', pattern: /^\/kb\/explore\/calls$/ },
   { method: 'POST', pattern: /^\/kb\/explore\/calls\/[a-zA-Z0-9_-]{1,128}\/(?:undo|save|run|take)$/ },

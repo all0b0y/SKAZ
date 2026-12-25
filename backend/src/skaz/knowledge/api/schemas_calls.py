@@ -61,6 +61,8 @@ class KbExploreCall(BaseModel):
     #: open: other topics the user may have meant.
     others: list[KbEntityId] = Field(default_factory=list)
     run_id: KbEntityId | None = None
+    #: search: started one, went on with the next papers, or corrected the one that runs.
+    act: Literal["start", "next", "correct"] = "start"
     #: search: the topic did not exist before.
     new_topic: bool = False
     paper: KbTopicPaperRef | None = None

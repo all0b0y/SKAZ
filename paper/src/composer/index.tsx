@@ -14,7 +14,7 @@ import { Mentions, Mirror } from './Mentions'
 import { Auth, ChoiceLabel, Picker, usePicker } from './Picker'
 import { Plan, usePlan } from './Plan'
 import { selectionPrompt } from './selection'
-import { chatCommands, FIND } from './commands'
+import { chatCommands, FIND, LONGEST_NOTE } from './commands'
 import type { ChatCommand } from './commands'
 import { Slash, Tools } from './Tools'
 import { ToolSetup } from './ToolSetup'
@@ -336,14 +336,19 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     if (!compacting) {void compactChat(chat.id)}
   }
   const finder = beside?.find
-  /** The words of the field go to a search instead of the agent. They stay in it when the search did not start. */
-  const findPapers = async (words: string) => {
-    const query = words.trim() || finder?.usual
-    if (!finder || finder.busy) {return}
-    if (!query) {field.current?.focus();toast('Write what to look for');return}
+  const [finding,find] = useState(false)
+  /** The words of the field go to a search instead of the agent. They stay in it when nothing came of it. */
+  const findPapers = async (words: string, correct?: (text: string) => Promise<boolean>) => {
+    const query = words.trim() || (correct ? '' : finder?.usual)
+    if (!finder || finder.busy || finding) {return}
+    if (!query) {field.current?.focus();toast(correct ? 'Write what to change in the search' : 'Write what to look for');return}
+    if (correct && query.length > LONGEST_NOTE) {toast('Make it shorter: up to ' + LONGEST_NOTE + ' characters.');return}
     const value = store.read().current
     close()
-    if (await finder.start(query) && store.read().current === value) {setDraft({...blank,refs:value.refs})}
+    find(true)
+    try {
+      if (await (correct ?? finder.start)(query) && store.read().current === value) {setDraft({...blank,refs:value.refs})}
+    } finally {find(false)}
   }
   const choose = (item:Item) => {
     if (!mention) {return}
@@ -718,8 +723,9 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
           <Icon name="focus"/><span>{focus.label}</span></button>
         <button type="button" className="cmp-skills" data-act="skills" aria-expanded={open?.name === 'tools'} aria-haspopup="dialog" onClick={e => toggle('tools',e.currentTarget)}><Icon name="wrench"/><span>Tools</span></button>
         <span className="sp"/>
-        {finder && <button type="button" className="cmp-skills cmp-find" data-act="x-find" disabled={finder.busy}
-          data-tip={hasText || finder.usual ? 'Look in science catalogues' : 'Write what to look for'} onClick={() => void findPapers(draft.text)}><Icon name="search"/><span>Find papers</span></button>}
+        {finder && <button type="button" className="cmp-skills cmp-find" data-act={finder.correct ? 'x-correct' : 'x-find'} disabled={finder.busy || finding}
+          data-tip={finder.correct ? 'Change the search that is at work' : hasText || finder.usual ? 'Look in science catalogues' : 'Write what to look for'}
+          onClick={() => void findPapers(draft.text,finder.correct)}><Icon name={finder.correct ? 'pencil' : 'search'}/><span>{finder.correct ? 'Correct the search' : 'Find papers'}</span></button>}
         {!home && latest('bar')}
         <button type="button" className="pk-btn" data-act="picker" aria-expanded={open?.name === 'picker'} aria-haspopup="dialog" aria-label="Agent, model and reasoning" data-tip={picker.via} onClick={e => toggle('picker',e.currentTarget)}>
           <ChoiceLabel picker={picker}/></button>

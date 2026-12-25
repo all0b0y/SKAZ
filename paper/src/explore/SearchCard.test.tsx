@@ -1,16 +1,18 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { Fragment } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { KbFinding, KbFunnelRun, KbSearch } from '../types';
 import type { Decide } from './decide';
-import { SearchCard } from './SearchCard';
+import { searchCards } from './SearchCard';
 
 const api = vi.hoisted(() => ({
   go: vi.fn(), get: vi.fn(), send: vi.fn(() => Promise.resolve({})), invalidate: vi.fn(), report: vi.fn(), toast: vi.fn(),
+  next: vi.fn(() => Promise.resolve()), drop: vi.fn(() => Promise.resolve()),
   run: undefined as KbFunnelRun | undefined,
 }));
 vi.mock('../core', () => ({ ...api, Icon: () => null, useData: (key: string | null) => ({ data: key?.startsWith('explore:run:') ? api.run : undefined, reload: vi.fn() }) }));
 vi.mock('../shared/AnimalLoader', () => ({ AnimalLoader: () => <i className="animal-loader"/> }));
-vi.mock('./topics', () => ({ refreshTopics: vi.fn() }));
+vi.mock('./topics', () => ({ refreshTopics: vi.fn(), nextPapers: api.next, dropCorrection: api.drop }));
 vi.mock('./ChatPapers', () => ({ CheckActions: ({ check }: { check: (choice: string) => void }) =>
   <button type="button" onClick={() => check('download_local')}>Choose</button> }));
 
@@ -38,18 +40,43 @@ const paper = (n: number, changes: Partial<KbFinding> = {}): KbFinding => ({
 const decide: Decide = { busy: new Set(), add: vi.fn(), skip: vi.fn(), restore: vi.fn() };
 const open = vi.fn();
 const allow = vi.fn(() => Promise.resolve(true));
-const show = (changes: Partial<KbSearch>, items: Array<KbFinding> = []) =>
-  render(<SearchCard search={{ ...search, ...changes }} items={items} decide={decide} allow={allow} open={open}/>);
+const page = (searches: Array<KbSearch>, items: Array<KbFinding> = []) => render(<>{searchCards({ topicId: 'topic', searches, items, decide, allow, open })
+  .map(card => <Fragment key={card.key}>{card.node}</Fragment>)}</>);
+const show = (changes: Partial<KbSearch>, items: Array<KbFinding> = []) => page([{ ...search, ...changes }], items);
 beforeEach(() => { vi.clearAllMocks(); api.run = undefined; });
 
-it('shows the live step and its count while the search works', () => {
-  api.run = run;
+it('tells the step in one line and opens all of them with the words that left', () => {
+  api.run = { ...run, rounds: [
+    { kind: 'words', terms: ['blue light', 'melatonin'], found: 90, done: true, silent: ['arxiv'] },
+    { kind: 'words', terms: ['evening lamps'], found: 20, done: true }, { kind: 'citations', terms: [], found: 10, done: true }] };
   const view = show({ state: 'running' });
   expect(screen.getByText('Blue light')).toBeTruthy();
-  expect(screen.getByRole('status').querySelector('[aria-current=step]')?.textContent).toBe('Checking which papers fit12 of 40');
+  expect(screen.getByRole('status').textContent).toBe('Keeping what is on topic · 12 of 40');
+  expect(view.container.querySelectorAll('.x-runc__p i')).toHaveLength(4);
+  fireEvent.click(screen.getByLabelText('Steps of the search'));
+  expect(view.container.querySelector('[aria-current=step]')?.textContent).toBe('Keeping what is on topic12 of 40');
+  expect([...view.container.querySelectorAll('.x-words span')].map(word => word.textContent)).toEqual(['blue light', 'melatonin', 'evening lamps']);
+  expect(screen.getByText('+90').parentElement?.textContent).toBe('First words +90 · arXiv did not answer');
+  // The open list says where the search is, so the line above it is gone.
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByText('+10').parentElement?.textContent).toContain('Citations of the closest papers');
   expect(view.container.querySelectorAll('.animal-loader')).toHaveLength(1);
   fireEvent.click(screen.getByText('Pause'));
   expect(api.send).toHaveBeenCalledWith('POST', '/kb/explore/runs/run/pause');
+});
+
+it('keeps a correction in the card, with Undo only while it can still change the search', () => {
+  const notes = [{ id: 'note', text: 'skip surveys' }];
+  api.run = { ...run, notes };
+  const view = show({ state: 'running' });
+  expect(screen.getByText('Your note: skip surveys')).toBeTruthy();
+  fireEvent.click(screen.getByText('Undo'));
+  expect(api.drop).toHaveBeenCalledWith('run', 'note');
+  view.unmount();
+  api.run = undefined;
+  show({ notes });
+  expect(screen.getByText('Your note: skip surveys')).toBeTruthy();
+  expect(screen.queryByText('Undo')).toBeNull();
 });
 
 it('continues a paused search, and asks for a model only when the service needs one', async () => {
@@ -74,6 +101,52 @@ it('starts with one paper, puts three beside it and hides the rest until asked',
   fireEvent.click(screen.getByText('2 more from this search'));
   fireEvent.click(screen.getByText('Paper 6'));
   expect(open).toHaveBeenCalledWith('w6');
+});
+
+it('shows a later portion where it was asked for, with one way to more papers under the last', async () => {
+  const view = show({ waiting: 1, created_at: '2026-12-24T10:00:00Z' }, [paper(1, { portion: 1 }), paper(2, { portion: 1 }),
+    paper(3, { portion: 2, brought_at: '2026-12-24T11:00:00Z' })]);
+  const cards = [...view.container.querySelectorAll('.x-find')];
+  expect(cards.map(card => card.querySelector('.x-main__t')?.textContent)).toEqual(['Paper 1', 'Paper 3']);
+  expect(cards.map(card => card.querySelectorAll('[data-act=x-next]').length)).toEqual([0, 1]);
+  expect(screen.getByText('1 more waits')).toBeTruthy();
+  fireEvent.click(screen.getByText('Next papers'));
+  await vi.waitFor(() => expect(api.next).toHaveBeenCalledWith('topic'));
+  expect(allow).not.toHaveBeenCalled();
+});
+
+it('goes wider after the fifteen compared papers and does not call that search paused', async () => {
+  api.run = { ...run, state: 'paused', stop_reason: 'budget' };
+  show({ state: 'paused', stop_reason: 'budget' }, [paper(1, { portion: 1 })]);
+  expect(screen.queryByText(/Search paused/)).toBeNull();
+  expect(screen.getByText('Looked through 120 papers, 12 on topic. Of the closest, 5 were new to you.')).toBeTruthy();
+  fireEvent.click(screen.getByText('Search wider'));
+  await vi.waitFor(() => expect(api.next).toHaveBeenCalledWith('topic'));
+  expect(allow).toHaveBeenCalled();
+});
+
+it('offers nothing more while a search works or waits for the user', () => {
+  api.run = run;
+  const view = show({ state: 'running', waiting: 3 }, [paper(1)]);
+  expect(screen.queryByText('Next papers')).toBeNull();
+  view.unmount();
+  api.run = { ...run, state: 'paused', stop_reason: 'user_pause' };
+  show({ state: 'paused', stop_reason: 'user_pause' });
+  expect(screen.queryByText('Search wider')).toBeNull();
+});
+
+it('folds papers with the same idea under the first one', () => {
+  const view = show({}, [paper(1, { portion: 1 }), paper(2, { same_as: 'w1' }), paper(3, { same_as: 'w1' }), paper(4, { same_as: 'gone', portion: 1 }), paper(5, { same_as: 'w4' })]);
+  expect(view.container.querySelectorAll('.x-px > .x-near > li')).toHaveLength(1);
+  expect(screen.getByText('2 more about the same').closest('details')?.textContent).toContain('Paper 3');
+  expect(screen.getByText(/One more about the same/).textContent).toContain('Paper 5');
+});
+
+it('leads to a paper that another topic shows', () => {
+  show({ elsewhere: [{ work_id: 'w9', title: 'Paper 9', topic_id: 'sleep', topic_title: 'Sleep' }] });
+  expect(screen.getByText(/Also on this question, in «Sleep»/)).toBeTruthy();
+  fireEvent.click(screen.getByText('Paper 9'));
+  expect(api.go).toHaveBeenCalledWith('explore', { t: 'sleep' });
 });
 
 it('leaves out papers of other searches and those set aside, and says when nothing is left', () => {

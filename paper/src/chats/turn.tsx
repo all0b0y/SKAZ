@@ -121,6 +121,7 @@ const TOOL_ICON: ReadonlyArray<[string, string]> = [
   ['skaz_topic_action', 'list-checks'],
   ['skaz_ask_specialist', 'message-circle'],
   ['skaz_open_topic', 'arrow-right'],
+  ['skaz_topic_search', 'search'],
   ['skaz_agent_chat', 'eye'],
   ['skaz_list_materials', 'file-text'],
   ['skaz_list_folders', 'folder'],

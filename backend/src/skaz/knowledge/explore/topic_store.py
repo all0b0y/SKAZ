@@ -23,15 +23,15 @@ from ..api.schemas_topics import (
 from ..errors import KnowledgeError, NotFound
 from ..ids import new_id, utc_now_ms
 from ..store.database import KnowledgeDatabase
-from .store import _FOR_YOU, FindingRow, _finding
+from .store import _FOR_YOU, READABLE, FindingRow, _finding
 from .topic_rules import live_topic, rename_topic
 
 #: A dossier is one page. Lines above this are merged or removed first.
 MAX_NOTES = 60
 #: Papers behind the charts of the entrance. Older ones would not change what the charts say.
 MAX_OVERVIEW = 1_500
-#: Findings that count as papers of a topic: fresh for the wiki and with something to read.
-_SHOWN = "f.label != 'covered' AND coalesce(json_extract(f.details_json, '$.no_text'), 0) = 0"
+#: Findings that count as papers of a topic: fresh for the wiki, with something to read, and shown already.
+_SHOWN = f"f.label != 'covered' AND {READABLE}"
 _ADDED = ("EXISTS (SELECT 1 FROM explore_findings a JOIN materials m ON m.id = a.material_id"
           " WHERE a.work_id = f.work_id)")
 _PAPERS = f"""
@@ -101,7 +101,7 @@ class TopicStore:
             )}
             runs: dict[str, list[sqlite3.Row]] = {}
             for row in connection.execute(
-                "SELECT r.topic_id, j.state, j.updated_at,"
+                "SELECT r.topic_id, j.state, j.stop_reason, j.updated_at,"
                 " coalesce(json_extract(j.counters_json, '$.checked'), 0) AS found"
                 " FROM explore_runs r JOIN explore_jobs j ON j.id = r.id WHERE r.topic_id IS NOT NULL"
                 " ORDER BY j.created_at DESC, r.rowid DESC"
@@ -159,7 +159,8 @@ class TopicStore:
     def _view(row: sqlite3.Row, papers: sqlite3.Row | None, runs: Sequence[sqlite3.Row],
               asked: str | None) -> KbTopic:
         states = {str(run["state"]) for run in runs}
-        newest = str(runs[0]["state"]) if runs else ""
+        # A search that has compared its fifteen papers is over until the user asks for more.
+        newest = "" if not runs or runs[0]["stop_reason"] == "budget" else str(runs[0]["state"])
         state: KbTopicState = "searching" if states & {"queued", "running"} else (
             "paused" if newest == "paused" else "failed" if newest == "error" else "idle")
         stamps = [_when(stamp) for stamp in (row["updated_at"], asked, *(run["updated_at"] for run in runs))

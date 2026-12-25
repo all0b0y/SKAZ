@@ -158,7 +158,7 @@ async def test_five_fit_choices_in_one_call_and_rank_before_pagination(parts: Si
     parts.science.search_works = [work(index) for index in range(5)]
     run = await run_to_end(parts, KbFunnelStart(query="topic", channels=["search"]))
     assert len(calls) == 1 and len(calls[0]) == 5
-    assert all(list(q.options) == ["5", "4", "3", "2", "1"] for q in calls[0])
+    assert all(list(q.options) == ["1", "2", "3", "4", "5"] for q in calls[0])
     for index, fit in enumerate(scores):
         decision = json.loads(parts.jobs.result(run.id, f"work-{index}", "decision"))
         assert decision["fit"] == fit and decision["on_topic"] == (fit >= 3)

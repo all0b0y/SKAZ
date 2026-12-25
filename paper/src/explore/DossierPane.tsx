@@ -39,8 +39,10 @@ function Line({ topicId, note, editing, open }: { topicId: string; note: KbTopic
       toast('Line changed', 'ok', { label: 'Undo', onClick: () => restoreNote(topicId, note.id) });
     }}/><button type="button" className="ib sm" aria-label={'Remove «' + note.text + '»'} data-tip="Remove" onClick={() => void removeNote(topicId, note).catch(report)}><Icon name="trash-2"/></button></li>;
   }
-  return <li><span>{note.text}</span>{note.papers.map(paper => <button type="button" className="x-name" key={paper.work_id} title={paper.title}
-    onClick={() => open(paper.work_id)}><span>{titleHead(paper.title)}</span></button>)}</li>;
+  const named = (papers: KbTopicNote['papers']) => papers.map(paper => <button type="button" className="x-name" key={paper.work_id} title={paper.title}
+    onClick={() => open(paper.work_id)}><span>{titleHead(paper.title)}</span></button>);
+  return <li><span>{note.text}</span>{named(note.papers)}
+    {!!note.also?.length && <details className="x-also"><summary>{note.also.length} more about the same</summary>{named(note.also)}</details>}</li>;
 }
 
 function NewLine({ topicId, kind }: { topicId: string; kind: KbTopicNote['kind'] }) {

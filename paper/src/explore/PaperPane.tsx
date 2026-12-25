@@ -12,10 +12,10 @@ import type { useQuestion } from './questions';
 const against: Record<KbThesis['label'], string> = {
   new: 'New to your wiki', extends: 'Adds to your wiki', contradicts: 'Disagrees with your wiki', branch: 'A side branch', covered: 'Already in your wiki',
 };
-type Props = { item: KbFinding; decide: Decide; close: () => void; ask: ReturnType<typeof useQuestion>; asked: () => void };
+type Props = { item: KbFinding; same?: KbFinding; open: (workId: string) => void; decide: Decide; close: () => void; ask: ReturnType<typeof useQuestion>; asked: () => void };
 
 /** One paper beside the conversation. What the paper says and what SKAZ concluded stand apart. */
-export function PaperPane({ item, decide, close, ask, asked }: Props) {
+export function PaperPane({ item, same, open, decide, close, ask, asked }: Props) {
   const { work } = item;
   const url = external(work, item.read_url);
   const name = shortName(work.title) ?? work.title;
@@ -32,6 +32,7 @@ export function PaperPane({ item, decide, close, ask, asked }: Props) {
         {url && <button type="button" className="btn line sm" data-act="x-external" data-id={item.id}
           onClick={() => window.open(url.href, '_blank', 'noopener,noreferrer')}>{url.hostname}<Icon name="arrow-up-right"/></button>}</div>
       <p className="x-why"><Icon name="sparkles"/>{item.origin.note || item.reason}</p>
+      {same && <p className="x-why"><Icon name="layers"/><span>The same idea as <button type="button" className="x-lnk" onClick={() => open(same.work.id)}>{same.work.title}</button></span></p>}
       <div className="x-q4">{QUESTIONS.map(([kind, label]) => <button type="button" key={kind} data-act="x-ask" data-q={kind} onClick={() => put(ask(kind, name))}><span>{label}</span><Icon name="arrow-right"/></button>)}</div>
       <h3>What the paper says</h3>
       <p className="x-abs">{work.abstract ?? 'The catalogue has no abstract for this paper.'}</p>

@@ -102,6 +102,8 @@ def note_line(note: KbTopicNote) -> dict[str, Any]:
                             "date": f"{note.created_at:%Y-%m-%d}"}
     if note.papers:
         line["papers"] = [{"work_id": paper.work_id, "title": paper.title} for paper in note.papers]
+    if note.also:
+        line["same_idea_in"] = [paper.title for paper in note.also]
     return line
 
 
@@ -115,6 +117,8 @@ def paper_line(paper: KbFinding) -> dict[str, Any]:
         line["new_for_the_wiki"] = paper.new_line
     if paper.material_id:
         line["material_id"] = paper.material_id
+    if paper.same_as:
+        line["same_idea_as"] = paper.same_as
     return line
 
 
@@ -168,7 +172,8 @@ class ExploreTools:
         papers = [paper_line(paper) for paper in self.desk.paper_views(page.topic.id, args.papers)]
         shown = papers[args.offset : args.offset + PAPERS_AT_ONCE]
         searches = [{"request": item.query or item.name, "terms": item.terms, "state": item.state,
-                     "looked_at": item.found, "on_topic": item.fit, "date": f"{item.created_at:%Y-%m-%d}"}
+                     "looked_at": item.found, "on_topic": item.fit, "papers_waiting": item.waiting,
+                     "date": f"{item.created_at:%Y-%m-%d}"}
                     for item in page.searches[:10]]
         return {"status": "ok", **topic_line(page.topic), "dossier": [note_line(note) for note in page.notes],
                 "recent_searches": searches, "paper_list": shown, "papers_listed": len(papers),

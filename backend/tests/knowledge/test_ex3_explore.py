@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from skaz.knowledge.api.contract_routes import ContractFailure
-from skaz.knowledge.api.schemas_explore import KbFinding, KbFunnelStart, KbSearchRename
+from skaz.knowledge.api.schemas_explore import KbFinding, KbFunnelStart, KbSearchPlanItem, KbSearchRename
 from skaz.knowledge.api.schemas_explore_common import KbPublicationUpdate
 from skaz.knowledge.api.schemas_science import KbScienceText, KbScienceWork
 from skaz.knowledge.errors import NotFound
@@ -106,7 +106,9 @@ async def test_not_for_me_covers_every_listing_of_the_paper(parts: SimpleNamespa
         paper(3, arxiv_id="2401.01234"),
         paper(4),
     ]
-    run = await run_to_end(parts, KbFunnelStart(query="agents", channels=["search"]))
+    # Searches of earlier versions kept every record. One in rounds joins them, see test_explore_rounds.
+    plan = [KbSearchPlanItem(area_id=None, label="agents", terms=["agents"])]
+    run = await run_to_end(parts, KbFunnelStart(query="agents", plan=plan, channels=["search"]))
     by_work = {f.work.id: f for f in await page(parts, run.id)}
     assert len(by_work) == 4
     await parts.funnel.dismiss(by_work["work-2"].id)

@@ -1,4 +1,4 @@
-"""Rows of ``explore_calls``: the main agent's memory of whom it called and what it got."""
+"""Rows of ``explore_calls``: what the agents of Explore did. The main agent's own are also its memory."""
 from __future__ import annotations
 
 import json
@@ -48,7 +48,7 @@ class Call:
         return self.state == "done" and self.kind in CHANGES and not self.details.get("lasting")
 
     def view(self) -> KbExploreCall:
-        names = ("in_a_row", "go", "others", "run_id", "new_topic", "paper", "material_id")
+        names = ("in_a_row", "go", "others", "run_id", "act", "new_topic", "paper", "material_id")
         return KbExploreCall(
             id=self.id, chat_id=self.chat_id, kind=self.kind, state=self.state, topic_id=self.topic_id,
             topic_title=self.title, text=self.text, created_at=self.created_at,  # type: ignore[arg-type]
@@ -108,9 +108,11 @@ class CallStore:
         return self._read("c.chat_id = ? AND c.request_id = ?", (chat_id, request_id))
 
     def latest(self, limit: int) -> list[Call]:
-        """The newest steps in every conversation with the main agent whose topic is still there."""
-        return self._read("c.state = 'done' AND c.kind != 'peek' AND t.id IS NOT NULL", (),
-                          "c.rowid DESC", limit)
+        """The newest steps of the main agent whose topic is still there. A specialist's own are not."""
+        return self._read(
+            "c.state = 'done' AND t.id IS NOT NULL AND EXISTS (SELECT 1 FROM bb_chat_bindings b"
+            " WHERE b.chat_id = c.chat_id AND json_extract(b.scope, '$.kind') = 'explore')", (),
+            "c.rowid DESC", limit)
 
     def in_a_row(self, chat_id: str, topic_id: str) -> int:
         """Questions to one specialist without another topic or a move in between."""
@@ -123,6 +125,10 @@ class CallStore:
         return count
 
     # -- notes to a specialist -------------------------------------------------------------------------
+
+    def is_note(self, chat_id: str, text: str) -> bool:
+        with self.db.read() as connection:
+            return from_agent(connection, chat_id, text)
 
     def handoffs(self, topic_id: str) -> list[KbTopicHandoff]:
         """Notes the specialist received or is about to receive. An offer that was not taken is none."""

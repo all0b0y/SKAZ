@@ -2,10 +2,21 @@
 
 from __future__ import annotations
 
+import json
+import logging
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+
+from skaz.knowledge.agents.engine import AgentEvent, AgentTurn, Completed, TextDelta
 from skaz.knowledge.api.schemas_explore import KbThesis
 from skaz.knowledge.api.schemas_explore_common import KbExplorePageRef
 from skaz.knowledge.explore.novelty import (
+    AgentNoveltyChecker,
     Claim,
+    NoveltyUnavailable,
     build_prompt,
     finding_label,
     keywords,
@@ -83,3 +94,59 @@ def test_keywords_skip_short_and_common_words() -> None:
         "augmented",
         "agents",
     ]
+
+
+class Answers:
+    """An agent that gives these answers one after another and keeps what it was asked."""
+
+    id = "opencode"
+
+    def __init__(self, *texts: str) -> None:
+        self.texts, self.turns = list(texts), list[AgentTurn]()
+
+    async def run(self, turn: AgentTurn) -> AsyncIterator[AgentEvent]:
+        self.turns.append(turn)
+        yield TextDelta(turn.run_id, self.texts.pop(0))
+        yield Completed(turn.run_id)
+
+
+def checker(agent: Answers) -> AgentNoveltyChecker:
+    async def known(_engine: str) -> Answers:
+        return agent
+
+    registry = SimpleNamespace(default=lambda: "opencode", require_known=known)
+    claims = SimpleNamespace(for_text=lambda _text: [])
+    return AgentNoveltyChecker(cast(Any, claims), cast(Any, lambda: registry))
+
+
+THESES = [{"text": "Light delays sleep.", "label": "new", "refs": []}]
+GOOD = json.dumps({"works": [{"work": "W1", "theses": THESES}]})
+
+
+@pytest.mark.parametrize("name", ["W1", "w1", "Work W1", "1", "W1: Evening light", "[W1] 2019 in sleep"])
+def test_a_work_is_known_by_its_number(name: str) -> None:
+    assert len(parse_answer({"works": [{"work": name, "theses": THESES}]}, [[]])[0]) == 1
+
+
+@pytest.mark.parametrize("name", ["Evening light", "2019 in sleep", "W2", ""])
+def test_a_title_is_not_a_number(name: str) -> None:
+    assert parse_answer({"works": [{"work": name, "theses": THESES}]}, [[]]) == [[]]
+
+
+async def test_an_unreadable_comparison_is_asked_for_once_more(caplog: pytest.LogCaptureFixture) -> None:
+    agent = Answers("The first paper is about private lamps.", GOOD)
+    with caplog.at_level(logging.WARNING):
+        ((thesis,),) = await checker(agent).check([work(1)])
+    assert thesis.text == "Light delays sleep."
+    first, second = agent.turns
+    assert second.messages[0] == first.messages[0] and "private lamps" in second.messages[1].content
+    assert first.run_id != second.run_id
+    # The log tells the shape of the bad answer and none of its words.
+    assert "39 characters" in caplog.text and "lamps" not in caplog.text
+
+
+async def test_two_unreadable_comparisons_stop_the_search() -> None:
+    agent = Answers("no", "still no")
+    with pytest.raises(NoveltyUnavailable):
+        await checker(agent).check([work(1)])
+    assert len(agent.turns) == 2

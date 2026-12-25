@@ -44,7 +44,7 @@ from skaz.knowledge.explore.jobs import SqliteJobStore
 from skaz.knowledge.explore.novelty import NoveltyUnavailable, WikiClaims
 from skaz.knowledge.explore.reading import ReadingDesk
 from skaz.knowledge.explore.rules import blocked_by_rules
-from skaz.knowledge.explore.service import OFF_TOPIC, ExploreFunnel
+from skaz.knowledge.explore.service import OFF_TOPIC, ON_TOPIC, ExploreFunnel
 from skaz.knowledge.markdown.source import FragmentInput, Origin
 from skaz.knowledge.permissions.search_rules import ActiveRules
 from skaz.knowledge.science.protocols import (
@@ -139,6 +139,7 @@ class FakeScience:
         since: date | None = None,
         cursor: str | None = None,
         run_id: str | None = None,
+        most_cited: bool = False,
     ) -> KbScienceResults:
         self._check("citing", (list(work_ids), since))
         return results(self.citing_works)
@@ -244,7 +245,7 @@ class FakeLayer:
             if title in self.undecided:
                 answers.append(Undecided("below threshold"))
             else:
-                option = OFF_TOPIC if title in self.off_topic else question.options[0]
+                option = OFF_TOPIC if title in self.off_topic else ON_TOPIC
                 answers.append(ChoiceAnswer(option=option, probabilities={option: 0.9}, confidence=0.9))
         return answers
 
@@ -462,8 +463,9 @@ async def test_search_runs_every_stage_and_notifies(parts: SimpleNamespace) -> N
     run = await run_to_end(parts, KbFunnelStart(query="llm agents", channels=["search"]))
     assert (run.state, run.stage, run.stop_reason) == ("done", "ready", "completed")
     counters = run.counters
-    assert (counters.checked, counters.after_rules, counters.decided, counters.on_topic) == (4, 2, 2, 1)
-    assert (counters.novelty_checked, counters.new, counters.covered) == (1, 1, 0)
+    # A search in words looks at all years: only the paper that is in the library already is left out.
+    assert (counters.checked, counters.after_rules, counters.decided, counters.on_topic) == (4, 3, 3, 2)
+    assert (counters.novelty_checked, counters.new, counters.covered) == (2, 2, 0)
     assert run.decision_provider == "local"
     assert run.active_area_ids == []  # precise unscoped text does not search the library topics
     search = next(arg for name, arg in parts.science.calls if name == "search")
@@ -471,13 +473,14 @@ async def test_search_runs_every_stage_and_notifies(parts: SimpleNamespace) -> N
     assert search.payload.dois == [] and search.payload.ids == []
     findings = await parts.funnel.findings()
     (group,) = findings.groups
-    (finding,) = group.findings
+    finding, old = group.findings
     assert (finding.label, finding.channel, finding.area_id) == ("new", "search", None)
     assert finding.area_path == []
-    assert finding.reason == "New compared with your wiki."
+    assert finding.reason == "Exactly on your question. New compared with your wiki. Published in 2026."
+    assert old.reason == "Exactly on your question. New compared with your wiki."
     assert finding.text_available == "unchecked"
     (note,) = [n for n in parts.kb.notifications() if n.kind == "explore_finished"]
-    assert (note.title, note.body) == ("Search finished", "1 new · 0 repeat what you have")
+    assert (note.title, note.body) == ("Search finished", "2 new · 0 repeat what you have")
     assert note.payload["job_id"] == run.id
     assert parts.kb.notification_actions.actions(note)[0].label == "Open in Explore"
 
@@ -551,7 +554,7 @@ async def test_no_decision_model_pauses_after_free_steps_and_the_choice_continue
     done = await parts.funnel.settled(run.id)
     assert parts.deciders.choices == ["openrouter_jev"]
     assert done.state == "done" and done.decision_provider == "openrouter_jev"
-    assert parts.science.count("search") == 1  # collect was not repeated
+    assert parts.science.count("search") == 2  # one request to each catalogue: collect was not repeated
 
 
 async def test_undecided_is_left_out_not_guessed(parts: SimpleNamespace) -> None:
@@ -561,12 +564,12 @@ async def test_undecided_is_left_out_not_guessed(parts: SimpleNamespace) -> None
     assert (run.counters.decided, run.counters.on_topic, run.counters.novelty_checked) == (1, 0, 0)
 
 
-async def test_budget_pauses_at_thirty_and_continue_never_rechecks(parts: SimpleNamespace) -> None:
-    parts.science.search_works = [work(n, topics=["T1"]) for n in range(1, 36)]
+async def test_budget_pauses_at_fifteen_and_continue_never_rechecks(parts: SimpleNamespace) -> None:
+    parts.science.search_works = [work(n, topics=["T1"]) for n in range(1, 21)]
     run = await run_to_end(parts, KbFunnelStart(query="agents", channels=["search"]))
     assert (run.state, run.stop_reason) == ("paused", "budget")
-    assert (run.budget.used, run.budget.remaining, run.budget.batch) == (30, 0, 1)
-    assert run.counters.novelty_checked == 30
+    assert (run.budget.used, run.budget.remaining, run.budget.batch) == (15, 0, 1)
+    assert run.counters.novelty_checked == 15
     checkpoint = run.checkpoint
     assert checkpoint is not None and len(checkpoint.pending_ids) == 5
     with pytest.raises(KnowledgeError) as stale:
@@ -577,8 +580,8 @@ async def test_budget_pauses_at_thirty_and_continue_never_rechecks(parts: Simple
     await parts.funnel.resume(run.id, KbContinue(checkpoint_id=checkpoint.id, revision=checkpoint.revision))
     done = await parts.funnel.settled(run.id)
     assert done.state == "done"
-    assert (done.budget.used, done.budget.batch, done.budget.total_used) == (5, 2, 35)
-    assert len(parts.novelty.checked) == 35 == len(set(parts.novelty.checked))
+    assert (done.budget.used, done.budget.batch, done.budget.total_used) == (5, 2, 20)
+    assert len(parts.novelty.checked) == 20 == len(set(parts.novelty.checked))
     with pytest.raises(KnowledgeError) as finished:
         await parts.funnel.resume(
             run.id, KbContinue(checkpoint_id=checkpoint.id, revision=checkpoint.revision)
@@ -689,7 +692,7 @@ async def test_covered_findings_are_hidden_and_counted(parts: SimpleNamespace) -
     shown = await parts.funnel.findings()
     assert shown.covered_count == 1
     assert [f.work.title for g in shown.groups for f in g.findings] == ["Against"]
-    assert shown.groups[0].findings[0].reason == "Contradicts your wiki on «Agents»."
+    assert "Contradicts your wiki on «Agents»." in shown.groups[0].findings[0].reason
     everything = await parts.funnel.findings(include_covered=True)
     assert len([f for g in everything.groups for f in g.findings]) == 2
     paged = await parts.funnel.findings(include_covered=True, limit=1)
@@ -809,7 +812,7 @@ async def test_two_concurrent_continues_start_one_runner(parts: SimpleNamespace)
     done = await parts.funnel.settled(paused.id)
     assert (done.state, done.counters.novelty_checked) == ("done", 1)
     assert parts.novelty.checked == ["work-1"]  # the paid comparison ran once
-    assert parts.science.count("search") == 2  # the refused first try and one Continue
+    assert parts.science.count("search") == 3  # the refused first try, then OpenAlex and arXiv once
 
 
 async def test_continue_waits_for_the_stopping_runner_and_never_runs_two(parts: SimpleNamespace) -> None:
@@ -845,8 +848,8 @@ async def test_crash_after_novelty_results_never_grants_extra_paid_work(parts: S
             stage = args[2] if len(args) > 2 else kwargs.get("stage")
             if stage == "novelty":
                 written["novelty"] += 1
-                if written["novelty"] == 30:
-                    raise _Crash()  # right after the 30th result row is saved
+                if written["novelty"] == 15:
+                    raise _Crash()  # right after the 15th result row is saved
             return result
 
         return call
@@ -866,8 +869,8 @@ async def test_crash_after_novelty_results_never_grants_extra_paid_work(parts: S
     )
     paused = await parts.funnel.settled(started.id)
     assert (paused.state, paused.stop_reason) == ("paused", "budget")
-    assert (paused.budget.used, paused.budget.remaining, paused.budget.total_used) == (30, 0, 30)
-    assert len(parts.novelty.checked) == 30 and paused.counters.novelty_checked == 30
+    assert (paused.budget.used, paused.budget.remaining, paused.budget.total_used) == (15, 0, 15)
+    assert len(parts.novelty.checked) == 15 and paused.counters.novelty_checked == 15
 
 
 async def test_a_broken_wiki_index_pauses_instead_of_comparing_with_nothing(ready: KnowledgeService) -> None:

@@ -19,6 +19,7 @@
   "skaz_ask_specialist": { "running": "Asking a specialist", "done": "Asked a specialist", "ruRunning": "Спрашиваю специалиста", "ruDone": "Вопрос специалисту" },
   "skaz_open_topic": { "running": "Opening a topic", "done": "Showed the way to a topic", "ruRunning": "Открываю тему", "ruDone": "Переход в тему" },
   "skaz_topic_action": { "running": "Working with a topic", "done": "Did it in a topic", "ruRunning": "Выполняю просьбу", "ruDone": "Просьба выполнена" },
+  "skaz_topic_search": { "running": "Working with the search", "done": "Did it with the search", "ruRunning": "Выполняю просьбу о поиске", "ruDone": "Просьба о поиске выполнена" },
   "skaz_agent_chat": { "running": "Looking into the chat with the agent", "done": "Looked into the chat with the agent", "ruRunning": "Смотрю разговор с агентом", "ruDone": "Просмотр разговора с агентом" },
   "skaz_wiki_index": { "running": "Listing wiki pages", "done": "Listed wiki pages", "ruRunning": "Смотрю страницы Wiki", "ruDone": "Список страниц Wiki" },
   "skaz_read_page": { "running": "Reading a wiki page", "done": "Read a wiki page", "ruRunning": "Читаю страницу Wiki", "ruDone": "Чтение страницы Wiki" },

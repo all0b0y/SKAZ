@@ -22,7 +22,7 @@ from ..service import KnowledgeService
 from ..sources.duplicates import doi_of, find_duplicate
 from ..store.records import MaterialRecord
 
-RuleReason = Literal["in_library", "found_before", "outside_dates", "search_rules"]
+RuleReason = Literal["in_library", "found_before", "other_topic", "outside_dates", "search_rules"]
 DEFAULT_LOOKBACK = timedelta(days=365)
 _ARXIV = re.compile(r"arxiv\.org/(?:abs|pdf|html)/([^?#\s]+?)(?:v\d+)?(?:\.pdf)?/?$", re.IGNORECASE)
 

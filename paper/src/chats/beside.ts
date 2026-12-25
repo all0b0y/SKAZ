@@ -20,6 +20,8 @@ export interface Find {
   usual?: string
   busy: boolean
   start: (query: string) => Promise<boolean>
+  /** Only while a search is at work: the words of the field change it instead of starting another one. */
+  correct?: (text: string) => Promise<boolean>
 }
 /** Words said elsewhere, such as in the left menu, or written by the user's agent. They are sent once, when the field is ready. */
 export interface Hand { key: string; take: () => Promise<string | undefined> }

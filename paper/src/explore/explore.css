@@ -135,6 +135,8 @@ button.x-dot:hover { scale: 1.28; }
 .x-says li::before { content: ''; position: absolute; left: 1px; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--kb-muted); }
 .x-says[data-open] li::before { left: 0; width: 7px; height: 7px; background: none; box-shadow: inset 0 0 0 1.5px var(--kb-muted); }
 .x-says .x-name { margin-left: 6px; }
+.x-also > summary { display: inline-flex; margin-left: 6px; }
+.x-also[open] { display: block; }
 .x-says small { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 2px; color: var(--kb-muted); font-size: 12.5px; }
 .x-says__e { display: flex; align-items: flex-start; gap: 4px; }
 form.x-says__e { margin-top: 8px; padding-left: 16px; }
@@ -167,6 +169,15 @@ form.x-says__e { margin-top: 8px; padding-left: 16px; }
 .x-find__h > .i { flex: none; color: var(--kb-muted); }
 .x-find__h .t { flex: 1; min-width: 0; overflow: hidden; color: var(--kb-text); font-weight: 580; text-overflow: ellipsis; white-space: nowrap; }
 .x-find__n { margin: 2px 0 0; color: var(--kb-muted-strong); font-size: 13.5px; line-height: 1.5; }
+.x-find__s { color: var(--kb-muted); }
+.x-find__s .i { transition: rotate 140ms var(--ease); }
+.x-find__s[aria-expanded=true] .i { rotate: 180deg; }
+.x-find > .x-runc__p { margin: 8px 0 4px; }
+.x-yn, .x-else { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 0; color: var(--kb-muted-strong); font-size: 13.5px; line-height: 1.5; --is: 14px; }
+.x-yn > .i, .x-else > .i { flex: none; align-self: center; color: var(--kb-muted); }
+.x-yn > span, .x-else > span { min-width: 0; overflow-wrap: anywhere; }
+.x-yn .btn { flex: none; margin: -4px 0; }
+.x-next { display: flex; align-items: center; gap: 10px; margin-top: 14px; --is: 14px; }
 .x-px { margin-top: 12px; }
 .x-main { display: grid; justify-items: start; gap: 4px; padding: 14px 18px 12px; border-radius: calc(var(--r-card) * var(--sqk)); corner-shape: squircle; box-shadow: inset 0 0 0 1px var(--kb-line-strong); }
 .x-main[data-on] { box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--kb-text) 45%, transparent); }
@@ -174,13 +185,23 @@ form.x-says__e { margin-top: 8px; padding-left: 16px; }
 .x-main__t:hover, .x-near .t:hover b { text-decoration: underline; text-decoration-color: var(--kb-line-strong); text-underline-offset: 3px; }
 .x-main p { margin: 6px 0 4px; font-size: 14.5px; line-height: 1.55; text-wrap: pretty; }
 .x-main__acts { width: 100%; display: flex; align-items: center; gap: 4px; margin-top: 4px; --is: 14px; }
+.x-here { color: var(--kb-muted-strong); font-size: 13px; line-height: 1.45; }
+.x-same { margin: 4px 0 0 18px; }
+.x-same > summary, .x-also > summary { display: flex; align-items: center; gap: 7px; min-height: 28px; color: var(--kb-muted-strong); font-size: 13px; list-style: none; cursor: pointer; --is: 14px; }
+.x-same > summary::-webkit-details-marker, .x-also > summary::-webkit-details-marker { display: none; }
+.x-same > summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.x-same > summary > .i { flex: none; }
+.x-same:not([open]) > summary > .i:last-child { rotate: -90deg; }
+.x-same .x-near li { padding-left: 21px; }
 .x-lbl--near { display: block; margin: 16px 0 4px 18px; }
 .x-near { margin: 0; padding: 0; list-style: none; }
-.x-near li { display: flex; align-items: center; gap: 4px; padding: 0 8px 0 18px; border-radius: calc(12px * var(--sqk)); corner-shape: squircle; }
+.x-near li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 8px 0 18px; border-radius: calc(12px * var(--sqk)); corner-shape: squircle; }
 .x-near li:hover, .x-near li[data-on] { background: var(--kb-hover); }
 .x-near .t { flex: 1; min-width: 0; padding: 9px 8px 9px 0; text-align: left; }
 .x-near :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.x-near li > .x-same { flex: 0 0 100%; min-width: 0; margin: -4px 0 4px; }
 .x-near b { font-size: 14px; font-weight: 580; }
+.x-same > summary b { display: inline; font-size: inherit; }
 .x-near small { margin-top: 1px; color: var(--kb-muted); font-size: 12.5px; }
 .x-find .b54-more { margin: 6px 0 0 18px; }
 .x-recap { padding: 14px 18px; border-radius: calc(var(--r-card) * var(--sqk)); corner-shape: squircle; background: var(--kb-pane); box-shadow: var(--edge-line); }
@@ -191,7 +212,11 @@ form.x-says__e { margin-top: 8px; padding-left: 16px; }
 /* the steps of a search that is still working */
 .x-work { margin: 0 0 12px; color: var(--kb-muted-strong); font-size: 14px; }
 .x-steps { display: grid; gap: 2px; margin: 4px 0 0; padding: 0; list-style: none; }
-.x-steps li { display: flex; align-items: center; gap: 12px; min-height: 30px; --is: 16px; }
+.x-steps li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 30px; --is: 16px; }
+.x-words, .x-rounds { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 4px 6px; padding: 0 0 8px 30px; font-size: 13px; font-weight: 450; }
+.x-words > span { padding: 2px 9px; border-radius: 999px; background: var(--kb-hover); color: var(--kb-muted-strong); overflow-wrap: anywhere; }
+.x-rounds { display: grid; gap: 1px; margin-top: -2px; color: var(--kb-muted); }
+.x-rounds b { color: var(--kb-muted-strong); font-weight: 560; font-variant-numeric: tabular-nums; }
 .x-steps li > :first-child { flex: none; display: grid; place-items: center; width: 18px; color: var(--kb-muted); }
 .x-steps li > i { height: 6px; }
 .x-steps li > i::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--kb-line-strong); }

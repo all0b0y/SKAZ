@@ -1,9 +1,10 @@
-"""What only the main agent of Explore can call: a copy of a specialist, the way into a topic, small actions.
+"""What the agents of Explore do at the user's request.
 
-It reads no papers. Every call is a step in ``explore_calls``: the user sees it as a card, and it is all the
-main agent knows later about a topic besides its dossier. An action needs the user's own words from the
-message being answered, and can be undone. ``skaz_agent_chat`` goes the other way: one look of a specialist
-into this conversation, when the user asks for it.
+The main agent asks a copy of a specialist, takes the user to a topic and does small things with topics. It
+reads no papers: its calls are all it knows later about a topic besides the dossier. A specialist searches in
+its own topic and, when asked, looks once into the conversation with the main agent. Every call is a step in
+``explore_calls`` and a line on the screen. An action needs the user's own words from the message being
+answered, and can be undone.
 """
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
 ASK_SPECIALIST = "skaz_ask_specialist"
 OPEN_TOPIC = "skaz_open_topic"
 TOPIC_ACTION = "skaz_topic_action"
+TOPIC_SEARCH = "skaz_topic_search"
 AGENT_CHAT = "skaz_agent_chat"
 MAIN_ONLY = frozenset({ASK_SPECIALIST, OPEN_TOPIC, TOPIC_ACTION})
 
@@ -67,26 +69,44 @@ class OpenTopicArgs(_Args):
 
 
 class TopicActionArgs(_Args):
-    action: Literal["search", "add_paper", "pin", "unpin", "archive", "restore"]
+    action: Literal["search", "next_papers", "correct_search", "add_paper", "pin", "unpin", "archive",
+                    "restore"]
     request: str = _Request
     topic_id: str | None = Field(default=None, min_length=1, max_length=128, description=(
-        "The topic. For search: omit it to start a new topic."))
+        "The topic. For search: omit it to start a new topic. For correct_search: omit it when one search "
+        "runs."))
     query: str | None = Field(default=None, min_length=2, max_length=SCIENCE_TOPIC_CHARS, description=(
         "search: what to look for, a short phrase in the user's language. It becomes the name of a new "
-        "topic."))
+        "topic. correct_search: what the user wants changed, in their words."))
     work_id: str | None = Field(default=None, min_length=1, max_length=128,
                                 description="add_paper: which one.")
 
     @model_validator(mode="after")
     def complete(self) -> Self:
-        if self.action == "search":
+        if self.action in ("search", "correct_search"):
             if not self.query:
-                raise ValueError("Give query: what to look for.")
+                raise ValueError("Give query: what to look for, or what to change.")
         elif self.action == "add_paper":
             if not self.work_id:
                 raise ValueError("Give work_id of the paper from skaz_topics.")
         elif not self.topic_id:
             raise ValueError("Give topic_id.")
+        return self
+
+
+class TopicSearchArgs(_Args):
+    """The topic is not named: a specialist searches only in its own."""
+
+    action: Literal["search", "next_papers", "correct_search"]
+    request: str = _Request
+    query: str | None = Field(default=None, min_length=2, max_length=SCIENCE_TOPIC_CHARS, description=(
+        "search: what to look for, a short phrase in the user's language that is clear without this "
+        "conversation. correct_search: what the user wants changed, in their words."))
+
+    @model_validator(mode="after")
+    def complete(self) -> Self:
+        if self.action != "next_papers" and not self.query:
+            raise ValueError("Give query: what to look for, or what to change.")
         return self
 
 
@@ -107,7 +127,10 @@ def step_line(call: Call) -> dict[str, Any]:
         if call.details.get("saved"):
             line["kept_in_the_dossier"] = True
     elif call.kind == "search":
-        line["looked_for"] = call.text[:200]
+        act = call.details.get("act")
+        line["step"] = {"next": "next papers", "correct": "corrected the search"}.get(act or "", "search")
+        if call.text:
+            line["correction" if act == "correct" else "looked_for"] = call.text[:200]
     elif call.kind == "add":
         line["paper"] = (call.details.get("paper") or {}).get("title")
     if call.state != "done":
@@ -146,9 +169,15 @@ class MainTools:
                      "a button.",
                      OpenTopicArgs, run=self._open, timeout_s=15.0),
             SkazTool(TOPIC_ACTION, "Do one thing the user asked for in this message: search the paper "
-                     "catalogues (a new topic, or more for one), add a paper of a topic to Materials, pin, "
-                     "unpin, archive or restore a topic. The user sees it with Undo.",
+                     "catalogues (a new topic, or something else for one), show the next papers of a topic "
+                     "(it searches wider by itself when none wait), correct a search that runs, add a paper "
+                     "of a topic to Materials, pin, unpin, archive or restore a topic. The user sees it with "
+                     "Undo.",
                      TopicActionArgs, run=self._act, timeout_s=90.0),
+            SkazTool(TOPIC_SEARCH, "Search the paper catalogues for this topic, as the user asked in this "
+                     "message: something new to look for, the next papers (it searches wider by itself when "
+                     "none wait), or a correction of the search that runs. The user sees it with Undo.",
+                     TopicSearchArgs, run=self._search, timeout_s=90.0),
             SkazTool(AGENT_CHAT, "The end of the user's latest conversation with the main agent of Explore. "
                      "Only when the user asks in this message to look there; the user sees that you looked.",
                      AgentChatArgs, run=self._peek, timeout_s=15.0, untrusted_result=True, user_file=True),
@@ -168,6 +197,15 @@ class MainTools:
             raise ToolInputError("The answer to this message is over.")
         if (reason := own_request(message, request)) is not None:
             raise ToolInputError(reason)
+        if await disk_call(self.actions.calls.is_note, ref.chat_id, message):
+            raise ToolInputError("This message is a note from the main agent, not the user's words. Offer "
+                                 "it in words and wait for their answer.")
+
+    async def _own(self, ref: RunRef) -> str:
+        topic_id = await disk_call(self._own_topic, ref.chat_id)
+        if topic_id is None:
+            raise ToolInputError("Only the specialist of a topic can do this.")
+        return topic_id
 
     async def _steps(self, ref: RunRef) -> list[Call]:
         return await disk_call(self.actions.calls.of_message, ref.chat_id, ref.message_id)
@@ -212,6 +250,15 @@ class MainTools:
     async def _act(self, context: ToolContext | None, args: TopicActionArgs) -> dict[str, Any]:
         ref = await self._active(context)
         await self._asked(ref, args.request)
+        return await self._once(ref, args)
+
+    async def _search(self, context: ToolContext | None, args: TopicSearchArgs) -> dict[str, Any]:
+        ref = await self._active(context)
+        await self._asked(ref, args.request)
+        return await self._once(ref, TopicActionArgs(
+            action=args.action, request=args.request, topic_id=await self._own(ref), query=args.query))
+
+    async def _once(self, ref: RunRef, args: TopicActionArgs) -> dict[str, Any]:
         for step in await self._steps(ref):
             if self._same(step, args):
                 raise ToolInputError("This is done already for this message.")
@@ -229,7 +276,12 @@ class MainTools:
         if call.state != "done":
             raise ToolInputError("It did not work. Tell the user so.")
         done: dict[str, Any] = {"status": "done", "topic": call.title, "undo": "on the screen"}
-        if call.kind == "search":
+        if call.details.get("act") == "correct":
+            done["note"] = ("The search goes on with it, from this step on. What it has compared already "
+                            "stays.")
+        elif call.details.get("did") == "papers":
+            done["note"] = "The next papers are on the screen."
+        elif call.kind == "search":
             done["note"] = ("The search runs and shows its progress on the screen. Results are not here yet: "
                             "do not wait for them and do not promise any.")
         return done
@@ -238,8 +290,10 @@ class MainTools:
     def _same(step: Call, args: TopicActionArgs) -> bool:
         if step.state in ("failed", "undone"):
             return False
-        if args.action == "search":  # one search for a new topic, and one for each topic that is there
-            return step.kind == "search" and (args.topic_id is None or step.topic_id == args.topic_id)
+        act = {"search": "start", "next_papers": "next", "correct_search": "correct"}.get(args.action)
+        if act is not None:  # one search for a new topic, and one for each topic that is there
+            return (step.kind == "search" and step.details.get("act", "start") == act
+                    and (args.topic_id is None or step.topic_id == args.topic_id))
         if args.action == "add_paper":
             return step.kind == "add" and (step.details.get("paper") or {}).get("work_id") == args.work_id
         return step.kind == args.action and step.topic_id == args.topic_id
@@ -248,6 +302,12 @@ class MainTools:
         if args.action == "search":
             assert args.query is not None
             return await self.actions.search(ref, args.query, args.topic_id)
+        if args.action == "correct_search":
+            assert args.query is not None
+            return await self.actions.correct_search(ref, args.query, args.topic_id)
+        if args.action == "next_papers":
+            assert args.topic_id is not None
+            return await self.actions.next_papers(ref, args.topic_id)
         if args.action == "add_paper":
             assert args.work_id is not None
             return await self.actions.add_paper(ref, args.work_id)
@@ -257,9 +317,7 @@ class MainTools:
     async def _peek(self, context: ToolContext | None, args: AgentChatArgs) -> dict[str, Any]:
         ref = await self._active(context)
         await self._asked(ref, args.request)
-        topic_id = await disk_call(self._own_topic, ref.chat_id)
-        if topic_id is None:
-            raise ToolInputError("Only the specialist of a topic looks into that conversation.")
+        topic_id = await self._own(ref)
         said = await disk_call(self.actions.look_back, LOOK_BACK)
         if not any(step.kind == "peek" for step in await self._steps(ref)):
             await disk_call(self.actions.looked, ref, topic_id)

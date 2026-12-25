@@ -8,4 +8,6 @@ export const chatCommands = [
 ] as const
 /** Takes the words after it, so choosing it leaves the field open for them. */
 export const FIND = '/find'
+/** What the user changes in a search that is at work: a remark, not a new request. */
+export const LONGEST_NOTE = 300
 export type ChatCommand = typeof chatCommands[number]['command']

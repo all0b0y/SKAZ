@@ -119,7 +119,7 @@ class ScienceStore:
             return None
 
     def block_until(self, until: datetime, now: datetime) -> None:
-        """OpenAlex said the day's budget is spent: no OpenAlex request leaves before ``until``."""
+        """OpenAlex asked to wait, or the day's budget is spent: nothing leaves for it before ``until``."""
         with _LEDGER_LOCK:
             ledger = self._ledger(now)
             ledger["blocked_until"] = stamp(until)

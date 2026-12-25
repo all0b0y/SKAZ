@@ -22,13 +22,21 @@ _ORIGIN_KIND = """
          ELSE coalesce(json_extract(r.request_json, '$.origin.kind'), 'search') END
 """
 
-# "For you" ranks gaps in the wiki before relevance. Order *before* taking the page, keeping
-# the existing chronological tie-breakers. SQLite puts a missing score last under DESC.
+#: A finding on the screen: there is something to read and it does not wait for "Next papers".
+READABLE = ("coalesce(json_extract(f.details_json, '$.no_text'), 0) = 0"
+            " AND coalesce(json_extract(f.details_json, '$.waits'), 0) = 0")
+# "For you": how closely a paper answers the request, then what it adds to the wiki, then whether it is like
+# what the user kept, then its weight (``order``) and its place in the answers of the catalogues. A search
+# that kept no fit counts as "related". Order *before* taking the page, keeping the existing chronological
+# tie-breakers.
 _FOR_YOU = """
+    coalesce(json_extract(details_json, '$.relevance'), 0.5) DESC,
     CASE label WHEN 'new' THEN 0 WHEN 'contradicts' THEN 1 WHEN 'branch' THEN 1
                WHEN 'extends' THEN 2 ELSE 3 END,
     (SELECT count(*) FROM json_each(theses_json) WHERE json_extract(value, '$.label') = 'new') DESC,
-    json_extract(details_json, '$.relevance') DESC,
+    coalesce(json_extract(details_json, '$.taste'), 0) DESC,
+    coalesce(json_extract(details_json, '$.weight'), 0) DESC,
+    coalesce(json_extract(details_json, '$.rank'), 0) DESC,
 """
 
 
@@ -190,6 +198,28 @@ class ExploreStore:
             )
         return _run(row, request)
 
+    def topic_requests(self, topic_id: str, *, but: str) -> list[dict[str, Any]]:
+        """What the other searches of this topic asked for, the newest first."""
+        with self.db.read() as connection:
+            rows = connection.execute(
+                "SELECT request_json FROM explore_runs WHERE topic_id = ? AND id != ? ORDER BY rowid DESC"
+                " LIMIT 20", (topic_id, but)).fetchall()
+        return [json.loads(row[0]) for row in rows]
+
+    def topic_choices(self, topic_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Papers of the topic that the user added to Materials, and those they put aside. Newest first."""
+        with self.db.read() as connection:
+            rows = connection.execute(
+                "SELECT json_extract(f.details_json, '$.work') AS work, max(s.dismissed_at IS NOT NULL)"
+                " AS set_aside, max(EXISTS (SELECT 1 FROM explore_findings a JOIN materials m"
+                "   ON m.id = a.material_id WHERE a.work_id = f.work_id)) AS kept"
+                " FROM explore_findings f JOIN explore_runs r ON r.id = f.run_id"
+                " LEFT JOIN explore_work_states s ON s.work_id = f.work_id WHERE r.topic_id = ?"
+                " GROUP BY f.work_id HAVING kept OR set_aside ORDER BY max(f.rowid) DESC LIMIT 60",
+                (topic_id,)).fetchall()
+        kept = [json.loads(row["work"]) for row in rows if row["kept"]]
+        return kept, [json.loads(row["work"]) for row in rows if not row["kept"]]
+
     def runs(self, run_ids: Sequence[str]) -> dict[str, RunRow]:
         if not run_ids:
             return {}
@@ -339,17 +369,52 @@ class ExploreStore:
             row = connection.execute("SELECT * FROM explore_findings WHERE id = ?", (finding_id,)).fetchone()
         return None if row is None else _finding(row)
 
-    def known_papers(self, *, task_id: str | None) -> set[str]:
+    def known_papers(self, *, task_id: str | None, topic_id: str | None = None) -> set[str]:
         """``work_keys`` of the papers a run must not offer: found earlier in the same scope (this task, or
-        Explore itself), or dismissed anywhere."""
+        Explore itself), or dismissed anywhere. With ``topic_id`` a paper that waits in another topic, where
+        nobody has seen it yet, may be offered."""
         with self.db.read() as connection:
             found = connection.execute(
-                "SELECT work_id, json_extract(details_json, '$.work') FROM explore_findings"
-                " WHERE task_id IS ?",
-                (task_id,),
+                "SELECT f.work_id, json_extract(f.details_json, '$.work') FROM explore_findings f"
+                " LEFT JOIN explore_runs r ON r.id = f.run_id WHERE f.task_id IS ? AND (? IS NULL"
+                " OR r.topic_id IS ? OR coalesce(json_extract(f.details_json, '$.waits'), 0) = 0)",
+                (task_id, topic_id, topic_id),
             ).fetchall()
             dismissed = self._traces(connection, "dismissed_at IS NOT NULL")
         return set().union(*(work_keys(paper) for paper in [*starmap(_paper, found), *dismissed.values()]))
+
+    def papers_elsewhere(self, topic_id: str) -> dict[str, str]:
+        """``work_keys`` of the papers shown in other topics → the id they have there. A paper that this topic
+        had already, or that the user put aside, is not among them."""
+        with self.db.read() as connection:
+            rows = connection.execute(
+                "SELECT r.topic_id, f.work_id, json_extract(f.details_json, '$.work') AS work,"
+                f" f.label != 'covered' AND {READABLE} AS shown"
+                " FROM explore_findings f JOIN explore_runs r ON r.id = f.run_id WHERE r.topic_id IS NOT NULL"
+                " ORDER BY f.rowid").fetchall()
+            gone = self._traces(connection, "dismissed_at IS NOT NULL")
+        skip = set().union(*(work_keys(paper) for paper in gone.values()))
+        others: dict[str, str] = {}
+        for row in rows:
+            keys = work_keys(_paper(row["work_id"], row["work"]))
+            if row["topic_id"] == topic_id:
+                skip |= keys
+            elif row["shown"]:
+                others |= dict.fromkeys(keys, row["work_id"])
+        return {key: work_id for key, work_id in others.items() if key not in skip}
+
+    def places(self, work_ids: Sequence[str], *, but: str) -> dict[str, tuple[str, str, str]]:
+        """work id → its title, and the id and title of the newest other topic that has it."""
+        if not work_ids:
+            return {}
+        with self.db.read() as connection:
+            rows = connection.execute(
+                "SELECT f.work_id, json_extract(f.details_json, '$.work.title') AS title, t.id AS topic_id,"
+                " t.title AS topic FROM explore_findings f JOIN explore_runs r ON r.id = f.run_id"
+                " JOIN explore_topics t ON t.id = r.topic_id"
+                f" WHERE f.work_id IN ({_marks(work_ids)}) AND t.id != ? ORDER BY f.rowid",
+                (*work_ids, but)).fetchall()
+        return {row["work_id"]: (row["title"] or "Untitled", row["topic_id"], row["topic"]) for row in rows}
 
     def run_findings(self, run_id: str, *, for_you: bool = False) -> list[FindingRow]:
         rank = _FOR_YOU if for_you else ""
@@ -557,7 +622,7 @@ class ExploreStore:
                 f"SELECT f.run_id, count(*) FROM explore_findings f LEFT JOIN explore_work_states s"
                 f" ON s.work_id = f.work_id WHERE f.run_id IN ({_marks(run_ids)}) AND f.label != 'covered'"
                 " AND f.material_id IS NULL AND s.seen_at IS NULL AND s.dismissed_at IS NULL"
-                " AND coalesce(json_extract(f.details_json, '$.no_text'), 0) = 0 GROUP BY f.run_id",
+                f" AND {READABLE} GROUP BY f.run_id",
                 tuple(run_ids),
             ).fetchall()
         return {str(row[0]): int(row[1]) for row in rows}

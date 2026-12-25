@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from datetime import date
 from types import SimpleNamespace
 from typing import Any
 
@@ -11,8 +12,10 @@ import pytest
 
 from skaz.knowledge.api.contract_routes import ContractFailure
 from skaz.knowledge.api.schemas_explore import KbFunnelStart, KbSearchPlanItem, KbSearchPlanRequest
+from skaz.knowledge.api.schemas_explore_common import KbDateWindow
 from skaz.knowledge.decisions.protocol import ChoiceAnswer, ChoiceQuestion
 from skaz.knowledge.errors import KnowledgeError
+from skaz.knowledge.explore.service import ON_TOPIC
 from tests.knowledge.test_b2_funnel import (
     FakeLayer,
     run_to_end,
@@ -21,6 +24,8 @@ from tests.knowledge.test_b2_funnel import (
 from tests.knowledge.test_b2_funnel import (
     parts as parts,
 )
+
+RECENT = KbDateWindow(from_date=date(2025, 1, 1))
 
 
 def topic(
@@ -91,8 +96,8 @@ async def test_subtopic_query_is_precise_and_only_hidden_ids_are_added(parts: Si
     preview = await parts.funnel.plan(KbSearchPlanRequest(area_id="topic-agents", query="harness"))
     assert preview.items == [KbSearchPlanItem(area_id="topic-agents", label="AI agents", terms=["harness"])]
     run = await run_to_end(parts, KbFunnelStart(area_id="topic-agents", query="harness", channels=["search"]))
-    (sent,) = [body for name, body in parts.science.calls if name == "search"]
-    assert sent.payload.topics == ["harness", "T2"]
+    sent = [(body.provider, body.payload.topics) for name, body in parts.science.calls if name == "search"]
+    assert sent == [("openalex", ["harness", "T2"]), ("arxiv", ["harness"])]  # T2 is an OpenAlex id
     assert run.plan == preview.items
     plain = await parts.funnel.plan(KbSearchPlanRequest(query="harness"))
     assert plain.items[0].area_id is None and plain.items[0].terms == ["harness"]
@@ -148,7 +153,7 @@ class CardLayer(FakeLayer):
     async def ask_many(self, questions: Sequence[ChoiceQuestion]) -> list[Any]:
         self.questions.extend(questions)
         return [
-            ChoiceAnswer(option=q.options[0], probabilities={q.options[0]: 0.9}, confidence=0.9)
+            ChoiceAnswer(option=ON_TOPIC, probabilities={ON_TOPIC: 0.9}, confidence=0.9)
             for q in questions
         ]
 
@@ -161,7 +166,7 @@ async def test_explicit_search_plan_uses_russian_topics_not_own_library(parts: S
     parts.science.search_works = [work(n, title=f"Agent memory {n}") for n in range(50)]
     started = await parts.funnel.start(KbFunnelStart(plan=card))
     run = await parts.funnel.settled(started.id)
-    assert (run.counters.checked, run.counters.on_topic, run.counters.new) == (50, 50, 30)
+    assert (run.counters.checked, run.counters.on_topic, run.counters.new) == (50, 50, 15)
     assert run.stop_reason == "budget"
     for q in layer.questions:
         assert "Память агентов" in q.state and "harness" in q.state
@@ -190,7 +195,7 @@ async def test_funnel_lists_all_outcomes_with_reasons_pagination_and_overrides(
         work(4, title="New"),
     ]
     parts.novelty.labels = {"Known": "covered"}
-    run = await run_to_end(parts, KbFunnelStart(query="agents", channels=["search"]))
+    run = await run_to_end(parts, KbFunnelStart(query="agents", channels=["search"], dates=RECENT))
     page = await parts.funnel.candidates(run.id, limit=2)
     assert page.next_cursor is not None
     later = await parts.funnel.candidates(run.id, cursor=page.next_cursor, limit=2)
@@ -226,7 +231,7 @@ async def test_funnel_lists_all_outcomes_with_reasons_pagination_and_overrides(
 
 async def test_rule_override_preserves_original_reason_without_spending(parts: SimpleNamespace) -> None:
     parts.science.search_works = [work(1, year=2019)]
-    run = await run_to_end(parts, KbFunnelStart(query="agents", channels=["search"]))
+    run = await run_to_end(parts, KbFunnelStart(query="agents", channels=["search"], dates=RECENT))
     override = await parts.funnel.mark_fits(run.id, "work-1")
     assert override.outcome == "fits" and override.overridden
     assert "work-1" in await parts.funnel.waiting(run.id)

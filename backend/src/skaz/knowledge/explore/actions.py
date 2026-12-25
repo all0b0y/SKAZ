@@ -1,4 +1,4 @@
-"""What the main agent of Explore does with topics, and how each of it is taken back.
+"""What the agents of Explore do with topics, and how each of it is taken back.
 
 The tools check that the user asked for it; the screen calls the same methods after a click. Every step is a
 row of ``explore_calls``, so the screen shows it, the agent remembers it and Undo knows what to undo.
@@ -12,7 +12,7 @@ from contextlib import suppress
 from ...native_io import disk_call
 from ..api.contract_routes import ContractFailure
 from ..api.schemas_calls import KbCallKind, KbTopicHandoffs
-from ..api.schemas_explore import KbFunnelStart
+from ..api.schemas_explore import KbFunnelStart, KbSearchCorrection
 from ..api.schemas_topics import NOTE_CHARS, NOTE_PAPERS, KbTopic, KbTopicUpdate
 from ..errors import KnowledgeError, NotFound
 from ..ids import utc_now_ms
@@ -145,6 +145,33 @@ class AgentActions:
                                title=topic.title if topic else query)
         return await self._run(call)
 
+    async def next_papers(self, ref: RunRef, topic_id: str) -> Call:
+        topic = await disk_call(self.desk.store.topic, topic_id)
+        if topic.state == "searching":
+            raise TopicConflict("A search already runs in this topic.")
+        call = await disk_call(self.calls.add, chat_id=ref.chat_id, request_id=ref.message_id, kind="search",
+                               topic_id=topic.id, state="running", title=topic.title, act="next")
+        return await self._run(call)
+
+    async def correct_search(self, ref: RunRef, text: str, topic_id: str | None) -> Call:
+        """The search that runs, in the given topic or in the only one that has it."""
+        topics = await disk_call(self.desk.store.topics)
+        working = [topic for topic in topics if topic.state == "searching"]
+        if topic_id is not None:
+            live = await disk_call(self.desk.store.resolve, topic_id)
+            working = [topic for topic in working if topic.id == live]
+        if len(working) != 1:
+            raise TopicConflict("Several searches run now. Give the topic_id of the one the user means."
+                                if working else "No search runs now. Start one with the corrected words.")
+        topic = working[0]
+        run_id = await self.desk.at_work(topic.id)
+        if run_id is None:
+            raise TopicConflict("The search has just ended.")
+        run = await self.desk.funnel.correct(run_id, KbSearchCorrection(text=text))
+        return await disk_call(self.calls.add, chat_id=ref.chat_id, request_id=ref.message_id, kind="search",
+                               topic_id=topic.id, title=topic.title, act="correct", text=text, run_id=run_id,
+                               note_id=run.notes[-1].id)
+
     async def add_paper(self, ref: RunRef, work_id: str) -> Call | None:
         """``None``: it is in Materials already."""
         found = await disk_call(self.desk.store.paper, work_id)
@@ -172,6 +199,12 @@ class AgentActions:
         try:
             if not await funnel.science_enabled():
                 return await disk_call(self.calls.change, call.id, "waiting")
+            if call.kind == "search" and call.details.get("act") == "next":
+                assert call.topic_id is not None
+                went = await self.desk.next(call.topic_id)
+                # A search the user has started meanwhile is theirs: this step can't take it back.
+                return await disk_call(self.calls.change, call.id, "done", run_id=went.run_id, did=went.did,
+                                       portion=went.portion, lasting=went.did == "running")
             if call.kind == "search":
                 before = {topic.id for topic in await disk_call(self.desk.store.topics)}
                 run = await funnel.start(KbFunnelStart(query=call.text, channels=["search"],
@@ -214,6 +247,18 @@ class AgentActions:
         return await disk_call(self.calls.change, call.id, "undone")
 
     async def _undo_search(self, call: Call) -> None:
+        funnel, run_id = self.desk.funnel, str(call.details["run_id"])
+        if call.details.get("act") == "correct":
+            with suppress(NotFound):  # the user may have taken it back on the card of the search
+                await funnel.drop_note(run_id, call.details["note_id"])
+            return
+        if call.details.get("did") == "papers":
+            await disk_call(funnel.portions.withdraw, run_id, int(call.details["portion"]))
+            return
+        if call.details.get("did") == "wider":
+            with suppress(KnowledgeError):  # it may have ended by itself
+                await funnel.pause(run_id)
+            return
         with suppress(NotFound):  # the user may have deleted it on the screen
             await self.desk.funnel.delete_search(call.details["run_id"])
         if not call.details.get("new_topic") or call.topic_id is None:

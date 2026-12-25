@@ -545,6 +545,26 @@
   },
   {
     "area": "explore",
+    "method": "POST",
+    "path": "/kb/explore/runs/{run_id}/notes",
+    "name": "correct",
+    "body": "KbSearchCorrection",
+    "response": "KbFunnelRun",
+    "example": { "text": "skip surveys" },
+    "query": []
+  },
+  {
+    "area": "explore",
+    "method": "DELETE",
+    "path": "/kb/explore/runs/{run_id}/notes/{note_id}",
+    "name": "drop_note",
+    "body": null,
+    "response": "KbFunnelRun",
+    "example": null,
+    "query": []
+  },
+  {
+    "area": "explore",
     "method": "GET",
     "path": "/kb/explore/jobs",
     "name": "jobs",

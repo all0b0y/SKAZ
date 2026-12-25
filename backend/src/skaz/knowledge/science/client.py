@@ -595,6 +595,7 @@ class ScienceGateway:
         since: date | None = None,
         cursor: str | None = None,
         run_id: str | None = None,
+        most_cited: bool = False,
     ) -> KbScienceResults:
         ids = [work_id for work_id in dict.fromkeys(work_ids) if is_openalex_work(work_id)][:MAX_IDS]
         if not ids:
@@ -609,7 +610,8 @@ class ScienceGateway:
                 f"{openalex.API}/works",
                 KbSciencePayload(ids=ids),
                 params=openalex.list_request(
-                    filters, limit=PAGE_LIMIT, cursor=cursor, sort="publication_date:desc"
+                    filters, limit=PAGE_LIMIT, cursor=cursor,
+                    sort="cited_by_count:desc" if most_cited else "publication_date:desc",
                 ),
                 cost=openalex.COST_LIST,
             ),

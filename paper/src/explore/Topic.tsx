@@ -12,6 +12,7 @@ import type { KbTopicPage } from '../types';
 import { callCards, HandNote } from './Calls';
 import { useCalls, useHandoffs } from './callData';
 import type { Allow } from './consent';
+import { running } from './data';
 import { findingPath, isAdded, isAside, isOpen, useDecide } from './decide';
 import { DossierPane } from './DossierPane';
 import { paperNames } from './names';
@@ -21,14 +22,15 @@ import { PaperPane } from './PaperPane';
 import { Perched } from './Perched';
 import { useQuestion } from './questions';
 import { reveal, wasLed } from './reveal';
-import { SearchCard } from './SearchCard';
+import { searchCards } from './SearchCard';
 import type { MenuAt } from './TopicMenu';
-import { daysSince, lastTouched, refreshTopics, useTopic, useTopicChat, useTopicPapers } from './topics';
+import { correctSearch, daysSince, lastTouched, refreshTopics, useTopic, useTopicChat, useTopicPapers } from './topics';
 
 /** Below this width the pane lies over the conversation. */
 const NARROW = 860;
 const ROOMY = 1040;
 const WITHOUT = ['/new'] as const;
+const failed = (error: unknown) => { report(error); return false; };
 
 /** Papers the user has had in front of them are no longer new. */
 function useSeen(papers: ReturnType<typeof useTopicPapers>['data']) {
@@ -105,10 +107,10 @@ function Loaded({ page, glad, allow, start, busy, menu, menuOpen }: Props) {
 
   const paper = pane?.kind === 'paper' ? items.find(item => item.work.id === pane.id) : undefined;
   const kept = items.filter(item => !isAside(item));
+  const working = searches.find(running);
   const mood: Mood = topic.state === 'searching' ? 'search' : glad ? 'happy' : 'idle';
-  const cards: Array<Card> = searches.map(search => ({ key: search.id, at: Date.parse(search.created_at),
-    node: <SearchCard search={search} items={items} current={paper?.work.id} decide={decide} allow={allow} open={open}/> }));
-  cards.push(...callCards(calls?.filter(call => call.kind === 'peek'), [topic], allow));
+  const cards: Array<Card> = searchCards({ topicId: topic.id, searches, items, current: paper?.work.id, decide, allow, open });
+  cards.push(...callCards(calls, [topic], allow, searches));
   cards.sort((a, b) => a.at - b.at);
   // With a note the specialist itself begins.
   if (opened.away && !handed?.some(item => Date.parse(item.created_at) > opened.at - 60_000)) {cards.push({ key: 'recap', at: opened.at, node: <Recap page={page} ask={ask}/> });}
@@ -117,7 +119,7 @@ function Loaded({ page, glad, allow, start, busy, menu, menuOpen }: Props) {
     focus: used, used: () => engage(true), open: id => { if (id) {chat.moved(id);} },
     placeholder: 'Ask about this topic…', context: paper && { open_paper_id: paper.work.id }, cards, without: WITHOUT,
     stepped, hand, note: text => { const from = handed?.find(item => item.texts.includes(text)); return from && <HandNote key={text} topicId={topic.id} note={from} text={text}/>; },
-    papers: { names, open }, find: { usual: topic.ask || topic.title, busy, start }, dossier: () => show({ kind: 'dossier' }),
+    papers: { names, open }, find: { usual: topic.ask || topic.title, busy, start, correct: working && (text => correctSearch(working.id, text).then(() => true, failed)) }, dossier: () => show({ kind: 'dossier' }),
     perch: doing => <Perched look={topic.face} topicId={topic.id} doing={doing} mood={mood}/>,
   };
   return <div className="tp" ref={frame}><div className="tp-in" data-pane={paper ? 'paper' : pane?.kind === 'dossier' ? 'dossier' : undefined}>
@@ -140,7 +142,7 @@ function Loaded({ page, glad, allow, start, busy, menu, menuOpen }: Props) {
           : <AnimalLoader size="page" label="Opening the topic…"/>}
       </BesideContext.Provider>
     </div>
-    {paper ? <section className="tp-pane" aria-label="Paper"><PaperPane item={paper} decide={decide} ask={ask} close={() => show(null)}
+    {paper ? <section className="tp-pane" aria-label="Paper"><PaperPane item={paper} same={items.find(item => item.work.id === paper.same_as)} open={open} decide={decide} ask={ask} close={() => show(null)}
       asked={() => { if ((frame.current?.clientWidth ?? 0) <= NARROW) {show(null);} }}/></section>
       : pane?.kind === 'dossier' && <section className="tp-pane" aria-label="Dossier"><DossierPane page={page} papers={items} decide={decide} open={open} close={() => show(null)}/></section>}
     {papers.error && <p role="alert" className="tp-fail">{papers.error.message} <button type="button" className="btn line sm" onClick={papers.reload}>Retry</button></p>}

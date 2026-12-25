@@ -1519,6 +1519,7 @@ export interface KbExploreCall {
   go?: boolean;
   others?: Array<string>;
   run_id?: string | null;
+  act?: "start" | "next" | "correct";
   new_topic?: boolean;
   paper?: KbTopicPaperRef | null;
   material_id?: string | null;
@@ -1716,6 +1717,9 @@ export interface KbFinding {
   discuss_chat_id?: string | null;
   importing?: boolean;
   imported_content?: "pdf" | "full_text" | "abstract_only" | "link_only" | null;
+  portion?: number | null;
+  brought_at?: string | null;
+  same_as?: string | null;
 }
 
 export interface KbFindingGroup {
@@ -1891,6 +1895,8 @@ export interface KbFunnelRun {
   channels: Array<"continues" | "branches" | "search">;
   active_area_ids: Array<string>;
   topic_id?: string | null;
+  rounds?: Array<KbSearchRound>;
+  notes?: Array<KbSearchNote>;
 }
 
 export interface KbFunnelStart {
@@ -2960,6 +2966,14 @@ export interface KbPaidAccess {
   publisher_url: string | null;
 }
 
+/** A paper this search found that another topic has already. It is shown there, here is the way to it. */
+export interface KbPaperElsewhere {
+  work_id: string;
+  title: string;
+  topic_id: string;
+  topic_title: string;
+}
+
 export interface KbParagraphRepeat {
   paragraph_id: string;
   fragment_ids: Array<number>;
@@ -3356,6 +3370,7 @@ export interface KbScienceSearch {
   dates?: KbDateWindow | null;
   cursor?: string | null;
   limit?: number;
+  order?: "newest" | "relevance";
 }
 
 export interface KbScienceSettings {
@@ -3421,8 +3436,16 @@ export interface KbSearch {
   new: number;
   no_text: number;
   unseen: number;
+  waiting?: number;
+  rounds?: Array<KbSearchRound>;
+  notes?: Array<KbSearchNote>;
+  elsewhere?: Array<KbPaperElsewhere>;
   created_at: string;
   updated_at: string;
+}
+
+export interface KbSearchCorrection {
+  text: string;
 }
 
 /** Totals per ⌘K section (not the length of the returned lists). */
@@ -3430,6 +3453,12 @@ export interface KbSearchCounts {
   wiki: number;
   materials: number;
   chats: number;
+}
+
+/** What the user corrected while the search was running, in their words. */
+export interface KbSearchNote {
+  id: string;
+  text: string;
 }
 
 export interface KbSearchPlan {
@@ -3463,6 +3492,15 @@ export interface KbSearchResults {
   materials: Array<KbMaterialHit>;
   counts: KbSearchCounts;
   degraded: boolean;
+}
+
+/** One round of a search: the words that left, or the citations of the papers that answer best. */
+export interface KbSearchRound {
+  kind: "words" | "citations";
+  terms: Array<string>;
+  found: number;
+  done: boolean;
+  silent?: Array<"arxiv">;
 }
 
 /** Global web rules and the feature flag for Only/Prefer (off by default). */
@@ -4191,6 +4229,13 @@ export interface KbTopicMerge {
   into: string;
 }
 
+/** What "next papers" did. ``papers``: a portion that was waiting is shown. ``wider``: the search goes on with more papers. ``search``: a new search with other words. ``running``: one is at work already. */
+export interface KbTopicNext {
+  did: "papers" | "wider" | "search" | "running";
+  run_id: string;
+  portion?: number | null;
+}
+
 export interface KbTopicNote {
   id: string;
   kind: "known" | "unclear" | "saved";
@@ -4198,6 +4243,7 @@ export interface KbTopicNote {
   papers: Array<KbTopicPaperRef>;
   author: "specialist" | "user" | "night";
   replaces: string | null;
+  also?: Array<KbTopicPaperRef>;
   created_at: string;
 }
 
@@ -5346,6 +5392,20 @@ export interface KbEndpoints {
     response: KbFunnelRun;
     status: 200;
   };
+  "POST /kb/explore/runs/{run_id}/notes": {
+    path: { run_id: string };
+    query: Record<string, never>;
+    body: KbSearchCorrection;
+    response: KbFunnelRun;
+    status: 200;
+  };
+  "DELETE /kb/explore/runs/{run_id}/notes/{note_id}": {
+    path: { run_id: string; note_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbFunnelRun;
+    status: 200;
+  };
   "POST /kb/explore/runs/{run_id}/pause": {
     path: { run_id: string };
     query: Record<string, never>;
@@ -5442,6 +5502,13 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: KbTopicMerge;
     response: KbTopic;
+    status: 200;
+  };
+  "POST /kb/explore/topics/{topic_id}/next": {
+    path: { topic_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbTopicNext;
     status: 200;
   };
   "POST /kb/explore/topics/{topic_id}/notes": {

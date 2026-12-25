@@ -4,8 +4,9 @@ Every outgoing request is journalled (``science_egress``) BEFORE it leaves, with
 and public ids it carries, and closed with its outcome afterwards. With the integration off nothing leaves
 (``ScienceConsentRequired``). OpenAlex spends a day budget: SKAZ books each request against it and stops
 honestly (``ScienceDailyLimit`` with ``retry_at``) before the budget or after a 429 — it never switches
-to another provider. The key travels only in the ``Authorization`` header (httpx drops it on a redirect
-to another host); it is never journalled or logged.
+to another provider. A 429 that asks to wait for minutes is a busy catalogue, not a spent day. The key
+travels only in the ``Authorization`` header (httpx drops it on a redirect to another host); it is never
+journalled or logged.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from ..sources.fetch import Fetched, SafeFetcher
 from ..sources.web_page import ACCEPT as HTML_ACCEPT
 from ..sources.web_page import HTML_TYPES, MAX_PAGE_BYTES
 from . import openalex
-from .protocols import ScienceConsentRequired, ScienceDailyLimit, ScienceUnavailable
+from .protocols import ScienceConsentRequired, ScienceDailyLimit, ScienceStop, ScienceUnavailable
 from .store import ScienceStore, next_midnight
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,10 @@ MAX_BODY_BYTES = 20 * 1024 * 1024
 PAGE_SECONDS = 30.0
 #: A 429 that asks to wait this long or less is the per-second limit: wait once, then ask again.
 SHORT_WAIT = 3.0
+#: A search works in the background, so it waits longer, also once.
+SEARCH_WAIT = 60.0
+#: The day's budget comes back at midnight UTC. A shorter wait than this says only that OpenAlex is busy.
+BUSY = timedelta(minutes=10)
 #: arXiv asks for one request every three seconds.
 MIN_INTERVAL: Mapping[str, float] = {"arxiv": 3.0}
 
@@ -83,6 +88,10 @@ def in_chat_search() -> bool:
 
 class _TooLarge(Exception):
     pass
+
+
+def _openalex_stop(retry_at: datetime, now: datetime) -> ScienceStop:
+    return ScienceUnavailable(retry_at) if retry_at - now < BUSY else ScienceDailyLimit(retry_at)
 
 
 def _seconds(value: str | None, now: datetime) -> float | None:
@@ -130,9 +139,10 @@ class ScienceTransport:
             raise ScienceConsentRequired()
         if call.host in (openalex.API_HOST, openalex.CONTENT_HOST):
             allowance = openalex.ALLOWANCE_KEY if key else openalex.ALLOWANCE_KEYLESS
-            retry_at = await disk_call(self.store.reserve, call.cost, allowance, self.now())
+            now = self.now()
+            retry_at = await disk_call(self.store.reserve, call.cost, allowance, now)
             if retry_at is not None:
-                raise ScienceDailyLimit(retry_at)
+                raise _openalex_stop(retry_at, now)
 
     async def _pace(self, provider: str) -> None:
         interval = MIN_INTERVAL.get(provider)
@@ -201,7 +211,8 @@ class ScienceTransport:
                         return None
                     if status == 429:
                         await self._close(record_id, "rate_limited", status)
-                        wait = await self._rate_limited(call, response, attempt)
+                        patience = SHORT_WAIT if run_id is None or in_chat_search() else SEARCH_WAIT
+                        wait = await self._rate_limited(call, response, attempt, patience)
                     else:
                         await self._close(record_id, "failed", status)
                         logger.warning(
@@ -227,7 +238,8 @@ class ScienceTransport:
             chunks.append(chunk)
         return b"".join(chunks)
 
-    async def _rate_limited(self, call: Call, response: httpx.Response, attempt: int) -> float:
+    async def _rate_limited(self, call: Call, response: httpx.Response, attempt: int, patience: float
+                            ) -> float:
         """Seconds to wait before one more try, or the honest stop."""
         now = self.now()
         retry_after = _seconds(response.headers.get("retry-after"), now)
@@ -242,6 +254,9 @@ class ScienceTransport:
                 now + timedelta(seconds=retry_after) if retry_after is not None else None
             )
         reset = _seconds(response.headers.get("x-ratelimit-reset"), now)
+        soon = min((wait for wait in (retry_after, reset) if wait is not None), default=None)
+        if attempt == 0 and soon is not None and soon <= patience:
+            return soon
         if reset is not None:
             retry_at = now + timedelta(seconds=reset)
         elif retry_after is not None:
@@ -249,7 +264,7 @@ class ScienceTransport:
         else:
             retry_at = next_midnight(now)  # the budget resets at midnight UTC
         await disk_call(self.store.block_until, retry_at, now)
-        raise ScienceDailyLimit(retry_at)
+        raise _openalex_stop(retry_at, now)
 
     # -- article pages (arXiv HTML, open pages) -------------------------------------------------------
 

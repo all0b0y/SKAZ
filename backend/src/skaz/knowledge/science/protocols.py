@@ -102,9 +102,9 @@ class ScienceClient(Protocol):
     async def search(self, body: KbScienceSearch, *, run_id: str | None = None) -> KbScienceResults: ...
     async def citing(
         self, work_ids: Sequence[str], *, since: date | None = None, cursor: str | None = None,
-        run_id: str | None = None,
+        run_id: str | None = None, most_cited: bool = False,
     ) -> KbScienceResults:
-        """Continues: newer works citing these."""
+        """Works citing these: the newest, or with ``most_cited`` those that are cited most themselves."""
         ...
     async def neighbours(
         self, work_ids: Sequence[str], topic_ids: Sequence[str], *, since: date | None = None,

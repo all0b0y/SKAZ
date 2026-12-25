@@ -323,6 +323,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
       r('GET /kb/explore/topics/{topic_id}/handoffs'), r('POST /kb/explore/topics/{topic_id}/handoffs'),
       r('GET /kb/explore/topics'), r('GET /kb/explore/topics/{topic_id}'), r('PUT /kb/explore/topics/{topic_id}'), r('DELETE /kb/explore/topics/{topic_id}'),
       r('GET /kb/explore/topics/{topic_id}/papers'), r('POST /kb/explore/topics/{topic_id}/chat'), r('POST /kb/explore/topics/{topic_id}/merge'),
+      r('POST /kb/explore/topics/{topic_id}/next'), r('POST /kb/explore/runs/{run_id}/notes'), r('DELETE /kb/explore/runs/{run_id}/notes/{note_id}'),
       r('POST /kb/explore/topics/{topic_id}/notes'), r('PUT /kb/explore/topics/{topic_id}/notes/{note_id}'),
       r('DELETE /kb/explore/topics/{topic_id}/notes/{note_id}'), r('POST /kb/explore/topics/{topic_id}/notes/{note_id}/restore')] },
 

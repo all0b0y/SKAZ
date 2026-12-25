@@ -13,8 +13,12 @@ declare global {
 }
 
 /** Steps of the agent go into the disposable library by the service's own code, not through the window. */
-export const seedCalls = (dir: string, what: 'steps' | 'asking' | 'answered' | 'go', chatId: string, when: number) =>
+export const seedCalls = (dir: string, what: 'steps' | 'own' | 'asking' | 'answered' | 'go', chatId: string, when: number) =>
   promisify(execFile)(python, [join(root, 'paper', 'smoke', 'calls_seed.py'), dir, what, chatId, String(when)], { cwd: root, env: environment(dir) });
+
+/** A search in rounds in the topic «Blue light»: with its papers, or still at work. */
+export const seedSearch = (dir: string, what: 'found' | 'working') =>
+  promisify(execFile)(python, [join(root, 'paper', 'smoke', 'search_seed.py'), dir, what], { cwd: root, env: environment(dir) });
 
 /** The conversations of Explore without an agent: the window sends and reads, this process keeps the words. Everything else is the real local service. */
 export async function installExploreChats(app: ElectronApplication, page: Page) {

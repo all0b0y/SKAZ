@@ -113,6 +113,38 @@ class KbFunnelCandidates(BaseModel):
     next_cursor: str | None
 
 
+class KbSearchRound(BaseModel):
+    """One round of a search: the words that left, or the citations of the papers that answer best."""
+
+    kind: Literal["words", "citations"]
+    terms: list[str]
+    #: Papers it brought that no round before it had.
+    found: int
+    done: bool
+    #: Catalogues that did not answer. The search went on without them.
+    silent: list[Literal["arxiv"]] = Field(default_factory=list)
+
+
+class KbSearchNote(BaseModel):
+    """What the user corrected while the search was running, in their words."""
+
+    id: KbEntityId
+    text: str
+
+
+class KbSearchCorrection(KbContractRequest):
+    text: Annotated[str, Field(min_length=2, max_length=300)]
+
+
+class KbPaperElsewhere(BaseModel):
+    """A paper this search found that another topic has already. It is shown there, here is the way to it."""
+
+    work_id: KbEntityId
+    title: str
+    topic_id: KbEntityId
+    topic_title: str
+
+
 class KbFunnelRun(KbExploreJob):
     area_id: KbEntityId | None
     #: EX2: the plan the run used (what left the machine).
@@ -123,6 +155,9 @@ class KbFunnelRun(KbExploreJob):
     active_area_ids: list[KbEntityId]
     #: The topic the search belongs to. A search of an ordinary chat has none.
     topic_id: KbEntityId | None = None
+    #: Empty for a search that asked once.
+    rounds: list[KbSearchRound] = Field(default_factory=list)
+    notes: list[KbSearchNote] = Field(default_factory=list)
 
 
 class KbThesis(BaseModel):
@@ -172,6 +207,11 @@ class KbFinding(BaseModel):
     #: FX-2: background import in progress and what content kind was imported once finished.
     importing: bool = False
     imported_content: KbImportedContent | None = None
+    #: With which portion of its search the paper was shown. ``None``: it waits, or the search had none.
+    portion: int | None = None
+    brought_at: datetime | None = None
+    #: The paper it brings the same idea as (a work id). It is shown under that one.
+    same_as: KbEntityId | None = None
 
 
 class KbFindingGroup(BaseModel):
@@ -227,6 +267,11 @@ class KbSearch(BaseModel):
     no_text: int
     #: Findings not opened, dismissed or added — the «+N».
     unseen: int
+    #: Findings that wait for "Next papers".
+    waiting: int = 0
+    rounds: list[KbSearchRound] = Field(default_factory=list)
+    notes: list[KbSearchNote] = Field(default_factory=list)
+    elsewhere: list[KbPaperElsewhere] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

@@ -1,10 +1,10 @@
 """The two agents of Explore in BB chats: what each may use, and what its turn tells it about topics.
 
-The specialist of a topic reads the library, every topic and the papers, and writes only its own dossier. It
-knows facts about the user, not their other conversations. The main agent reads topics, the library and
-earlier chats but no papers: a copy of a specialist answers about those. At the user's request it opens a
-topic, starts a search and does small things with topics. Neither has the web, connected apps, files, skills
-or wiki edits.
+The specialist of a topic reads the library, every topic and the papers, and writes only its own dossier. At
+the user's request it searches in its own topic. It knows facts about the user, not their other
+conversations. The main agent reads topics, the library and earlier chats but no papers: a copy of a
+specialist answers about those. At the user's request it opens a topic, starts a search and does small things
+with topics. Neither has the web, connected apps, files, skills or wiki edits.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from ..agents.tools import TOOL_NAMES
 from ..errors import NotFound
 from ..explore.agent_tools import TOPIC_NOTE, TOPIC_PAPER, TOPICS, note_line, paper_line, topic_line
 from ..explore.calls import CallStore, from_agent
-from ..explore.main_tools import AGENT_CHAT, MAIN_ONLY, step_line
+from ..explore.main_tools import AGENT_CHAT, MAIN_ONLY, TOPIC_SEARCH, step_line
 from ..explore.resume import where_stopped
 from ..explore.topic_rules import live_topic
 from ..memory.recall import AGAIN_AFTER, turns_before
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 _SCOPE: TypeAdapter[BindingScope] = TypeAdapter(BindingScope)
 #: Canvases and other answer blocks come to Explore together with its own screen for them.
 LIBRARY_TOOLS = frozenset(TOOL_NAMES) - {"skaz_answer_blocks"}
-SPECIALIST_TOOLS = LIBRARY_TOOLS | {TOPICS, TOPIC_PAPER, TOPIC_NOTE, AGENT_CHAT}
+SPECIALIST_TOOLS = LIBRARY_TOOLS | {TOPICS, TOPIC_PAPER, TOPIC_NOTE, TOPIC_SEARCH, AGENT_CHAT}
 MAIN_TOOLS = LIBRARY_TOOLS | {TOPICS} | MAIN_ONLY
 EXPLORE_TOOLS = (SPECIALIST_TOOLS | MAIN_TOOLS) - frozenset(TOOL_NAMES)
 #: How much of a topic a turn carries. The rest is one call away.
@@ -149,12 +149,16 @@ class ExploreTurns:
         page = self.desk.page(topic_id)
         waiting = self.desk.paper_views(page.topic.id, "open")
         others = [topic for topic in self.desk.store.topics(archived=False) if topic.id != page.topic.id]
+        last = next(iter(page.searches), None)
         body = {
             **_steady(topic_line(page.topic)), "dossier": [note_line(note) for note in page.notes],
             "papers_waiting": [paper_line(paper) for paper in waiting[:TURN_PAPERS]],
             "papers_waiting_total": len(waiting),
+            "more_papers_ready": sum(search.waiting for search in page.searches),
             "other_topics": [{"topic_id": topic.id, "title": topic.title} for topic in others[:TURN_TOPICS]],
         }
+        if last and last.state in ("paused", "error") and last.stop_reason not in (None, "budget"):
+            body["last_search_stopped"] = last.stop_reason
         return _SPECIALIST, body
 
     def _topics(self) -> tuple[str, dict[str, Any]]:

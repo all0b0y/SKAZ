@@ -13,6 +13,7 @@ from .schemas_topics import (
     KbTopic,
     KbTopicChat,
     KbTopicMerge,
+    KbTopicNext,
     KbTopicNote,
     KbTopicNoteChange,
     KbTopicNoteCreate,
@@ -57,6 +58,12 @@ async def topic_papers(
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
 ) -> KbTopicPapers:
     return await topics.papers(topic_id, show, cursor, limit)
+
+
+@router.post("/topics/{topic_id}/next", response_model=KbTopicNext)
+async def next_papers(topic_id: EntityPath, topics: Topics) -> KbTopicNext:
+    """The next papers: those that wait, else the search goes wider, else a new one with other words."""
+    return await topics.next(topic_id)
 
 
 @router.put("/topics/{topic_id}", response_model=KbTopic)

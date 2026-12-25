@@ -141,8 +141,8 @@ class KbRunBudget(BaseModel):
             raise ValueError("used + remaining must equal limit")
         if self.total_used < self.used:
             raise ValueError("total_used spans all batches, so it cannot be below used")
-        if self.unit == "candidate" and self.limit != 30:
-            raise ValueError("The funnel budget is 30 candidates per batch")
+        if self.unit == "candidate" and self.limit not in (15, 30):  # 30: searches of earlier versions
+            raise ValueError("The funnel budget is 15 candidates per batch")
         return self
 
 

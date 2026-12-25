@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { archiveConversation, deleteArchivedConversation, readConversation } from '../chats/model';
 import { get, invalidate, report, send, toast, useData } from '../core';
-import type { KbExploreOverview, KbFinding, KbTopic, KbTopicChat, KbTopicNote, KbTopicPage, KbTopicPapers, KbTopicUpdate } from '../types';
+import type { KbExploreOverview, KbFinding, KbFunnelRun, KbTopic, KbTopicChat, KbTopicNext, KbTopicNote, KbTopicPage, KbTopicPapers, KbTopicUpdate } from '../types';
 import { topicsOf } from './data';
 
 export const topicPath = (id: string) => '/kb/explore/topics/' + encodeURIComponent(id);
@@ -62,6 +62,23 @@ export async function deleteTopic(id: string) {
   await send('DELETE', topicPath(id));
   invalidate('chats');
   refreshTopics();
+}
+
+/** The next papers of a topic: those that wait, else the search goes wider, else a new one with other words. */
+export async function nextPapers(topicId: string) {
+  const went = await send<KbTopicNext>('POST', topicPath(topicId) + '/next');
+  invalidate('explore:run:' + went.run_id);
+  refreshTopics();
+  if (went.did === 'running') {toast('A search is at work here already.');}
+}
+
+const corrected = (run: KbFunnelRun) => { invalidate('explore:run:' + run.id); refreshTopics(); };
+/** What the user changes in a search that is at work, in their words. */
+export async function correctSearch(runId: string, text: string) {
+  corrected(await send<KbFunnelRun>('POST', '/kb/explore/runs/' + encodeURIComponent(runId) + '/notes', { text }));
+}
+export async function dropCorrection(runId: string, noteId: string) {
+  corrected(await send<KbFunnelRun>('DELETE', '/kb/explore/runs/' + encodeURIComponent(runId) + '/notes/' + encodeURIComponent(noteId)));
 }
 
 type NoteText = { kind: KbTopicNote['kind']; text: string; work_ids?: Array<string> };

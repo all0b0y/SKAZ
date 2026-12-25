@@ -113,6 +113,8 @@ class KbTopicNote(BaseModel):
     author: Literal["specialist", "user", "night"]
     #: The version before this one. It can be brought back.
     replaces: KbEntityId | None
+    #: Papers that bring the same idea as those the line rests on. They back it up and are not its source.
+    also: list[KbTopicPaperRef] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -128,6 +130,15 @@ class KbTopicPage(BaseModel):
 class KbTopicPapers(BaseModel):
     items: list[KbFinding]
     next_cursor: str | None
+
+
+class KbTopicNext(BaseModel):
+    """What "next papers" did. ``papers``: a portion that was waiting is shown. ``wider``: the search goes on
+    with more papers. ``search``: a new search with other words. ``running``: one is at work already."""
+
+    did: Literal["papers", "wider", "search", "running"]
+    run_id: KbEntityId
+    portion: int | None = None
 
 
 class KbTopicChat(BaseModel):

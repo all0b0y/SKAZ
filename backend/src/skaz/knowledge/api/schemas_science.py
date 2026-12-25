@@ -32,6 +32,8 @@ class KbScienceSearch(KbContractRequest):
     dates: KbDateWindow | None = None
     cursor: str | None = None
     limit: Annotated[int, Field(ge=1, le=100)] = 30
+    #: arXiv only: the newest matching works, or those that match best. The others always give the best match.
+    order: Literal["newest", "relevance"] = "newest"
 
 
 class KbScienceLocation(BaseModel):

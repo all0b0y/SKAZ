@@ -221,6 +221,20 @@ class SqliteJobStore:
                 raise JobNotFound("This job wasn't found.") from error
             raise WorkAlreadyDone("This work is already done.") from error
 
+    def amend(self, job_id: str, candidate_id: str, stage: KbRunStage, result_json: str) -> None:
+        """More is known about finished work: another catalogue added to the record of a paper."""
+        with self.db.write() as connection:
+            connection.execute(
+                "UPDATE explore_completed_work SET result_json = ? WHERE job_id = ? AND candidate_id = ?"
+                " AND stage = ?", (result_json, job_id, candidate_id, stage))
+
+    def forget(self, job_id: str, candidate_ids: Sequence[str], stage: KbRunStage) -> None:
+        """This work has to be done again: the user has corrected what is looked for."""
+        with self.db.write() as connection:
+            connection.executemany(
+                "DELETE FROM explore_completed_work WHERE job_id = ? AND candidate_id = ? AND stage = ?",
+                [(job_id, candidate_id, stage) for candidate_id in candidate_ids])
+
     def complete_charged(
         self, job_id: str, candidate_id: str, stage: KbRunStage, result_json: str
     ) -> KbRunBudget:

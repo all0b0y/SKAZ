@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import { studyTest as test, expect } from './fixture';
-import { installExploreChats, seedCalls } from './exploreChat';
+import { installExploreChats, seedCalls, seedSearch } from './exploreChat';
 import { openFoundByChats } from './navigate';
 import { CHANNELS } from '../../electron/channels';
 import type { BridgeRequest, KbFindings, KbTopicPage, KbTopics } from '../src/types';
@@ -83,6 +83,65 @@ test('a paper opens beside the conversation, prepares a question, is set aside a
   await page.locator('.x-main p').click();
   await page.keyboard.press('Escape');
   await expect(pane).toHaveCount(0);
+});
+
+test('a search shows four papers, folds what repeats and brings the next ones on request', async ({ page, dir }) => {
+  await seedSearch(dir, 'found');
+  await openExplore(page);
+  await openTopic(page, 'Blue light');
+  const card = page.locator('.x-find').filter({ hasText: 'light in the evening' });
+  await expect(card).toHaveCount(1);
+  await expect(card.locator('.x-main__t')).toHaveText('Evening lamps and sleep onset');
+  await expect(card.locator('.x-main')).toContainText('Exactly on your question. New compared with your wiki.');
+  await expect(card.locator('.x-px > .x-near > li')).toHaveCount(3);
+  // A long name ends inside the card and stays on one line.
+  const row = await card.locator('.x-same summary').boundingBox();
+  const frame = await card.locator('.x-main').boundingBox();
+  expect(row && frame && row.x + row.width <= frame.x + frame.width && row.height < 32).toBe(true);
+  await card.locator('.x-same summary').click();
+  await expect(card.locator('.x-same')).toContainText('One more about the same: Lamps in the evening delay sleep');
+  await expect(card.locator('.x-same').getByRole('button', { name: 'Add' })).toBeVisible();
+  await card.getByRole('button', { name: 'Steps of the search' }).click();
+  await expect(card.locator('.x-words')).toContainText('blue light glasses');
+  await expect(card.locator('.x-rounds')).toContainText('arXiv did not answer');
+  await page.screenshot({ path: '.dev/r059/found.png' });
+  // The next papers wait in the library: nothing leaves the computer, so nothing is asked.
+  await expect(card.locator('.x-next')).toContainText('3 more wait');
+  await page.locator('[data-act=x-next]').click();
+  const later = page.locator('.x-find').filter({ hasText: 'More about «light in the evening»' });
+  await expect(later.locator('.x-main__t')).toHaveText('Light at work');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.screenshot({ path: '.dev/r059/next.png' });
+  // Now the search has to go wider, and that needs the catalogues.
+  await page.locator('[data-act=x-next]').getByText('Search wider').click();
+  await expect(page.getByRole('dialog')).toContainText('Look for more papers');
+  await page.getByRole('dialog').getByText('Cancel').click();
+});
+
+test('the field corrects a search while it works', async ({ page, dir }) => {
+  await seedSearch(dir, 'working');
+  await openExplore(page);
+  await openTopic(page, 'Blue light');
+  const card = page.locator('.x-find').filter({ hasText: 'light in the evening' });
+  await expect(card.getByRole('status')).toHaveText('Keeping what is on topic · 4 of 8');
+  await card.getByRole('button', { name: 'Steps of the search' }).click();
+  await expect(card).toContainText('You can correct it while it works');
+  await page.screenshot({ path: '.dev/r059/working.png' });
+  const field = page.locator('.tp-chat textarea.cmp__field');
+  const correct = page.locator('[data-act=x-correct]');
+  await expect(correct).toHaveText('Correct the search');
+  await field.fill('skip surveys');
+  await correct.click();
+  await expect(field).toHaveValue('');
+  // It went to the search and not to the specialist. Without a model the search then waits, with the note in it.
+  await expect(page.locator('.tp-chat .turn')).toHaveCount(0);
+  const note = card.locator('.x-yn').filter({ hasText: 'Your note: skip surveys' });
+  await expect(note).toBeVisible();
+  await expect(correct).toHaveCount(0);
+  await page.screenshot({ path: '.dev/r059/corrected.png' });
+  await note.getByRole('button', { name: 'Undo' }).click();
+  await expect(note).toHaveCount(0);
+  expect((await pageOf(page, 'Blue light')).searches.map(search => search.notes)).toEqual([[], []]);
 });
 
 test('searches and imports start only after the user allows the catalogues', async ({ page }) => {
@@ -299,6 +358,44 @@ test('what the agent did stands under each message, is saved, undone and leads t
   await expect(page.locator('.x-hero')).toBeVisible();
   await expect(page.locator('.x-call')).toHaveCount(0);
   await expect(topics(page)).toHaveCount(1);
+});
+
+test('a search the specialist started stands under the message that asked for it and can be undone', async ({ app, page, dir }) => {
+  await installExploreChats(app, page);
+  await seedSearch(dir, 'found');
+  await page.locator('[data-rail=explore]').click();
+  await openTopic(page, 'Blue light');
+  const field = page.locator('.tp-chat textarea.cmp__field');
+  await field.fill('Find something about evenings');
+  await field.press('Enter');
+  const turn = turnWith(page, 'A reply to');
+  await expect(turn).toHaveCount(1);
+  const [said] = await app.evaluate(() => globalThis.exploreChats.said);
+  await seedCalls(dir, 'own', said?.chatId ?? '', Date.now());
+  await page.reload();
+  await openExplore(page);
+  await openTopic(page, 'Blue light');
+
+  const [started, more] = [turn.locator('.x-act').nth(0), turn.locator('.x-act').nth(1)];
+  await expect(started).toContainText('Started a search for «light in the evening»');
+  await expect(more).toContainText('To search for more papers, SKAZ has to ask the paper catalogues.');
+  // The search is over, so there is nothing left to take back from the correction.
+  const corrected = turn.locator('.x-act').nth(2);
+  await expect(corrected).toContainText('Corrected the search: skip surveys');
+  await expect(corrected.locator('[data-act=x-undo]')).toHaveCount(0);
+  // The search itself stands in the conversation, so the step has no card of its own.
+  const card = page.locator('.x-find').filter({ hasText: 'light in the evening' });
+  await expect(card).toHaveCount(1);
+  await expect(turn.locator('.x-runc')).toHaveCount(0);
+  await page.screenshot({ path: '.dev/r059/own.png' });
+  await more.locator('[data-act=x-allow]').click();
+  await expect(page.getByRole('dialog')).toContainText('Search for more papers');
+  await page.getByRole('dialog').getByText('Cancel').click();
+
+  await started.locator('[data-act=x-undo]').click();
+  await expect(started).toContainText('Search for «light in the evening» · undone');
+  await expect(card).toHaveCount(0);
+  expect((await pageOf(page, 'Blue light')).searches).toHaveLength(1);
 });
 
 test('a copy answers while the agent waits, and the screen follows a move the user asked for', async ({ app, page, dir }) => {

@@ -5,7 +5,7 @@ import type { KbDecisions, KbFunnelRun } from '../types';
 import { CheckActions } from './ChatPapers';
 import { running, stopHint } from './data';
 import type { DecisionChoice } from './data';
-import { progress } from './progress';
+import { progress, searchWords, told } from './progress';
 
 /** The first check on this computer may have to fetch its model. */
 function useDownload(run: KbFunnelRun) {
@@ -24,11 +24,17 @@ function useDownload(run: KbFunnelRun) {
 export function Steps({ run }: { run: KbFunnelRun }) {
   const active = running(run);
   const download = useDownload(run);
+  const words = searchWords(run);
   return <ol className="x-steps">{progress(run).map(({ id, label, note: figure, state }) => {
     const note = state === 'now' && download ? download : figure;
     return <li key={id} data-state={state} aria-current={state === 'now' ? 'step' : undefined}>
       {state === 'done' ? <Icon name="check"/> : state === 'now' && active ? <AnimalLoader size="icon"/> : <i aria-hidden="true"/>}
       <span className="t">{label}</span>{note && <span className="n">{note}</span>}
+      {id === 'plan' && !!words.length && <span className="x-words">{words.map(word => <span key={word}>{word}</span>)}</span>}
+      {id === 'collect' && (run.rounds?.length ?? 0) > 1 && <span className="x-rounds">{run.rounds?.map((round, i) => {
+        const { what, note: brought, silent } = told(round, i);
+        return <span key={i}>{what} <b>{brought}</b>{silent && ' · ' + silent}</span>;
+      })}</span>}
     </li>;
   })}</ol>;
 }

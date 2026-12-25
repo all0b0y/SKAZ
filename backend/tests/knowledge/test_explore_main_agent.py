@@ -2,6 +2,7 @@
 small things on request. The test plays the main agent; the copies are fake engines, so no model is called."""
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -11,7 +12,7 @@ from skaz.knowledge.api.schemas_science import KbScienceText
 from skaz.knowledge.api.schemas_topics import KbTopicNoteCreate
 from skaz.knowledge.chats.explore_prompt import COPY_RULES
 from tests.knowledge.chat_support import limit_failure, text
-from tests.knowledge.test_b2_funnel import FakeScience, work
+from tests.knowledge.test_b2_funnel import FakeDeciders, FakeLayer, FakeNovelty, FakeScience, work
 from tests.knowledge.test_explore_agents import Papers, Talk, main_agent, specialist, topics
 from tests.knowledge.test_explore_agents import topic as topic
 from tests.knowledge.test_fx3_explore_discuss import env as env
@@ -60,6 +61,15 @@ def allow(env: Any, monkeypatch: pytest.MonkeyPatch, *works: Any) -> FakeScience
     science.search_works = list(works)
     monkeypatch.setattr(env.runtime.kb_explore, "science", science)
     return science
+
+
+def full_search(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The steps after the catalogues: every paper fits and is new. No agent chooses the words, so the test
+    gives English ones."""
+    funnel = env.runtime.kb_explore
+    for name, fake in {"agents": None, "deciders": FakeDeciders(FakeLayer("local", off_topic=set())),
+                       "novelty": FakeNovelty()}.items():
+        monkeypatch.setattr(funnel, name, fake)
 
 
 # -- a one-time question ---------------------------------------------------------------------------
@@ -319,6 +329,70 @@ async def test_undo_of_a_search_leaves_what_the_user_has_put_into_the_topic(
     assert (await step(env, card, "undo")).status_code == 200
     kept = await page(env, card["topic_id"])
     assert kept["searches"] == [] and [note["text"] for note in kept["notes"]] == ["А зимой?"]
+
+
+async def test_next_papers_come_and_go_back(
+    env: Any, topic: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allow(env, monkeypatch, *(work(n, title=f"How bees choose hive number {n}") for n in range(10, 17)))
+    full_search(env, monkeypatch)
+    talk = await main_agent(env)
+    await talk.ask("Найди статьи про пчёл")
+    await talk.data("skaz_topic_action", action="search", query="bees", request="Найди статьи про пчёл")
+    (first,) = await calls(env, talk)
+    await env.runtime.kb_explore.settled(first["run_id"])
+    counted = (await page(env, first["topic_id"]))["topic"]["counts"]["papers"]
+    assert counted == 4
+
+    await talk.ask("А что ещё есть про пчёл?")
+    done = await talk.data("skaz_topic_action", action="next_papers", topic_id=first["topic_id"],
+                           request="А что ещё есть про пчёл?")
+    assert done["status"] == "done"
+    card = (await calls(env, talk))[-1]
+    assert (card["kind"], card["act"], card["run_id"]) == ("search", "next", first["run_id"])
+    assert (await page(env, first["topic_id"]))["topic"]["counts"]["papers"] == 7
+    assert (await step(env, card, "undo")).json()["state"] == "undone"
+    after = await page(env, first["topic_id"])
+    assert after["topic"]["counts"]["papers"] == 4 and after["searches"][0]["waiting"] == 3
+
+
+async def test_a_running_search_is_corrected_in_the_users_words(
+    env: Any, topic: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    science = allow(env, monkeypatch, work(7, title="How bees choose a hive"))
+    gate, real = asyncio.Event(), science.search
+
+    async def slow(body: Any, *, run_id: str | None = None) -> Any:
+        if body.provider == "arxiv":  # the first answer is what starting a search waits for
+            await gate.wait()
+        return await real(body, run_id=run_id)
+
+    monkeypatch.setattr(science, "search", slow)
+    full_search(env, monkeypatch)
+    talk = await main_agent(env)
+    await talk.ask("Найди статьи про пчёл")
+    await talk.data("skaz_topic_action", action="search", query="bees", request="Найди статьи про пчёл")
+    (started,) = await calls(env, talk)
+    await talk.ask("Обзоры не бери")
+    # The seeded search of the other topic counts as running too, so the topic has to be named.
+    text, refused = await talk.call("skaz_topic_action", action="correct_search", query="обзоры не бери",
+                                    request="Обзоры не бери")
+    assert refused and "topic_id" in text
+    result = await talk.data("skaz_topic_action", action="correct_search", query="обзоры не бери",
+                             topic_id=started["topic_id"], request="Обзоры не бери")
+    assert result["status"] == "done"
+    card = (await calls(env, talk))[-1]
+    assert (card["act"], card["run_id"]) == ("correct", started["run_id"])
+    (view,) = (await page(env, started["topic_id"]))["searches"]
+    assert [note["text"] for note in view["notes"]] == ["обзоры не бери"]
+    assert (await step(env, card, "undo")).json()["state"] == "undone"
+    assert (await page(env, started["topic_id"]))["searches"][0]["notes"] == []
+    gate.set()
+    await env.runtime.kb_explore.settled(started["run_id"])
+    await talk.ask("Ещё без новостей")
+    _, refused = await talk.call("skaz_topic_action", action="correct_search", query="без новостей",
+                                 topic_id=started["topic_id"], request="Ещё без новостей")
+    assert refused  # nothing runs any more
 
 
 async def test_a_paper_goes_to_materials_and_undo_takes_only_what_was_added(

@@ -5,6 +5,15 @@ Every change to the chat rules (`chats/context.py`: `bb_instructions` and `instr
 starts with `<prompt_version>…</prompt_version>` from chat-v2 on. `test_chat_prompt_versions.py` fails
 when the text changes without a new version.
 
+## explore-v3 — 2026-12-24
+
+- The main agent shows the next papers of a topic (`next_papers`) and corrects a search that runs
+  (`correct_search`), both at the user's word and with Undo. "More papers" is no longer a new search.
+- The specialist knows that a portion of papers may wait for the user, and what `same_idea_as` means: such a
+  paper backs an idea up and is not a new one.
+- The specialist searches in its own topic (`skaz_topic_search`), only at the user's word in the message being
+  answered and with Undo. A note from the main agent is not the user's word.
+
 ## explore-v2 — 2026-12-24
 
 - The main agent no longer reads papers. For a question about a topic it calls a one-time copy of that topic's

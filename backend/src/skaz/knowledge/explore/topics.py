@@ -2,17 +2,20 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, datetime
 
 from ...native_io import disk_call
 from ..agents.engine import EngineId
 from ..api.contract_routes import ContractFailure
-from ..api.schemas_explore import KbFinding
-from ..api.schemas_explore_common import KbAcknowledged
+from ..api.schemas_explore import KbFinding, KbFunnelStart
+from ..api.schemas_explore_common import KbAcknowledged, KbContinue
+from ..api.schemas_science import SCIENCE_TOPIC_CHARS
 from ..api.schemas_topics import (
     KbExploreOverview,
     KbTopic,
     KbTopicChat,
     KbTopicMerge,
+    KbTopicNext,
     KbTopicNote,
     KbTopicNoteChange,
     KbTopicNoteCreate,
@@ -24,7 +27,7 @@ from ..api.schemas_topics import (
     KbTopicUpdate,
 )
 from .service import ExploreFunnel, _offset
-from .topic_store import TopicStore, paper_ref
+from .topic_store import TopicConflict, TopicStore, paper_ref
 
 MAIN_CHAT_TITLE = "Explore"
 _SHOW: dict[KbTopicPapersShow, frozenset[str]] = {
@@ -62,10 +65,25 @@ class TopicDesk:
         run_ids = self.store.run_ids(topic.id)
         runs = self.funnel.store.runs(run_ids)
         return KbTopicPage(
-            topic=topic, notes=self.store.notes(topic.id),
+            topic=topic, notes=self._notes(topic.id),
             searches=self.funnel.search_views([runs[run_id] for run_id in run_ids if run_id in runs]),
             chat_ids=self.store.chat_ids(topic.id),
         )
+
+    def _notes(self, topic_id: str) -> list[KbTopicNote]:
+        """The dossier. A line also names the papers with the same idea as those it rests on."""
+        folded: dict[str, list[KbTopicPaperRef]] = {}
+        for row in self.store.papers(topic_id):
+            if same_as := row.details.get("same_as"):
+                paper = paper_ref(row.details["work"], row.details.get("read_url"))
+                folded.setdefault(same_as, []).append(paper)
+        notes = []
+        for note in self.store.notes(topic_id):
+            own = {paper.work_id for paper in note.papers}
+            also = [paper for top in note.papers for paper in folded.get(top.work_id, [])
+                    if paper.work_id not in own]
+            notes.append(note.model_copy(update={"also": also}))
+        return notes
 
     async def papers(self, topic_id: str, show: KbTopicPapersShow = "all", cursor: str | None = None,
                      limit: int = 30) -> KbTopicPapers:
@@ -75,6 +93,41 @@ class TopicDesk:
         more = offset + limit < len(found)
         return KbTopicPapers(items=found[offset : offset + limit],
                              next_cursor=str(offset + limit) if more else None)
+
+    async def at_work(self, topic_id: str) -> str | None:
+        """The search of the topic that runs now."""
+        for run_id in await disk_call(self.store.run_ids, topic_id):
+            job = await disk_call(self.funnel.job_store.get, run_id)
+            if job is not None and job.state in ("running", "queued"):
+                return run_id
+        return None
+
+    async def next(self, topic_id: str) -> KbTopicNext:
+        """The next papers of the topic: what waits, else the last search goes wider, else a new one."""
+        self.funnel.ensure_ready()
+        live = await disk_call(self.store.resolve, topic_id)
+        run_ids = await disk_call(self.store.run_ids, live)
+        if at_work := await self.at_work(live):
+            return KbTopicNext(did="running", run_id=at_work)
+        runs = await disk_call(self.funnel.store.runs, run_ids)
+        for run_id in run_ids:
+            if run_id in runs and (portion := await disk_call(self.funnel.portions.bring, runs[run_id])):
+                return KbTopicNext(did="papers", run_id=run_id, portion=portion)
+        newest = await disk_call(self.funnel.job_store.get, run_ids[0]) if run_ids else None
+        if newest is not None and newest.state == "paused" and newest.checkpoint is not None:
+            if newest.retry_at is not None and newest.retry_at > datetime.now(UTC):
+                spent = newest.stop_reason == "openalex_daily_limit"
+                raise TopicConflict(
+                    ("OpenAlex's free limit for today is used up." if spent else "The catalogue is busy.")
+                    + f" This search can go on after {newest.retry_at.astimezone():%Y-%m-%d %H:%M}.")
+            await self.funnel.resume(newest.id, KbContinue(
+                checkpoint_id=newest.checkpoint.id, revision=newest.checkpoint.revision))
+            return KbTopicNext(did="wider", run_id=newest.id)
+        topic = await disk_call(self.store.topic, live)
+        queries = (str(runs[run_id].request.get("query") or "") for run_id in run_ids if run_id in runs)
+        query = next(filter(None, queries), topic.ask or topic.title)[:SCIENCE_TOPIC_CHARS]
+        run = await self.funnel.start(KbFunnelStart(query=query, channels=["search"], topic_id=live))
+        return KbTopicNext(did="search", run_id=run.id)
 
     def paper_views(self, topic_id: str, show: KbTopicPapersShow = "all") -> list[KbFinding]:
         rows = self.store.papers(self.store.resolve(topic_id))

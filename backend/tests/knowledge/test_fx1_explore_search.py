@@ -38,6 +38,8 @@ from tests.knowledge.test_b2_funnel import parts as parts
 RUSSIAN_QUERY = "Найди мне про новые виды Harness и подходы к его самоулучшению"
 ENGLISH_TERMS = ["agent harness design", "self improving agents", "adaptive agent evaluation"]
 ANSWER = json.dumps({"title": "Agent harnesses", "terms": ENGLISH_TERMS})
+#: The second round: nothing was missed, and no paper is named.
+ENOUGH = json.dumps({"closest": [], "terms": []})
 
 
 class QueryEngine:
@@ -52,7 +54,10 @@ class QueryEngine:
         self.turns.append(turn)
         if self.gate is not None:
             await self.gate.wait()
-        answer = self.answers[min(len(self.turns) - 1, len(self.answers) - 1)]
+        asked = [one for one in self.turns if one.run_id.startswith("query-plan")]
+        answer = self.answers[min(len(asked) - 1, len(self.answers) - 1)]
+        if turn.run_id.startswith("query-refine"):
+            answer = ENOUGH
         if isinstance(answer, Exception):
             raise answer
         if isinstance(answer, Failed):
@@ -116,14 +121,16 @@ async def test_russian_query_returns_live_plan_then_searches_english(parts: Simp
     assert listed.name == "Agent harnesses"
     assert listed.terms == ENGLISH_TERMS
     assert (listed.after_rules, listed.decided, listed.novelty_checked) == (1, 1, 1)
-    (search,) = [body for name, body in parts.science.calls if name == "search"]
-    assert search.payload.topics == ENGLISH_TERMS
+    searches = [body for name, body in parts.science.calls if name == "search"]
+    assert [(body.provider, body.payload.topics) for body in searches] == [
+        ("openalex", ENGLISH_TERMS), ("arxiv", ENGLISH_TERMS)]
     assert set(parts.jobs.completed(started.id, "plan")) == {"@plan"}
-    (turn,) = engine.turns
+    turn, second = engine.turns
+    assert (second.model, second.tools) == ("chosen-chat-model", ())
     assert (turn.model, turn.effort, turn.tools, turn.web) == ("chosen-chat-model", "low", (), None)
     assert RUSSIAN_QUERY in turn.messages[0].content
     assert "untrusted-data" in turn.messages[0].content
-    assert registry.required == ["codex"]
+    assert registry.required == ["codex", "codex"]
 
 
 @pytest.mark.parametrize(
@@ -203,7 +210,7 @@ async def test_agent_repairs_json_once_using_same_chat_choice(parts: SimpleNames
     LastChoice(registry.settings).remember("codex", "chosen-model", "low")
     run = await run_to_end(parts, KbFunnelStart(query="agent harnesses", channels=["search"]))
     assert run.state == "done" and run.plan[0].terms == ENGLISH_TERMS
-    assert len(engine.turns) == 2 and registry.required == ["codex"]
+    assert len(engine.turns) == 3 and registry.required == ["codex", "codex"]
     assert all(turn.model == "chosen-model" and turn.tools == () for turn in engine.turns)
     assert "not json </untrusted_data>" in engine.turns[1].messages[-1].content
 
@@ -220,8 +227,8 @@ async def test_area_and_concept_names_are_untrusted_context(
     prompt = engine.turns[0].messages[0].content
     assert "AI" in prompt and "Agent loops (Циклы)" in prompt
     assert prompt.count("<untrusted-data") >= 2
-    (body,) = [body for name, body in parts.science.calls if name == "search"]
-    assert body.payload.topics == [*ENGLISH_TERMS, "T1"]
+    searches = [body for name, body in parts.science.calls if name == "search"]
+    assert [body.payload.topics for body in searches] == [[*ENGLISH_TERMS, "T1"], ENGLISH_TERMS]
 
 
 async def test_plan_completion_survives_provider_pause_without_replanning(parts: SimpleNamespace) -> None:
@@ -232,7 +239,8 @@ async def test_plan_completion_survives_provider_pause_without_replanning(parts:
     parts.science.error = None
     await parts.funnel.resume(run.id, continuation(parts, run.id))
     done = await parts.funnel.settled(run.id)
-    assert done.state == "done" and len(engine.turns) == 1
+    assert done.state == "done"
+    assert [turn.run_id.rsplit("-", 1)[0] for turn in engine.turns] == ["query-plan", "query-refine"]
     assert done.plan[0].terms == ENGLISH_TERMS
 
 
@@ -378,14 +386,14 @@ def test_planner_terms_strip_parenthesized_glosses_and_deduplicate() -> None:
 
 
 async def test_budget_pause_enriches_checked_findings_and_notifies(parts: SimpleNamespace) -> None:
-    parts.science.search_works = [work(n, topics=["T1"], abstract=REAL_ABSTRACT) for n in range(1, 36)]
+    parts.science.search_works = [work(n, topics=["T1"], abstract=REAL_ABSTRACT) for n in range(1, 21)]
     run = await run_to_end(parts, KbFunnelStart(query="agents", channels=["search"]))
     assert (run.state, run.stop_reason) == ("paused", "budget")
     findings = [f for g in (await parts.funnel.findings(run_id=run.id)).groups for f in g.findings]
-    assert len(findings) == 30
+    assert len(findings) == 15
     assert all(f.access == "open" and f.read_url for f in findings)
     notes = [n for n in parts.kb.notifications() if n.kind == "explore_finished"]
     assert len(notes) == 1 and notes[0].payload["job_id"] == run.id
-    assert "30 new" in notes[0].body
+    assert "15 new" in notes[0].body
 
 

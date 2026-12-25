@@ -50,6 +50,14 @@ def main(what: str, chat_id: str, when: datetime, db: KnowledgeDatabase) -> None
             found = connection.execute("SELECT id FROM explore_runs WHERE topic_id = ?", (leaf,)).fetchone()
         add("search", leaf, 23, text="Leaf shape", run_id=found["id"], new_topic=True)
         add("open", blue, 31, text="We stopped at evening light.", go=False, others=[leaf])
+    elif what == "own":
+        with db.read() as connection:
+            found = connection.execute(
+                "SELECT id FROM explore_runs WHERE topic_id = ? ORDER BY rowid DESC", (blue,)
+            ).fetchone()
+        add("search", blue, 1, text="light in the evening", run_id=found["id"], new_topic=False)
+        add("search", blue, 2, state="waiting", act="next")
+        add("search", blue, 3, act="correct", text="skip surveys", run_id=found["id"], note_id="n")
     elif what == "asking":
         add("ask", blue, 1, state="running", text="What about evening light?")
     elif what == "answered":

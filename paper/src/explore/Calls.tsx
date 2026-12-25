@@ -4,17 +4,18 @@ import type { Card, PaperLinks } from '../chats/beside';
 import { go, Icon, report } from '../core';
 import { Face } from '../shared/face/Face';
 import type { Mood } from '../shared/face/looks';
-import type { KbCallAnswer, KbExploreCall, KbFunnelRun, KbTopic, KbTopicHandoff, KbTopicPaperRef } from '../types';
+import type { KbCallAnswer, KbExploreCall, KbFunnelRun, KbSearch, KbTopic, KbTopicHandoff, KbTopicPaperRef } from '../types';
 import { changeCall, correctNote, goWithNote } from './callData';
 import type { Allow } from './consent';
 import { running } from './data';
 import { paperNames, titleHead } from './names';
 import { openPaper } from './panes';
-import { brief, progress } from './progress';
+import { brief, enough, progress } from './progress';
 import { languageOf, question } from './questions';
 import { useFollowedRun } from './SearchCard';
 
-type Props = { call: KbExploreCall; topics: ReadonlyArray<KbTopic>; allow: Allow };
+/** `here`: the searches of the topic when the step stands in its own conversation. There the topic is not named. */
+type Props = { call: KbExploreCall; topics: ReadonlyArray<KbTopic>; allow: Allow; here?: ReadonlyArray<KbSearch> };
 /** From this question in a row to one topic it is easier to go there. */
 const OFTEN = 3;
 
@@ -75,18 +76,27 @@ function Opened({ call, topics }: Props) {
   </div>;
 }
 
-/** A search the agent started, told in one card. Its papers and everything else about it are in the topic. */
-function Started({ call, topics, allow }: Props) {
-  const run = useFollowedRun(call.state === 'done' ? call.run_id ?? undefined : undefined);
+/** A search an agent started. With the main agent it is a card that leads to the topic. In the topic it is one line: the search stands there itself. */
+function Started({ call, topics, allow, here }: Props) {
+  const run = useFollowedRun(call.state === 'done' && !here ? call.run_id ?? undefined : undefined);
   const topic = topics.find(item => item.id === call.topic_id);
-  if (call.state === 'waiting') {return <div className="x-act"><Icon name="search"/><span>To search for «{call.text}», SKAZ has to ask the paper catalogues.</span>
-    <button type="button" className="btn line sm" data-act="x-allow" onClick={() => void allow('Search for «' + call.text + '»').then(yes => yes ? changeCall(call, 'run') : undefined).catch(report)}>Allow</button></div>;}
-  if (call.state === 'failed') {return <div className="x-act"><Icon name="x"/><span>The search for «{call.text}» did not start.</span></div>;}
-  if (call.state === 'undone') {return <div className="x-act x-act--off"><Icon name="undo-2"/><span>Search for «{call.text}» · undone</span></div>;}
+  const next = call.act === 'next';
+  const what = !next ? '«' + call.text + '»' : here ? 'more papers' : 'more papers on «' + call.topic_title + '»';
+  const corrected = call.act === 'correct' && (here ? here.find(search => search.id === call.run_id) : run);
+  // A search that is over has nothing left to change.
+  const open = corrected && (running(corrected) || (corrected.state === 'paused' && !enough(corrected)));
+  if (call.act === 'correct') {return <div className={'x-act' + (call.state === 'undone' ? ' x-act--off' : '')}><Icon name={call.state === 'undone' ? 'undo-2' : 'pencil'}/>
+    <span>Corrected the search{!here && ' in «' + call.topic_title + '»'}: {call.text}{call.state === 'undone' && ' · undone'}</span>{call.can_undo && open && <Undo call={call}/>}</div>;}
+  if (call.state === 'waiting') {return <div className="x-act"><Icon name="search"/><span>To search for {what}, SKAZ has to ask the paper catalogues.</span>
+    <button type="button" className="btn line sm" data-act="x-allow" onClick={() => void allow('Search for ' + what).then(yes => yes ? changeCall(call, 'run') : undefined).catch(report)}>Allow</button></div>;}
+  if (call.state === 'failed') {return <div className="x-act"><Icon name="x"/><span>The search for {what} did not start.</span></div>;}
+  if (call.state === 'undone') {return <div className="x-act x-act--off"><Icon name="undo-2"/><span>Search for {what} · undone</span></div>;}
+  if (here) {return <div className="x-act" role={call.state === 'running' ? 'status' : undefined}><Icon name="search"/>
+    <span>{call.state === 'running' ? 'Starting the search for ' : next ? 'Asked for ' : 'Started a search for '}{what}</span>{call.can_undo && <Undo call={call}/>}</div>;}
   const active = run && running(run);
   const mood: Mood = active ? 'search' : run?.counters.new ? 'happy' : 'idle';
   return <div className="x-call" data-kind="search">
-    <div className="x-act"><Icon name={call.new_topic ? 'plus' : 'search'}/><span>{call.new_topic ? <>Created the topic «{call.topic_title}» and gave the task to its specialist</> : <>Gave the task to the specialist of «{call.topic_title}»</>}</span>
+    <div className="x-act"><Icon name={call.new_topic ? 'plus' : 'search'}/><span>{call.new_topic ? <>Created the topic «{call.topic_title}» and gave the task to its specialist</> : next ? <>Asked for {what}</> : <>Gave the task to the specialist of «{call.topic_title}»</>}</span>
       {call.can_undo && <Undo call={call}/>}</div>
     {topic && <div className="x-runc">
       <Face look={topic.face} size={44} mood={mood}/>
@@ -102,7 +112,7 @@ function told(run: KbFunnelRun) {
     const figure = brief(run);
     return (now?.label ?? 'Searching') + (figure ? ' · ' + figure : '');
   }
-  if (run.state === 'paused') {return 'The search is paused. It goes on in the topic.';}
+  if (run.state === 'paused' && !enough(run)) {return 'The search is paused. It goes on in the topic.';}
   if (run.state === 'error') {return 'The search failed. It can be repeated in the topic.';}
   if (run.state === 'cancelled') {return 'The search was stopped.';}
   const { new: fresh, checked } = run.counters;
@@ -125,11 +135,11 @@ function Done({ call, allow }: Props) {
 }
 
 const views: Partial<Record<KbExploreCall['kind'], typeof Done>> = { ask: Asked, open: Opened, search: Started };
-/** The steps of the agent, each under the message it was done for and above the agent's own words. */
-export function callCards(calls: ReadonlyArray<KbExploreCall> | undefined, topics: ReadonlyArray<KbTopic>, allow: Allow): Array<Card> {
+/** The steps of an agent, each under the message it was done for and above the agent's own words. */
+export function callCards(calls: ReadonlyArray<KbExploreCall> | undefined, topics: ReadonlyArray<KbTopic>, allow: Allow, here?: ReadonlyArray<KbSearch>): Array<Card> {
   return (calls ?? []).filter(call => call.kind !== 'open' || call.text).map(call => {
     const View = views[call.kind] ?? Done;
-    return { key: call.id, at: Date.parse(call.created_at), inside: true, node: <View call={call} topics={topics} allow={allow}/> };
+    return { key: call.id, at: Date.parse(call.created_at), inside: true, node: <View call={call} topics={topics} allow={allow} here={here}/> };
   });
 }
 

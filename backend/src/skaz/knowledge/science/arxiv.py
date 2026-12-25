@@ -134,7 +134,7 @@ def search_params(body: KbScienceSearch, arxiv_ids: Sequence[str]) -> dict[str, 
     params = {
         "start": str(offset),
         "max_results": str(body.limit),
-        "sortBy": "submittedDate",
+        "sortBy": "relevance" if body.order == "relevance" else "submittedDate",
         "sortOrder": "descending",
     }
     if query:
