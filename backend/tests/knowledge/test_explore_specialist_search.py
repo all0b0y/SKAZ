@@ -180,3 +180,15 @@ async def test_a_used_up_limit_is_told_and_not_called_a_search(
     (card,) = await calls(env, talk)
     assert (card["state"], card["can_undo"]) == ("failed", False)
     assert science.calls == [] and env.runtime.kb_jobs.get(run_id).state == "paused"
+
+
+async def test_both_agents_hear_that_the_model_of_the_search_is_why_it_stands(
+    env: Any, quiet: dict[str, Any]
+) -> None:
+    env.runtime.kb_jobs.stop(quiet_run(env, quiet), "agent_limit")
+    talk = await specialist(env, quiet["id"])
+    assert "usage limit of the model" in await talk.ask("Почему поиск стоит?")
+    main = await main_agent(env)
+    await main.ask("Почему поиск стоит?")
+    (stands, *_) = (await main.data("skaz_topics", topic_id=quiet["id"]))["recent_searches"]
+    assert stands["state"] == "paused" and "usage limit of the model" in stands["stopped"]

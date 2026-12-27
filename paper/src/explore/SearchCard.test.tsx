@@ -112,6 +112,29 @@ it('continues a paused search, and asks for a model only when the service needs 
   await vi.waitFor(() => expect(api.send).toHaveBeenLastCalledWith('POST', '/kb/explore/runs/run/continue', { checkpoint_id: 'point', revision: 3, decision_choice: 'download_local' }));
 });
 
+it.each([['agent_limit', /usage limit of your model is reached/], ['agent_failed', /model did not answer/]] as const)('names the model, not the catalogues, when it stopped the search: %s', (reason, words) => {
+  api.science = { openalex_key_configured: false };
+  api.run = { ...run, state: 'paused', stop_reason: reason };
+  show({ state: 'paused' });
+  expect(screen.getByText(words).textContent).toContain('message field');
+  expect(screen.getByText('Continue')).toBeTruthy();
+  expect(screen.queryByText('Add a free key')).toBeNull();
+});
+
+it('says why a search brought nothing', () => {
+  const none = show({ fit: 0, new: 0 });
+  expect(none.container.textContent).toContain('Looked through 120 papers, 0 on topic.');
+  expect(screen.getByText('None of them answers the question. Other words may find more.')).toBeTruthy();
+  expect(none.container.textContent).not.toContain('your library');
+  none.unmount();
+  const unsure = show({ fit: 0, new: 0, undecided: 51 });
+  expect(unsure.container.textContent).toContain('0 on topic, 51 not judged.');
+  expect(screen.getByText('The model could not say about 51 papers whether they answer the question.')).toBeTruthy();
+  unsure.unmount();
+  show({ fit: 12, new: 0 });
+  expect(screen.getByText('Nothing here that your library doesn’t have yet.')).toBeTruthy();
+});
+
 it('starts with one paper, puts three beside it and hides the rest until asked', () => {
   show({}, [1, 2, 3, 4, 5, 6].map(n => paper(n)));
   expect(screen.getByText('Start with this one').parentElement?.textContent).toContain('Paper 1');

@@ -15,6 +15,7 @@ from ..research.intent import ResearchPlan, plan
 from ..research.stages import enabled
 from ..research.tables import Result, survey, verify
 from .bb_bindings import BbBindingConflict, BbChatBindings
+from .bb_explore import explore_scope
 from .bb_models import BbCompose
 
 _PRICE_CLAIM = re.compile(
@@ -158,10 +159,14 @@ def prepare(bindings: BbChatBindings, request: BbCompose) -> Preparation | None:
         or not msg.text.strip()
     ):
         return None
+    refs = tuple(dict.fromkeys([*msg.attachments, *(m.id for m in msg.mentions if m.type == "material")]))
+    if not refs and explore_scope(bindings.kb, request.chat_id) is not None:
+        # Explore is about papers. Passages found by the words of "tell me what this says" would stand in
+        # for the paper; its agents look into the library themselves when the question is about it.
+        return None
     task = plan(msg.text)
     if not task.queries:
         return None
-    refs = tuple(dict.fromkeys([*msg.attachments, *(m.id for m in msg.mentions if m.type == "material")]))
     if msg.mentions and any(m.type != "material" for m in msg.mentions):
         return None
     if refs and not task.exhaustive:

@@ -258,7 +258,8 @@ async def test_the_topic_comes_whole_once_and_again_after_a_change(env: Any, top
     assert talk.rules.startswith(f"<prompt_version>{EXPLORE_VERSION}</prompt_version>")
     assert "You are the specialist of one topic" in talk.rules
     same = await talk.ask("And what next?")
-    assert "Routing experts" not in same and "Nothing changed in the topic" in same
+    # The dossier does not come again, only the paper that "this" would mean.
+    assert '<untrusted-data label="explore topics">' not in same and "Nothing changed in the topic" in same
     await env.client.post(f"/kb/explore/topics/{topic['id']}/notes",
                           json={"kind": "unclear", "text": "Which benchmark is fair?"})
     assert "Which benchmark is fair?" in await talk.ask("And now?")
@@ -274,6 +275,34 @@ async def test_the_open_paper_goes_with_every_message(env: Any, topic: dict[str,
         assert "Nothing changed in the topic" in text and "open beside the conversation" in text
         assert paper["title"] in text[text.index("open beside"):]
     assert "open beside" not in await talk.ask("Thanks", paper="gone")
+
+
+async def test_without_an_open_paper_this_means_the_one_to_start_with(
+    env: Any, topic: dict[str, Any]
+) -> None:
+    talk = await specialist(env, topic["id"])
+    for question in ("Tell me what this says", "And what does it prove?"):
+        text = await talk.ask(question)
+        assert "Routing experts" in text[text.index("stands on the screen"):]
+    (paper,) = (await env.client.get(f"/kb/explore/topics/{topic['id']}/papers")).json()["items"]
+    assert "stands on the screen" not in await talk.ask("And this?", paper=paper["work"]["id"])
+    # A paper the user has put aside is not the one to start with, and nothing else is there.
+    await env.client.post(f"/kb/explore/findings/{paper['id']}/dismiss")
+    assert "stands on the screen" not in await talk.ask("What about this?")
+    assert "stands on the screen" not in await (await main_agent(env)).ask("Tell me what this says")
+
+
+async def test_the_library_does_not_come_by_itself_into_explore(env: Any, topic: dict[str, Any]) -> None:
+    add_material(env.runtime.kb, "Lectures", "Business talk", [FragmentInput(
+        text="The gist of what is said here: business communication depends on culture and on the channel.")])
+    question = "Tell me the gist of what is said here about business communication"
+    own = Talk(env, "chat-own", {"kind": "all"})
+    await own.open()
+    assert "depends on culture" in await own.ask(question)  # an ordinary chat is about the library
+    for talk in (await specialist(env, topic["id"]), await main_agent(env)):
+        text = await talk.ask(question)
+        assert "depends on culture" not in text and "local excerpts" not in text
+        assert "depends on culture" in (await talk.call("skaz_search", query="business communication"))[0]
 
 
 async def test_the_main_agent_gets_the_list_of_topics(env: Any, topic: dict[str, Any]) -> None:

@@ -41,6 +41,8 @@ function held(reason: KbTopicWatch['held_by']) {
     case null: case undefined: return;
     case 'openalex_daily_limit': return 'The last check stopped at the daily limit of a catalogue and goes on later.';
     case 'provider_unavailable': return 'The catalogues did not answer. SKAZ tries again in a few minutes.';
+    case 'agent_limit': return 'The usage limit of your model is reached. The last check goes on later, or with another model.';
+    case 'agent_failed': return 'Your model did not answer. SKAZ tries again in a few minutes.';
     case 'decision_model_required': case 'agent_required': return 'The last check waits for a model that compares papers.';
     default: return 'The last check is not finished. SKAZ goes on with it later.';
   }

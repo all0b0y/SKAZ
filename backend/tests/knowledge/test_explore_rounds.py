@@ -16,11 +16,14 @@ import pytest
 from skaz.knowledge.api.schemas_explore import KbFinding, KbFunnelStart, KbSearchCorrection
 from skaz.knowledge.api.schemas_science import KbScienceLocation, KbScienceSearch, KbScienceWork
 from skaz.knowledge.api.schemas_topics import KbTopicNoteCreate
-from skaz.knowledge.decisions.protocol import ChoiceAnswer
+from skaz.knowledge.decisions.local import LOCAL_MODELS
+from skaz.knowledge.decisions.policy import apply_thresholds
+from skaz.knowledge.decisions.protocol import ChoiceAnswer, Undecided
+from skaz.knowledge.decisions.service import CLOUD_THRESHOLDS
 from skaz.knowledge.decisions.subscription import prompt, read_answer
 from skaz.knowledge.errors import KnowledgeError
 from skaz.knowledge.explore.order import Liked, taste, weight, why_here
-from skaz.knowledge.explore.service import _fit_question
+from skaz.knowledge.explore.service import _fit_of, _fit_question
 from skaz.knowledge.explore.topics import TopicDesk
 from skaz.knowledge.science.protocols import ScienceConsentRequired, ScienceDailyLimit, ScienceUnavailable
 from tests.knowledge.test_b2_funnel import REAL_ABSTRACT, FakeScience, results, run_to_end, work
@@ -314,6 +317,88 @@ async def test_fit_comes_before_novelty_and_novelty_before_weight(world: SimpleN
     assert [one.work.title for one in await found(world, run.id)] == [
         "Exact and new subject", "Exact and known subject", "Near and well cited", "Near and quiet",
         "Loose but famous"]
+
+
+class Spread(Layer):
+    """A model on this computer or in the cloud: every mark has its probability, and close marks share it."""
+
+    def __init__(self, fits: Mapping[str, Sequence[float]], thresholds: Any) -> None:
+        super().__init__({})
+        self.shares, self.thresholds = fits, thresholds
+
+    async def ask_many(self, questions: Sequence[Any]) -> list[Any]:
+        answers = []
+        for question in questions:
+            title = question.state.split("Title: ", 1)[1].split("\n", 1)[0]
+            shares = dict(zip("12345", next(p for name, p in self.shares.items() if name in title),
+                              strict=True))
+            best = max(shares, key=lambda mark: shares[mark])
+            answers.append(apply_thresholds(question, ChoiceAnswer(best, shares, shares[best]),
+                                            self.thresholds))
+        return answers
+
+
+#: Real answers of T-Decision-1 2B, rounded: no mark of a fitting paper comes near the limit of the wiki.
+SHARES = {"Survey": (.01, .01, .13, .34, .51), "Benchmark": (.02, .04, .15, .42, .37),
+          "Memory": (.08, .19, .37, .26, .10), "Tokens": (.27, .36, .22, .11, .04),
+          "Textiles": (.99, .01, 0, 0, 0)}
+
+
+@pytest.mark.parametrize("thresholds", [LOCAL_MODELS[0].thresholds, CLOUD_THRESHOLDS])
+async def test_a_paper_fits_when_the_model_is_sure_of_that_and_not_of_the_exact_mark(
+    world: SimpleNamespace, thresholds: Any
+) -> None:
+    world.deciders._layer = Spread(SHARES, thresholds)
+    world.science.words = {("openalex", "agent memory"): [
+        paper(n, f"{name} of something") for n, name in enumerate(SHARES, 1)]}
+    run = await search(world)
+    assert [one.work.title.split()[0] for one in await found(world, run.id)] == [
+        "Survey", "Benchmark", "Memory"]
+    assert (run.counters.on_topic, run.counters.decided, run.counters.undecided) == (3, 5, 0)
+
+
+def test_the_mark_is_read_from_the_side_the_model_is_surer_of() -> None:
+    def mark(shares: Mapping[str, float], option: str = "2") -> int:
+        return _fit_of(ChoiceAnswer(option, shares, 0.0))
+
+    # The likeliest single mark is 2, yet together 3, 4 and 5 are likelier than 1 and 2.
+    assert mark({"1": .1, "2": .32, "3": .3, "4": .2, "5": .08}) == 3
+    assert mark({"1": .3, "2": .31, "3": .39, "4": 0, "5": 0}, "3") == 2
+    # A cloud model may give one number for its choice, or none.
+    assert mark({"4": .3}, "4") == 4 and mark({"4": 0.0}, "4") == 4
+
+
+async def test_searches_that_lost_papers_to_the_limit_can_be_judged_again(
+    world: SimpleNamespace, desk: TopicDesk
+) -> None:
+    class Unsure(Layer):
+        async def ask_many(self, questions: Sequence[Any]) -> list[Any]:
+            return [Undecided("Not confident enough (51% < 70%).")] * len(questions)
+
+    world.science.words = {("openalex", "agent memory"): [paper(1), paper(2)]}
+    world.deciders._layer = Unsure({})
+    first = await search(world)
+    second = await search(world, topic_id=first.topic_id)
+    assert (first.state, first.counters.on_topic, first.counters.undecided) == ("done", 0, 2)
+    world.deciders._layer, asked = Layer({}), len(world.science.asked())
+
+    assert await world.funnel.on_start() == []  # nothing goes on by itself: comparing costs the user's limit
+    waiting = [await world.funnel.run(run.id) for run in (first, second)]
+    assert [(run.state, run.stop_reason, run.counters.undecided) for run in waiting] == [
+        ("paused", "needs_check", 0)] * 2
+    for run in waiting:
+        await world.funnel.resume(run.id, _continue(run))
+        assert (await world.funnel.settled(run.id)).state == "done"
+    # The papers are here once, though both searches had found them, and no catalogue was asked again.
+    assert sorted(await shown(desk, first.topic_id)) == ["W1", "W2"]
+    assert len(world.science.asked()) == asked
+
+    # Once. What a model cannot say later stays as it is.
+    world.deciders._layer = Unsure({})
+    world.science.words = {("openalex", "agent memory"): [paper(3)]}
+    later = await search(world)
+    await world.funnel.on_start()
+    assert (await world.funnel.run(later.id)).state == "done"
 
 
 async def test_the_fifteen_best_are_compared_and_wider_adds_fifteen(world: SimpleNamespace) -> None:

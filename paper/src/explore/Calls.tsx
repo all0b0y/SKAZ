@@ -118,8 +118,9 @@ function told(run: KbFunnelRun) {
   if (run.state === 'paused' && !enough(run)) {return 'The search is paused. It goes on in the topic.';}
   if (run.state === 'error') {return 'The search failed. It can be repeated in the topic.';}
   if (run.state === 'cancelled') {return 'The search was stopped.';}
-  const { new: fresh, checked } = run.counters;
+  const { new: fresh, checked, on_topic: fit, undecided } = run.counters;
   if (!checked) {return 'The catalogues found nothing for these words.';}
+  if (!fit) {return undecided ? 'None shown: the model could not judge ' + undecided + ' of ' + checked + ' papers' : 'None of ' + checked + ' papers answers the question';}
   return fresh ? fresh + (fresh === 1 ? ' new paper' : ' new papers') + ' of ' + checked + ' looked through' : 'Nothing new among ' + checked + ' papers';
 }
 

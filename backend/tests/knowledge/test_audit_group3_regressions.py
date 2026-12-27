@@ -169,7 +169,7 @@ async def test_novelty_checker_uses_last_choice_and_surfaces_agent_required(
     # Empty theses for non-empty batch raises NoveltyUnavailable.
     with pytest.raises(NoveltyUnavailable) as exc_info:
         await checker.check([_work()])
-    assert exc_info.value.reason == "provider_unavailable"
+    assert exc_info.value.reason == "agent_failed"
     assert seen_turns and seen_turns[0].model == "gpt-5-mini" and seen_turns[0].effort == "low"
 
     # EngineUnavailable yields agent_required reason.

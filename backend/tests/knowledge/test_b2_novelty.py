@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import pytest
 
-from skaz.knowledge.agents.engine import AgentEvent, AgentTurn, Completed, TextDelta
+from skaz.knowledge.agents.engine import AgentEvent, AgentTurn, Completed, Failed, FailureKind, TextDelta
 from skaz.knowledge.api.schemas_explore import KbThesis
 from skaz.knowledge.api.schemas_explore_common import KbExplorePageRef
 from skaz.knowledge.explore.novelty import (
@@ -150,3 +150,14 @@ async def test_two_unreadable_comparisons_stop_the_search() -> None:
     with pytest.raises(NoveltyUnavailable):
         await checker(agent).check([work(1)])
     assert len(agent.turns) == 2
+
+
+@pytest.mark.parametrize(("kind", "reason"), [("limit", "agent_limit"), ("other", "agent_failed")])
+async def test_a_model_that_refuses_is_named_as_the_reason(kind: FailureKind, reason: str) -> None:
+    class Refuses(Answers):
+        async def run(self, turn: AgentTurn) -> AsyncIterator[AgentEvent]:
+            yield Failed(turn.run_id, kind, "No answer.")
+
+    with pytest.raises(NoveltyUnavailable) as stopped:
+        await checker(Refuses()).check([work(1)])
+    assert stopped.value.reason == reason

@@ -149,6 +149,8 @@ export const recountWaiting = () => invalidate(waiting);
 export function stopHint(reason: KbFunnelRun['stop_reason']) {
   switch (reason) {
     case 'decision_model_required': case 'agent_required': return 'Choose a model to check these papers.';
+    case 'agent_limit': return 'The usage limit of your model is reached. Choose another one in the message field, then continue.';
+    case 'agent_failed': return 'Your model did not answer. Continue, or choose another one in the message field first.';
     case 'needs_check': return 'Papers are ready to check.';
     case 'openalex_daily_limit': return 'Daily search limit reached. Try again tomorrow.';
     case 'provider_unavailable': return 'Search service unavailable. Try again later.';

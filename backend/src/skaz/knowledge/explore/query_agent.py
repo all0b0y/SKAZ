@@ -8,6 +8,7 @@ changes engine/model.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -18,11 +19,15 @@ from ..agents.background_registry import BackgroundLookup
 from ..agents.engine import AgentTurn, Failed, TurnMessage, collect
 from ..agents.last_choice import LastChoice
 from ..agents.prompting import untrusted_block
+from ..api.schemas_explore_common import KbStopReason
 from ..api.schemas_science import KbScienceWork
 from ..errors import KnowledgeError
 from ..sources.guard.detector import detect_instruction
 from ..study.judge import parse_object
+from .jobs import stopped_by
 from .planning import TERM_CHARS, TERM_LIMIT
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -99,6 +104,10 @@ class QueryAgentRequired(Exception):
 
 class QueryAgentUnavailable(Exception):
     """The chosen chat agent failed or could not give usable search keywords."""
+
+    def __init__(self, message: str, *, reason: KbStopReason = "agent_failed") -> None:
+        super().__init__(message)
+        self.reason: KbStopReason = reason
 
 
 class UnreadableAnswer(QueryAgentUnavailable):
@@ -235,7 +244,9 @@ class ShortAgent:
             except Exception as error:
                 raise QueryAgentUnavailable("The chat agent didn't answer.") from error
             if isinstance(result.terminal, Failed):
-                raise QueryAgentUnavailable("The chat agent didn't answer.")
+                logger.warning("%s got no answer (%s)", name, result.terminal.kind)
+                raise QueryAgentUnavailable("The chat agent didn't answer.",
+                                            reason=stopped_by(result.terminal.kind))
             try:
                 return parse(result.text)
             except ValueError as error:

@@ -46,7 +46,9 @@ export function usePicker(chat: BbChatSnapshot | undefined, open: boolean, adopt
   const engine = picked?.engine ?? (isEngine(preferred) ? preferred : 'codex')
   const last = prefs.data?.last_choices[engine]
   const providerId = engines[engine].id
-  const selected = picked ? picked.model : chat ? chat.model : last?.model
+  // A conversation SKAZ has just made, about a topic, a paper or a recording, has no model yet: it opens like New chat.
+  const saved = picked ?? (chat && (chat.model || !adoptable) ? chat : last)
+  const selected = saved?.model
   const available = (key: BbProviderEngine) => status.data?.find(s => s.id === engines[key].id)
   const enabled = (!lockedEngine || isEngine(chat.engine)) && ready(available(engine))
   const models = useCatalog(engine, preferred || picked ? available(engine) : undefined, selected, !open)
@@ -54,7 +56,7 @@ export function usePicker(chat: BbChatSnapshot | undefined, open: boolean, adopt
   const active = selected ? list.find(m => m.id === selected) : list.find(m => m.isDefault && m.active)
   const model = active?.id ?? selected ?? null
   const display = active?.displayName || (model ? modelName(engine,{id:model,displayName:model}) : engines[engine].name)
-  const existing = picked ? picked.effort : chat ? chat.effort : last?.effort
+  const existing = saved?.effort
   const efforts = active?.reasoning ?? []
   const effort = active ? level(active, existing) : null
   const refused = !!active && accountsFor(accounts.data,engine).match(accountProvider(engine,active)) === null

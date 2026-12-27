@@ -177,8 +177,8 @@ def test_catalogue_has_efforts_and_never_the_free_provider_without_a_sign_in() -
     assert [option.id for option in options] == ["anthropic/claude-haiku-4-5", SONNET]
     sonnet = next(option for option in options if option.id == SONNET)
     assert sonnet == ModelOption(SONNET, "Claude Sonnet 4.5", ("high", "max"))
-    # OpenCode's free tier (its own provider at zero cost) refuses any client but the OpenCode app,
-    # so SKAZ never offers it, signed in or not.
+    # OpenCode 1 refuses its free tier (its own provider at zero cost) to any client but the OpenCode app,
+    # so SKAZ does not list it here, signed in or not. A chat has the list of BB and may choose it there.
     signed_in = model_options(models, ("Anthropic", "OpenCode"))
     assert "opencode/big-pickle" not in {option.id for option in signed_in}
 
@@ -344,13 +344,14 @@ async def test_run_never_uses_another_model_or_effort(tmp_path: Path) -> None:
     assert fake.received("session/prompt") == []
 
 
-async def test_a_free_tier_model_is_refused_before_anything_is_sent(tmp_path: Path) -> None:
-    # Signed in to OpenCode itself: its free models are listed by OpenCode but only work in its app.
-    signed = PROBE["auth_list_anthropic"].replace("Anthropic", "OpenCode") + PROBE["auth_list_anthropic"]
-    engine, fake = engine_for(tmp_path, scenario(auth_list=signed), mcp=RecordingMcp())
-    free = await drain(engine, turn(model="opencode/big-pickle"))
-    assert free[-1] == Failed("run-1", "other", FREE_TIER_NOTE)
-    assert fake.received("session/prompt") == []
+async def test_whether_a_free_model_answers_is_for_opencode_to_say(tmp_path: Path) -> None:
+    # OpenCode 1 refused its free models to other apps. OpenCode 2 lets a chat use them, so a search may too.
+    signed = [{"id": "opencode", "name": "OpenCode", "connections": [{"type": "credential"}]}]
+    free = "opencode/deepseek-v4.1-flash-free"
+    plan = json.loads(json.dumps(v2_scenario(auth_list=json.dumps(signed), updates=[])).replace(V2_ID, free))
+    engine, fake = engine_for(tmp_path, plan)
+    assert isinstance((await drain(engine, turn(model=free, tools=None)))[-1], Completed)
+    assert len(fake.received("session/prompt")) == 1
 
 
 async def test_run_without_sign_in_or_limits_starts_nothing(tmp_path: Path) -> None:
@@ -825,13 +826,3 @@ async def test_v2_run_without_tools_needs_no_mcp_config(tmp_path: Path) -> None:
     assert config["agent"]["skaz"]["permission"] == {"*": "deny", "skaz_*": "deny"}
     assert config["agent"]["skaz"]["tools"] == {"*": False, "skaz_*": False}
     assert fake.received("session/new")[0]["params"]["mcpServers"] == []
-
-
-async def test_v2_free_tier_is_refused_from_api_catalogue_before_acp(tmp_path: Path) -> None:
-    signed = [{"id": "opencode", "name": "OpenCode", "connections": [{"type": "credential"}]}]
-    free = {**V2_MODEL, "providerID": "opencode", "id": "zero-cost", "cost": [{"input": 0, "output": 0}]}
-    engine, fake = engine_for(tmp_path, v2_scenario(auth_list=json.dumps(signed),
-                                                  model_list={"data": [free]}))
-    assert await drain(engine, turn(model="opencode/zero-cost", tools=None)) == [
-        Failed("run-1", "other", FREE_TIER_NOTE)]
-    assert not fake.received("initialize")

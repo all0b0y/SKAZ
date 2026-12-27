@@ -18,6 +18,9 @@ KbStopReason = Literal[
     "openalex_daily_limit",
     "decision_model_required",
     "agent_required",
+    #: The chosen agent and model: their usage limit is reached, or they gave no usable answer.
+    "agent_limit",
+    "agent_failed",
     "science_consent_required",
     "provider_unavailable",
     "completed",
@@ -162,6 +165,8 @@ class KbRunCounters(BaseModel):
     #: Sorted by the decision model so far ("Sort by area 120 of 198").
     decided: KbCount
     on_topic: KbCount
+    #: Of ``decided``: the model gave no mark, so the paper is neither on topic nor off it.
+    undecided: KbCount = 0
     novelty_checked: KbCount
     new: KbCount
     covered: KbCount

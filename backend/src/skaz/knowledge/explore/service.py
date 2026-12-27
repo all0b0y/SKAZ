@@ -27,6 +27,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from typing import Any, Literal, Protocol, TypeVar, cast
 
 from ...native_io import disk_call
@@ -176,6 +177,7 @@ ON_TOPIC = "5"
 _FIT_OPTIONS = (OFF_TOPIC, "2", "3", "4", ON_TOPIC)
 #: Part of what a fit is remembered by: marks given in the old order are not taken over.
 _MARKS = "1-5"
+_REOPENED = "explore.unjudged_reopened"
 _CHANNEL_ORDER: dict[str, int] = {"continues": 0, "branches": 1, "search": 2}
 _USEFUL = frozenset({"new", "extends", "contradicts"})
 _RUN_OWNERS: tuple[KbJobOwner, ...] = ("explore", "weekly")
@@ -589,6 +591,7 @@ class ExploreFunnel:
         if self.science is None or self.kb.view().state == "not_configured":
             return []
         await disk_call(self.store.clear_stale_importing)
+        await self._reopen_unjudged()
         resumed: list[str] = []
         for job in await disk_call(self.job_store.active):
             if (
@@ -612,6 +615,31 @@ class ExploreFunnel:
                 self._spawn(job.id, pause_before_paid="app_exit")
                 resumed.append(job.id)
         return resumed
+
+    async def _reopen_unjudged(self) -> None:
+        """Once. Until 25 December 2026 a paper was lost when the model was not 70 % sure of one exact mark.
+        Such searches wait for Continue and judge those papers again. Nothing goes on by itself: comparing
+        what fits costs the user's limit."""
+        if await disk_call(self.kb.settings.get, _REOPENED, False):
+            return
+        for job in await disk_call(partial(self.job_store.recent, limit=200)):
+            if await disk_call(self._forget_unjudged, job):
+                await self._stop(job.id, "needs_check")
+        await disk_call(self.kb.settings.set, _REOPENED, True)
+
+    def _forget_unjudged(self, job: KbExploreJob) -> bool:
+        run = self.store.run(job.id) if job.owner in _RUN_OWNERS and job.state == "done" else None
+        if run is None or not run.request.get("in_rounds") or run.request.get("watch"):
+            return False
+        verdicts = self._decisions(run.id)
+        lost = [cid for cid, verdict in verdicts.items() if verdict.get("reason") == "undecided"]
+        if lost:
+            # The rules as well: another search may have brought such a paper since.
+            self.job_store.forget(run.id, lost, "rules")
+            self.job_store.forget(run.id, lost, "decision")
+            counters = self._counters(run.id)
+            self.job_store.advance(run.id, stage="decision", budget=job.budget, counters=counters)
+        return bool(lost)
 
     async def aclose(self) -> None:
         """Quit: running runs pause with ``app_exit`` (they resume next launch)."""
@@ -975,8 +1003,8 @@ class ExploreFunnel:
             return await asked
         except QueryAgentRequired:
             await self._stop(run.id, "agent_required")
-        except QueryAgentUnavailable:
-            await self._stop(run.id, "provider_unavailable")
+        except QueryAgentUnavailable as error:
+            await self._stop(run.id, error.reason)
         raise _Halted()
 
     async def _change(self, run: RunRow, changes: Mapping[str, Any]) -> RunRow:
@@ -1436,7 +1464,7 @@ class ExploreFunnel:
                         or (areas[0] if len(areas) == 1 else None)
                     )
                     if isinstance(answer, ChoiceAnswer) and answer.option in _FIT_OPTIONS:
-                        fit = int(answer.option)
+                        fit = _fit_of(answer)
                         verdict = {
                             "fit": fit,
                             "on_topic": fit >= 3,
@@ -1771,6 +1799,7 @@ class ExploreFunnel:
             after_rules=len(set(self._kept(run_id)) - set(linked)),
             decided=len(decisions),
             on_topic=sum(1 for verdict in decisions if verdict.get("on_topic")),
+            undecided=sum(1 for verdict in decisions if verdict.get("reason") == "undecided"),
             novelty_checked=len(novelty),
             new=sum(1 for verdict in novelty if verdict.get("label") not in (None, "covered")),
             covered=sum(1 for verdict in novelty if verdict.get("label") == "covered"),
@@ -2045,6 +2074,7 @@ class ExploreFunnel:
                     after_rules=counters.after_rules,
                     decided=counters.decided,
                     fit=counters.on_topic,
+                    undecided=counters.undecided,
                     novelty_checked=counters.novelty_checked,
                     new=max(counters.new - counters.no_text, 0),
                     no_text=counters.no_text,
@@ -2250,7 +2280,17 @@ def _fit_question(request: Mapping[str, Any], work: KbScienceWork) -> ChoiceQues
         state=f"{wanted}\n{untrusted_block('work', work_state(work))}",
         question=_WANTED_QUESTION if in_rounds else _DECISION_QUESTION,
         options=_FIT_OPTIONS,
+        graded=True,
     )
+
+
+def _fit_of(answer: ChoiceAnswer) -> int:
+    """First whether the work fits at all, 3 and above, then the likeliest mark on that side."""
+    shares = {int(option): answer.probabilities.get(option, 0.0) for option in _FIT_OPTIONS}
+    fits, not_fits = (sum(p for mark, p in shares.items() if (mark >= 3) is side) for side in (True, False))
+    if not fits and not not_fits:  # a cloud model that gave its choice without a number
+        return int(answer.option)
+    return max((mark for mark in shares if (mark >= 3) is (fits > not_fits)), key=lambda mark: shares[mark])
 
 
 def _window(request: Mapping[str, Any]) -> KbDateWindow | None:

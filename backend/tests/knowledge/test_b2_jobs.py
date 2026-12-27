@@ -81,6 +81,8 @@ def test_stop_maps_reasons_to_states_and_keeps_a_checkpoint_to_continue(store: S
         ("openalex_daily_limit", "paused"),
         ("science_consent_required", "paused"),
         ("provider_unavailable", "paused"),
+        ("agent_limit", "paused"),
+        ("agent_failed", "paused"),
     ):
         other = store.create("explore", "x", "collect", _budget())
         assert store.stop(other.id, reason).state == state  # type: ignore[arg-type]

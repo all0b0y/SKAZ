@@ -194,13 +194,16 @@ async def test_science_consent_is_checked_before_agent_and_run_is_removed(parts:
     assert engine.turns == [] and parts.science.calls == []
 
 
-@pytest.mark.parametrize("answer", [Failed("fake", "other", "Failed"), OSError("Disconnected"), "{}"])
-async def test_failed_or_invalid_agent_answer_pauses_provider(
-    parts: SimpleNamespace, answer: str | Exception | Failed
+@pytest.mark.parametrize(("answer", "reason"), [
+    (Failed("fake", "limit", "Used up"), "agent_limit"), (Failed("fake", "other", "Failed"), "agent_failed"),
+    (OSError("Disconnected"), "agent_failed"), ("{}", "agent_failed"),
+])
+async def test_a_search_without_words_says_that_the_model_is_why(
+    parts: SimpleNamespace, answer: str | Exception | Failed, reason: str
 ) -> None:
     engine, _ = wire(parts, QueryEngine([answer]))
     run = await run_to_end(parts, KbFunnelStart(query=RUSSIAN_QUERY, channels=["search"]))
-    assert (run.state, run.stop_reason) == ("paused", "provider_unavailable")
+    assert (run.state, run.stop_reason) == ("paused", reason)
     assert len(engine.turns) == (2 if isinstance(answer, str) else 1)
     assert parts.science.calls == [] and not parts.jobs.completed(run.id, "plan")
 

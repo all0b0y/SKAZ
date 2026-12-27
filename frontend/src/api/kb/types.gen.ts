@@ -1905,7 +1905,7 @@ export interface KbFunnelRun {
   owner: "explore" | "research" | "links" | "weekly" | "repeats";
   state: "queued" | "running" | "paused" | "done" | "cancelled" | "error";
   stage: "plan" | "collect" | "rules" | "decision" | "novelty" | "ready" | "links" | "repeats";
-  stop_reason: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
+  stop_reason: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "agent_limit" | "agent_failed" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
   budget: KbRunBudget;
   counters: KbRunCounters;
   checkpoint: KbCheckpoint | null;
@@ -2236,7 +2236,7 @@ export interface KbJobSummary {
   title: string;
   state: "queued" | "running" | "paused" | "done" | "cancelled" | "error";
   stage: "plan" | "collect" | "rules" | "decision" | "novelty" | "ready" | "links" | "repeats";
-  stop_reason: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
+  stop_reason: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "agent_limit" | "agent_failed" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
   budget: KbRunBudget;
   task_id: string | null;
   chat_id: string | null;
@@ -2334,7 +2334,7 @@ export interface KbLinkCheck {
   owner: "explore" | "research" | "links" | "weekly" | "repeats";
   state: "queued" | "running" | "paused" | "done" | "cancelled" | "error";
   stage: "plan" | "collect" | "rules" | "decision" | "novelty" | "ready" | "links" | "repeats";
-  stop_reason: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
+  stop_reason: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "agent_limit" | "agent_failed" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
   budget: KbRunBudget;
   counters: KbRunCounters;
   checkpoint: KbCheckpoint | null;
@@ -3270,7 +3270,7 @@ export interface KbRepeatCheck {
   owner: "explore" | "research" | "links" | "weekly" | "repeats";
   state: "queued" | "running" | "paused" | "done" | "cancelled" | "error";
   stage: "plan" | "collect" | "rules" | "decision" | "novelty" | "ready" | "links" | "repeats";
-  stop_reason: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
+  stop_reason: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "agent_limit" | "agent_failed" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
   budget: KbRunBudget;
   counters: KbRunCounters;
   checkpoint: KbCheckpoint | null;
@@ -3345,6 +3345,7 @@ export interface KbRunCounters {
   after_rules: number;
   decided: number;
   on_topic: number;
+  undecided?: number;
   novelty_checked: number;
   new: number;
   covered: number;
@@ -3471,6 +3472,7 @@ export interface KbSearch {
   after_rules?: number;
   decided?: number;
   fit: number;
+  undecided?: number;
   novelty_checked?: number;
   new: number;
   no_text: number;
@@ -4381,7 +4383,7 @@ export interface KbTopicWatch {
   every: "week" | "day";
   next_at: string | null;
   asleep: boolean;
-  held_by?: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
+  held_by?: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "agent_limit" | "agent_failed" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
 }
 
 export interface KbTopics {
@@ -4524,7 +4526,7 @@ export interface KbWeeklyCheck {
   owner: "explore" | "research" | "links" | "weekly" | "repeats";
   state: "queued" | "running" | "paused" | "done" | "cancelled" | "error";
   stage: "plan" | "collect" | "rules" | "decision" | "novelty" | "ready" | "links" | "repeats";
-  stop_reason: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
+  stop_reason: "budget" | "user_pause" | "app_exit" | "needs_check" | "openalex_daily_limit" | "decision_model_required" | "agent_required" | "agent_limit" | "agent_failed" | "science_consent_required" | "provider_unavailable" | "completed" | "cancelled" | "failed" | null;
   budget: KbRunBudget;
   counters: KbRunCounters;
   checkpoint: KbCheckpoint | null;

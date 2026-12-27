@@ -177,6 +177,18 @@ it('allows switching agent and model on an adoptable empty chat', async () => {
   expect(send).toHaveBeenCalledWith('PUT', '/kb/agents/prefs/default', { engine: 'opencode' });
 });
 
+it.each([
+  ['the last chosen model when it has none yet', null, true, 'openrouter:kimi'],
+  ['its own model when one was picked for it', 'ollama:qwen3:14b', true, 'ollama:qwen3:14b'],
+  ['no other model once it has begun', null, false, 'none'],
+])('opens a conversation that SKAZ made with %s', (_, own, adoptable, expected) => {
+  const chat = {id:'chat-topic',engine:'hermes' as const,model:own,effort:null,title:'Topic',pinned:false,unread:false,
+    created_at:'',updated_at:'',last_preview:'',state:'idle' as const,cursor:0,recording_material_id:null,folder_ids:[],messages:[]};
+  function InTopic() {return <output>{usePicker(chat,false,adoptable).model ?? 'none'}</output>;}
+  render(<InTopic/>);
+  expect(screen.getByRole('status').textContent).toBe(expected);
+});
+
 it('stars a model from its row and unstars a favorite', async () => {
   render(<Open/>);
   await act(async () => {fireEvent.click(screen.getByRole('button',{name:'Add Kimi K3 to favorites'}));});

@@ -14,7 +14,7 @@ from ...native_io import disk_call
 from ..agents.tools import SkazTool, ToolContext, ToolInputError, _Args
 from ..answer_blocks.canvas import plain
 from ..api.contract_routes import ContractFailure
-from ..api.schemas_explore import KbFinding
+from ..api.schemas_explore import KbFinding, KbSearch
 from ..api.schemas_topics import (
     NOTE_CHARS,
     NOTE_PAPERS,
@@ -25,6 +25,7 @@ from ..api.schemas_topics import (
     KbTopicPapersShow,
 )
 from ..errors import KnowledgeError
+from .jobs import STOPPED_BY_MODEL
 from .paper_texts import PaperTexts
 from .reading import is_real_abstract
 from .topics import TopicDesk, matches
@@ -106,6 +107,14 @@ def topic_line(topic: KbTopic) -> dict[str, Any]:
     if topic.asked_at:
         line["user_last_wrote"] = f"{topic.asked_at:%Y-%m-%d %H:%M}"
     return line
+
+
+def _stands(search: KbSearch) -> dict[str, str]:
+    """Why a search waits. One that has compared its fifteen papers is simply over."""
+    reason = search.stop_reason
+    if search.state not in ("paused", "error") or not reason or reason == "budget":
+        return {}
+    return {"stopped": STOPPED_BY_MODEL.get(reason, reason)}
 
 
 def note_line(note: KbTopicNote) -> dict[str, Any]:
@@ -193,7 +202,7 @@ class ExploreTools:
         shown = papers[args.offset : args.offset + PAPERS_AT_ONCE]
         searches = [{"request": item.query or item.name, "terms": item.terms, "state": item.state,
                      "looked_at": item.found, "on_topic": item.fit, "papers_waiting": item.waiting,
-                     "date": f"{item.created_at:%Y-%m-%d}"}
+                     "date": f"{item.created_at:%Y-%m-%d}", **_stands(item)}
                     for item in page.searches[:10]]
         return {"status": "ok", **topic_line(page.topic), "dossier": [note_line(note) for note in page.notes],
                 "recent_searches": searches, "paper_list": shown, "papers_listed": len(papers),

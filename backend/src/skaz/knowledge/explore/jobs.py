@@ -12,6 +12,7 @@ import sqlite3
 from collections.abc import Collection, Sequence
 from typing import Literal, cast
 
+from ..agents.engine import FailureKind
 from ..api.schemas_explore_common import (
     KbCheckpoint,
     KbExploreJob,
@@ -37,14 +38,28 @@ STATE_OF: dict[str, KbExploreJobState] = {
     "openalex_daily_limit": "paused",
     "decision_model_required": "paused",
     "agent_required": "paused",
+    "agent_limit": "paused",
+    "agent_failed": "paused",
     "science_consent_required": "paused",
     "provider_unavailable": "paused",
     "completed": "done",
     "cancelled": "cancelled",
     "failed": "error",
 }
+#: Reasons that the user can do something about, in words for the agents.
+STOPPED_BY_MODEL: dict[str, str] = {
+    "agent_limit": "The usage limit of the model that SKAZ works with is reached. Another model can be"
+                   " chosen in the message field, then Continue on the search goes on from where it stopped.",
+    "agent_failed": "The model that SKAZ works with gave no usable answer. Continue on the search tries"
+                    " again; another model can be chosen in the message field first.",
+}
 ACTIVE_STATES: tuple[KbExploreJobState, ...] = ("queued", "running", "paused")
 _DECISION_CHOICES = ["download_local", "openrouter_jev"]
+
+
+def stopped_by(failure: FailureKind) -> KbStopReason:
+    """Why a run stands when its agent failed. Never ``provider_unavailable``: that one is the catalogues'."""
+    return "agent_limit" if failure == "limit" else "agent_failed"
 
 
 class WorkAlreadyDone(KnowledgeError):

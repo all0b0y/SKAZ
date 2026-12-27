@@ -31,6 +31,7 @@ from ..index.search import WIKI_PAGES_ONLY
 from ..sources.guard.detector import detect_instruction
 from ..store.database import KnowledgeDatabase
 from ..study.judge import parse_object
+from .jobs import stopped_by
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +180,7 @@ class NoveltyUnavailable(KnowledgeError):
 
     status_code = 502
 
-    def __init__(self, message: str, *, reason: KbStopReason = "provider_unavailable") -> None:
+    def __init__(self, message: str, *, reason: KbStopReason = "agent_failed") -> None:
         super().__init__(message)
         self.reason: KbStopReason = reason
 
@@ -221,7 +222,8 @@ class WikiClaims:
                 # Not "no claims found": comparing with an empty wiki would call covered work new and
                 # keep that verdict. The run pauses and Continue tries the same works again (review R1-07).
                 logger.warning("Wiki claims lookup failed: %s", type(error).__name__)
-                raise NoveltyUnavailable("Your wiki's search index couldn't be read.") from error
+                raise NoveltyUnavailable(
+                    "Your wiki's search index couldn't be read.", reason="provider_unavailable") from error
         return [
             Claim(row["page_id"], row["title"], row["block_id"], " ".join(row["text"].split())[:CLAIM_CHARS])
             for row in rows
@@ -367,7 +369,7 @@ class AgentNoveltyChecker:
                 reason="agent_required",
             ) from error
         except KnowledgeError as error:
-            raise NoveltyUnavailable(str(error), reason="provider_unavailable") from error
+            raise NoveltyUnavailable(str(error)) from error
         model, effort = choice or (None, None)
         turn = AgentTurn(
             run_id=f"novelty-{uuid.uuid4().hex[:12]}",
@@ -387,10 +389,11 @@ class AgentNoveltyChecker:
                     reason="agent_required",
                 ) from error
             except KnowledgeError as error:
-                raise NoveltyUnavailable(str(error), reason="provider_unavailable") from error
+                raise NoveltyUnavailable(str(error)) from error
             if isinstance(result.terminal, Failed):
                 logger.warning("Novelty check failed for %d works (%s)", len(works), result.terminal.kind)
-                raise NoveltyUnavailable("The agent couldn't compare these works with your wiki.")
+                raise NoveltyUnavailable("The agent couldn't compare these works with your wiki.",
+                                         reason=stopped_by(result.terminal.kind))
             try:
                 answer = parse_object(result.text)
             except ValueError:

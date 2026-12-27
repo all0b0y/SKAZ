@@ -264,6 +264,7 @@ class KbSearch(BaseModel):
     after_rules: int = 0
     decided: int = 0
     fit: int
+    undecided: int = 0
     novelty_checked: int = 0
     new: int
     no_text: int

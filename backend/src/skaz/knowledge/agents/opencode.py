@@ -429,7 +429,8 @@ def provider_allowed(model_id: str, credentials: Sequence[str]) -> bool:
 
 
 def free_tier(model: Mapping[str, Any]) -> bool:
-    """OpenCode's own free models: they answer only inside the OpenCode app."""
+    """OpenCode's own free models. OpenCode 1 answers with them only inside its app, so SKAZ does not list
+    them; one chosen in a chat (BB's list) is sent, and OpenCode itself says whether it may be used."""
     if model.get("providerID") != FREE_PROVIDER:
         return False
     cost = model.get("cost")
@@ -672,8 +673,6 @@ class OpenCodeEngine:
         self._runs: dict[str, _ActiveRun] = {}
         self._facts: dict[tuple[str, float], _Facts] = {}
         self._history_tasks: set[asyncio.Task[None]] = set()
-        #: Ids of OpenCode's free-tier models from the last catalogue read (``None`` = not read yet).
-        self._free: frozenset[str] | None = None
         self.current_model: str | None = None
         self._transport_probe: AdapterTransportProbe | None = None
         self._connections: tuple[float, list[dict[str, Any]]] | None = None
@@ -1004,7 +1003,6 @@ class OpenCodeEngine:
             models = parse_models(await self._served_catalogue(located))
         elif code != 0:
             return ()
-        self._free = frozenset(f"{m['providerID']}/{m['id']}" for m in models if free_tier(m))
         return model_options(models, credentials)
 
     async def _served_catalogue(self, located: Located) -> str:
@@ -1060,13 +1058,6 @@ class OpenCodeEngine:
                     kill_group(process.pid)
                     await process.wait()
             CHILDREN.discard(process)
-
-    async def _is_free_tier(self, model_id: str) -> bool:
-        if model_id.split("/", 1)[0] != FREE_PROVIDER:
-            return False
-        if self._free is None:
-            await self.models()
-        return model_id in (self._free or frozenset()) or model_id.endswith("-free")
 
     async def login(self) -> None:
         """Open ``opencode auth login`` for SKAZ's OpenCode folder in Terminal (SKAZ sees nothing)."""
@@ -1301,11 +1292,6 @@ class OpenCodeEngine:
             credentials = await self.credentials()
             if not credentials:
                 yield Failed(run_id, "auth", NO_PROVIDER)
-                return
-            allowed = bool(turn.model) and provider_allowed(turn.model or "", credentials)
-            if allowed and await self._is_free_tier(turn.model or ""):
-                # "other", not "incompatible": the agent needs no update, the model is the problem.
-                yield Failed(run_id, "other", FREE_TIER_NOTE)
                 return
             plan = turn.session
             prompt = opencode_prompt(turn)

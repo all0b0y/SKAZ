@@ -28,6 +28,9 @@ class ChoiceQuestion:
     state: str
     question: str
     options: Sequence[str]
+    #: The options are marks of one scale. Neighbours share the probability of a right answer, so no single
+    #: one of them has to reach the threshold: the caller reads the whole distribution.
+    graded: bool = False
 
 
 @dataclass(frozen=True)

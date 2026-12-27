@@ -122,6 +122,13 @@ function Corrections({ run, open: changeable }: { run: Pick<KbSearch, 'id' | 'no
       onClick={() => { wait(true); void dropCorrection(run.id, note.id).catch(report).finally(() => wait(false)); }}>Undo</button>}</p>)}</>;
 }
 
+/** Why a search that found papers shows none. */
+function nothing({ fit, undecided }: KbSearch) {
+  if (fit) {return 'Nothing here that your library doesn’t have yet.';}
+  return undecided ? 'The model could not say about ' + papers(undecided) + ' whether ' + (undecided === 1 ? 'it answers' : 'they answer') + ' the question.'
+    : 'None of them answers the question. Other words may find more.';
+}
+
 /** One line about the search: the step it is at, or what came of it. */
 function line(search: KbSearch, run: KbFunnelRun | undefined, active: boolean, left: { shown: boolean; aside: boolean }) {
   if (active) {
@@ -130,7 +137,7 @@ function line(search: KbSearch, run: KbFunnelRun | undefined, active: boolean, l
   }
   if (search.state === 'cancelled') {return 'This search was stopped.';}
   if (!search.found) {return left.shown ? 'What this search brought.' : left.aside ? decided : 'Nothing was found for these words.';}
-  const looked = 'Looked through ' + papers(search.found) + ', ' + search.fit + ' on topic';
+  const looked = 'Looked through ' + papers(search.found) + ', ' + search.fit + ' on topic' + (search.undecided ? ', ' + search.undecided + ' not judged' : '');
   if (!search.new) {return looked + '.';}
   return looked + (enough(search) ? '. Of the closest, ' : ', ') + kept(search.new) + '.';
 }
@@ -175,7 +182,7 @@ export function SearchCard({ search, portion, items, current, decide, allow, ope
     {active && steps && !(run?.notes?.length) && <p className="x-yn"><Icon name="pencil"/><span>You can correct it while it works, for example «skip surveys».</span></p>}
     {stopped && <Stopped run={run} busy={busy} resume={choice => void resume(choice)}/>}
     <Shown portion={portion} items={items} current={current} decide={decide} open={open}/>
-    {!active && !stopped && !shown && !!search.found && <p className="x-find__n">{aside ? decided : 'Nothing here that your library doesn’t have yet.'}</p>}
+    {!active && !stopped && !shown && !!search.found && <p className="x-find__n">{aside ? decided : nothing(search)}</p>}
     {search.elsewhere?.map(paper => <p className="x-else" key={paper.work_id}><Icon name="arrow-up-right"/><span>Also on this question, in «{paper.topic_title}»: <button type="button" className="x-lnk"
       onClick={() => openPaper(paper.topic_id, paper.work_id)}>{titleHead(paper.title)}</button></span></p>)}
     {!active && next}

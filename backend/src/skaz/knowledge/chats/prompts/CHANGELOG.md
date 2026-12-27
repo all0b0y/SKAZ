@@ -5,6 +5,13 @@ Every change to the chat rules (`chats/context.py`: `bb_instructions` and `instr
 starts with `<prompt_version>…</prompt_version>` from chat-v2 on. `test_chat_prompt_versions.py` fails
 when the text changes without a new version.
 
+## explore-v5 — 2026-12-25
+
+- In a topic its papers come first. "This", "here", "the paper" mean the open paper, else the one that stands on
+  the screen as the paper to start with; the turn names it. The user's library is for comparing with a paper or
+  for a question about it, never a stand-in for a paper. SKAZ no longer adds passages of the library to a
+  message in Explore by itself.
+
 ## explore-v4 — 2026-12-25
 
 - The main agent watches a topic for new papers or stops that (`watch`, `unwatch`), at the user's word and with

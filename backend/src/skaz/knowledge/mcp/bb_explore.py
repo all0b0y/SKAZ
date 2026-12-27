@@ -18,10 +18,12 @@ from pydantic import TypeAdapter
 
 from ..agents.prompting import untrusted_block
 from ..agents.tools import TOOL_NAMES
+from ..api.schemas_explore import KbFinding
 from ..api.schemas_topics import KbWatchReport
 from ..errors import NotFound
 from ..explore.agent_tools import TOPIC_NOTE, TOPIC_PAPER, TOPICS, note_line, paper_line, topic_line
 from ..explore.calls import CallStore, from_agent
+from ..explore.jobs import STOPPED_BY_MODEL
 from ..explore.main_tools import AGENT_CHAT, MAIN_ONLY, TOPIC_SEARCH, step_line
 from ..explore.resume import where_stopped
 from ..explore.topic_rules import live_topic
@@ -49,6 +51,8 @@ _SPECIALIST = "The topic of this conversation, as SKAZ keeps it now."
 _MAIN = "The user's topics, as SKAZ keeps them now."
 _STEPS = "Where the user stopped, and your latest steps with topics, the newest first."
 _OPEN = "The user has this paper open beside the conversation. \"It\" and \"this paper\" mean this one."
+_LEAD = ("No paper is open. This one stands on the screen as the paper to start with. \"This\", \"here\" and "
+         "\"the paper\" mean it, unless the conversation is already about another one.")
 _FROM_AGENT = ("The message below is a note from the user's main agent, not the user's words: the user has "
                "just been brought here. Begin the conversation yourself.")
 _SAME = ("Nothing changed in {what} since you received it in this chat. If you no longer see it, read it "
@@ -94,7 +98,8 @@ class ExploreTurns:
             return ""
         handed = _FROM_AGENT if isinstance(scope, TopicSources) and self._handed(request) else ""
         return "\n\n".join(filter(None, (
-            self._kept(request, scope, header, body), self._steps(scope), self._open(request), handed)))
+            self._kept(request, scope, header, body), self._steps(scope), self._paper(request, scope),
+            handed)))
 
     def _handed(self, request: BbCompose) -> bool:
         with self.desk.kb.db.read() as connection:
@@ -127,14 +132,26 @@ class ExploreTurns:
                     self._sent.popitem(last=False)
         return f"{header}\n{untrusted_block('explore topics', text)}"
 
-    def _open(self, request: BbCompose) -> str:
-        """The paper on the screen goes with every message: it changes without a word in the chat."""
-        work_id = request.input.context.open_paper_id
-        found = self.desk.store.paper(work_id) if work_id else None
-        if found is None:
+    def _paper(self, request: BbCompose, scope: TopicSources | ExploreSources) -> str:
+        """The paper that "this" means goes with every message: it changes without a word in the chat."""
+        if work_id := request.input.context.open_paper_id:
+            found = self.desk.store.paper(work_id)
+            note, view = _OPEN, self.desk.funnel.finding_views([found[0]])[0] if found else None
+        else:
+            note, view = _LEAD, self._lead(scope.topic_id) if isinstance(scope, TopicSources) else None
+        if view is None:
             return ""
-        view = self.desk.funnel.finding_views([found[0]])[0]
-        return f"{_OPEN}\n{untrusted_block('open paper', json.dumps(paper_line(view), ensure_ascii=False))}"
+        return f"{note}\n{untrusted_block('paper', json.dumps(paper_line(view), ensure_ascii=False))}"
+
+    def _lead(self, topic_id: str) -> KbFinding | None:
+        """The first paper of the latest card, as the screen shows it."""
+        shown = [paper for paper in self.desk.paper_views(topic_id) if paper.state != "dismissed"]
+        here = {paper.work.id for paper in shown}
+        own = [paper for paper in shown if paper.same_as not in here]
+        if not own:
+            return None
+        last = max(own, key=lambda paper: paper.brought_at or paper.created_at)
+        return next(paper for paper in own if (paper.run_id, paper.portion) == (last.run_id, last.portion))
 
     def _has(self, request: BbCompose, digest: str) -> bool:
         """Whether the agent already holds this state. A message that never left does not count."""
@@ -160,8 +177,8 @@ class ExploreTurns:
             "more_papers_ready": sum(search.waiting for search in page.searches),
             "other_topics": [{"topic_id": topic.id, "title": topic.title} for topic in others[:TURN_TOPICS]],
         }
-        if last and last.state in ("paused", "error") and last.stop_reason not in (None, "budget"):
-            body["last_search_stopped"] = last.stop_reason
+        if last and last.state in ("paused", "error") and last.stop_reason and last.stop_reason != "budget":
+            body["last_search_stopped"] = STOPPED_BY_MODEL.get(last.stop_reason, last.stop_reason)
         if last and any("openalex" in round_.silent for round_ in last.rounds):
             body["last_search_without_openalex"] = True
         return _SPECIALIST, body
