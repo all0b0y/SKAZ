@@ -1,7 +1,8 @@
 """The local decision layer: a pinned ``llama-server`` build and one of a few pinned GGUF models.
 
 Everything runs on this Mac. The user picks the model (``select``); each model names the server build
-it was measured with. Nothing is downloaded until the user asks (``download``). Files go to
+it was measured with. Nothing is downloaded until the user asks (``download``), except the model that
+takes the place of a retired one. Files go to
 ``<data_dir>/decisions/``: ``downloads/*.part`` while in flight (kept on cancel
 or network loss so the next attempt resumes), ``bin/<build>/`` for the
 unpacked server, ``models/<file>.gguf`` for the model. Every file is checked
@@ -83,20 +84,7 @@ class LocalModel:
     summary: str = ""
 
 
-#: llama.cpp release b11624 (2026-10-14), macOS arm64 with Metal. MIT. Kept for the Qwen model.
-LLAMA_SERVER_B11624 = ServerBuild(
-    build="b11624",
-    archive=PinnedAsset(
-        name="llama-b11624-bin-macos-arm64.tar.gz",
-        url="https://github.com/ggml-org/llama.cpp/releases/download/b11624/llama-b11624-bin-macos-arm64.tar.gz",
-        sha256="5bd8555c20e5d6d45831c038f484769245e5bcc1c265c4911c6ae15e4d9a35df",
-        size=12_166_187,
-    ),
-    executable="llama-b11624/llama-server",
-    license="MIT",
-)
-
-#: llama.cpp release b13648 (2026-12-23), macOS arm64 with Metal. MIT. b11624 can't load T-Decision.
+#: llama.cpp release b13648 (2026-12-23), macOS arm64 with Metal. MIT. Older builds can't load T-Decision.
 LLAMA_SERVER = ServerBuild(
     build="b13648",
     archive=PinnedAsset(
@@ -114,7 +102,7 @@ LLAMA_SERVER = ServerBuild(
 # one, whether to link them, whether a statement follows from its source, whether a concept deserves a
 # page. Correct answers and median time of a question:
 #   T-Decision-1 4B  97% on held-out, 0.9 s     T-Decision-1 2B  95%, 0.3 s
-#   Qwen3.5 4B       83%, 1.0 s                 Julia-1          45%, 0.02 s (not offered)
+#   Qwen3.5 4B       83%, 1.0 s (retired)       Julia-1          45%, 0.02 s (not offered)
 # User decision B9: threshold 0.7 for choice and yes/no; what is below it goes to the writing model. At
 # 0.7 the 2B model answered 98-99% correctly. The score threshold is not measured.
 _THRESHOLDS = Thresholds(choice=0.7, noul=0.7, score=0.5)
@@ -157,27 +145,18 @@ T_DECISION_4B = LocalModel(
     summary="Slightly more accurate, about three times slower",
 )
 
-QWEN_4B = LocalModel(
-    id="qwen3.5-4b-q4_k_m",
-    title="Qwen3.5 4B (Q4_K_M)",
-    license="Apache-2.0",
-    homepage="https://huggingface.co/Qwen/Qwen3.5-4B",
-    asset=PinnedAsset(
-        name="Qwen3.5-4B-Q4_K_M.gguf",
-        url="https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
-        sha256="00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
-        size=2_740_937_888,
-    ),
-    mode="labels",
-    thresholds=_THRESHOLDS,
-    context=8192,
-    server=LLAMA_SERVER_B11624,
-    summary="The earlier model, less accurate",
-)
-
 #: In the order Settings shows them; the first is the one SKAZ suggests.
-LOCAL_MODELS: tuple[LocalModel, ...] = (T_DECISION_2B, T_DECISION_4B, QWEN_4B)
+LOCAL_MODELS: tuple[LocalModel, ...] = (T_DECISION_2B, T_DECISION_4B)
 LOCAL_MODEL = T_DECISION_2B
+
+#: Qwen3.5 4B, offered until 25 December 2026, and what only it needed. The model file comes first: while
+#: it is on disk, its replacement is still to come.
+RETIRED = (
+    "models/Qwen3.5-4B-Q4_K_M.gguf",
+    "downloads/Qwen3.5-4B-Q4_K_M.gguf.part",
+    "bin/b11624",
+    "downloads/llama-b11624-bin-macos-arm64.tar.gz.part",
+)
 
 FAIL_MESSAGES: dict[FailReason, str] = {
     "no_space": "Not enough free disk space for the local decision model.",
@@ -285,6 +264,21 @@ class LlamaServerManager:
         async with self._start_lock:
             await self.stop()
             self.model = model
+
+    # -- the retired model --------------------------------------------------
+
+    def has_retired(self) -> bool:
+        return (self.root / RETIRED[0]).is_file()
+
+    def drop_retired(self) -> None:
+        """Nothing uses these files any more. One that can't be removed now goes at the next start."""
+        for path in (self.root / name for name in RETIRED):
+            with contextlib.suppress(OSError):
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    path.unlink(missing_ok=True)
+                self._marker(path).unlink(missing_ok=True)
 
     # -- paths --------------------------------------------------------------
 
@@ -449,6 +443,9 @@ class LlamaServerManager:
             await disk_call(self.downloads_dir.mkdir, parents=True, exist_ok=True)
             need = self._required_bytes()
             free = await disk_call(self._disk_free, self.root)
+            if free < need + SPACE_MARGIN_BYTES and await disk_call(self.has_retired):
+                await disk_call(self.drop_retired)
+                free = await disk_call(self._disk_free, self.root)
             if free < need + SPACE_MARGIN_BYTES:
                 raise _DownloadFailed("no_space", (
                     f"Not enough free disk space for the local decision model: "
@@ -459,6 +456,7 @@ class LlamaServerManager:
                     await disk_call(self._unpack_server)
                 else:
                     await disk_call(self._install_model)
+            await disk_call(self.drop_retired)
         except _DownloadFailed as failure:
             self._failure = failure
         except tarfile.TarError:

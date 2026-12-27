@@ -102,6 +102,28 @@ it('lets the user pick a local model before its download and does not check what
   expect(screen.queryByRole('button', {name: 'Check'})).toBeNull();
 });
 
+it('names the model beside its download, unless the list of models stands there', async () => {
+  const { rerender } = render(<LocalDecisionFiles/>);
+  expect(await screen.findByText('T-Decision 2B · Not downloaded · 2.17 GB')).toBeTruthy();
+  expect(screen.getByRole('button', {name: 'Download'})).toBeTruthy();
+  for (const [change, text] of [
+    [{state: 'downloading', progress: 0.34}, 'T-Decision 2B · Downloading 34% · 2.17 GB'],
+    [{state: 'failed', progress: null}, 'T-Decision 2B · Failed · 2.17 GB'],
+    [{state: 'ready', progress: null}, 'T-Decision 2B · 2.17 GB'],
+  ] as const) {
+    Object.assign(state.local, change);
+    invalidate('decisions');
+    rerender(<LocalDecisionFiles/>);
+    expect(await screen.findByText(text)).toBeTruthy();
+  }
+  cleanup();
+  Object.assign(state, {provider: 'local'});
+  Object.assign(state.local, {state: 'not_downloaded'});
+  invalidate('decisions');
+  show();
+  expect(await screen.findByText('Not downloaded · 2.17 GB')).toBeTruthy();
+});
+
 it('removes one downloaded model by name and keeps the other', async () => {
   state.provider = 'local';
   state.local.state = 'ready';

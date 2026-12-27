@@ -214,7 +214,8 @@ class DecisionService:
         return DecisionAgent(engine, _text(raw.get("model")), effort)
 
     def _stored_local_model(self) -> LocalModel:
-        """The chosen model. Before there was a choice it was Qwen: whoever downloaded it keeps it."""
+        """The chosen model. A choice SKAZ no longer offers falls back to one that is downloaded, then to
+        the one it suggests."""
         stored = self.settings.get(LOCAL_MODEL_KEY)
         chosen = next((model for model in LOCAL_MODELS if model.id == stored), None)
         if chosen is not None:
@@ -245,6 +246,25 @@ class DecisionService:
             self.settings.set(AGENT_KEY, {"engine": agent.engine, "model": agent.model,
                                           "effort": agent.effort})
         self.settings.set(PROVIDER_KEY, provider)
+
+    async def on_start(self) -> None:
+        """Whoever decided with the retired model gets the one SKAZ suggests: its download begins by itself,
+        goes on after a restart, and the old files leave when it is ready. Nobody else downloads anything."""
+        if await disk_call(self._replaces_retired):
+            with contextlib.suppress(LocalUnavailable):  # downloads are off for this run
+                self.manager.download()
+        else:
+            await disk_call(self.manager.drop_retired)
+
+    def _replaces_retired(self) -> bool:
+        return (self.provider() == "local" and self.manager.has_retired()
+                and not self.manager.installed())
+
+    async def cancel_download(self) -> LocalStatus:
+        """The user stops it, so it does not begin by itself again. What was fetched stays."""
+        status = await self.manager.cancel()
+        await disk_call(self.manager.drop_retired)
+        return status
 
     async def choose_local(self, model_id: str) -> None:
         await self.manager.select(_local_model(model_id))

@@ -14,7 +14,7 @@ import os
 import sys
 import tarfile
 import time
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ from skaz.knowledge.decisions.local import (
 )
 from skaz.knowledge.decisions.policy import Thresholds
 from skaz.knowledge.decisions.protocol import ChoiceAnswer, ChoiceQuestion, Undecided, YesNoQuestion
+from skaz.knowledge.decisions.service import LOCAL_MODEL_KEY, DecisionProvider, DecisionService
 from skaz.secrets import MemorySecretStore
 from tests.conftest import TOKEN
 
@@ -380,7 +381,7 @@ def test_product_thresholds_are_the_user_decision_b9() -> None:
     assert LOCAL_MODEL is LOCAL_MODELS[0] and LOCAL_MODEL.id == "t-decision-1-2b-q4_k_m"
     assert {(model.thresholds.choice, model.thresholds.noul) for model in LOCAL_MODELS} == {(0.7, 0.7)}
     # Every file is pinned: a fixed revision and a checksum, never a moving branch of someone's repository.
-    for item in LOCAL_MODELS[:2]:
+    for item in LOCAL_MODELS:
         assert "/resolve/main/" not in item.asset.url and len(item.asset.sha256) == 64
 
 
@@ -415,3 +416,143 @@ async def test_another_model_keeps_the_files_of_the_first(tmp_path: Path) -> Non
     await local.select(other)
     await local.remove(first)  # the server goes too: no downloaded model needs it
     assert not local.has_model(first) and not local.server_dir.exists()
+
+
+# -- Qwen, offered until 25 December 2026, gives way to T-Decision-1 2B ------------------------------
+
+QWEN = "Qwen3.5-4B-Q4_K_M.gguf"
+
+
+def with_qwen(root: Path) -> Path:
+    """What an earlier version left on disk: the model, its mark and the server build only it needed."""
+    for name in (f"models/{QWEN}", f"models/{QWEN}.sha256", "bin/b11624/llama-b11624/llama-server",
+                 "bin/b11624.sha256"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(b"old")
+    return root / "models" / QWEN
+
+
+def left(root: Path) -> list[str]:
+    return sorted(path.name for folder in ("models", "bin") for path in (root / folder).glob("*"))
+
+
+NEW_FILES = ["b-test", "b-test.sha256", "decider.gguf", "decider.gguf.sha256"]
+
+
+@pytest.fixture
+def deciding(tmp_path: Path) -> Iterator[Callable[..., DecisionService]]:
+    """The service after a restart, with the small model of these tests as the one SKAZ suggests."""
+    documents = tmp_path / "Documents"
+    documents.mkdir()
+    app = create_app(AppConfig(token=TOKEN, data_dir=tmp_path / "data", documents_dir=documents,
+                               documents_sandbox=documents), secret_store=MemorySecretStore())
+    first = app.state.runtime.kb_decisions
+
+    def start(downloads: Downloads, provider: DecisionProvider = "local", **kwargs: Any) -> DecisionService:
+        local = manager(tmp_path, downloads, **kwargs)
+        service = DecisionService(first.journal.db, first.settings, data_dir=tmp_path, http=local.http,
+                                  api_key=lambda: None, manager=local)
+        service.settings.set("decisions.provider", provider)
+        return service
+
+    yield start
+    app.state.runtime.close()
+
+
+async def test_the_new_model_comes_by_itself_and_the_old_one_goes_after_it(
+    tmp_path: Path, deciding: Callable[..., DecisionService]
+) -> None:
+    downloads = Downloads()
+    downloads.pause_at, downloads.release = 3 * MB, asyncio.Event()
+    service = deciding(downloads)
+    qwen = with_qwen(service.manager.root)
+    await service.on_start()
+    await until(lambda: service.manager.status().downloaded_bytes >= len(ARCHIVE) + 2 * MB)
+    assert service.manager.status().state == "downloading" and qwen.exists()
+    # Until then the model that writes the wiki decides.
+    layer = service.layer()
+    assert layer is not None and isinstance(await layer.ask(QUESTION), Undecided)
+
+    downloads.release.set()
+    assert (await service.manager.wait_download()).state == "ready"
+    assert left(service.manager.root) == NEW_FILES and service.provider() == "local"
+
+
+@pytest.mark.parametrize("provider", ["off", "openrouter_jev", "subscription"])
+async def test_nothing_is_downloaded_when_this_computer_does_not_decide(
+    provider: DecisionProvider, deciding: Callable[..., DecisionService]
+) -> None:
+    downloads = Downloads()
+    service = deciding(downloads, provider)
+    with_qwen(service.manager.root)
+    await service.on_start()
+    assert downloads.requests == [] and left(service.manager.root) == []
+
+
+async def test_a_cut_download_goes_on_after_the_next_start(deciding: Callable[..., DecisionService]) -> None:
+    downloads = Downloads()
+    downloads.fail_model = True
+    service = deciding(downloads)
+    qwen = with_qwen(service.manager.root)
+    await service.on_start()
+    assert (await service.manager.wait_download()).reason == "no_network" and qwen.exists()
+    downloads.fail_model = False
+    again = deciding(downloads)
+    await again.on_start()
+    assert (await again.manager.wait_download()).state == "ready"
+    assert left(again.manager.root) == NEW_FILES
+
+
+async def test_a_download_the_user_cancelled_does_not_begin_again(
+    deciding: Callable[..., DecisionService]
+) -> None:
+    downloads = Downloads()
+    downloads.pause_at, downloads.release = 3 * MB, asyncio.Event()
+    service = deciding(downloads)
+    qwen = with_qwen(service.manager.root)
+    await service.on_start()
+    await until(lambda: service.manager.status().downloaded_bytes >= len(ARCHIVE) + 2 * MB)
+    assert (await service.cancel_download()).state == "not_downloaded" and not qwen.exists()
+    asked = len(downloads.requests)
+    again = deciding(downloads)
+    await again.on_start()
+    assert again.manager.status().state == "not_downloaded" and len(downloads.requests) == asked
+    downloads.release.set()
+    again.manager.download()  # the button goes on from where it stopped
+    assert (await again.manager.wait_download()).state == "ready"
+    assert downloads.requests[-1].headers["Range"].startswith("bytes=")
+
+
+async def test_the_old_model_makes_room_for_the_new_one(deciding: Callable[..., DecisionService]) -> None:
+    service = deciding(Downloads())
+    qwen = with_qwen(service.manager.root)
+    service.manager._disk_free = lambda _path: 1_000_000 if qwen.exists() else 10**12
+    await service.on_start()
+    assert (await service.manager.wait_download()).state == "ready"
+    assert left(service.manager.root) == NEW_FILES
+
+
+async def test_a_run_without_downloads_starts_and_keeps_the_files(
+    monkeypatch: pytest.MonkeyPatch, deciding: Callable[..., DecisionService]
+) -> None:
+    monkeypatch.setenv("SKAZ_ALLOW_MODEL_DOWNLOAD", "0")
+    service = deciding(Downloads())
+    qwen = with_qwen(service.manager.root)
+    await service.on_start()
+    assert service.manager.status().state == "not_downloaded" and qwen.exists()
+
+
+def test_the_app_forgets_the_old_choice_and_clears_its_files(tmp_path: Path) -> None:
+    documents = tmp_path / "Documents"
+    documents.mkdir()
+    config = AppConfig(token=TOKEN, data_dir=tmp_path / "data", documents_dir=documents,
+                       documents_sandbox=documents)
+    before = create_app(config, secret_store=MemorySecretStore())
+    before.state.runtime.kb_decisions.settings.set(LOCAL_MODEL_KEY, "qwen3.5-4b-q4_k_m")
+    before.state.runtime.close()
+    qwen = with_qwen(config.data_dir / "decisions")
+    app = create_app(config, secret_store=MemorySecretStore())
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(app, base_url="http://127.0.0.1", headers=headers) as client:
+        assert client.get("/kb/decisions").json()["local"]["model_title"] == "T-Decision-1 2B"
+        assert not qwen.exists()

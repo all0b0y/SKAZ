@@ -109,7 +109,7 @@ export function LocalDecisionFiles() {
   const { busy, run } = useJob();
   const value = options.data;
   const kept = value?.local_models.filter(model => model.downloaded) ?? [];
-  return <><DecisionDownload/>
+  return <><DecisionDownload named/>
     {!!kept.length && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => setConfirm(true)}>Remove</button>}
     {confirm && value && <Dialog title={kept.length > 1 ? 'Remove decision models?' : 'Remove the decision model?'} onClose={() => !busy && setConfirm(false)}>
       <p>{value.provider === 'local' ? 'Without the chosen model, the model that writes the wiki makes the decisions. ' : ''}Using it again needs another download.</p>

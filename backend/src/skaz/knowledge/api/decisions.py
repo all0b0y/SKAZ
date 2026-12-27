@@ -109,7 +109,7 @@ async def download_local(request: Request) -> KbDecisions:
 @router.post("/local/cancel")
 async def cancel_local(request: Request) -> KbDecisions:
     service = get_decisions(request)
-    await service.manager.cancel()
+    await service.cancel_download()
     return view_model(await service.view())
 
 

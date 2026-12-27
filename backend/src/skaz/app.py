@@ -91,6 +91,8 @@ def create_app(
             runtime.imports.resume()
             # Speech materials interrupted by the last shutdown settle in the background.
             await runtime.kb_speech.start()
+            # The decision model SKAZ no longer offers gives way to the one it suggests, in the background.
+            await runtime.kb_decisions.on_start()
             # Agents' housekeeping in the background (Hermes' leftover sessions, once prepared).
             if os.environ.get("SKAZ_AGENT_RUNTIME") != "bb":
                 runtime.kb_agents.start()

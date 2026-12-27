@@ -104,8 +104,7 @@ async def test_defaults_off_with_local_not_downloaded(client: httpx.AsyncClient)
     assert local["server_build"] == "b13648" and local["server_license"] == "MIT"
     assert local["total_bytes"] > 0 and local["required_bytes"] > 0
     assert view["stats"] == {"decided": 0, "undecided": 0} and view["agent"] is None
-    assert [item["title"] for item in view["local_models"]] == ["T-Decision-1 2B", "T-Decision-1 4B",
-                                                                "Qwen3.5 4B (Q4_K_M)"]
+    assert [item["title"] for item in view["local_models"]] == ["T-Decision-1 2B", "T-Decision-1 4B"]
     assert not any(item["downloaded"] for item in view["local_models"])
     checked = await client.post("/kb/decisions/test")
     assert checked.status_code == 409 and checked.json() == {"detail": LAYER_OFF}
@@ -188,8 +187,9 @@ async def test_any_decision_model_of_openrouter_can_be_chosen(client: httpx.Asyn
 async def test_the_local_model_is_chosen_and_removed_by_id(client: httpx.AsyncClient) -> None:
     chosen = await client.put("/kb/decisions/local/model", json={"model": "t-decision-1-4b-q4_k_m"})
     assert chosen.json()["local"]["model_title"] == "T-Decision-1 4B"
-    assert (await client.put("/kb/decisions/local/model", json={"model": "nope"})).status_code == 409
-    removed = await client.delete("/kb/decisions/local", params={"model": "qwen3.5-4b-q4_k_m"})
+    for unknown in ("nope", "qwen3.5-4b-q4_k_m"):  # Qwen was offered until 25 December 2026
+        assert (await client.put("/kb/decisions/local/model", json={"model": unknown})).status_code == 409
+    removed = await client.delete("/kb/decisions/local", params={"model": "t-decision-1-2b-q4_k_m"})
     assert removed.status_code == 200 and removed.json()["local"]["model_title"] == "T-Decision-1 4B"
 
 

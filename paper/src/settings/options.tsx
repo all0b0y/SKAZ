@@ -212,7 +212,8 @@ export function Whisper() {
   </>;
 }
 
-export function DecisionDownload() {
+/** `named`: no list of models stands beside it, so it says itself which model it is. */
+export function DecisionDownload({named = false}: {named?: boolean}) {
   const decisions = useDecisions();
   const model = decisions.data?.local;
   const { busy, run } = useJob();
@@ -221,9 +222,9 @@ export function DecisionDownload() {
   if (!model) {return <Failure {...decisions}/>;}
   const ready = model.state === 'ready' || model.state === 'running';
   return <>
-    {downloading && <AnimalLoader size="icon"/>}
-    <span className="set-v t-meta" title={model.message ?? model.model_title}>{ready ? model.model_title : model.state === 'failed' ? 'Failed' :
-      downloading ? 'Downloading' + (model.progress === null ? '…' : ' · ' + Math.round(100 * model.progress) + '%') : 'Not downloaded'}
+    <span className="set-v t-meta" title={model.message ?? undefined}>{downloading && <AnimalLoader size="inline"/>}
+      {(named || ready) && model.model_title + (ready ? '' : ' · ')}
+      {!ready && (model.state === 'failed' ? 'Failed' : downloading ? 'Downloading' + (model.progress === null ? '…' : ' ' + Math.round(100 * model.progress) + '%') : 'Not downloaded')}
       {bytes(model.total_bytes || model.required_bytes)}</span>
     {!ready && <button type="button" className="btn line sm" disabled={busy || decisions.loading} onClick={() => run(async () => {
       await send('POST','/kb/decisions/local/' + (downloading ? 'cancel' : 'download'));
