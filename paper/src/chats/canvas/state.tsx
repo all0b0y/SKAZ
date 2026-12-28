@@ -24,8 +24,8 @@ export function CanvasMessage({ children, turnId }: {children: ReactNode; turnId
   return <Turn.Provider value={value}>{children}</Turn.Provider>
 }
 
-export function useCanvasLanguage() {
-  return useContext(Turn)?.language ?? 'en'
+export function useCanvasLanguage(fallback: 'ru' | 'en' = 'en') {
+  return useContext(Turn)?.language ?? fallback
 }
 export function useCanvasTurnId() {
   return useContext(Turn)?.turnId

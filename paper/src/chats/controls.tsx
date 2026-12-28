@@ -166,9 +166,12 @@ export function Selection({ chatId, screen, readOnly, onSeek }: {
     function begin(event: PointerEvent) {
       if (!panel.current || !event.composedPath().includes(panel.current)) {hide()}
     }
-    function select(e: MouseEvent) {
+    function collapsed() {
+      if (window.getSelection()?.isCollapsed) {hide()}
+    }
+    function select(e: MouseEvent | KeyboardEvent) {
       if (panel.current && e.composedPath().includes(panel.current)) {return}
-      if (e.buttons !== 0) {return hide()}
+      if ('buttons' in e && e.buttons !== 0) {return hide()}
       const root = screen.current
       const selection = window.getSelection()
       const slice = selection?.rangeCount ? selection.getRangeAt(0).cloneContents() : undefined
@@ -203,12 +206,16 @@ export function Selection({ chatId, screen, readOnly, onSeek }: {
     if (!readOnly) {
       document.addEventListener('pointerdown', begin, true)
       document.addEventListener('mouseup', select)
+      document.addEventListener('keyup', select)
+      document.addEventListener('selectionchange', collapsed)
       document.addEventListener('scroll', hide, true)
     }
     window.addEventListener('paper:pin-show', show)
     return () => {
       document.removeEventListener('pointerdown', begin, true)
       document.removeEventListener('mouseup', select)
+      document.removeEventListener('keyup', select)
+      document.removeEventListener('selectionchange', collapsed)
       document.removeEventListener('scroll', hide, true)
       window.removeEventListener('paper:pin-show', show)
     }

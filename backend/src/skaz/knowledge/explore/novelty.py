@@ -2,8 +2,8 @@
 
 For each work, 3–5 theses from its abstract are compared with the wiki claims the full-text index finds
 for it: new / extends / contradicts / branch / covered, each with the wiki pages it was compared with.
-One agent run per batch of works, no tools; the works and the claims enter only as untrusted data. The
-budget is the caller's (``NoveltyChecker``).
+One comparison per batch, with one retry for missing works. No tools, only untrusted data.
+The budget is the caller's (``NoveltyChecker``).
 """
 
 from __future__ import annotations
@@ -13,8 +13,9 @@ import re
 import sqlite3
 import uuid
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import zip_longest
 from typing import Any, cast, get_args
 
 from ...native_io import disk_call
@@ -28,6 +29,7 @@ from ..api.schemas_explore_common import KbExplorePageRef, KbStopReason
 from ..api.schemas_science import KbScienceWork
 from ..errors import KnowledgeError
 from ..index.search import WIKI_PAGES_ONLY
+from ..memory.words import stems
 from ..sources.guard.detector import detect_instruction
 from ..store.database import KnowledgeDatabase
 from ..study.judge import parse_object
@@ -41,6 +43,7 @@ CLAIMS_PER_WORK = 8
 CLAIM_CHARS = 400
 THESIS_CHARS = 300
 ABSTRACT_CHARS = 3000
+_KEYWORDS = 8
 _WORD = re.compile(r"[^\W\d_]{4,}", re.UNICODE)
 _STOP = frozenset(
     [
@@ -114,10 +117,15 @@ _STOP = frozenset(
         "without",
     ]
 )
+_QUERY_STOP = frozenset(stems(
+    "найти найди поиск искать статьи статья публикации работы исследования обзоры научные новые последние "
+    "влияние эффект результаты методы тема вопрос данные год года годы"
+)) | frozenset(stems("find search papers studies research review effect effects latest recent"))
 #: A label with a wiki claim behind it; without a cited claim the thesis is dropped, never guessed.
 _NEEDS_REFS = frozenset({"extends", "contradicts", "covered"})
 #: Which thesis label decides the finding's label, strongest first.
 _PRIORITY = ("contradicts", "new", "extends", "branch", "covered")
+NOT_COMPARED = "Not compared with your wiki."
 
 INSTRUCTIONS = """You compare scientific works with the user's wiki.
 
@@ -185,6 +193,10 @@ class NoveltyUnavailable(KnowledgeError):
         self.reason: KbStopReason = reason
 
 
+class NoComparisons(NoveltyUnavailable):
+    """The agent returned a work list but no usable comparison, even after a second request."""
+
+
 @dataclass(frozen=True)
 class Claim:
     page_id: str
@@ -193,9 +205,21 @@ class Claim:
     text: str
 
 
-def keywords(text: str, limit: int = 8) -> list[str]:
+def keywords(text: str, limit: int = _KEYWORDS) -> list[str]:
     counts = Counter(word.lower() for word in _WORD.findall(text) if word.lower() not in _STOP)
     return [word for word, _ in counts.most_common(limit)]
+
+
+def _wiki_words(text: str) -> Iterator[str]:
+    for word in re.findall(r"[^\W_]+", text.casefold()):
+        if not word.isnumeric() and word not in _STOP:
+            yield word
+
+
+def _term(word: str) -> str:
+    # Short names and alphanumeric identifiers must match the whole token.
+    word = word.replace("ё", "е").replace("Ё", "Е")
+    return f'"{word}"*' if len(word) >= 4 and word.isalpha() else f'"{word}"'
 
 
 class WikiClaims:
@@ -205,10 +229,27 @@ class WikiClaims:
         self.db = db
 
     def for_text(self, text: str, *, limit: int = CLAIMS_PER_WORK) -> list[Claim]:
-        words = keywords(text)
-        if not words:
+        counts = Counter(word for word in _wiki_words(text) if len(word) >= 4 or not word.isalpha())
+        expression = " OR ".join(_term(word) for word, _ in counts.most_common(_KEYWORDS))
+        return self._matches(expression, limit)
+
+    def for_topic(self, about: str) -> list[Claim]:
+        """Search the user's language separately so frequent abstract terms cannot crowd it out."""
+        terms: dict[str, None] = {}
+        for word in _wiki_words(about):
+            for root in stems(word) if word.isalpha() else [word]:
+                if root in _QUERY_STOP:
+                    continue
+                # Strip Russian endings only. Truncating Latin words can join unrelated subjects.
+                key = root if len(root) >= 4 and re.fullmatch("[а-я]+", root) else word
+                terms[_term(key)] = None
+            if len(terms) == 24:
+                break
+        return self._matches(" OR ".join(terms), CLAIMS_PER_WORK)
+
+    def _matches(self, expression: str, limit: int) -> list[Claim]:
+        if not expression:
             return []
-        expression = " OR ".join(f'"{word}"*' for word in words)
         with self.db.read() as connection:
             try:
                 rows = connection.execute(
@@ -280,7 +321,7 @@ _WORK = re.compile(r"\W*(?:work\s+)?(?:W(\d+)\b|(\d+)$)", re.IGNORECASE)
 def parse_answer(answer: Mapping[str, Any], claims: Sequence[Sequence[Claim]]) -> list[list[KbThesis]]:
     by_work: dict[int, Any] = {}
     for item in answer.get("works") or ():
-        if isinstance(item, Mapping):
+        if isinstance(item, Mapping) and isinstance(item.get("theses"), list):
             match = _WORK.match(str(item.get("work", "")).strip())
             if match:
                 by_work.setdefault(int(match.group(1) or match.group(2)), item.get("theses"))
@@ -294,7 +335,8 @@ def parse_answer(answer: Mapping[str, Any], claims: Sequence[Sequence[Claim]]) -
             if not text or label not in LABELS:
                 continue
             refs: list[KbExplorePageRef] = []
-            for ref in raw.get("refs") or ():
+            given = raw.get("refs")
+            for ref in given if isinstance(given, list) else ():
                 match = re.fullmatch(rf"\[?c?{index}\.(\d+)\]?", str(ref).strip(), re.IGNORECASE)
                 number = int(match.group(1)) if match else 0
                 if 1 <= number <= len(found):
@@ -345,18 +387,25 @@ def reason_for(label: KbFindingLabel, refs: Sequence[KbExplorePageRef]) -> str:
 
 
 class AgentNoveltyChecker:
-    """``NoveltyChecker`` over the default agent (the user's chat model): one run per batch, no tools."""
+    """Compare a batch with the user's agent, then ask once more about missing works only."""
 
     def __init__(self, claims: WikiClaims, registry: Callable[[], BackgroundLookup]) -> None:
         self.claims = claims
         self._registry = registry
 
-    async def check(self, works: Sequence[KbScienceWork]) -> Sequence[Sequence[KbThesis]]:
+    async def check(
+        self, works: Sequence[KbScienceWork], about: str = "",
+    ) -> Sequence[Sequence[KbThesis]]:
         if not works:
             return []
-        found = [
-            await disk_call(self.claims.for_text, f"{work.title} {work.abstract or ''}") for work in works
-        ]
+        topic = await disk_call(self.claims.for_topic, about) if about else []
+        found: list[list[Claim]] = []
+        for work in works:
+            article = await disk_call(self.claims.for_text, f"{work.title} {work.abstract or ''}")
+            merged = dict.fromkeys(
+                claim for pair in zip_longest(article, topic) for claim in pair if claim is not None
+            )
+            found.append(list(merged)[:CLAIMS_PER_WORK])
         registry = self._registry()
         try:
             engine_id = await disk_call(registry.default)
@@ -380,7 +429,10 @@ class AgentNoveltyChecker:
             effort=effort,
             response_schema=SCHEMA,
         )
-        for _ in range(2):
+        answers: list[list[KbThesis]] = [[] for _ in works]
+        pending = list(range(len(works)))
+        structured = False
+        for attempt in range(2):
             try:
                 result = await collect(engine.run(turn))
             except EngineUnavailable as error:
@@ -398,21 +450,41 @@ class AgentNoveltyChecker:
                 answer = parse_object(result.text)
             except ValueError:
                 answer = {}
-            parsed = parse_answer(answer, found)
-            if any(parsed):
-                return parsed
-            logger.warning("Novelty answer for %d works had no usable theses: %s",
-                           len(works), _outline(result.text, answer))
-            turn = replace(turn, run_id=f"novelty-{uuid.uuid4().hex[:12]}", messages=(
-                *turn.messages, TurnMessage("user", REPAIR + untrusted_block(
-                    "previous answer", result.text[:REPAIR_CHARS]))))
+            if isinstance(answer.get("works"), list):
+                structured = True
+                # Work numbers and claim references are local to this prompt. Put each answer
+                # back at its original position before building a smaller, independent prompt.
+                parsed = parse_answer(answer, [found[i] for i in pending])
+                for index, theses in zip(pending, parsed, strict=True):
+                    answers[index] = theses
+                pending = [i for i in pending if not answers[i]]
+                if not pending:
+                    return answers
+                if attempt:
+                    break
+                prompt = build_prompt([works[i] for i in pending], [found[i] for i in pending])
+                messages: tuple[TurnMessage, ...] = (TurnMessage("user", prompt),)
+            else:
+                logger.warning("Novelty answer for %d works had no usable theses: %s",
+                               len(pending), _outline(result.text, answer))
+                if attempt:
+                    break
+                messages = (*turn.messages, TurnMessage("user", REPAIR + untrusted_block(
+                    "previous answer", result.text[:REPAIR_CHARS])))
+            turn = replace(turn, run_id=f"novelty-{uuid.uuid4().hex[:12]}", messages=messages)
+        if any(answers):
+            return answers
+        if structured:
+            raise NoComparisons("The agent returned no comparisons for the listed works.")
         raise NoveltyUnavailable("The agent's answer did not contain any valid novelty theses.")
 
 
 def _outline(text: str, answer: Mapping[str, Any]) -> str:
     """The shape of an answer without a word of it: enough to see what a model does wrong."""
-    works = [item for item in answer.get("works") or () if isinstance(item, Mapping)]
-    theses = [raw for item in works for raw in item.get("theses") or () if isinstance(raw, Mapping)]
+    items = answer.get("works")
+    works = [item for item in items if isinstance(item, Mapping)] if isinstance(items, list) else []
+    theses = [raw for item in works if isinstance(item.get("theses"), list)
+              for raw in item["theses"] if isinstance(raw, Mapping)]
     labels = Counter(str(raw.get("label")) if raw.get("label") in LABELS else "other" for raw in theses)
     named = sum(1 for item in works if _WORK.match(str(item.get("work", "")).strip()))
     return (f"{len(text)} characters, keys {len(answer)}, works {len(works)} ({named} by number),"

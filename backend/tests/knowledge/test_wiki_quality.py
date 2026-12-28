@@ -450,3 +450,90 @@ async def test_the_app_counts_what_the_checks_left_out_and_what_the_user_correct
     await kb_client.delete(f"/kb/wiki/pages/{second.id}")
     after = (await kb_client.get("/kb/wiki/paper/quality")).json()
     assert (after["concepts"], after["concepts_deleted"]) == (1, 1)
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+async def test_the_check_sees_negation_before_a_normalised_quote(
+    ready: KnowledgeService, repeat: bool,
+) -> None:
+    from skaz.knowledge.markdown.source import FragmentInput
+
+    quote = "вес зачёта составляет 70 процентов"
+    gap = "фон " * 650
+    prefix = gap + (quote + ". " + gap if repeat else "")
+    text = prefix + "Неверно, что вес зачёта\n  составляет 70 процентов."
+    mid = add_material(ready, "Курс", "Лекция", [FragmentInput(text=text)], "text")
+    answer = concepts(concept("Зачёт", None, [block("from_source", "Вес 70 процентов.", cite(1, quote))]))
+    wiki = ScriptedWiki(concepts=[answer])
+    ingest = service_for(ready, wiki)
+    ingest.update_settings(write_notes_automatically=False)
+    await run_ingest(ingest, mid)
+    [check] = wiki.turns(SUPPORT_SCHEMA_TITLE)
+    passage = check.messages[0].content
+    assert "Неверно, что" in passage
+    assert passage.count("процентов") == 2 + int(repeat)
+    assert len(passage) < len(text)
+
+
+@pytest.mark.parametrize("votes", [[False, True], [True, False, True]])
+async def test_conflicting_support_is_unchecked_without_another_call(
+    ready: KnowledgeService, votes: list[bool],
+) -> None:
+    mid = add_material(ready, "Курс", "Лекция", kind="text")
+    replies = [{"item": 1, "supported": value} for value in votes]
+    replies.extend([{"item": 2, "supported": True}] * 2)
+    wiki = ScriptedWiki(notes=[NOTES_OK], concepts=[LECTURE],
+                        answers={SUPPORT_SCHEMA_TITLE: [json.dumps({"statements": replies})]})
+    ingest = service_for(ready, wiki)
+    job = ingest.job(await run_ingest(ingest, mid))
+    assert job.counters["statements_checked"] == 1 and job.counters["statements_unchecked"] == 3
+    assert job.counters["statements_unsupported"] == 0
+    assert len(wiki.turns(SUPPORT_SCHEMA_TITLE)) == 1
+
+
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("reason", ["quote", "support"])
+async def test_a_rejected_draft_cannot_donate_its_names(
+    ready: KnowledgeService, first: bool, reason: str,
+) -> None:
+    mid = add_material(ready, "Курс", "Лекция", kind="text")
+    good = concept("Энтропия", None, [block("from_source", "Мера беспорядка.", cite(1, "мера беспорядка"))])
+    quote = "этого в лекции нет" if reason == "quote" else "мера беспорядка системы"
+    bad = concept("Ошибка", None, [block("from_source", "Всегда убывает.", cite(1, quote)),
+                                   block("explanation", "Лишнее пояснение.")],
+                  aliases=["Энтропия", "Чужое имя"])
+    wiki = ScriptedWiki(notes=[NOTES_OK], concepts=[concepts(bad, good) if first else concepts(good, bad)],
+                        answers={SUPPORT_SCHEMA_TITLE: [_supported]})
+    ingest = service_for(ready, wiki)
+    await run_ingest(ingest, mid)
+    [page] = ready.pages(kind="concept")
+    assert page.title == "Энтропия"
+    assert not {"Чужое имя", "Ошибка"}.intersection(page.aliases)
+    assert "Лишнее пояснение." not in (ready.library_root / page.rel_path).read_text()
+
+
+async def test_notes_do_not_replace_the_last_full_quality_counters(ready: KnowledgeService) -> None:
+    from .ingest_support import wait_finished
+
+    mid = add_material(ready, "Курс", "Лекция", kind="text")
+    wiki = ScriptedWiki(notes=[NOTES_OK], concepts=[LECTURE, LECTURE], matches=[1] * 4,
+                        answers={SUPPORT_SCHEMA_TITLE: ['{"statements":[]}', _supported]})
+    ingest = service_for(ready, wiki)
+    ingest.update_settings(write_notes_automatically=False)
+    await run_ingest(ingest, mid)
+    refresh = await ingest.request_ingest(mid, kind="refresh")
+    assert (await wait_finished(ingest, refresh.id)).state == "done"
+    before = wiki_quality(ready)
+    assert (before.statements_checked, before.statements_unsupported) == (4, 1)
+    job = await ingest.request_notes(mid)
+    assert (await wait_finished(ingest, job.id)).state == "done"
+    assert wiki_quality(ready) == before
+
+
+def test_an_empty_donor_cannot_change_the_name_of_a_matched_page() -> None:
+    kept = ConceptDraft("Энтропия", None, blocks=[CheckedBlock("from_source", "Мера беспорядка.", (1,))])
+    empty = ConceptDraft("Ошибка", "error", aliases=["Чужое имя"],
+                         blocks=[CheckedBlock("explanation", "Лишнее пояснение.", ())])
+    kept.absorb(empty)
+    assert kept.all_aliases() == ["Энтропия"]
+    assert len(kept.blocks) == 1

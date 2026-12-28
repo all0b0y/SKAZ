@@ -10,6 +10,12 @@ import { addAccount } from './accounts';
 import { AccountSignIn } from './DeviceSignIn';
 export { AccountSignIn } from './DeviceSignIn';
 
+const updateInstructions = {
+  codex:'https://developers.openai.com/codex/cli',
+  opencode:'https://opencode.ai/docs/',
+  hermes:'https://hermes-agent.nousresearch.com/docs/getting-started/updating',
+};
+
 type Task = 'install'|'update'|'signin'|'enable'|'manage';
 export function taskFor(status?: BbProviderStatus): Task {
   if (status && !status.enabled) {return 'enable';}
@@ -90,6 +96,8 @@ export function AgentSetup({engine,back}: {engine: Engine; back?: () => void}) {
         });
       }}/> :
       <div className="a50__acts">
+        {status?.health === 'unsupported_version' && <a className="btn ghost sm" href={updateInstructions[engine]}
+          target="_blank" rel="noreferrer">Update instructions<Icon name="arrow-up-right"/></a>}
         {result && <span className="a50__ok"><Icon name="circle-check"/>{result}</span>}
         {!result && <button type="button" className="btn fill sm" disabled={busy || !!running || statuses.loading || !status} onClick={start}>
           {(busy || running) && <AnimalLoader size="icon"/>}

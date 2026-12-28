@@ -1,4 +1,7 @@
-import type { Places } from './graphView';
+import type { Point } from './islands';
+import type { By } from './scene';
+
+export type Places = ReadonlyMap<string, Point>;
 
 const STORE = 'places';
 
@@ -34,13 +37,14 @@ function openDatabase(): Promise<IDBDatabase | null> {
   });
 }
 
-async function access(libraryId: string, folderId?: string, places?: Places): Promise<Places | undefined> {
+async function access(libraryId: string, folderId?: string, by?: By, places?: Places): Promise<Places | undefined> {
   if (!libraryId) { return; }
   let db: IDBDatabase | null = null;
   try {
     db = await openDatabase();
     if (!db) { return; }
     const key = [libraryId, folderId ?? ''];
+    if (by === 'theme') { key.push(by); }
     const tx = db.transaction(STORE, places ? 'readwrite' : 'readonly');
     const store = tx.objectStore(STORE);
     const request = places ? store.put(coordinates(places), key) : store.get(key);
@@ -56,10 +60,10 @@ async function access(libraryId: string, folderId?: string, places?: Places): Pr
   }
 }
 
-export async function loadPlaces(libraryId: string, folderId?: string): Promise<Places> {
-  return await access(libraryId, folderId) ?? new Map();
+export async function loadPlaces(libraryId: string, folderId?: string, by?: By): Promise<Places> {
+  return await access(libraryId, folderId, by) ?? new Map();
 }
 
-export async function savePlaces(libraryId: string, folderId: string | undefined, places: Places): Promise<void> {
-  await access(libraryId, folderId, places);
+export async function savePlaces(libraryId: string, folderId: string | undefined, places: Places, by?: By): Promise<void> {
+  await access(libraryId, folderId, by, places);
 }

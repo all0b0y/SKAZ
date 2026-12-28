@@ -66,7 +66,8 @@ export type BbProviderResult =
   | { ok: true; action: 'startSignIn' | 'openSignInTerminal'; sessionId: string }
   | { ok: true; action: 'cancelSignIn' | 'forget' };
 
-const MAX_MODEL_ID = 512;
+export const MAX_MODEL_ID = 200;
+export const MAX_REASONING = 50;
 
 export function isBbProviderRequest(value: unknown): value is BbProviderRequest {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) { return false; }

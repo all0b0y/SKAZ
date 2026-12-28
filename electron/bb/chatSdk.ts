@@ -28,6 +28,7 @@ export interface ChatSdkThread {
   title: string | null;
   visibility?: 'visible' | 'hidden';
   archivedAt?: number | null;
+  deletedAt?: number | null;
   titleFallback?: string | null;
   status: string;
   createdAt: number;
@@ -88,7 +89,7 @@ export interface BbChatSdk {
     compact?(input: ByThread): Promise<{ ok: true; progress: string }>;
     events: { list(input: ByThread & { order: 'asc' | 'desc'; limit: number; afterSeq?: number; beforeSeq?: number;
       types: ReadonlyArray<'system/thread/interrupted' | 'turn/started' | 'client/turn/requested' | 'turn/completed' | 'turn/input/accepted'
-        | 'item/completed' | 'thread/compacted' | 'thread/contextWindowUsage/updated'> }): Promise<Array<ChatSdkEvent>> };
+        | 'item/completed' | 'thread/compacted' | 'thread/contextWindowUsage/updated' | 'thread/tokenUsage/updated'> }): Promise<Array<ChatSdkEvent>> };
     interactions?: { list(input: ByThread): Promise<Array<{ status: string }>> };
     queuedMessages: {
       list(input: ByThread): Promise<Array<ChatSdkQueueItem>>;

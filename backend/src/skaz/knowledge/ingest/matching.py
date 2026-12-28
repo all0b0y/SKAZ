@@ -65,6 +65,9 @@ class ConceptNames:
         self.by_name: dict[str, list[str]] = {}
         self.titles: dict[str, list[str]] = {}
         with kb.db.read() as connection:
+            redirects = connection.execute(
+                "SELECT DISTINCT name,page_id FROM wiki_merged_names WHERE "
+                "library_id=(SELECT library_id FROM library_state WHERE id=1)").fetchall()
             rows = connection.execute(
                 "SELECT p.id, p.title, p.original, a.alias FROM pages p "
                 "LEFT JOIN aliases a ON a.page_id = p.id WHERE p.kind = 'concept' "
@@ -81,12 +84,26 @@ class ConceptNames:
                     if not ids or ids[-1] != page_id:
                         ids.append(page_id)
             previous = page_id
+        # Only an explicit user merge can bypass the homonym question. A new owner
+        # of a name or an alias removed in an external editor ends that shortcut.
+        self.merged: dict[str, str] = {match_key(key): pid for key, pid in redirects
+                                       if self.by_name.get(match_key(key)) == [pid]}
         self.name_stems: dict[str, frozenset[str]] = {name: _stems(name) for name in self.by_name}
         self.by_stem: dict[str, list[str]] = {}
         for name, stems in self.name_stems.items():
             for tok in stems:
                 if len(tok) >= 4:
                     self.by_stem.setdefault(tok, []).append(name)
+
+    def merged_page(self, draft: ConceptDraft) -> str | None:
+        primary = draft.primary_keys()
+        matches = {self.merged[key] for key in primary if key in self.merged}
+        if len(matches) != 1:
+            return None
+        page_id = matches.pop()
+        if any(other != page_id for key in primary for other in self.titles.get(key, ())):
+            return None
+        return page_id
 
     def candidates(self, draft: ConceptDraft) -> list[str]:
         # Keep the full title ahead of common aliases, even if more than five
@@ -253,19 +270,23 @@ AskBatch = Callable[[Sequence[MatchItem]], Awaitable[dict[int, int] | None]]
 
 
 async def agent_choices(items: Sequence[MatchItem], ask: AskBatch) -> list[int | None]:
-    """The agent's choice per item, asked in batches; items a batch answer misses (or a whole unusable
-    answer) are asked again one by one, so a batch never costs an item more than asking it alone."""
+    """Keep every usable answer. Retry the gaps once in at most two smaller calls per batch."""
     choices: list[int | None] = [None] * len(items)
+
+    async def fill(indices: list[int]) -> None:
+        answered = await ask([items[index] for index in indices])
+        if answered is None:
+            return
+        for number, index in enumerate(indices, start=1):
+            choice = answered.get(number)
+            if choice is not None and 0 <= choice <= len(items[index][1]):
+                choices[index] = choice
+
     for batch in match_batches(items):
-        answered = await ask([items[index] for index in batch])
-        missing = []
-        for number, index in enumerate(batch, start=1):
-            if answered is not None and number in answered:
-                choices[index] = answered[number]
-            else:
-                missing.append(index)
+        await fill(batch)
         if len(batch) > 1:
-            for index in missing:
-                single = await ask([items[index]])
-                choices[index] = single.get(1) if single is not None else None
+            missing = [index for index in batch if choices[index] is None]
+            half = (len(batch) + 1) // 2
+            for start in range(0, len(missing), half):
+                await fill(missing[start:start + half])
     return choices

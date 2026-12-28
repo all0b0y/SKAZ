@@ -24,6 +24,7 @@ from ..decisions.protocol import DecisionLayer
 from ..errors import NotFound
 from ..markdown.source import Fragment
 from ..service import KnowledgeService
+from ..store.wiki_choices import suppressed
 from . import prompts
 from .budget import BudgetReached
 from .checkpoints import Checkpoints, profile_label, source_fingerprint, step_key
@@ -678,11 +679,13 @@ class IngestRun(NotesRun):
         self.scope = scope
         self.write_notes = scope == "notes" or write_notes_automatically
         self.writing = False
+        self.checking_after_save = False
+        self.source: IngestSource | None = None
         self._concept_drafts: list[ConceptDraft] = []
 
     def partial_wiki(self) -> tuple[PartialWikiBlock, ...]:
         """Return checked, cited blocks only. Once saving starts this run is not a preview."""
-        if self.writing:
+        if self.writing or self.report.result is not None:
             return ()
         sections = [(section.title, section.blocks) for section in self._note_drafts]
         sections.extend((draft.display_title, draft.blocks) for draft in self._concept_drafts
@@ -705,7 +708,7 @@ class IngestRun(NotesRun):
         drafts = self._concept_drafts
         live = self._live(operation, "concepts", ConceptOut, "concepts_streamed")
         for index, part in enumerate(parts, start=1):
-            known = [draft.display_title for draft in drafts]
+            known = [draft.display_title for draft in drafts if draft.sourced]
             prompt = prompts.concepts_prompt(source.title, part, index, len(parts), known)
 
             def follow_up(items: Sequence[Item], part: Sequence[Fragment] = part, index: int = index,
@@ -743,9 +746,10 @@ class IngestRun(NotesRun):
                         found = self._check(given, source, fragments, f"Concept · {title}")
                         if found is not None and not draft.add(found):
                             self._duplicates += 1
-                    # Duplicate filter (WR3): a concept listed again merges into its draft.
+                    # Merge exact repeats early. Another name must first earn its own support.
                     same = draft.repeated_draft(drafts)
-                    if same is not None:
+                    if (same is not None and draft.display_title == same.display_title
+                            and draft.aliases == same.aliases):
                         self._duplicates += same.absorb(draft)
                     else:
                         drafts.append(draft)
@@ -761,32 +765,39 @@ class IngestRun(NotesRun):
             answer = parse_answer(text, MatchOut)
         except AnswerInvalid:
             return None
-        choices: dict[int, int] = {}
+        choices: dict[int, set[int]] = {}
         for entry in answer.choices:
             if 1 <= entry.item <= len(items):
-                choices.setdefault(entry.item, entry.choice)
-        return choices
+                choices.setdefault(entry.item, set()).add(entry.choice)
+        return {item: values.pop() for item, values in choices.items() if len(values) == 1}
 
     async def _match(self, drafts: Sequence[ConceptDraft],
                      names: ConceptNames | None = None) -> list[ConceptTarget]:
         """The decision layer first; the concepts it leaves undecided go to the agent together."""
         asked: list[tuple[ConceptDraft, list[Candidate]]] = []
-        sourced = [draft for draft in drafts if any(block.kind == "from_source" for block in draft.blocks)]
+        sourced = [draft for draft in drafts if draft.sourced]
         if len(sourced) < len(drafts):
             kept = {id(draft) for draft in sourced}
             # Their statements are in the count of what the source check left out.
             await self._log("No page, because nothing written about them could be confirmed in the source: "
                             + ", ".join(f"“{draft.display_title}”" for draft in drafts
                                         if id(draft) not in kept) + ".")
+        merged: dict[int, str] = {}
         for draft in sourced:
             if names is None:
                 names = await disk_call(ConceptNames, self.kb)
-            asked.append((draft, await disk_call(find_candidates, self.kb, draft, names)))
+            if page_id := names.merged_page(draft):
+                merged[len(asked)] = page_id
+                asked.append((draft, []))
+            else:
+                asked.append((draft, await disk_call(find_candidates, self.kb, draft, names)))
         decided: list[tuple[ConceptDraft, MatchDecision | None]] = []
         waiting: list[tuple[int, list[Candidate], str]] = []
         offered = [frozenset(candidate.page_id for candidate in candidates) for _draft, candidates in asked]
         for (draft, candidates), decision in zip(asked, await decide_locally(asked, self.decisions),
                                                  strict=True):
+            if len(decided) in merged:
+                decision = MatchDecision(merged[len(decided)])
             if isinstance(decision, AgentNeeded):
                 waiting.append((len(decided), candidates, decision.reason))
                 decided.append((draft, None))
@@ -834,7 +845,7 @@ class IngestRun(NotesRun):
         more = len(statements) - QUOTED_IN_JOURNAL
         return named + (f" and {more} more." if more > 0 else ".")
 
-    async def _check_support(self, source: IngestSource, drafts: Sequence[ConceptDraft]) -> None:
+    async def _check_support(self, source: IngestSource, drafts: list[ConceptDraft]) -> None:
         """Leave out the statements that say more than the passages they cite (layer 4b)."""
         passages = Passages(source.fragments)
         blocks = [(draft, block) for draft in drafts for block in draft.blocks if block.kind == "from_source"]
@@ -849,11 +860,19 @@ class IngestRun(NotesRun):
         unsupported = {id(block) for _draft, block in refused}
         if refused:
             await self._log(f"The source doesn't say this, so it was left out: {self._named(refused)}")
+        joined: list[ConceptDraft] = []
         for draft in drafts:
             draft.blocks[:] = [block for block in draft.blocks if id(block) not in unsupported]
+            same = draft.repeated_draft(joined)
+            if same is None:
+                joined.append(draft)
+            else:
+                self._duplicates += same.absorb(draft)
+        drafts[:] = joined
         if unsupported:
             self.report.stats.dropped["not_supported"] += len(unsupported)
-        await self._count(statements_checked=sum(verdict is not None for verdict in verdicts),
+        await self._count(concepts_found=len(drafts),
+                          statements_checked=sum(verdict is not None for verdict in verdicts),
                           statements_unchecked=sum(verdict is None for verdict in verdicts),
                           statements_unsupported=len(unsupported))
 
@@ -903,13 +922,17 @@ class IngestRun(NotesRun):
             await self._step("saving")
             self.writing = True
             attempts += 1
-            result = await disk_call(self.writer.write, plan)
+            try:
+                result = await disk_call(self.writer.write, plan)
+            finally:
+                self.writing = False
             if isinstance(result, WriteResult):
                 return result
 
             # The writer released the lock without starting a write. Matching can
             # call the model, so allow Stop again and reuse the checked drafts.
-            self.writing = False
+            if self.cancel_requested:
+                raise IngestCancelled()
             if attempts >= MAX_WRITE_ATTEMPTS:
                 raise PageConflict("Concept names kept changing during import. Retry the material.")
             await self._step("concepts")
@@ -920,7 +943,22 @@ class IngestRun(NotesRun):
 
     # -- the job ------------------------------------------------------------
 
+    def source_changed(self) -> bool:
+        """Check after the last hook too. A user can accept a correction during any model turn."""
+        if self.source is None or self.scope == "notes":
+            return False
+        record = self.kb.material_repo.get(self.material_id)
+        if record is None:
+            return False
+        now = load_source(self.kb.require(), self.material_id, record.rel_dir, self.text_layer)
+        return now.fragments != self.source.fragments or now.excluded != self.source.excluded
+
+    def _has_concepts(self) -> bool:
+        return any(self.material_id in page.sources for page in self.kb.pages(kind="concept"))
+
     async def execute(self) -> RunReport:
+        from ..sources.material_info import material_note_ids
+
         await self._step("reading")
         record = await disk_call(self.kb.material_repo.get, self.material_id)
         if record is None:
@@ -929,14 +967,13 @@ class IngestRun(NotesRun):
             raise IngestFailed("The material is not ready yet. Add it to the wiki when its processing "
                                "finishes.")
         job = await disk_call(self.jobs.get, self.job_id)
-        if not self.write_notes and job is not None and job.kind == "refresh" and self.scope == "full":
-            from ..sources.material_info import material_note_ids
-
-            if await disk_call(material_note_ids, self.kb.db, self.material_id):
-                # A correction may already have retracted stale citations from these Notes. The
-                # default-off setting controls creation, not silent loss of previously written work.
-                self.write_notes = True
-                await self._log("Existing Notes are being refreshed after the material's text changed.")
+        refresh = job is not None and job.kind == "refresh"
+        if (not self.write_notes and refresh and self.scope == "full"
+                and bool(await disk_call(material_note_ids, self.kb.db, self.material_id))):
+            # A correction may already have retracted stale citations from these Notes. The
+            # default-off setting controls creation, not silent loss of previously written work.
+            self.write_notes = True
+            await self._log("Existing Notes are being refreshed after the material's text changed.")
         library = self.kb.require()
         try:
             source = await disk_call(load_source, library, self.material_id, record.rel_dir, self.text_layer)
@@ -954,10 +991,19 @@ class IngestRun(NotesRun):
             if await self.recognition.check(request):
                 source = await disk_call(load_source, library, self.material_id, record.rel_dir,
                                          self.text_layer)
+        self.source = source
         if not source.fragments:
-            raise IngestFailed("This material has no text the wiki can use.")
+            if self.scope == "notes" or not await disk_call(self._has_concepts):
+                raise IngestFailed("This material has no text the wiki can use.")
+            # There is no prompt to send. Previously published citations still need withdrawing.
+            existing = await disk_call(material_note_ids, self.kb.db, self.material_id)
+            self.report.result = await self._save(WritePlan(
+                self.material_id, record.rel_dir, self.language, [], [], write_notes=bool(existing),
+                refresh=True, text_layer=self.text_layer, original=source))
+            await self._log("No visible text remains. The material's previous statements were withdrawn.")
+            return self.report
         parts = split_parts(source.fragments, self.limits.part_budget)
-        if self.model is not None:
+        if self.model is not None or self.decisions is not None:
             # The choice (agent · model · reasoning) is not in the revision: after a stop another
             # choice continues from the finished answers (user decision 2026-10-20, C1-f item 4).
             revision = source_fingerprint(
@@ -965,9 +1011,16 @@ class IngestRun(NotesRun):
                 rules={"notes": prompts.NOTES_INSTRUCTIONS, "concepts": prompts.CONCEPTS_INSTRUCTIONS,
                        "notes_schema": prompts.NOTES_SCHEMA, "concepts_schema": prompts.CONCEPTS_SCHEMA},
             )
-            self.checkpoints = Checkpoints(self.kb.db, self.material_id, revision,
-                                           profile_label(self.engine.id, self.model, self.effort))
-            await disk_call(self.checkpoints.prepare)
+            if self.model is not None:
+                self.checkpoints = Checkpoints(self.kb.db, self.material_id, revision,
+                                               profile_label(self.engine.id, self.model, self.effort))
+                await disk_call(self.checkpoints.prepare)
+            if self.decisions is not None and self.scope != "notes":
+                from .decision_answers import DecisionAnswers
+
+                answers = DecisionAnswers(self.kb.db, self.material_id, revision, self.decisions)
+                await disk_call(answers.prepare)
+                self.decisions = answers
         await self._count(parts_total=len(parts), parts_done=0, fragments=len(source.fragments))
 
         sections: list[DraftSection] = []
@@ -976,21 +1029,36 @@ class IngestRun(NotesRun):
             sections = await self.notes(source, parts)
 
         targets: list[ConceptTarget] = []
+        named: frozenset[str] = frozenset()
         if self.scope != "notes":
             await self._step("concepts")
             drafts = await self._concepts(source, parts)
+            named = frozenset().union(*(draft.keys() for draft in drafts))
+            excluded = await disk_call(suppressed, self.kb.db, self.material_id)
+            refused = [draft for draft in drafts if draft.primary_keys() & excluded]
+            if refused:
+                # A page that stayed may have the same name. The statements still belong there,
+                # and the writer refuses a new page if matching decides otherwise.
+                living = (await disk_call(ConceptNames, self.kb)).by_name.keys()
+                refused = [draft for draft in refused if not draft.primary_keys() & living]
+                drafts = [draft for draft in drafts if draft not in refused]
+            skipped = [draft.display_title for draft in refused]
+            if skipped:
+                await self._log("Left out because you deleted the page: " + self._quoted(skipped))
             await self._check_support(source, drafts)
-            if not self.write_notes and not any(block.kind == "from_source"
-                                               for draft in drafts for block in draft.blocks):
-                if self.checkpoints is not None:
-                    await disk_call(self.checkpoints.clear)
-                raise IngestFailed("No concept statement passed the source check, so nothing was saved. "
-                                   "Retry.")
+            if not self.write_notes and not skipped and not any(draft.sourced for draft in drafts):
+                if not await disk_call(self._has_concepts):
+                    if self.checkpoints is not None:
+                        await disk_call(self.checkpoints.clear)
+                    raise IngestFailed("No concept statement passed the source check, so nothing was saved. "
+                                       "Retry.")
+                await self._log("No new statements. Rechecking the existing citations.")
             await self._step("concepts")
             targets = await self._choose_pages(source.title, await self._match(drafts))
 
         plan = WritePlan(self.material_id, record.rel_dir, self.language, sections, targets,
-                         write_notes=self.write_notes, scope=self.scope)
+                         write_notes=self.write_notes, scope=self.scope,
+                         refresh=refresh, text_layer=self.text_layer, original=source, named=named)
         result = await self._save(plan)
         self.report.result = result
         if self.checkpoints is not None:
@@ -1007,9 +1075,36 @@ class IngestRun(NotesRun):
                           blocks_blocked=stats.blocked, concepts_created=len(result.created),
                           concepts_updated=len(result.updated))
         await self._log(self._summary(result))
-        await self._run_hooks(result)
-        await self._label_topic()
+        await self._after_save(result)
         return self.report
+
+    async def _after_save(self, result: WriteResult) -> None:
+        """A stopped check leaves its input pending. Never requeue a published material."""
+        if self.scope == "notes":
+            return
+        disagreement = bool(self.hook and result.new_blocks)
+        self.checking_after_save = True
+        try:
+            if disagreement and not self.cancel_requested:
+                await self._step("checking_discrepancies")
+                await self._run_hooks(result)
+                disagreement = False
+            if self.topics is not None and not self.cancel_requested:
+                await self._step("sorting_topics")
+                await self._label_topic()
+            if not self.cancel_requested:
+                return
+        except (asyncio.CancelledError, IngestCancelled):
+            self.cancel_requested = True
+        finally:
+            self.checking_after_save = False
+        skipped = []
+        if disagreement:
+            skipped.append("disagreement check")
+        if self.topics is not None:
+            skipped.append("topic labelling")
+        skipped.extend(["connections", "folder overview"])
+        await self._log("Pages saved. Skipped " + ", ".join(skipped) + ".")
 
     def _summary(self, result: WriteResult) -> str:
         stats = self.report.stats

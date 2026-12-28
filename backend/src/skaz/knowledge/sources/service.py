@@ -870,6 +870,8 @@ class SourceService:
             with self.kb.db.write() as connection:
                 connection.execute("DELETE FROM materials WHERE id = ?", (material_id,))
                 connection.execute("DELETE FROM wiki_checkpoints WHERE material_id = ?", (material_id,))
+                connection.execute("DELETE FROM recognition_answers WHERE material_id = ?", (material_id,))
+                connection.execute("DELETE FROM decision_answers WHERE material_id = ?", (material_id,))
                 connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?", (material_id,))
 
     # -- layer 3 bookkeeping ---------------------------------------------------

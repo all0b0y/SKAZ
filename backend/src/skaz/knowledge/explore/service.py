@@ -8,7 +8,7 @@ Stages: plan (typed query) → collect → rules → decision → novelty → re
 * rules — in code, free (``rules.py``).
 * decision — the decision model checks each work against the run's exact search topics. With no model chosen
   the run pauses with ``decision_model_required`` and both choices; never a silent fallback.
-* novelty — theses against the wiki, ``NOVELTY_BATCH`` works per agent run, 30 works per budget batch;
+* novelty — check readability before charging for a comparison, up to ``NOVELTY_BATCH`` works per call;
   reaching the limit pauses with ``budget``. ``free_only`` runs never get here.
 * ready — paid works that are worth it get their one-time access check; the run finishes.
 
@@ -90,6 +90,8 @@ from ..freshness.protocols import PublicationDates
 from ..freshness.store import FreshnessStore
 from ..ids import new_id
 from ..permissions.search_rules import ActiveRules
+from ..science import openalex
+from ..science.fulltext import is_pdf_url, listed_pdf
 from ..science.ids import gist_of, work_keys
 from ..science.protocols import (
     ScienceClient,
@@ -102,6 +104,8 @@ from ..science.protocols import (
 from ..service import KnowledgeService
 from .jobs import ClaimLost, SqliteJobStore
 from .novelty import (
+    NOT_COMPARED,
+    NoComparisons,
     NoveltyUnavailable,
     WikiClaims,
     finding_label,
@@ -142,6 +146,7 @@ from .rules import (
     default_window,
     in_library,
     in_window,
+    is_paper,
     seed_of,
 )
 from .store import ExploreStore, FindingRow, RunRow
@@ -162,7 +167,10 @@ MAX_NOTES = 5
 ENOUGH_FIT = 2 * BUDGET_LIMIT
 #: EX3 (UX-12): searches running side by side; the rest wait as ``queued``.
 PARALLEL_LIMIT = 3
-#: Works per agent run of the novelty check ("one model call per batch").
+#: Shared by simultaneous searches. A page result is scoped to one run, including after a restart.
+PAGE_LIMIT = 4
+_PAGE = "@page:"
+#: Works per novelty comparison. A retry for missing theses belongs to the same comparison.
 NOVELTY_BATCH = 5
 #: Questions per ``ask_many`` of the decision model. An agent takes seconds to start, so it gets more.
 DECISION_BATCH = 10
@@ -229,6 +237,14 @@ def _json(data: Mapping[str, Any]) -> str:
     return json.dumps(dict(data), ensure_ascii=False, separators=(",", ":"))
 
 
+def _round_reason(
+    work: Mapping[str, Any], *, fit: int | None, label: KbFindingLabel, refs: Sequence[KbExplorePageRef],
+    liked: Liked, today: date, compared: bool,
+) -> str:
+    reason = why_here(work, fit=fit, label=label, refs=refs, liked=liked, today=today)
+    return reason if compared else reason.replace(reason_for(label, refs), NOT_COMPARED, 1)
+
+
 class ExploreFunnel:
     """Implements ``ExploreService``; ``jobs`` is the shared ``JobStore``.
 
@@ -277,6 +293,7 @@ class ExploreFunnel:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._gates: dict[str, asyncio.Future[bool]] = {}
         self._slots = asyncio.Semaphore(PARALLEL_LIMIT)
+        self._page_slots = asyncio.Semaphore(PAGE_LIMIT)
         #: Runs waiting for a free slot (shown ``queued`` in the side list).
         self._queued: set[str] = set()
     # -- readiness ------------------------------------------------------------------------------------
@@ -416,8 +433,7 @@ class ExploreFunnel:
         return await disk_call(self._snapshot, run_id)
 
     async def correct(self, run_id: str, body: KbSearchCorrection) -> KbFunnelRun:
-        """A correction in the user's words. The search does not start anew: what was compared stays, the
-        rest is judged with the correction, and further words may be asked for once more."""
+        """Keep what was shown and all wiki comparisons. Judge the rest against the new request."""
         job, run = await self._correctable(run_id)
         notes = list(run.request.get("notes") or ())
         if len(notes) >= MAX_NOTES:
@@ -456,9 +472,35 @@ class ExploreFunnel:
         return await disk_call(self._snapshot, run.id)
 
     def _forget_fits(self, run_id: str) -> None:
-        compared = set(self.job_store.completed(run_id, "novelty"))
-        fits = [cid for cid in self.job_store.completed(run_id, "decision") if cid not in compared]
+        # An edition can have a different work id. The comparison names the actual finding.
+        held = self.portions.topics.hold_waiting(run_id)
+        keep = {cid for cid, raw in self.job_store.results(run_id, "novelty").items()
+                if json.loads(raw).get("finding_id") not in held}
+        fits = [cid for cid in self.job_store.completed(run_id, "decision") if cid not in keep]
         self.job_store.forget(run_id, fits, "decision")
+
+    def _refit_waiting(self, run: RunRow) -> None:
+        """Return eligible findings to the queue without creating or charging for them again."""
+        waiting = {row.id: row for row in self.store.run_findings(run.id)
+                   if row.details.get("waits") == "recheck"}
+        if not waiting:
+            return
+        decisions = self._decisions(run.id)
+        liked, today = self._liked(run), date.fromisoformat(str(run.request["today"]))
+        eligible = []
+        for cid, raw in self.job_store.results(run.id, "novelty").items():
+            row = waiting.get(json.loads(raw).get("finding_id"))
+            decision = decisions.get(cid, {})
+            if row is None or not decision.get("on_topic"):
+                continue
+            fit = decision.get("fit")
+            relevance = (fit - 1) / 4 if fit is not None else None
+            label = cast(KbFindingLabel, row.label)
+            refs = [KbExplorePageRef.model_validate(ref) for ref in row.details.get("wiki_refs") or ()]
+            reason = _round_reason(row.details["work"], fit=fit, label=label, refs=refs, liked=liked,
+                                   today=today, compared=bool(row.theses))
+            eligible.append((relevance, reason, row.id))
+        self.portions.topics.requeue(eligible)
 
     async def jobs(self, active: bool = True) -> KbJobs:
         """Active jobs of every owner (Explore progress line, tray status), or the latest ones."""
@@ -988,8 +1030,8 @@ class ExploreFunnel:
             terms=list(derived.terms),
         )]
         changes: dict[str, Any] = {"plan": [_dump(item) for item in new_plan]}
-        if run.request.get("dates") is None and (since := self._since(run, derived)) is not None:
-            changes["dates"] = _dump(KbDateWindow(from_date=since))
+        if run.request.get("dates") is None and (window := self._planned_dates(run, derived)):
+            changes["dates"] = _dump(window)
         updated = await self._change(run, changes)
         await disk_call(self._rename_planned_run, run, derived.title or query)
         await disk_call(
@@ -1014,13 +1056,17 @@ class ExploreFunnel:
         return updated
 
     @staticmethod
-    def _since(run: RunRow, derived: QueryPlan) -> date | None:
-        """All years, unless the request itself asks for the newest or names a period."""
-        if not run.request.get("in_rounds"):
+    def _planned_dates(run: RunRow, derived: QueryPlan) -> KbDateWindow | None:
+        """An explicit period takes precedence over the default for recent papers."""
+        since = date(derived.since_year, 1, 1) if derived.since_year else None
+        until = date(derived.until_year, 12, 31) if derived.until_year else None
+        if since and until and since > until:
             return None
-        if derived.newest:
-            return default_window(date.fromisoformat(str(run.request["today"]))).from_date
-        return date(derived.since_year, 1, 1) if derived.since_year else None
+        if since or until:
+            return KbDateWindow(from_date=since, to_date=until)
+        if derived.newest and run.request.get("in_rounds"):
+            return default_window(date.fromisoformat(str(run.request["today"])))
+        return None
 
     def _known(self, run: RunRow) -> Known:
         """What the agent that chooses words should know: earlier words, the user's choices, corrections."""
@@ -1079,7 +1125,8 @@ class ExploreFunnel:
                         else continues_since([seed for seed, _ in seeds], published, today)
                     )
                     results = await self._science(
-                        run.id, science.citing([work.id for _, work in seeds], since=since, run_id=run.id)
+                        run.id, science.citing([work.id for _, work in seeds], since=since, run_id=run.id,
+                                               until=window.to_date if window else None)
                     )
                 elif channel == "branches" and (seeds or topics):
                     seed_topics = (
@@ -1089,7 +1136,8 @@ class ExploreFunnel:
                     results = await self._science(
                         run.id,
                         science.neighbours(
-                            [work.id for _, work in seeds], seed_topics, since=since, run_id=run.id
+                            [work.id for _, work in seeds], seed_topics, since=since, run_id=run.id,
+                            until=window.to_date if window else None,
                         ),
                     )
                 elif channel == "search":
@@ -1141,13 +1189,19 @@ class ExploreFunnel:
         if free_steps_only and self.agents is not None:  # the next words cost an answer of the agent
             await self._stop(run.id, "app_exit")
             raise _Halted()
+        first_new = len(run.request["rounds"])
         run = await self._refine(run)
-        await self._ask_rounds(run)
+        await self._ask_rounds(run, start=first_new)
         return run
 
     async def _refine(self, run: RunRow) -> RunRow:
         """The next round, chosen from what is found. The citations are followed once."""
-        works = {cid: data["work"] for cid, data in (await disk_call(self._candidates, run.id)).items()}
+        window = _window(run.request)
+        works = {}
+        for cid, data in (await disk_call(self._candidates, run.id)).items():
+            work = KbScienceWork.model_validate(data["work"])
+            if is_paper(work) and in_window(work, window, explicit=True):
+                works[cid] = data["work"]
         worth = ranking(await disk_call(self._brought, run.id))
         best = sorted(works, key=lambda cid: -worth.get(cid, 0.0))[:SHOWN_PAPERS]
         notes = len(run.request.get("notes") or ())
@@ -1166,15 +1220,15 @@ class ExploreFunnel:
             rounds.append(citations_round(found.closest, works, worth))
         return await self._change(run, {"rounds": rounds, "notes_read": notes})
 
-    async def _ask_rounds(self, run: RunRow) -> None:
-        """A catalogue that does not answer is left out, and the card says so. OpenAlex is asked again when
-        the search goes on: while it asks to wait, that costs nothing. With no paper at all it stops."""
+    async def _ask_rounds(self, run: RunRow, *, start: int = 0) -> None:
+        """Continue retries silent catalogues once. Refinement only asks the newly appended rounds."""
         marks = await disk_call(self._marks, run.id)
         refused: ScienceStop | None = None
-        for index, round_ in enumerate(cast(list[Round], run.request["rounds"])):
+        rounds = cast(list[Round], run.request["rounds"])
+        for index, round_ in enumerate(rounds[start:], start=start):
             for part in parts_of(round_):
                 known = marks.get(key := mark(index, part))
-                if known is not None and (part == "arxiv" or not known.get("silent")):
+                if known is not None and not known.get("silent"):
                     continue
                 await self._progress(run, "collect")
                 await self._open_gate(run.id)
@@ -1213,7 +1267,7 @@ class ExploreFunnel:
         if part == "citing":
             return await self._science(run.id, science.citing(
                 round_["seeds"], since=window.from_date if window else None, run_id=run.id,
-                most_cited=window is None,
+                most_cited=window is None, until=window.to_date if window else None,
             ))
         if part == "cited":
             body = KbScienceSearch(payload=KbSciencePayload(ids=round_["cited"]), dates=window, limit=limit)
@@ -1233,12 +1287,17 @@ class ExploreFunnel:
         ids: list[str] = []
         for work in works:
             same = found.same(_dump(work))
+            ids.append(same or work.id)
             if same is None:
                 collected[work.id] = {"channel": "search", "area_id": None, "work": _dump(work),
                                       "cites": [], "shared": 0}
                 self.job_store.complete(run_id, work.id, "collect", _json(collected[work.id]))
                 found.add(work.id, collected[work.id]["work"])
-            elif (more := merged(KbScienceWork.model_validate(collected[same]["work"]), work)) is not None:
+            else:
+                kept = KbScienceWork.model_validate(collected[same]["work"])
+                more = openalex.with_edition_data(merged(kept, work) or kept, work)
+                if more == kept:
+                    continue
                 # The second record often has the free copy. The reader looks a paper up by its id.
                 collected[same] = {**collected[same], "work": _dump(more)}
                 self.job_store.amend(run_id, same, "collect", _json(collected[same]))
@@ -1246,7 +1305,6 @@ class ExploreFunnel:
                 save = getattr(getattr(self.science, "store", None), "save_works", None)
                 if save is not None:
                     save([more], datetime.now(UTC))
-            ids.append(same or work.id)
         return list(dict.fromkeys(ids))
 
     def _brought(self, run_id: str) -> dict[str, list[str]]:
@@ -1380,8 +1438,12 @@ class ExploreFunnel:
             work = KbScienceWork.model_validate(data["work"])
             material_id = shown_as = None
             reason: str | None = None
-            if data.get("override"):
+            if not is_paper(work):
+                reason = "not_paper"
+            elif data.get("override"):
                 pass  # The user's explicit override is carried by a Check novelty click.
+            elif explicit and not in_window(work, window, explicit=True):
+                reason = "outside_dates"
             elif shown_as := next(
                     (elsewhere[key] for key in work_keys(data["work"]) if key in elsewhere), None):
                 reason = "other_topic"  # only its fit is checked: this topic gets a link to it
@@ -1389,10 +1451,8 @@ class ExploreFunnel:
                 reason = "found_before"
             elif (material_id := in_library(self.kb, work)) is not None:
                 reason = "in_library"
-            elif (
-                data["channel"] != "continues"
-                and not in_window(work, limits, explicit=explicit)
-            ) or (explicit and not in_window(work, window, explicit=True)):
+            elif (not explicit and data["channel"] != "continues"
+                  and not in_window(work, limits, explicit=False)):
                 reason = "outside_dates"
             elif blocked_by_rules(work, rules):
                 reason = "search_rules"
@@ -1477,7 +1537,7 @@ class ExploreFunnel:
                         self.job_store.complete, run.id, cid, "decision", _json({**verdict, "scope": scope})
                     )
                 if transient_hit:
-                    await self._stop(run.id, "provider_unavailable")
+                    await self._stop(run.id, "agent_failed")
                     return False
             await self._progress(run, "decision")
         return True
@@ -1505,17 +1565,101 @@ class ExploreFunnel:
     def _pending_decisions(self, run_id: str) -> list[str]:
         decided = self._decisions(run_id)
         worth = ranking(self._brought(run_id))
+        # Recheck the waiting findings before the shortlist of new fits can fill up.
+        compared = self.job_store.completed(run_id, "novelty")
         return sorted((cid for cid in self._kept(run_id) if cid not in decided),
-                      key=lambda cid: -worth.get(cid, 0.0))
+                      key=lambda cid: (cid not in compared, -worth.get(cid, 0.0)))
 
     # -- stage 4: novelty -------------------------------------------------------------------------------
 
+    def _pages(self, run_id: str) -> dict[str, dict[str, Any]]:
+        """Page checks are keyed by work, separately from final enrichment keyed by finding."""
+        return {
+            key.removeprefix(_PAGE): json.loads(raw)
+            for key, raw in self.job_store.results(run_id, "ready").items() if key.startswith(_PAGE)
+        }
+
+    def _no_text(self, run_id: str) -> set[str]:
+        return {cid for cid, page in self._pages(run_id).items() if page["no_text"]}
+
+    async def _check_pages(
+        self, run_id: str, works: Sequence[KbScienceWork],
+    ) -> dict[str, dict[str, Any]]:
+        """Save each completed probe immediately. The caller consumes them in candidate order."""
+        pages = await disk_call(self._pages, run_id)
+        todo = {work.id: work for work in works if work.id not in pages}
+        if not todo:
+            return pages
+        pending = iter(todo.values())
+
+        async def worker() -> None:
+            for work in pending:
+                async with self._page_slots:
+                    try:
+                        url = await self._science(
+                            run_id, self._client().open_text_url(work.id, run_id=run_id)
+                        )
+                    except (ScienceUnavailable, NotFound):
+                        url = None
+                    # A PDF is readable on request, but supplies nothing to compare now.
+                    listed = listed_pdf(work)
+                    url = url or listed
+                    abstract = _real_abstract(work.abstract, work.title)
+                    page = {
+                        "read_url": url,
+                        "no_text": not url and not abstract,
+                        "pdf_only": bool(url and not abstract and (is_pdf_url(url) or url == listed)),
+                    }
+                    await disk_call(self.job_store.complete, run_id, _PAGE + work.id, "ready", _json(page))
+                    pages[work.id] = page
+
+        tasks = [asyncio.create_task(worker()) for _ in range(min(PAGE_LIMIT, len(todo)))]
+        try:
+            await asyncio.gather(*tasks)
+        except BaseException:
+            # A revoked permission must reach the runner as the original ScienceStop. Do not
+            # leave any worker probing or writing after pause, cancel or a catalogue stop.
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        return pages
+
+    async def _readable(self, run: RunRow) -> list[str]:
+        while True:
+            pending = await disk_call(self._pending_novelty, run.id)
+            collected = await disk_call(self._candidates, run.id)
+            works = [KbScienceWork.model_validate(collected[cid]["work"]) for cid in pending]
+            pages = await self._check_pages(
+                run.id, [work for work in works if not _real_abstract(work.abstract, work.title)]
+            )
+            readable = []
+            for cid, work in zip(pending, works, strict=True):
+                page = pages.get(cid, {})
+                if page.get("pdf_only"):
+                    await disk_call(self._record_novelty, run, cid, work, [], False, pdf_only=True)
+                elif not page.get("no_text"):
+                    readable.append(cid)
+            # In rounds the fit check may have stopped early. Refill its shortlist if some
+            # of the highest-ranked candidates turned out to have no text.
+            if len(readable) == len(pending) or len(readable) >= ENOUGH_FIT:
+                return readable
+            if not await disk_call(self._pending_decisions, run.id):
+                return readable
+            if not await self._decide(run, None):
+                raise _Halted()
+
     async def _novelty(self, run: RunRow) -> bool:
-        job = await self._progress(run, "novelty")
-        budget = job.budget
-        pending = await disk_call(self._pending_novelty, run.id)
-        pending = [cid for cid in pending if not await disk_call(self._reuse_novelty, run, cid)]
+        if "notes" in run.request and not run.request.get("watch"):
+            await disk_call(self._refit_waiting, run)
         await self._progress(run, "novelty")
+        pending = await self._readable(run)
+        pending = [cid for cid in pending if not await disk_call(self._reuse_novelty, run, cid)]
+        about = str(run.request.get("query") or "")
+        if pending and run.topic_id:
+            title = await disk_call(self.store.topic_title, run.topic_id)
+            about = f"{title}\n{about}"
+        budget = (await self._progress(run, "novelty")).budget
         collected = await disk_call(self._candidates, run.id)
         while pending:
             if run.request.get("watch") and budget.used >= WATCHED:
@@ -1526,9 +1670,15 @@ class ExploreFunnel:
                 await self._stop(run.id, "budget")
                 await self._notify_finished(run)
                 return False
+            if not await self.science_enabled():
+                raise ScienceConsentRequired()
             batch = pending[: min(NOVELTY_BATCH, budget.remaining)]
             works = [KbScienceWork.model_validate(collected[cid]["work"]) for cid in batch]
-            theses = await self.novelty.check(works)
+            try:
+                theses = await self.novelty.check(works, about=about)
+            except NoComparisons:
+                # As with a partially answered batch, keep the articles without inventing claims.
+                theses = [[] for _ in works]
             for cid, work, found in zip(batch, works, theses, strict=True):
                 # Each result is saved with its budget charge in one write (review R1-04).
                 charged = await disk_call(self._record_novelty, run, cid, work, list(found), False)
@@ -1544,9 +1694,13 @@ class ExploreFunnel:
 
     def _pending_novelty(self, run_id: str) -> list[str]:
         done = set(self.job_store.completed(run_id, "novelty")) | set(self._linked(run_id))
+        done |= self._no_text(run_id)
         decisions = self._decisions(run_id)
         collected = self._candidates(run_id)
-        on_topic = [cid for cid, verdict in decisions.items() if verdict.get("on_topic") and cid not in done]
+        # Older checkpoints and inherited overrides may predate the publication-type filter.
+        on_topic = [cid for cid, verdict in decisions.items()
+                    if verdict.get("on_topic") and cid not in done
+                    and is_paper(KbScienceWork.model_validate(collected[cid]["work"]))]
         run = self._run_row(run_id)
         if run.request.get("in_rounds"):
             liked, worth = self._liked(run), ranking(self._brought(run_id))
@@ -1570,7 +1724,7 @@ class ExploreFunnel:
             return False
         verdict = json.loads(earlier)
         pages: dict[str, str] = verdict.get("pages") or {}
-        if verdict.get("label") is None or self.claims.fingerprints(list(pages)) != pages:
+        if not verdict.get("theses") or self.claims.fingerprints(list(pages)) != pages:
             return False
         work = KbScienceWork.model_validate(self._candidates(run.id)[cid]["work"])
         theses = [KbThesis.model_validate(item) for item in verdict.get("theses") or ()]
@@ -1578,62 +1732,64 @@ class ExploreFunnel:
         return True
 
     def _record_novelty(
-        self, run: RunRow, cid: str, work: KbScienceWork, theses: list[KbThesis], reused: bool
+        self, run: RunRow, cid: str, work: KbScienceWork, theses: list[KbThesis], reused: bool,
+        *, pdf_only: bool = False,
     ) -> KbRunBudget | None:
-        """A reused verdict is free; a new one is charged in the same write (the new budget is returned)."""
+        """Only a fresh comparison costs budget. All outcomes get a checkpoint for Continue."""
         data = self._candidates(run.id)[cid]
         channel = cast(KbFindingChannel, data["channel"])
-        label = finding_label(theses, channel)
+        # A finding can be new to the reader even if the model never supplied a comparison.
+        label: KbFindingLabel = finding_label(theses, channel) or "new"
         refs = finding_refs(theses)
-        finding_id = None
-        if label is not None:
-            decision = self._decisions(run.id).get(cid, {})
-            area_id = decision.get("area_id")
-            in_rounds = bool(run.request.get("in_rounds"))
-            # In rounds an earlier verdict is taken only for the very same request, so its fit still holds.
-            stale = decision.get("overridden") or (decision.get("reused") and not in_rounds)
-            fit = None if stale else decision.get("fit")
-            covered = sum(1 for thesis in theses if thesis.label == "covered")
-            details = {
-                "work": _dump(work),
-                "relevance": (fit - 1) / 4 if fit is not None else None,
-                "area_path": list(self.directory.area_path(area_id)) if area_id else [],
-                "wiki_refs": [_dump(ref) for ref in refs],
-                "cites_materials": data.get("cites") or [],
-                "shared_source_count": int(data.get("shared") or 0),
-                "repeat_hint": (
-                    f"{covered} of {len(theses)} points repeat your wiki"
-                    if 0 < covered < len(theses)
-                    else None
-                ),
-                "text_available": "unchecked",
-            }
-            reason = reason_for(label, refs)
-            if in_rounds:
-                liked, today = self._liked(run), date.fromisoformat(str(run.request["today"]))
-                paper = _dump(work)
-                details |= {"weight": weight(paper, today), "taste": taste(paper, liked), "waits": True,
-                            "rank": round(ranking(self._brought(run.id)).get(cid, 0.0), 5)}
-                reason = why_here(paper, fit=fit, label=label, refs=refs, liked=liked, today=today)
-            finding_id = self.store.add_finding(
-                run_id=run.id,
-                task_id=run.task_id,
-                area_id=area_id,
-                work_id=work.id,
-                channel=channel,
-                label=label,
-                reason=reason,
-                theses=[_dump(t) for t in theses],
-                details=details,
-            )
+        decision = self._decisions(run.id).get(cid, {})
+        area_id = decision.get("area_id")
+        in_rounds = bool(run.request.get("in_rounds"))
+        # In rounds an earlier verdict is taken only for the very same request, so its fit still holds.
+        stale = decision.get("overridden") or (decision.get("reused") and not in_rounds)
+        fit = None if stale else decision.get("fit")
+        covered = sum(1 for thesis in theses if thesis.label == "covered")
+        details = {
+            "work": _dump(work),
+            "relevance": (fit - 1) / 4 if fit is not None else None,
+            "area_path": list(self.directory.area_path(area_id)) if area_id else [],
+            "wiki_refs": [_dump(ref) for ref in refs],
+            "cites_materials": data.get("cites") or [],
+            "shared_source_count": int(data.get("shared") or 0),
+            "repeat_hint": (
+                f"{covered} of {len(theses)} points repeat your wiki"
+                if 0 < covered < len(theses)
+                else None
+            ),
+            "text_available": "unchecked",
+        }
+        reason = reason_for(label, refs) if theses else NOT_COMPARED
+        if in_rounds:
+            liked, today = self._liked(run), date.fromisoformat(str(run.request["today"]))
+            paper = _dump(work)
+            details |= {"weight": weight(paper, today), "taste": taste(paper, liked), "waits": True,
+                        "rank": round(ranking(self._brought(run.id)).get(cid, 0.0), 5)}
+            reason = _round_reason(paper, fit=fit, label=label, refs=refs, liked=liked, today=today,
+                                   compared=bool(theses))
+        finding_id = self.store.add_finding(
+            run_id=run.id,
+            task_id=run.task_id,
+            area_id=area_id,
+            work_id=work.id,
+            channel=channel,
+            label=label,
+            reason=reason,
+            theses=[_dump(t) for t in theses],
+            details=details,
+        )
         verdict = {
             "label": label,
             "theses": [_dump(t) for t in theses],
             "finding_id": finding_id,
             "pages": self.claims.fingerprints([ref.page_id for ref in refs]),
             "reused": reused,
+            "pdf_only": pdf_only,
         }
-        if reused:
+        if reused or pdf_only:
             self.job_store.complete(run.id, cid, "novelty", _json(verdict))
             return None
         return self.job_store.complete_charged(run.id, cid, "novelty", _json(verdict))
@@ -1641,29 +1797,29 @@ class ExploreFunnel:
     # -- stage 5: ready ---------------------------------------------------------------------------------
 
     async def _enrich(self, run: RunRow) -> None:
-        """Each finding gets a free check that its open copy answers with text (EX3, UX-3); a finding with
-        neither an open text nor a real abstract is dropped («no text»). Paid works worth reading also get
-        B1's one-time check for a free copy (decision 3c″)."""
+        """Check the remaining pages and look for free copies of useful paid works (decision 3c″)."""
         await self._progress(run, "ready")
         await self._enrich_checked(run)
 
     async def _enrich_checked(self, run: RunRow) -> None:
         done = set(await disk_call(self.job_store.completed, run.id, "ready"))
-        for row in await disk_call(self.store.run_findings, run.id):
-            if row.id in done or row.label == "covered":
-                continue
-            work = KbScienceWork.model_validate(row.details["work"])
-            url = await self._science(run.id, self._client().open_text_url(work.id, run_id=run.id))
+        rows = [row for row in await disk_call(self.store.run_findings, run.id)
+                if row.id not in done and row.label != "covered"]
+        works = [KbScienceWork.model_validate(row.details["work"]) for row in rows]
+        pages = await self._check_pages(run.id, works)
+        for row, work in zip(rows, works, strict=True):
+            url = pages[work.id]["read_url"]
             changes: dict[str, Any] = {"access_state": "open" if url else "paid", "read_url": url}
-            if url is None and not _real_abstract(work.abstract):
+            if pages[work.id]["no_text"]:  # an older run may already have compared this paper
                 changes["no_text"] = True
-            if url is None and work.access.paid and row.label in _USEFUL and not changes.get("no_text"):
+            elif url is None and work.access.paid and row.label in _USEFUL and row.theses:
                 refs = [KbExplorePageRef.model_validate(ref) for ref in row.details.get("wiki_refs") or ()]
                 useful = reason_for(cast(KbFindingLabel, row.label), refs)
-                access = await self._science(
-                    run.id, self._client().paid_access(work, useful_because=useful, run_id=run.id)
-                )
-                changes["work"] = {**row.details["work"], "access": _dump(access)}
+                with contextlib.suppress(ScienceUnavailable):
+                    access = await self._science(
+                        run.id, self._client().paid_access(work, useful_because=useful, run_id=run.id)
+                    )
+                    changes["work"] = {**row.details["work"], "access": _dump(access)}
             await disk_call(self.store.update_details, row.id, changes)
             await disk_call(self.job_store.complete, run.id, row.id, "ready", "{}")
 
@@ -1723,17 +1879,23 @@ class ExploreFunnel:
         rules = {cid: json.loads(raw) for cid, raw in self.job_store.results(run_id, "rules").items()}
         decisions = self._decisions(run_id)
         novelty = {cid: json.loads(raw) for cid, raw in self.job_store.results(run_id, "novelty").items()}
+        held = {row.id for row in self.store.run_findings(run_id) if row.details.get("waits") == "recheck"}
+        no_text = self._no_text(run_id)
         overrides = self.store.overrides(run_id)
         items = []
         for cid, data in collected.items():
             rule, decision, checked = rules.get(cid, {}), decisions.get(cid, {}), novelty.get(cid)
             overridden = cid in overrides or bool(data.get("override"))
             outcome: KbCandidateOutcome
-            if checked is not None:
+            if cid in no_text:
+                outcome, reason = "undecided", "There was no text to read."
+            elif checked is not None and checked.get("finding_id") not in held:
                 if checked.get("label") == "covered":
                     outcome = "covered"
                     theses = [KbThesis.model_validate(t) for t in checked.get("theses") or []]
                     reason = reason_for("covered", finding_refs(theses))
+                elif not checked.get("theses"):
+                    outcome, reason = "undecided", NOT_COMPARED
                 elif checked.get("label"):
                     outcome, reason = "new", "Adds something compared with your wiki."
                 else:
@@ -1782,6 +1944,8 @@ class ExploreFunnel:
         data = self._candidates(run_id).get(candidate_id)
         if data is None:
             raise NotFound("This candidate wasn't found in this run.")
+        if not is_paper(KbScienceWork.model_validate(data["work"])):
+            raise _Conflict(_RULE_REASONS["not_paper"])
         self.store.mark_fits(run_id, candidate_id, data.get("area_id") or run.area_id)
         return next(item for item in self._candidate_views(run_id) if item.candidate_id == candidate_id)
 
@@ -1793,17 +1957,24 @@ class ExploreFunnel:
     def _counters(self, run_id: str) -> KbRunCounters:
         linked = self._linked(run_id)
         decisions = [verdict for cid, verdict in self._decisions(run_id).items() if cid not in linked]
-        novelty = [json.loads(raw) for raw in self.job_store.results(run_id, "novelty").values()]
+        # Older searches recorded unreadable papers as findings after charging the comparison.
+        no_text = self._no_text(run_id)
+        rows = self.store.run_findings(run_id)
+        no_text.update(row.work_id for row in rows if row.details.get("no_text"))
+        held = {row.id for row in rows if row.details.get("waits") == "recheck"}
+        novelty = {cid: json.loads(raw) for cid, raw in self.job_store.results(run_id, "novelty").items()}
         return KbRunCounters(
             checked=len(self._candidates(run_id)),
             after_rules=len(set(self._kept(run_id)) - set(linked)),
             decided=len(decisions),
             on_topic=sum(1 for verdict in decisions if verdict.get("on_topic")),
             undecided=sum(1 for verdict in decisions if verdict.get("reason") == "undecided"),
-            novelty_checked=len(novelty),
-            new=sum(1 for verdict in novelty if verdict.get("label") not in (None, "covered")),
-            covered=sum(1 for verdict in novelty if verdict.get("label") == "covered"),
-            no_text=sum(1 for row in self.store.run_findings(run_id) if row.details.get("no_text")),
+            novelty_checked=sum(not verdict.get("pdf_only") for verdict in novelty.values()),
+            new=sum(1 for cid, verdict in novelty.items()
+                    if cid not in no_text and verdict.get("finding_id") not in held
+                    and verdict.get("label") not in (None, "covered")),
+            covered=sum(1 for verdict in novelty.values() if verdict.get("label") == "covered"),
+            no_text=len(no_text),
         )
 
     def _progress_ids(self, run_id: str, stage: str) -> tuple[list[str], list[str]]:
@@ -1825,7 +1996,7 @@ class ExploreFunnel:
 
     def _waiting(self, run_id: str) -> list[str]:
         decided = self._decisions(run_id)
-        checked = set(self.job_store.completed(run_id, "novelty"))
+        checked = set(self.job_store.completed(run_id, "novelty")) | self._no_text(run_id)
         return [
             cid
             for cid in self._kept(run_id)
@@ -1921,6 +2092,7 @@ class ExploreFunnel:
         }
         material_marks = self.directory.read_marks(list(existing_row_mids.values()))
         row_work_ids = list(dict.fromkeys(row.work_id for row in rows))
+        retracted = self.store.retracted(row_work_ids)
         states = self.store.work_states(row_work_ids)
         added = {
             wid: mid
@@ -1939,6 +2111,11 @@ class ExploreFunnel:
             details = row.details
             material_id = row_mid or added.get(row.work_id)
             work = details["work"]
+            if row.work_id in retracted:
+                work = {**work, "is_retracted": True}
+            reason = row.reason
+            if work.get("is_retracted") and not reason.startswith("Retracted."):
+                reason = f"Retracted. {reason}"
             publication = publications.get(material_id) if material_id else None
             if publication and (
                 publication.origin == "user"
@@ -1958,7 +2135,7 @@ class ExploreFunnel:
                         "label": row.label,
                         "work": work,
                         "area_path": details.get("area_path") or [],
-                        "reason": row.reason,
+                        "reason": reason,
                         "wiki_refs": details.get("wiki_refs") or [],
                         "theses": row.theses,
                         "cites_materials": details.get("cites_materials") or [],
@@ -2076,7 +2253,7 @@ class ExploreFunnel:
                     fit=counters.on_topic,
                     undecided=counters.undecided,
                     novelty_checked=counters.novelty_checked,
-                    new=max(counters.new - counters.no_text, 0),
+                    new=counters.new,
                     no_text=counters.no_text,
                     unseen=unseen.get(run.id, 0),
                     waiting=len(self.portions.waiting(run)),
@@ -2095,6 +2272,7 @@ class ExploreFunnel:
             row
             for row in self.store.run_findings(run_id, for_you=view.sort == "for_you")
             if row.label != "covered" and not row.details.get("no_text")
+            and row.details.get("waits") != "recheck"
         ]
         findings = [finding for finding in self.finding_views(rows) if view.keeps(finding)]
         if view.sort == "newest":
@@ -2243,6 +2421,7 @@ def _reading_facts(
 
 
 _RULE_REASONS = {
+    "not_paper": "This record is not a research paper.",
     "found_before": "Already found in an earlier search.",
     "other_topic": "Shown in another topic.",
     "in_library": "Already in your library.",

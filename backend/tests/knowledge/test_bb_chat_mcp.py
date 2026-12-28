@@ -116,7 +116,7 @@ async def test_bb_bindings_create_only_authorized_chat_and_mcp_isolation(client:
     assert CONTROL not in str((await client.get("/openapi.json")).json()["paths"])
 
 
-async def test_bb_group_changes_revoke_old_grant_and_archive_requires_reactivation(
+async def test_bb_group_growth_waits_and_archive_requires_reactivation(
     client: httpx.AsyncClient, kb_app: Any,
 ) -> None:
     runtime = kb_app.state.runtime
@@ -135,8 +135,11 @@ async def test_bb_group_changes_revoke_old_grant_and_archive_requires_reactivati
     assert denied.json()["result"]["isError"]
     assert "SHOULD_NOT_DISCLOSE_OTHER_GROUP" not in denied.text
     later = _recording(runtime.kb, allowed.id, "Later", "NEW_GROUP_MEMBER")
-    assert (await _mcp(client, token, fields["thread_id"], "tools/call", _read(later))).status_code == 401
-    assert (await _control(client, "activate", {**fields, "request_id": "request-one"})).status_code == 409
+    # A new member does not end the running answer. It is readable from the next question on.
+    waits = await _mcp(client, token, fields["thread_id"], "tools/call", _read(later))
+    assert waits.status_code == 200 and "NEW_GROUP_MEMBER" not in waits.text
+    reading = await _mcp(client, token, fields["thread_id"], "tools/call", _read(first))
+    assert not reading.json()["result"]["isError"]
     second_attempt = (await _control(client, "activate", {**fields, "request_id": "request-two"})).json()
     stale_revoke = {**fields, "activation_id": first_attempt["activation_id"]}
     assert (await _control(client, "revoke", stale_revoke)).status_code == 204

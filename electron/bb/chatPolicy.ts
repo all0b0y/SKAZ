@@ -1,12 +1,15 @@
 import type { BbChatRequest } from '../../frontend/src/api/bbChat';
 
+import { MAX_MODEL_ID, MAX_REASONING } from '../../frontend/src/api/bbProviders';
+
 const supportedProviders = new Set(['codex', 'acp-hermes-agent', 'acp-opencode']);
-const requestId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+export const requestId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const variableId = /^[A-Za-z0-9_][A-Za-z0-9_.:@-]{0,191}$/u;
 const id = (value: unknown): value is string => typeof value === 'string' && variableId.test(value);
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 interface InputRecord {
+  libraryId?: unknown; native?: unknown;
   reader_anchor?: unknown; sources_revision?: unknown;
   startedAt?: unknown; includeHistory?: unknown; version?: unknown;
   limit?: unknown; offset?: unknown; pageId?: unknown;
@@ -100,13 +103,14 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
   if (value.op === 'send' || value.op === 'previewSources') {
     const sending = value.op === 'send';
     return fields(value, ['op', 'chatId', 'input', 'context', 'providerId', 'model', 'reasoning', 'scope', 'mode', 'searchRules',
-      ...(sending ? ['requestId', 'startedAt'] : [])])
+      ...(sending ? ['requestId', 'startedAt', 'libraryId'] : [])])
+      && (value.libraryId === undefined || id(value.libraryId))
       && (value.chatId === undefined || id(value.chatId))
       && (!sending || (typeof value.requestId === 'string' && requestId.test(value.requestId)))
       && (value.startedAt === undefined || count(value.startedAt))
       && input(value.input) && context(value.context)
       && (value.providerId === undefined || (typeof value.providerId === 'string' && supportedProviders.has(value.providerId)))
-      && optionalText(value.model, 192) && optionalText(value.reasoning, 48)
+      && optionalText(value.model, MAX_MODEL_ID) && optionalText(value.reasoning, MAX_REASONING)
       && (value.scope === undefined || scope(value.scope))
       && (value.searchRules === undefined || searchRules(value.searchRules))
       && (value.mode === undefined || value.mode === 'auto' || value.mode === 'steer');
@@ -120,8 +124,10 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
   if (!id(value.chatId)) { return false; }
   switch (value.op) {
     case 'snapshot': return fields(value, ['op', 'chatId', 'before']) && (value.before === undefined
-      || (record(value.before) && fields(value.before, ['anchorSeq', 'anchorId', 'segmentId']) && optionalId(value.before.segmentId)
-         && count(value.before.anchorSeq) && id(value.before.anchorId)));
+      || (record(value.before) && fields(value.before, ['anchorSeq', 'anchorId', 'segmentId', 'native']) && optionalId(value.before.segmentId)
+         && count(value.before.anchorSeq) && id(value.before.anchorId) && (absent(value.before.native)
+           || (record(value.before.native) && fields(value.before.native, ['anchorSeq', 'anchorId'])
+             && count(value.before.native.anchorSeq) && id(value.before.native.anchorId)))));
     case 'stop': return fields(value, ['op', 'chatId', 'requestId']) && (value.requestId === undefined
       || (typeof value.requestId === 'string' && requestId.test(value.requestId)));
     case 'queue': case 'archive': case 'restore': case 'markRead': case 'saveChat': case 'compact':
@@ -137,12 +143,12 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
       return fields(value, ['op', 'chatId', 'requestId', 'providerId', 'model', 'reasoning', 'version', 'includeHistory'])
         && typeof value.requestId === 'string' && requestId.test(value.requestId)
         && typeof value.providerId === 'string' && supportedProviders.has(value.providerId)
-        && optionalText(value.model, 192) && optionalText(value.reasoning, 48)
+        && optionalText(value.model, MAX_MODEL_ID) && optionalText(value.reasoning, MAX_REASONING)
         && typeof value.version === 'string' && /^[a-f0-9]{64}$/u.test(value.version) && typeof value.includeHistory === 'boolean';
     case 'configure': return fields(value, ['op', 'chatId', 'model', 'reasoning', 'providerId'])
       && (value.providerId === undefined || (typeof value.providerId === 'string' && supportedProviders.has(value.providerId)))
       && (value.model !== undefined || value.reasoning !== undefined)
-      && optionalText(value.model, 192) && optionalText(value.reasoning, 48);
+      && optionalText(value.model, MAX_MODEL_ID) && optionalText(value.reasoning, MAX_REASONING);
     case 'rename': return fields(value, ['op', 'chatId', 'title']) && text(value.title, 200) && value.title.trim().length > 0;
     case 'pin': return fields(value, ['op', 'chatId', 'pinned']) && typeof value.pinned === 'boolean';
     case 'queueDelete': case 'queueSend': return fields(value, ['op', 'chatId', 'queuedId']) && id(value.queuedId);

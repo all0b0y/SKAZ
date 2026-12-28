@@ -242,7 +242,7 @@ async def test_bb_search_is_local_and_permissions_are_rechecked_if_metadata_chan
 ) -> None:
     extensions = kb_app.state.runtime.kb_extensions
     requests: list[str] = []
-    purpose = "Original"
+    purpose = "Quarterly"
 
     def remote(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -279,7 +279,7 @@ async def test_bb_search_is_local_and_permissions_are_rechecked_if_metadata_chan
     specs = (await _mcp(client, grant, fields["thread_id"], "tools/list")).json()["result"]["tools"]
     listing = next(spec for spec in specs if spec["name"] == "skaz_mcp_list")
     assert "query" in listing["inputSchema"]["properties"]
-    assert "Original" not in str(specs) and ids[0] not in str(specs)
+    assert "Quarterly" not in str(specs) and ids[0] not in str(specs)
 
     async def invoke(name: str, **kwargs: Any) -> str:
         result = await _mcp(client, grant, fields["thread_id"], "tools/call",
@@ -328,5 +328,5 @@ async def test_bb_search_is_local_and_permissions_are_rechecked_if_metadata_chan
     requests.clear()
     current = (await discover_bb(query="Updated"))["tools"]
     assert [row["connection_id"] for row in current] == [ids[1]]
-    assert (await discover_bb(query="Original", connection_id=ids[1]))["tools"] == []
+    assert (await discover_bb(query="Quarterly", connection_id=ids[1]))["tools"] == []
     assert requests == []

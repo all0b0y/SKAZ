@@ -92,16 +92,18 @@ export function UndoButton({ chatId, item }: { chatId: string; item: BbProductIn
 export function useChangeNotice(chatId: string | undefined, product: ReadonlyArray<BbProductInteraction> | undefined) {
   const previous = useRef<{ chatId: string; applied: Set<string> }>()
   useEffect(() => {
-    if (!chatId || !product) {previous.current = undefined; return}
+    if (!chatId || previous.current?.chatId !== chatId) {previous.current = undefined}
+    if (!chatId || !product) {return}
     const prior = previous.current
-    const applied = product.filter(item => canUndo(item) || (isSetup(item) && !item.originChatId && item.effect === 'applied'))
+    const applied = product.filter(item => canUndo(item) ||
+      ((isSetup(item) || item.wikiFix) && !item.originChatId && item.effect === 'applied'))
     previous.current = { chatId, applied: new Set(applied.map(item => item.id)) }
     // First read includes the history from previous sessions. Only announce
     // newly applied effects, never the earlier permission decision.
     if (prior?.chatId !== chatId) {return}
     const changes = applied.filter(item => !prior.applied.has(item.id))
     for (const item of changes) {refreshChange(item)}
-    const latest = changes[0]
+    const latest = changes.find(item => isSetup(item) || canUndo(item))
     if (latest) {toast(changeLabel(latest), 'ok', isSetup(latest) ? { label: 'Settings', onClick: () => openSetup(latest) }
       : { label: 'Undo', onClick: () => undo(chatId, latest) })}
   }, [chatId, product])

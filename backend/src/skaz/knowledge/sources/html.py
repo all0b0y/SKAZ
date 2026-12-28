@@ -620,7 +620,7 @@ def code_text(text: str) -> str:
     return "\n".join(lines).strip("\n")
 
 
-def _block_texts(root: Any) -> list[Block]:
+def _block_texts(root: Any, *, chat: bool = False, frame: bool = True) -> list[Block]:
     paragraphs: list[Block] = []
     buffer: list[str] = []
     roles: list[tuple[FragmentRole, int | None]] = []
@@ -639,6 +639,18 @@ def _block_texts(root: Any) -> list[Block]:
             return
         tag = node.tag.lower()
         if tag in REMOVED_TAGS:
+            if node.tail:
+                buffer.append(node.tail)
+            return
+        if not frame and _site_frame(node, tag):
+            if node.tail:
+                buffer.append(node.tail)
+            return
+        if chat and tag == "tr":
+            flush()
+            for cell in node.xpath("./td | ./th"):
+                buffer.append(" ".join(cell.itertext()) + " ")
+            flush()
             if node.tail:
                 buffer.append(node.tail)
             return
@@ -846,7 +858,20 @@ def extract_article(html: str) -> ArticleExtraction:
 _MENUS = "//nav | //*[@role='navigation']"
 
 
-def extract_page(html: str | HtmlReader, *,
+_COOKIES = re.compile(r"(?:cookie[s]?[-_ ]?(?:banner|bar|notice|consent|popup|dialog|policy|box)"
+                      r"|(?:consent|onetrust)[-_ ]?(?:banner|bar|notice|popup|dialog|sdk))", re.I)
+
+
+def _site_frame(node: Any, tag: str) -> bool:
+    if tag in {"header", "footer"}:
+        return next(node.iterancestors("article"), None) is None
+    if tag == "aside" or node.get("role") in ("banner", "contentinfo", "complementary"):
+        return True
+    label = " ".join(node.get(attr, "") for attr in ("class", "id", "aria-label"))
+    return bool(_COOKIES.search(label))
+
+
+def extract_page(html: str | HtmlReader, *, chat: bool = False,
                  check: Callable[[], None] | None = None) -> ArticleExtraction:
     """The whole visible page as text (W-3 "Add to wiki" snapshot), not readability's article guess.
 
@@ -857,7 +882,11 @@ def extract_page(html: str | HtmlReader, *,
     root = pruned.body if pruned.body is not None else pruned.document
     for menu in root.xpath(_MENUS):
         _Pruner._drop(menu)
-    return _extraction(pruned, _block_texts(root))
+    if chat:
+        main = _block_texts(root, chat=True, frame=False)
+        if main:
+            return _extraction(pruned, main)
+    return _extraction(pruned, _block_texts(root, chat=chat))
 
 
 def _escape(text: str) -> str:

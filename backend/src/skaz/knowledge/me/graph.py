@@ -491,15 +491,21 @@ class MeGraphStore:
         return clean
 
     @staticmethod
-    def _unique(state: GraphState, entry: GraphEntry) -> None:
-        if entry.deleted or not entry.text:
-            return
-        identity = " ".join(entry.text.casefold().split()), entry.area, entry.scope
+    def contains(state: GraphState, text: str, area: Area, scope: str | None, *,
+                 excluding: str | None = None) -> bool:
+        identity = " ".join(text.casefold().split()), area, scope
         for rows in state.entries.values():
             other = rows[-1]
-            if (other.id != entry.id and not other.deleted
+            if (other.id != excluding and not other.deleted
                     and (" ".join(other.text.casefold().split()), other.area, other.scope) == identity):
-                raise MeConflict("This instruction or fact is already in Me.")
+                return True
+        return False
+
+    @classmethod
+    def _unique(cls, state: GraphState, entry: GraphEntry) -> None:
+        if not entry.deleted and entry.text and cls.contains(
+                state, entry.text, entry.area, entry.scope, excluding=entry.id):
+            raise MeConflict("This instruction or fact is already in Me.")
 
     def set_controls(self, expected_revision: int, **change: bool) -> GraphState:
         with self._locked():

@@ -79,6 +79,10 @@ class CurrentDecisions:
         self._current = current
         self._ready = ready
 
+    def current_layer(self) -> DecisionLayer | None:
+        """Resolve once when a request and its checkpoint must name the same model."""
+        return self._current()
+
     def ready(self) -> bool:
         """A layer is chosen and can answer (local model downloaded / cloud consent and key)."""
         if self._current() is None:

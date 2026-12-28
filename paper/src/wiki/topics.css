@@ -5,5 +5,8 @@
 .wk-topics .sd-row { width: 100%; }
 .m54-map span { max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .wk-topic-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+.x-sort .wk-topic-actions { margin: 6px 0 0; }
+.x-sort .wk-topic-actions .seg { margin-top: 0; }
+.pg-in > .x-offer { margin-bottom: 18px; }
 .wk-topic-choices { overflow: auto; max-height: 40vh; margin-top: 12px; }
 .wk-topic-choices label { display: flex; gap: 8px; align-items: center; padding: 8px 0; overflow-wrap: anywhere; }

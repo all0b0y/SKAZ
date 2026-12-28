@@ -7,6 +7,12 @@ export type GraphSample = {
   nodes: Array<KbGraphNode>
   edges: Array<[number, number]>
   summary?: string
+  /** Kind of each edge, as the server sends it. Without it every edge is a link in the text. */
+  lines?: string
+  materials?: Array<{ id: string; title: string; topic: number | null }>
+  topics?: Array<{ id: string; name: string }>
+  /** Numbers of the materials of each page. */
+  sources?: Array<Array<number>>
 }
 
 declare global {
@@ -30,7 +36,7 @@ export async function showGraph(app: ElectronApplication, page: Page, sample: Gr
     const success = { ok: true, status: 200 }
     const ok = (data: unknown) => ({ ...success, data })
     const missing = { ok: false, status: 404, detail: 'Outside the graph fixture' }
-    const { nodes, edges, summary } = sample
+    const { nodes, edges, summary, lines = 't'.repeat(edges.length), materials = [], topics = [], sources = [] } = sample
     const folder = { id: 'f1', name: 'Seminar', material_count: 1, system: false, created_at: '2026-01-05' }
     ipcMain.handle(channel, (_event, input: BridgeRequest) => {
       if (input.method !== 'GET') {return missing}
@@ -60,14 +66,17 @@ export async function showGraph(app: ElectronApplication, page: Page, sample: Gr
         const selected = nodes.filter(n => !folderId || n.folder_ids.includes(String(folderId)))
         const index = new Map(selected.map((n, i) => [n.id, i]))
         const links: Array<[number, number]> = []
-        for (const [a, b] of edges) {
+        let kinds = ''
+        for (const [i, [a, b]] of edges.entries()) {
           const from = index.get(nodes[a]?.id ?? '')
           const to = index.get(nodes[b]?.id ?? '')
-          if (from !== undefined && to !== undefined) {links.push([from, to])}
+          if (from !== undefined && to !== undefined) {links.push([from, to]); kinds += lines[i] ?? 't'}
         }
         return { ...ok({
           ids: selected.map(n => n.id), titles: selected.map(n => n.title), kinds: selected.map(n => n.kind),
           folders: selected.map(n => n.folder_ids), hubs: selected.map(n => n.hub), edges: links,
+          lines: kinds, sources: selected.map(n => sources[nodes.indexOf(n)] ?? []), materials, topics,
+          folder_names: selected.some(n => n.folder_ids.length) ? [{ id: folder.id, name: folder.name }] : [],
         }), graphTag: current }
       }
       const root = nodes.findIndex(n => n.id === query?.page_id)

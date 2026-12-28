@@ -123,7 +123,8 @@ function Corrections({ run, open: changeable }: { run: Pick<KbSearch, 'id' | 'no
 }
 
 /** Why a search that found papers shows none. */
-function nothing({ fit, undecided }: KbSearch) {
+function nothing({ fit, undecided, new: fresh }: KbSearch, noText: number) {
+  if (fresh || (noText > 0 && noText >= fit)) {return null;}
   if (fit) {return 'Nothing here that your library doesn’t have yet.';}
   return undecided ? 'The model could not say about ' + papers(undecided) + ' whether ' + (undecided === 1 ? 'it answers' : 'they answer') + ' the question.'
     : 'None of them answers the question. Other words may find more.';
@@ -150,6 +151,8 @@ export function SearchCard({ search, portion, items, current, decide, allow, ope
   const [busy, wait] = useState(false);
   const shown = portion.papers.some(item => !isAside(item));
   const aside = !shown && portion.papers.length > 0;
+  const noText = run?.counters.no_text ?? search.no_text;
+  const empty = aside ? decided : nothing(search, noText);
   const active = run ? running(run) : running(search);
   const stopped = run && !active && !enough(run) && (run.state === 'paused' || run.state === 'error');
   async function pause() {
@@ -175,6 +178,7 @@ export function SearchCard({ search, portion, items, current, decide, allow, ope
       {active && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void pause()}><Icon name="pause"/>Pause</button>}
       <button type="button" className="ib sm x-find__s" aria-label="Steps of the search" data-tip="Steps of the search" aria-expanded={steps} onClick={() => showSteps(!steps)}><Icon name="chevron-down"/></button></header>
     {!stopped && !(active && steps) && <p className="x-find__n" role={active ? 'status' : undefined}>{line(search, run, active, { shown, aside })}</p>}
+    {noText > 0 && <p className="x-find__n">{papers(noText)} had no text to read.</p>}
     {active && run && !steps && <span className="x-runc__p" aria-hidden="true">{progress(run).map(step => <i key={step.id} data-state={step.state}/>)}</span>}
     {steps && (run ? <div className="x-work"><Steps run={run}/></div> : <AnimalLoader size="inline"/>)}
     {!active && !stopped && arxivOnly(search.rounds) && <p className="x-yn" data-note="arxiv"><Icon name="info"/><span>OpenAlex did not answer, so this is from arXiv only.</span><KeyOffer/></p>}
@@ -182,7 +186,7 @@ export function SearchCard({ search, portion, items, current, decide, allow, ope
     {active && steps && !(run?.notes?.length) && <p className="x-yn"><Icon name="pencil"/><span>You can correct it while it works, for example «skip surveys».</span></p>}
     {stopped && <Stopped run={run} busy={busy} resume={choice => void resume(choice)}/>}
     <Shown portion={portion} items={items} current={current} decide={decide} open={open}/>
-    {!active && !stopped && !shown && !!search.found && <p className="x-find__n">{aside ? decided : nothing(search)}</p>}
+    {!active && !stopped && !shown && !!search.found && empty && <p className="x-find__n">{empty}</p>}
     {search.elsewhere?.map(paper => <p className="x-else" key={paper.work_id}><Icon name="arrow-up-right"/><span>Also on this question, in «{paper.topic_title}»: <button type="button" className="x-lnk"
       onClick={() => openPaper(paper.topic_id, paper.work_id)}>{titleHead(paper.title)}</button></span></p>)}
     {!active && next}

@@ -113,6 +113,7 @@ def library_terms(query: str, *, evidence: bool = False) -> list[str]:
     """
     clauses = []
     for literal in topical_words(query, evidence=evidence):
+        literal = literal.replace("Ё", "Е").replace("ё", "е")
         word = literal.casefold()
         # unicode61 folds case itself, but does not turn ß into ss. Keep the original FTS phrase.
         variants = [literal]
@@ -129,13 +130,7 @@ def library_terms(query: str, *, evidence: bool = False) -> list[str]:
                     exact.extend(stem + form for form in _NOUN_FORMS if form != ending)
                 if ending in _ADJECTIVE_FORMS:
                     exact.extend(stem + form for form in _ADJECTIVE_FORMS if form != ending)
-            # unicode61 does not fold Cyrillic ё. Only expand single substitutions.
-            base = variants[-1].replace("ё", "е")
-            variants.append(base)
-            if len(base) >= 3:
-                variants.extend(base[:i] + "ё" + base[i + 1:] for i in
-                                [j for j, char in enumerate(base) if char == "е"][:3])
-        suffix = "" if word in ("не", "без") else "*"
+        suffix = "" if word in ("не", "без") or word.isdecimal() else "*"
         terms = [f'"{term}"{suffix}' for term in dict.fromkeys(variants)]
         terms.extend(f'"{form}"' for form in dict.fromkeys(exact))
         clauses.append(terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")")
@@ -224,22 +219,28 @@ def _rounds(candidates: Iterable[sqlite3.Row], limit: int, diversify: bool,
 
 
 def ranked_ids(cursor: sqlite3.Cursor, limit: int, *, diversify: bool,
-               ranking: RankingVersion, distinct: bool = False) -> list[int]:
+               ranking: RankingVersion, distinct: bool = False,
+               order: list[tuple[str, str]] | None = None) -> list[int]:
     try:
-        return [r[0] for r in _rounds(cursor, limit, diversify, distinct, ranking)]
+        ranked = _rounds(cursor, limit, diversify, distinct, ranking)
+        if order is not None:
+            order.extend((r[1], r[2]) for r in ranked)
+        return [r[0] for r in ranked]
     finally:
         cursor.close()
 
 
 def _evidence(conn: sqlite3.Connection, expression: str, scope: str, values: list[str],
               hidden: Callable[[str, int], bool] | None, terms: list[str],
-              words: list[str]) -> Generator[sqlite3.Row, None, None]:
+              words: list[str], identifier: str | None) -> Generator[sqlite3.Row, None, None]:
     # Do not cap candidates before exclusions or title grouping. Load excerpts for the winners only.
+    direct_check = " AND skaz_identifiers(x.text,?)" if identifier else ""
+    arguments = [*values, identifier] if identifier else values
     sql = ("SELECT x.rowid,x.material_id,x.seg FROM fragments_fts "
            "JOIN fragments x ON x.rowid=fragments_fts.rowid JOIN materials m ON m.id=x.material_id "
-           f"WHERE fragments_fts MATCH ?{scope} ORDER BY rank,x.rowid")
+           f"WHERE fragments_fts MATCH ?{scope}{direct_check} ORDER BY rank,x.rowid")
     direct: set[int] = set()
-    for row in conn.execute(sql, (expression, *values)):
+    for row in conn.execute(sql, (expression, *arguments)):
         if hidden is None or not hidden(row[1], row[2]):
             if not terms:
                 yield row
@@ -251,7 +252,8 @@ def _evidence(conn: sqlite3.Connection, expression: str, scope: str, values: lis
     # Match both sides of each split, including when another source has a single-passage hit.
     # Unary + keeps rowid out of the join key. Probe the two adjacent ordinals first.
     # Every partition with the first term anchored on x. The other terms may have been
-    # asked in a different order. The caller limits this to four terms (seven partitions).
+    # asked in a different order. The caller limits this to five terms (fifteen partitions).
+    pair_check = " AND skaz_identifiers(x.text || ' ' || y.text,?)" if identifier else ""
     pairs_seen: set[tuple[int, int]] = set()
     for mask in range(1, (1 << len(terms)) - 1, 2):
         left = " AND ".join(term for i, term in enumerate(terms) if mask & (1 << i))
@@ -261,9 +263,9 @@ def _evidence(conn: sqlite3.Connection, expression: str, scope: str, values: lis
             "JOIN fragments x ON x.rowid=fragments_fts.rowid JOIN materials m ON m.id=x.material_id "
             "JOIN fragments y ON y.material_id=x.material_id AND y.ordinal IN (x.ordinal-1,x.ordinal+1) "
             "WHERE fragments_fts MATCH ? AND +y.rowid IN "
-            f"(SELECT rowid FROM fragments_fts WHERE fragments_fts MATCH ?){scope} "
+            f"(SELECT rowid FROM fragments_fts WHERE fragments_fts MATCH ?){scope}{pair_check} "
             "ORDER BY rank,x.rowid,y.ordinal",
-            (left, right, left, right, *values),
+            (left, right, left, right, *arguments),
         )
         for row in pairs:
             if row[0] in direct or row[3] in direct:
@@ -275,7 +277,7 @@ def _evidence(conn: sqlite3.Connection, expression: str, scope: str, values: lis
                 continue
             pairs_seen.add(pair)
             yield row
-    if direct or len(words) != len(terms):
+    if identifier or direct or len(words) != len(terms):
         return
     # The missing word may be in the title. Label the match rather than inventing a quote.
     for i, word in enumerate(words):
@@ -299,10 +301,15 @@ def _evidence(conn: sqlite3.Connection, expression: str, scope: str, values: lis
 def source_rows(conn: sqlite3.Connection, expression: str, limit: int, scope: str, values: list[str], *,
                 hidden: Callable[[str, int], bool] | None, diversify: bool, ranking: RankingVersion,
                 offset: int = 0, distinct: bool = False, adjacent: list[str] | None = None,
-                words: list[str] | None = None) -> list[Passage]:
-    candidates = _evidence(conn, expression, scope, values, hidden, adjacent or [], words or [])
+                words: list[str] | None = None, identifier: str | None = None,
+                order: list[tuple[str, int, int | None]] | None = None) -> list[Passage]:
+    candidates = _evidence(conn, expression, scope, values, hidden, adjacent or [], words or [], identifier)
     try:
-        rows = _rounds(candidates, limit + offset, diversify, distinct, ranking)[offset:]
+        ranked = _rounds(candidates, limit + offset, diversify, distinct, ranking)
+        if order is not None:
+            # Reuse the ranked prefix for cursor verification without loading older snippets.
+            order.extend((r[1], r[2], r[4] if len(r) > 3 else None) for r in ranked)
+        rows = ranked[offset:]
     finally:
         candidates.close()
     # Batch by actual matching expression. A split hit has two independently addressable snippets.

@@ -275,6 +275,13 @@ class IngestService:
             pages = await disk_call(lambda: [page for page in self.kb.pages() if material_id in page.sources])
             if any(page.kind == "concept" for page in pages):
                 return await self.request_notes(material_id)
+        # A correction can already have withdrawn a paragraph of existing Notes. A retry
+        # must finish that refresh even when new materials no longer get Notes by default.
+        prior = next((job for job in latest if job.kind in QUEUED_KINDS and job.scope == "full"), None)
+        if prior and prior.kind == "refresh" and prior.state != "done":
+            if prior.error_code == ENGINE_LIMIT and prior.state == "paused":
+                return await self.continue_job(prior.id)
+            return await self.request_ingest(material_id, kind="refresh")
         if self.continue_follow_ups is not None:
             def paused() -> list[JobKind]:
                 with self.kb.db.read() as connection:
@@ -473,19 +480,30 @@ class IngestService:
                 return await disk_call(self.job, job_id)
         if active is None or active.task is None:
             raise JobNotCancellable("This job has already finished.")
-        run = active.run
-        if run is not None and run.writing:
-            raise JobNotCancellable("The pages are being saved right now; this can't be stopped.")
         active.cancel_requested = True
-        if run is not None:
-            run.cancel_requested = True
-            if run.current_run is not None:
-                await run.engine.interrupt(run.current_run)
-            active.task.cancel()
+        if active.run is not None:
+            await self._stop_run(active)
         # Without a run the job is still starting: it stops itself before its first step (a task
         # cancelled before it ever ran would skip finishing the job).
-        await asyncio.wait({active.task}, timeout=10)
+        await asyncio.wait({active.task}, timeout=None if active.run and active.run.writing else 10)
         return await disk_call(self.job, record.id)
+
+    @staticmethod
+    async def _stop_run(active: _Active) -> None:
+        task, run = active.task, active.run
+        if task is None:
+            return
+        if run is not None:
+            run.cancel_requested = True
+            # Drain the writer and the bookkeeping on both sides of the optional calls.
+            # During a call its own cancellation handler interrupts the right engine turn.
+            if run.writing or run.report.result is not None:
+                if run.checking_after_save:
+                    task.cancel()
+                return
+            if run.current_run is not None:
+                await run.engine.interrupt(run.current_run)
+        task.cancel()
 
     async def close(self) -> None:
         """App shutdown: running model calls are stopped and their jobs go back to the queue."""
@@ -507,11 +525,7 @@ class IngestService:
             tasks.append(active.task)
             if not active.started:
                 continue  # The task must enter _execute to return its job to the queue.
-            if active.run is not None and active.run.writing:
-                continue  # saving pages takes moments; let it finish rather than leave half a wiki update
-            if active.run is not None and active.run.current_run is not None:
-                await active.run.engine.interrupt(active.run.current_run)
-            active.task.cancel()
+            await self._stop_run(active)
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         if self._pump_task is not None:
@@ -594,7 +608,8 @@ class IngestService:
             # C1-d: finished work is in the checkpoints; nothing unfinished was published.
             state, error, code = "paused", reached.message, BUDGET_REACHED
         except EngineLimited as limited:
-            if active.run is not None and active.run.checkpoints is None:
+            if (active.run is not None and active.run.checkpoints is None
+                    and (await disk_call(self.job, job_id)).step != "checking_recognition"):
                 limited = EngineLimited(limited.pause.engine, limited.pause.retry_at, restart_material=True)
             state, error, code = "paused", limited.message, ENGINE_LIMIT
             await disk_call(self.jobs.pause, job_id, limited)
@@ -620,6 +635,8 @@ class IngestService:
                 else:
                     await disk_call(lambda: self.jobs.finish(
                         job_id, state, error=error or None,
+                        omitted=(active.run.report.result.omitted if active.run and active.run.report.result
+                                 and not active.run.cancel_requested else None),
                         error_code=code if state in ("failed", "paused") else None,
                         partial_wiki=active.run.partial_wiki()
                         if code == CONTEXT_LIMIT and active.run is not None else ()))
@@ -628,9 +645,37 @@ class IngestService:
                 self._active.pop(job_id, None)
             if state == "done":
                 try:
-                    self._tell_finished(await disk_call(self.jobs.get, job_id), active.material_id)
+                    record = await disk_call(self.jobs.get, job_id)
+                    if (active.run is not None and not active.run.cancel_requested
+                            and not await self._refresh_changed(active, record)):
+                        self._tell_finished(record, active.material_id)
                 finally:
                     self._telling.discard(active.material_id)
+
+    async def _refresh_changed(self, active: _Active, record: JobRecord | None) -> bool:
+        """Coalesce changes during a build into one refresh, sharing its remaining budget."""
+        if self._closing or record is None or active.run is None:
+            return False
+        try:
+            if not await disk_call(active.run.source_changed):
+                return False
+            # A quota pause or restart keeps the execution root. Count only material builds:
+            # a manual recognition check can itself be the parent of the first refresh.
+            root = record.execution.root_job_id if record.execution else record.id
+            jobs = await disk_call(self.jobs.list_all, material_id=active.material_id)
+            if any(j.id != record.id and j.kind in QUEUED_KINDS and j.execution
+                   and j.execution.root_job_id == root for j in jobs):
+                await disk_call(self.jobs.log, record.id,
+                                "The source changed again during refresh. Retry to include the latest text.")
+                return False
+            await self.request_ingest(active.material_id, kind="refresh")
+            await disk_call(self.jobs.log, record.id, "The source changed. A refresh was queued.")
+            return True
+        except IngestBusy:
+            return True  # another request already took this material
+        except (KnowledgeError, OSError, ValueError) as failure:
+            logger.warning("Checking for source changes after %s failed: %s", record.id, error_note(failure))
+            return False
 
     def _tell_finished(self, record: JobRecord | None, material_id: str) -> None:
         """On the event loop: listeners start their own follow-up tasks (W2 overview, connections)."""

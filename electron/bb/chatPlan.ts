@@ -95,12 +95,13 @@ function turnAt(boundaries: Array<PlanAnchor>, seq: number) {
 /** ACP suppresses plan rows. Keep only the newest checked event for each visible turn. */
 async function readEvents(threads: Pick<BbChatSdk['threads'], 'events'>, threadId: string, maxSeq: number,
   openCode: boolean, receive: (steps: Array<PlanStep>, createdAt: unknown, seq: number, turnId: string) => boolean,
-  target?: number) {
+  target?: number, after = 0) {
   let beforeSeq = (target ?? maxSeq) + 1;
-  for (let page = 0; page < 10; ++page) {
+  for (let page = 0; page < 10 && beforeSeq > after; ++page) {
     const events = await threads.events.list({ threadId, types: ['item/completed'], order: 'desc', limit: 100, beforeSeq,
-      ...(target && { afterSeq: target - 1 }) });
+      ...(target ? { afterSeq: target - 1 } : after && { afterSeq: after }) });
     for (const event of events) {
+      if (typeof event.seq === 'number' && event.seq <= after) { return; }
       if (event.threadId !== threadId || event.scope?.kind !== 'turn' || !event.scope.turnId || event.type !== 'item/completed'
         || typeof event.seq !== 'number' || event.seq >= beforeSeq || (target && event.seq !== target)) { continue; }
       const steps = eventSteps(event.data, openCode && !event.parentToolCallId);
@@ -112,9 +113,27 @@ async function readEvents(threads: Pick<BbChatSdk['threads'], 'events'>, threadI
   }
 }
 
+interface CheckedPlanRange { threadId: string; agent: AgentPlan['agent']; through: number; target?: number }
+const checked = new WeakMap<Map<string, AgentPlan>, CheckedPlanRange>();
+
+/** A concurrent older snapshot must never advance the newer reader's cursor. */
+export function copyPlanHistory(previous?: Map<string, AgentPlan>) {
+  const copy = new Map(previous);
+  const range = previous && checked.get(previous);
+  if (range) {checked.set(copy, range);}
+  return copy;
+}
+
 export async function readChatPlan(threads: Pick<BbChatSdk['threads'], 'events'>, threadId: string,
   timeline: ChatSdkTimeline, agent: AgentPlan['agent'], active = false,
   history = new Map<string, AgentPlan>(), warn?: (message: string) => void): Promise<AgentPlan | undefined> {
+  let range = checked.get(history);
+  if (range && (range.threadId !== threadId || range.agent !== agent || range.through > timeline.maxSeq)) {
+    history.clear();
+    checked.delete(history);
+    range = undefined;
+  }
+  const through = range?.through ?? 0;
   const outcomes = new Map<string, KbMessage['state']>();
   const rows = flattened(timeline.rows, 1500, outcomes, threadId);
   const boundaries = anchors(rows, timeline, threadId);
@@ -153,14 +172,15 @@ export async function readChatPlan(threads: Pick<BbChatSdk['threads'], 'events'>
   const needHistory = !snapshot && (routed || !(active && snapshot === null))
     && (agent !== 'codex' || timeline.timelinePage.olderCursor) && (!visible.size || visible.size > plans.size);
   let failed = false;
-  if (timeline.maxSeq && (needEvent || needHistory)) {
+  if (timeline.maxSeq && ((needEvent && range?.target !== snapshot.sourceSeq) || (needHistory && timeline.maxSeq > through))) {
     try {
       await readEvents(threads, threadId, timeline.maxSeq, openCode, (steps, createdAt, seq, id) => {
         if (visible.has(id) || !visible.size || seq === snapshot?.sourceSeq) {
           keep(steps, createdAt, seq, id);
         }
         return snapshot ? seq <= snapshot.sourceSeq : !visible.size || plans.size >= visible.size;
-      }, snapshot?.sourceSeq);
+      }, snapshot?.sourceSeq, snapshot ? 0 : through);
+      checked.set(history, { threadId, agent, through: snapshot ? through : timeline.maxSeq, target: snapshot?.sourceSeq });
     } catch {
       failed = true;
       warn?.('BB plan read failed. Keeping the last known steps for this turn.');
@@ -172,7 +192,7 @@ export async function readChatPlan(threads: Pick<BbChatSdk['threads'], 'events'>
     else { keep(pending, snapshot.updatedAt, snapshot.sourceSeq, snapshot.turnId); }
   }
   for (const [id, plan] of history) {
-    if (visible.has(id) && (failed || active)) { keep(plan.steps, plan.updated_at, plan.sourceSeq, id); }
+    if ((visible.has(id) || !visible.size) && (failed || active || through > 0)) { keep(plan.steps, plan.updated_at, plan.sourceSeq, id); }
   }
 
   history.clear();

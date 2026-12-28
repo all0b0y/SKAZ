@@ -1,13 +1,14 @@
 import type { BbTokenCounts, BbUsage } from '../../frontend/src/api/bbCapabilities';
 import { count, record } from './capabilityValues';
 import type { CapabilityValue } from './capabilityValues';
+import { changedContext, firstRoot, rootEvents } from './chatCompaction';
+import type { BbChatSdk } from './chatSdk';
 import { isCompaction } from './chatReceipts';
 
-type UsageEvent = 'thread/tokenUsage/updated' | 'thread/contextWindowUsage/updated' | 'thread/compacted' | 'client/turn/requested';
-
+type Events = BbChatSdk['threads']['events'];
 interface UsageThreads {
   context(input: { threadId: string }): Promise<CapabilityValue>;
-  events: { list(input: { threadId: string; limit: number; order: 'desc'; types: Array<UsageEvent> }): Promise<CapabilityValue> };
+  events: { list(input: Parameters<Events['list']>[0]): Promise<CapabilityValue> };
 }
 
 function tokenCounts(value: unknown): BbTokenCounts | null {
@@ -24,27 +25,42 @@ function tokenCounts(value: unknown): BbTokenCounts | null {
   return Object.values(result).some((field) => field !== null) ? result : null;
 }
 
-const eventRows = (page: CapabilityValue) => {
-  const events = Array.isArray(page) ? page : record(page)?.events;
-  return Array.isArray(events) ? events.map(event => record(event)) : [];
-};
+interface UsageReader { events: Events }
+function usageReader(threads: UsageThreads): UsageReader {
+  return { events: { async list(query) {
+    const page = await threads.events.list(query);
+    const rows = Array.isArray(page) ? page : record(page)?.events;
+    return Array.isArray(rows) ? rows.flatMap(value => {
+      const row = record(value);
+      return row && typeof row.type === 'string' ? [{ type:row.type, data:row.data, seq:count(row.seq) ?? undefined,
+        parentToolCallId: row.parentToolCallId ? 'nested' : undefined,
+        threadId: typeof row.threadId === 'string' ? row.threadId : undefined }] : [];
+    }) : [];
+  } } };
+}
+
+async function windowReport(reader: UsageReader, threadId: string) {
+  for await (const event of rootEvents(reader, threadId, ['thread/contextWindowUsage/updated', 'thread/compacted', 'client/turn/requested'])) {
+    if (event.type === 'thread/contextWindowUsage/updated') {return { exact:record(record(event.data)?.contextWindowUsage) };}
+    if (event.type === 'thread/compacted' || (event.type === 'client/turn/requested' && isCompaction(record(event.data)?.input)
+      && event.seq !== undefined && await changedContext(reader, threadId, event.seq))) {return {compacted:true};}
+  }
+  return {};
+}
 
 export async function readBbUsage(threads: UsageThreads, threadId: string): Promise<BbUsage> {
-  const [contextResult, page, marks] = await Promise.all([
+  const reader = usageReader(threads);
+  const [contextResult, event, report] = await Promise.all([
     threads.context({ threadId }),
-    threads.events.list({ threadId, limit: 1, order: 'desc', types: ['thread/tokenUsage/updated'] }),
-    threads.events.list({ threadId, limit: 20, order: 'desc', types: ['thread/contextWindowUsage/updated', 'thread/compacted', 'client/turn/requested'] }),
+    firstRoot(reader, threadId, ['thread/tokenUsage/updated']),
+    windowReport(reader, threadId),
   ]);
-  // The last reported size counts messages which the agent has dropped since. The next answer brings a new one.
-  const last = eventRows(marks).find(row => row?.type === 'thread/contextWindowUsage/updated' || row?.type === 'thread/compacted'
-    || (row?.type === 'client/turn/requested' && isCompaction(record(row.data)?.input)));
-  const compacted = last !== undefined && last?.type !== 'thread/contextWindowUsage/updated';
-  const usage = record(record(contextResult)?.usage);
+  const compacted = report.compacted;
+  const usage = report.exact ?? record(record(contextResult)?.usage);
   const usedTokens = count(usage?.usedTokens);
   const windowTokens = count(usage?.modelContextWindow);
   // Some routes send a zero instead of a size. A chat is never empty once an agent has answered in it.
   const exact = !compacted && usage?.estimated === false && usedTokens && windowTokens !== null && windowTokens > 0;
-  const [event] = eventRows(page);
   const data = event?.type === 'thread/tokenUsage/updated' ? record(event.data) : null;
   const tokens = record(data?.tokenUsage);
   return {

@@ -22,9 +22,49 @@ from ..service import KnowledgeService
 from ..sources.duplicates import doi_of, find_duplicate
 from ..store.records import MaterialRecord
 
-RuleReason = Literal["in_library", "found_before", "other_topic", "outside_dates", "search_rules"]
+RuleReason = Literal[
+    "in_library", "found_before", "other_topic", "outside_dates", "search_rules", "not_paper"
+]
 DEFAULT_LOOKBACK = timedelta(days=365)
 _ARXIV = re.compile(r"arxiv\.org/(?:abs|pdf|html)/([^?#\s]+?)(?:v\d+)?(?:\.pdf)?/?$", re.IGNORECASE)
+_NON_PAPERS = frozenset({
+    "dataset", "data-set", "erratum", "errata", "corrigendum", "correction", "peer-review",
+    "peer-review-report", "review-report", "retraction", "retraction-notice", "withdrawal",
+    "expression-of-concern", "paratext", "front-matter", "back-matter", "table-of-contents",
+    "supplementary-material", "supplementary-materials", "supplement", "grant",
+    "journal", "journal-issue", "journal-volume",
+})
+_NOTICE = re.compile(
+    r"^\s*[\[(]?\s*(?P<issuer>(?:authors?|publishers?|editors?)(?:['’]s?)?\s+)?"
+    r"(?:(?P<ordinary>corrections?|retraction|withdrawal)"
+    r"|errat(?:um|a)|corrigend(?:um|a)|notice\s+of\s+(?:retraction|withdrawal)"
+    r"|(?:editorial\s+)?expression\s+of\s+concern)\b"
+    r"(?P<note>\s+(?:notice|note)\b)?\s*",
+    re.IGNORECASE,
+)
+_REFERENCE = re.compile(r"""^[:："'«“‘„‹「『]|\bet\s+al\b""", re.IGNORECASE)
+
+
+def _is_notice(title: str) -> bool:
+    header = _NOTICE.match(title)
+    if header is None:
+        return False
+    rest = title[header.end():]
+    if not rest or re.match(r"[:：\]—–)]|-\s", rest):
+        return True
+    link = re.match(r"(to|for|of|in)\b\s*", rest, re.IGNORECASE)
+    if not link:
+        return _REFERENCE.match(rest) is not None
+    # Even a named issuer can be the subject of a study. With "in" or "of" require a reference.
+    if link[1].casefold() in {"to", "for"} and (header["issuer"] or header["note"] or not header["ordinary"]):
+        return True
+    return _REFERENCE.search(rest[link.end():]) is not None
+
+
+def is_paper(work: KbScienceWork) -> bool:
+    """The review article and the retracted article are papers. A report or notice about them isn't."""
+    kind = re.sub(r"[\s_]+", "-", (work.publication_type or "").strip().casefold())
+    return kind not in _NON_PAPERS and not _is_notice(work.title)
 
 
 @dataclass(frozen=True)

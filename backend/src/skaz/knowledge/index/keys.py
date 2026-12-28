@@ -23,11 +23,13 @@ _HYPHENS = str.maketrans("‐‑‒–−", "-----")
 def identifiers(query: str) -> tuple[re.Pattern[str], ...]:
     """Match alphanumeric codes and standalone numbers. A trailing * explicitly means prefix."""
     normalized = unicodedata.normalize("NFC", query).translate(_HYPHENS).strip()
-    if normalized.isdecimal():
-        return (re.compile(r"(?<!\w)" + normalized + r"(?!\w)"),)
+    numbers = tuple(
+        re.compile(r"(?<!\w)(?<!\d[.,])" + re.escape(n) + r"(?!\w|[.,]\d)")
+        for n in dict.fromkeys(re.findall(r"(?<!\w)(?<!\d[.,])\d+(?:[.,]\d+)?(?!\w|\*|[.,]\d)", normalized))
+    )
     tokens = re.findall(r"\w+(?:-\w+)*\*?", normalized)
-    return tuple(
-        re.compile(r"(?<![\w-])" + re.escape(token.rstrip("*").casefold())
+    return numbers + tuple(
+        re.compile(r"(?<![\w-])" + re.escape(token.rstrip("*").casefold().replace("ё", "е"))
                    + ("" if token.endswith("*") else r"(?![\w-])"))
         for token in dict.fromkeys(tokens)
         if any(c.isdigit() for c in token) and any(c.isalpha() for c in token)
@@ -36,7 +38,7 @@ def identifiers(query: str) -> tuple[re.Pattern[str], ...]:
 
 def matches_identifiers(text: str, query: str) -> bool:
     """Keep the code's boundaries, hyphens, script and leading zeros across all indexes."""
-    haystack = unicodedata.normalize("NFC", text).translate(_HYPHENS).casefold()
+    haystack = unicodedata.normalize("NFC", text).translate(_HYPHENS).casefold().replace("ё", "е")
     return all(pattern.search(haystack) for pattern in identifiers(query))
 
 

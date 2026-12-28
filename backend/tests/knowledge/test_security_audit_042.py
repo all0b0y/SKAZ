@@ -8,6 +8,7 @@ import pytest
 
 from skaz.knowledge.agents.tools import (
     SOURCE_FILTER,
+    ListFoldersArgs,
     ToolInputError,
     _folder,
     _list_folders,
@@ -27,8 +28,11 @@ from skaz.knowledge.sources.fetch import public_address
 
 
 class _OnlyAllowed:
+    excluded: frozenset[str] = frozenset()
+
     def __init__(self, allowed: set[str]) -> None:
         self.allowed = allowed
+        self.only = frozenset(allowed)
 
     def allows(self, item_id: str) -> bool:
         return item_id in self.allowed
@@ -113,7 +117,7 @@ def test_list_folders_and_folder_lookup_respect_source_filter(ready: KnowledgeSe
 
     token = SOURCE_FILTER.set(_OnlyAllowed({allowed_mat.manifest.id}))
     try:
-        listed = _list_folders(ready, object())
+        listed = _list_folders(ready, ListFoldersArgs())
         names = [f["name"] for f in listed["folders"]]
         assert names == ["AllowedFolder"]
         assert listed["folders"][0]["materials"] == 1

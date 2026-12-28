@@ -22,6 +22,13 @@ _WORD = re.compile("[а-яёa-z]+")
 _CANDIDATES = 64
 
 
+def known_phrases(text: str) -> list[str]:
+    """Keep multiword dictionary entries intact so the first probe can also try their equivalent."""
+    key = search_key(text)
+    return [phrase for pair in _EQUIVALENTS for phrase in pair
+            if " " in phrase and re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", key)]
+
+
 def _one_edit(a: str, b: str) -> bool:
     """Exactly one replacement, insertion, deletion or transposition."""
     if abs(len(a) - len(b)) > 1 or a == b:

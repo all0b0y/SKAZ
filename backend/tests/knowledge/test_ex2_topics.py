@@ -572,3 +572,27 @@ def test_areas_v2_keeps_a_pre_ex2_custom_areas_openalex_topics_as_its_hidden_lab
     sql = "SELECT id, mapping_state, mapped_name FROM explore_areas ORDER BY id"
     rows = connection.execute(sql).fetchall()
     assert rows == [("a1", "mapped", "Mine"), ("a2", "pending", None), ("d1", "pending", None)]
+
+
+async def test_reprocessing_keeps_the_first_agent_topic_without_a_call(ready: KnowledgeService) -> None:
+    from .ingest_support import ScriptedWiki, add_material, wait_finished
+    from .test_ingest_pipeline import CONCEPTS_OK
+
+    replies = [json.dumps({"materials": [{"item": 1, "topic": topic, "subtopic": ""}]})
+               for topic in ("Физика", "Термодинамика")]
+    wiki = ScriptedWiki(concepts=[CONCEPTS_OK] * 3, matches=[1] * 4,
+                        answers={prompts.LABEL_SCHEMA_TITLE: replies})
+    store = TopicStore(ready)
+    ingest = IngestService(ready, engines=lambda _: wiki.engine, detector=PatternDetector())
+    ingest.topics = MaterialLabeller(TopicLabels(store), lambda: None)
+    mid = add_material(ready, "Курс", "Лекция", kind="text")
+    try:
+        for _ in range(3):
+            job = await ingest.request_ingest(mid)
+            assert (await wait_finished(ingest, job.id)).state == "done"
+            assert len(wiki.turns(prompts.LABEL_SCHEMA_TITLE)) == 1
+            topic = store.material_topic(mid)
+            assert topic.origin == "agent" and topic.area_id
+            assert store.topic(topic.area_id).name == "Физика"
+    finally:
+        await ingest.close()

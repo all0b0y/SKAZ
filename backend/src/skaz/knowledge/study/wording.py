@@ -29,7 +29,7 @@ _FOLD = str.maketrans("ёЁ", "еЕ")
 # -- Russian ---------------------------------------------------------------------------------------
 _RU_DET = (r"(?:(?:эт|данн|приведенн|представленн|предложенн|прикрепленн|предоставленн|изученн|учебн|"
            r"прочитанн|исходн|сам|наш|ваш)\w*\s+)*")
-#: Words that only ever mean the study material.
+#: With a reference to the material, these need no further qualification.
 _RU_SURE = r"(?:лекци|лектор|конспект|слайд|транскрипт|вебинар)\w*\b"
 #: Words that have a life of their own (a current source, a DNA fragment, the text of a treaty).
 _RU_MAYBE = (r"(?:текст\w*|источник\w*|материал\w*|документ\w*|фрагмент\w*|отрыв\w*|стать\w*|видео\w*|"
@@ -50,7 +50,11 @@ _RU_SAID = (r"(?:говор\w+|сказа\w+|упомя\w+|упомина\w+|о�
 _RU_INTRO = (rf"(?:{_RU_LEAD}\s+{_RU_DET}(?:{_RU_SURE}{_RU_NAMED}|{_RU_MAYBE}{_RU_ALONE}){_RU_OF}"
              rf"|как\s+(?:было\s+|мы\s+|уже\s+)*{_RU_SAID}\s+(?:в|на)\s+{_RU_DET}"
              rf"(?:{_RU_SURE}{_RU_NAMED}|{_RU_MAYBE}{_RU_ALONE}){_RU_OF})")
-_RU_ABOUT = (rf"(?:(?:в|во|на|из)\s+{_RU_DET}{_RU_SURE}{_RU_NAMED}"
+_RU_ABOUT = (rf"(?:(?:в|во|на|из)\s+{_RU_DET}(?:лекци|конспект|вебинар)\w*\b{_RU_NAMED}"
+             rf"|(?:в|во|на|из)\s+(?:эт|данн|наш|представленн)\w*\s+"
+             rf"(?:{_RU_SURE}|запис\w*|видео){_RU_NAMED}"
+             rf"|{_RU_SAID}\s+(?:в|на)\s+{_RU_DET}{_RU_SURE}{_RU_NAMED}"
+             rf"|(?:в|на)\s+{_RU_DET}{_RU_SURE}\s+{_RU_SAID}"
              rf"|лектор\w*\s+{_RU_SAID}|{_RU_SAID}\s+лектор\w*"
              rf"|(?:в|во|на)\s+{_RU_DET}{_RU_MAYBE}\s+{_RU_SAID}"
              rf"|{_RU_SAID}\s+(?:в|во|на)\s+{_RU_DET}{_RU_MAYBE}{_RU_ALONE}"
@@ -73,9 +77,12 @@ _EN_SAYS = (r"(?:say|state|mention|describe|define|explain|claim|argue|give|sugg
 _EN_INTRO = (r"(?:(?:according\s+to|based\s+on|on\s+the\s+basis\s+of|as\s+per|using|referring\s+to|"
              rf"with\s+reference\s+to|drawing\s+on|as\s+{_EN_TOLD}\s+(?:in|by|on))\s+{_EN_DET}"
              rf"(?:{_EN_SURE}\b{_EN_NAMED}|{_EN_MAYBE}\b{_EN_ALONE}))")
-_EN_ABOUT = (rf"(?:(?:in|on|from)\s+{_EN_DET}{_EN_SURE}\b{_EN_NAMED}"
-             rf"|{_EN_TOLD}\s+(?:in|by|on)\s+{_EN_DET}{_EN_MAYBE}\b{_EN_ALONE}"
-             rf"|{_EN_DET}(?:{_EN_SURE}|texts?|sources?|articles?|documents?|videos?|materials?)\s+{_EN_SAYS}\b)")
+_EN_ABOUT = (rf"(?:(?:in|on|from)\s+(?:this|these|our|your|the provided)\s+"
+             rf"(?:{_EN_SURE}|recordings?|videos?)\b{_EN_NAMED}"
+             rf"|(?:in|from)\s+the\s+(?:lecture|webinar|recording)\b{_EN_NAMED}"
+             rf"|{_EN_TOLD}\s+(?:in|by|on)\s+{_EN_DET}(?:{_EN_MAYBE}|{_EN_SURE})\b{_EN_ALONE}"
+             rf"|{_EN_DET}(?:{_EN_SURE}|texts?|articles?|documents?|videos?|materials?)\s+"
+             rf"(?:{_EN_SAYS}|{_EN_TOLD})\b)")
 
 _INTRO = re.compile(rf"\b(?:{_RU_INTRO}|{_EN_INTRO})", re.IGNORECASE)
 _ABOUT = re.compile(rf"\b(?:{_RU_ABOUT}|{_EN_ABOUT})", re.IGNORECASE)

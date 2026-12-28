@@ -22,6 +22,7 @@ from itertools import chain
 from ..ingest.pages import NAV_CONCEPTS_ID, NAV_FOLDERS_ID, NAV_RELATED_ID
 from ..markdown.text import name_key
 from ..store.database import KnowledgeDatabase
+from ..store.wiki_choices import merged_names
 
 _WIKILINK = re.compile(r"\[\[([^\]|#\n]*)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]")
 NAV_IDS = frozenset({NAV_CONCEPTS_ID, NAV_FOLDERS_ID, NAV_RELATED_ID})
@@ -59,6 +60,43 @@ class Graph:
 class CompactGraph:
     nodes: list[Node]
     edges: list[list[int]]
+    lines: str
+    sources: list[list[int]]
+    materials: list[tuple[str, str, int | None]]
+    topics: list[tuple[str, str]]
+    folder_names: list[tuple[str, str]]
+
+
+def _sheet_columns(
+    connection: sqlite3.Connection, nodes: list[Node], positions: dict[str, int],
+    folder_id: str | None, pairs: list[list[int]], lines: list[str],
+) -> CompactGraph:
+    sources: list[list[int]] = [[] for _ in nodes]
+    materials: list[tuple[str, str, int | None]] = []
+    topics: list[tuple[str, str]] = []
+    material_index: dict[str, int] = {}
+    topic_index: dict[str, int] = {}
+    for page, key, title, topic, name in connection.execute(
+        "SELECT s.page_id,m.id,m.title,a.id,a.name FROM page_sources s "
+        "JOIN materials m ON m.id=s.material_id "
+        "LEFT JOIN explore_area_materials am ON am.material_id=m.id "
+        "LEFT JOIN explore_areas a ON a.id=am.area_id AND a.level='custom' "
+        "WHERE s.page_id IN (SELECT value FROM json_each(?)) AND (? IS NULL OR m.folder_id=?) "
+        "ORDER BY s.rowid", (json.dumps(list(positions)), folder_id, folder_id),
+    ):
+        if key not in material_index:
+            if topic is not None and topic not in topic_index:
+                topic_index[topic] = len(topics)
+                topics.append((topic, name))
+            material_index[key] = len(materials)
+            materials.append((key, title, topic_index.get(topic)))
+        sources[positions[page]].append(material_index[key])
+    folders = dict.fromkeys(folder for node in nodes for folder in node.folder_ids)
+    names = [(key, name) for key, name in connection.execute(
+        "SELECT id,name FROM folders WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+        (json.dumps(list(folders)),),
+    )]
+    return CompactGraph(nodes, pairs, "".join(lines), sources, materials, topics, names)
 
 
 def _nodes(
@@ -112,7 +150,9 @@ def _references(connection: sqlite3.Connection) -> Iterator[tuple[str, str, str,
         "SELECT d.page_id,b.block_id,b.kind,b.text,b.ordinal FROM graph_dirty d "
         "CROSS JOIN blocks b ON b.page_id=d.page_id ORDER BY d.page_id,b.ordinal"
     ):
-        role = "connection" if kind == "connection" and block_id not in NAV_IDS else "link"
+        role = "connection" if kind == "connection" else "link"
+        if block_id in NAV_IDS:
+            role = "auto"
         for target in link_targets(text):
             yield source, target, name_key(target.rsplit("/", 1)[-1]), role, block_id, ordinal
 
@@ -122,6 +162,10 @@ def _refresh_names(connection: sqlite3.Connection) -> None:
     initial = connection.execute("SELECT 1 FROM graph_names LIMIT 1").fetchone() is None
     changed_paths: set[str] = set()
     changed_titles: set[str] = set()
+    if connection.execute("SELECT 1 FROM schema_versions WHERE name='wiki_choices'").fetchone():
+        changed_titles.update(row[0] for row in connection.execute(
+            "SELECT name FROM wiki_merged_names WHERE page_id IN graph_dirty "
+            "AND library_id=(SELECT library_id FROM library_state WHERE id=1)"))
     removed: list[tuple[str]] = []
     names: list[tuple[str, str, str | None]] = []
     for page_id, old_path, old_title, rel_path, title, kind in connection.execute(
@@ -170,18 +214,23 @@ def _refresh_edges(connection: sqlite3.Connection, force: bool) -> None:
     connection.execute(
         "DELETE FROM edges WHERE src_kind='page' AND src_id IN graph_dirty AND dst_kind='page'"
     )
-    # Path wins over title, including a path to a study page. Several targets can resolve to
-    # the same page. Inserting in block order preserves the first citation for each edge kind.
+    # Path wins over title, including a path to a study page. A merged page answers to its old
+    # name. Keep the resolved target for every spelling, including text following a list.
+    redirects = {row["name"]: row["id"] for row in merged_names(connection)}
     connection.execute("""
-        WITH resolved AS MATERIALIZED (
-            SELECT r.source,r.kind,r.block_id,r.ordinal,
-                coalesce((SELECT page_id FROM graph_names WHERE path=r.target),
-                         (SELECT min(page_id) FROM graph_names WHERE title_key=r.title_key
-                          HAVING count(*)=1)) AS destination
-            FROM graph_dirty d CROSS JOIN graph_refs r ON r.source=d.page_id
-        )
+        WITH aliases AS MATERIALIZED (SELECT key,value FROM json_each(?))
+        UPDATE graph_refs AS r SET destination=coalesce(
+            (SELECT page_id FROM graph_names WHERE path=r.target),
+            (SELECT min(page_id) FROM graph_names WHERE title_key=r.title_key HAVING count(*)=1),
+            (SELECT value FROM aliases WHERE key=r.title_key AND r.target NOT LIKE 'Materials/%')
+        ) WHERE source IN graph_dirty
+    """, (json.dumps(redirects),))
+    # Several targets can resolve to the same page. Inserting in block order keeps the first
+    # citation for each edge kind, even if it is a navigation list.
+    connection.execute("""
         INSERT OR IGNORE INTO edges(src_kind,src_id,dst_kind,dst_id,kind,page_id,block_id)
-        SELECT 'page',source,'page',destination,kind,source,block_id FROM resolved
+        SELECT 'page',source,'page',destination,CASE kind WHEN 'auto' THEN 'link' ELSE kind END,
+               source,block_id FROM graph_dirty d CROSS JOIN graph_refs r ON r.source=d.page_id
         WHERE destination<>source ORDER BY ordinal
     """)
     connection.execute("DELETE FROM graph_dirty")
@@ -192,6 +241,26 @@ class GraphIndex:
         self.db = db
         #: (the connection's change counter, the signature computed at it).
         self._computed: tuple[int, str] | None = None
+        self._sheet: tuple[int, bytes] | None = None
+
+    def sheet_signature(self) -> bytes:
+        """Display-only metadata must never invalidate the background connection search."""
+        with self.db.read() as connection:
+            counter = connection.total_changes
+            if self._sheet is not None and self._sheet[0] == counter:
+                return self._sheet[1]
+            digest = hashlib.sha256()
+            for query in (
+                "SELECT id,name FROM folders ORDER BY id",
+                "SELECT page_id,material_id FROM page_sources ORDER BY rowid",
+                "SELECT m.id,m.folder_id,m.title,a.id,a.name FROM materials m "
+                "LEFT JOIN explore_area_materials am ON am.material_id=m.id "
+                "LEFT JOIN explore_areas a ON a.id=am.area_id AND a.level='custom' ORDER BY m.id",
+            ):
+                for row in connection.execute(query):
+                    digest.update(repr(tuple(row)).encode())
+            self._sheet = (counter, digest.digest())
+            return self._sheet[1]
 
     def signature(self) -> str:
         """Changes whenever any indexed page file changes.
@@ -268,16 +337,22 @@ class GraphIndex:
                 if kind not in ("deck", "test"):
                     key = name_key(label)
                     titles[key] = None if key in titles else item
+            redirects = {row["name"]: row["id"] for row in merged_names(connection)}
+            keys = [title, *(key for key, dst in redirects.items() if dst == page_id)]
             saved = connection.execute(
                 "SELECT source,target,title_key,kind,block_id,ordinal FROM graph_refs "
-                "WHERE source NOT IN graph_dirty AND (source=? OR target=? OR title_key=?)",
-                (page_id, path, title),
+                "WHERE source NOT IN graph_dirty AND (source=? OR target=? "
+                "OR title_key IN (SELECT value FROM json_each(?))) ORDER BY ordinal",
+                (page_id, path, json.dumps(keys)),
             )
             result: dict[tuple[str, str, str], Edge] = {}
             for source, target, key, role, block, _ in chain(saved, _references(connection)):
                 dest = paths.get(target) or titles.get(key)
+                if not dest and not target.startswith("Materials/"):
+                    dest = redirects.get(key)
                 if dest and source != dest and page_id in (source, dest):
-                    result.setdefault((source, dest, role), Edge(source, dest, role, source, block))
+                    kind = "link" if role == "auto" else role
+                    result.setdefault((source, dest, kind), Edge(source, dest, kind, source, block))
             return [result[key] for key in sorted(result)]
 
     def graph(self, folder_id: str | None = None, *, page_id: str | None = None) -> Graph:
@@ -299,20 +374,33 @@ class GraphIndex:
         """Skip the citation columns, per-edge models and cross-folder checks for the canvas."""
         degree: dict[str, set[str]] = defaultdict(set)
         pairs: list[list[int]] = []
+        lines: list[str] = []
         with self._snapshot() as connection:
             incident = self.incident(page_id) if page_id is not None else []
             pages, folders = _pages(connection, folder_id, page_id, incident)
             positions = {row["id"]: i for i, row in enumerate(pages)}
-            edges = ((e.source, e.target) for e in incident) if page_id is not None else connection.execute(
-                "SELECT src_id, dst_id FROM edges WHERE src_kind='page' AND dst_kind='page' "
-                "ORDER BY src_id, dst_id, kind"
-            )
-            for source, target in edges:
+            automatic = {(source, target) for source, target in connection.execute(
+                "SELECT source,destination FROM graph_refs "
+                "WHERE kind IN ('auto','link') AND destination IS NOT NULL "
+                "AND source IN (SELECT value FROM json_each(?)) "
+                "GROUP BY source,destination HAVING max(kind='link')=0", (json.dumps(list(positions)),),
+            )}
+            if page_id is not None:
+                edges: Iterable[tuple[str, str, str]] = ((e.source, e.target, e.kind) for e in incident)
+            else:
+                edges = connection.execute(
+                    "SELECT src_id, dst_id, kind FROM edges WHERE src_kind='page' AND dst_kind='page' "
+                    "ORDER BY src_id, dst_id, kind"
+                )
+            for source, target, kind in edges:
                 if source in positions and target in positions:
                     pairs.append([positions[source], positions[target]])
+                    link = "a" if (source, target) in automatic else "t"
+                    lines.append("c" if kind == "connection" else link)
                     degree[source].add(target)
                     degree[target].add(source)
-        return CompactGraph(_nodes(pages, folders, degree), pairs)
+            nodes = _nodes(pages, folders, degree)
+            return _sheet_columns(connection, nodes, positions, folder_id, pairs, lines)
 
     def neighbours(self, page_id: str) -> tuple[list[str], list[str]]:
         """(related, mentioned_in): pages it links/connects to; pages linking here that aren't related."""

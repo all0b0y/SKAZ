@@ -86,6 +86,25 @@ class CorrectionStore:
             write_atomic(self.path(material_id), dump_json(data.model_dump(mode="json")))
             self.index(material_id, data)
 
+    def resume_answers(self, material_id: str, revision: str) -> dict[int, str]:
+        with self.kb.db.write() as connection:
+            connection.execute("DELETE FROM recognition_answers WHERE material_id=? AND revision<>?",
+                               (material_id, revision))
+            return dict(connection.execute(
+                "SELECT part, response FROM recognition_answers WHERE material_id=? AND revision=?",
+                (material_id, revision)))
+
+    def keep_answer(self, material_id: str, revision: str, part: int, response: str) -> None:
+        with self.kb.db.write() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO recognition_answers(material_id, revision, part, response) "
+                "SELECT id, ?, ?, ? FROM materials WHERE id=?", (revision, part, response, material_id))
+
+    def clear_answers(self, material_id: str, revision: str) -> None:
+        with self.kb.db.write() as connection:
+            connection.execute("DELETE FROM recognition_answers WHERE material_id=? AND revision=?",
+                               (material_id, revision))
+
     def index(self, material_id: str, data: CorrectionsFile | None) -> None:
         with self.kb.db.write_rebuildable() as connection:
             connection.execute("DELETE FROM corrections WHERE material_id = ?", (material_id,))

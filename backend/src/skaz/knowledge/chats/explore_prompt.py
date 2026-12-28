@@ -10,10 +10,10 @@ from typing import Literal
 
 from ..agents.library_reads import MAX_LIBRARY_READS
 from ..ingest.checks import MIN_QUOTE_CHARS
-from .context import _BB_ME, _FOUND_EVIDENCE, _LANGUAGE_HINT, _PLAIN_WORDS, BB_DATA_TRUST, BB_MEMORY
+from .context import _BB_ME, _FOUND_EVIDENCE, _LANGUAGE_HINT, _PLAIN_WORDS, BB_DATA_TRUST, memory_rules
 
 ExploreRole = Literal["specialist", "main"]
-EXPLORE_VERSION = "explore-v5"
+EXPLORE_VERSION = "explore-v7"
 
 _WHAT_WAS_READ: dict[ExploreRole, str] = {
     "specialist": "For each claim about a paper say which paper it is and whether you read its full text or "
@@ -26,7 +26,8 @@ _WHAT_WAS_READ: dict[ExploreRole, str] = {
 def explore_reply_check(role: ExploreRole) -> str:
     return f"""\
 <reply_check>
-Answer only the latest user message, in its language. {_WHAT_WAS_READ[role]} \
+Answer only the latest user message. Use the language explicitly requested, then the chosen answer \
+language for this turn, then the language of the question. {_WHAT_WAS_READ[role]} \
 Keep what the paper says apart from your own conclusion. Attach citation tokens (⟦m:id:seg|quote⟧, \
 ⟦p:page_id⟧) to claims from the library, or begin with ⟦knowledge⟧ for own-knowledge answers. Never name \
 SKAZ's tools or describe calls to them. Stop once the request is satisfied.
@@ -252,11 +253,12 @@ def explore_instructions(role: ExploreRole, wiki_language: str | None, *, planne
         _SPECIALIST_SCOPE if specialist else _MAIN_SCOPE.format(history=_MAIN_HISTORY if has_history else ""),
         _TOOLS.format(planner=planner, max_reads=MAX_LIBRARY_READS, found_evidence=_FOUND_EVIDENCE),
         _BB_ME if has_me else "",
-        BB_MEMORY if has_memory else "",
+        memory_rules(has_history and not specialist) if has_memory else "",
         _EVIDENCE.format(min_quote=MIN_QUOTE_CHARS),
         _DRAWINGS,
         _PLAIN_WORDS,
-        f"<language>\nAnswer in the language of the user's question{hint}. Be concise and concrete.\n"
+        f"<language>\nUse the requested language, then the chosen answer language, then the "
+        f"language of the user's question{hint}. Be concise and concrete.\n"
         "</language>",
     ]
     return "\n\n".join(section for section in sections if section)

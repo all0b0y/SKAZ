@@ -9,7 +9,12 @@ const KIND = {fact:'Fact', rule:'How to answer', plan:'Plan', habit:'Habit'} as 
 const CHANGE = {merged:'Repeated', replaced:'Out of date', erased:'Not needed', habit:'New habit'} as const;
 const day = (value: string) => formatDate(new Date(value), {month:'short', day:'numeric', year:'numeric'});
 
-export const useMemory = () => useData(KEY, () => get<KbMemory>(PATH));
+export const useMemory = () => useData(KEY, () => get<KbMemory & {next_try_at?: unknown}>(PATH));
+function retryTime(value: unknown) {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d/u.test(value)) {return;}
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleTimeString('en-GB', {hour:'2-digit', minute:'2-digit'}) : undefined;
+}
 export const refreshMemory = () => invalidate(KEY);
 
 /** Separate from the entries above: SKAZ notes this itself, and the user only corrects it. */
@@ -90,13 +95,14 @@ export function Memory() {
   useProgress(!!data?.enabled && data.waiting > 0, memory.reload, 60_000);
   if (!data) {return <Failure {...memory}/>;}
   const { facts, waiting } = data;
+  const next = retryTime(data.next_try_at);
   const toggle = (key: string) => setOpen(now => now === key ? '' : key);
   const state = [`${data.episodes} ${data.episodes === 1 ? 'chat' : 'chats'} read`, waiting && `${waiting} waiting`]
     .filter(Boolean).join(' · ');
   return <div className={data.enabled ? undefined : 's51-meg is-off'}>
     <section className="set-g">
       <div className="s51-pv__h"><h3 className="set-grp">From your chats</h3><span className="t-meta">{state}</span></div>
-      {data.enabled && data.problem && <p className="s51-sub" role="status">Reading is paused: {data.problem} SKAZ tries again within an hour.</p>}
+      {data.enabled && data.problem && <p className="s51-sub" role="status">Reading is paused: {data.problem} SKAZ tries again {next ? 'at ' + next : 'within an hour'}.</p>}
       {facts.length ? <div className="set-list">
         {facts.slice(0, all ? undefined : SHOWN).map(fact => <Remembered key={fact.id} fact={fact}
           open={open === `fact-${fact.id}`} onOpen={() => toggle(`fact-${fact.id}`)}/>)}

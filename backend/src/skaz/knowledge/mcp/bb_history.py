@@ -46,7 +46,8 @@ log = logging.getLogger(__name__)
 _DESCRIPTION = f"""\
 Look up the user's earlier chats: what they asked, what was answered and when. Use it when the user refers \
 to an earlier conversation ("as we discussed", "last week", "помнишь", "в прошлый раз") or asks what was \
-already covered. The current chat is not in it.
+already covered. The current chat is not in it. In chats and exchanges, same_talk = 1 marks earlier parts \
+of this very conversation. Only same_talk = 0 refers to other chats.
 
 One read-only SQLite SELECT over four tables:
 - {TABLES[0]}: SKAZ's notes, a line for every chat. day is 'YYYY-MM-DD', wanted is how the user asked to be \
@@ -97,7 +98,8 @@ def chat_history_tool(kb: KnowledgeService, turn: Callable[[str], RunRef | None]
                     max_output_bytes=_MAX_BYTES, untrusted_result=True, user_file=True)
 
 
-def turn_memory(bindings: BbChatBindings, memory: ChatMemory, request: BbCompose, me: str | None) -> str:
+def turn_memory(bindings: BbChatBindings, memory: ChatMemory, request: BbCompose, me: str | None,
+                include: Callable[[str], bool]) -> str:
     """What SKAZ remembers, for one question. A chat with chosen sources gets nothing from other chats.
     The specialist of a topic learns who the user is, not what was discussed elsewhere."""
     with bindings.kb.db.read() as connection:
@@ -105,7 +107,7 @@ def turn_memory(bindings: BbChatBindings, memory: ChatMemory, request: BbCompose
     if bound.sources is not None:
         return ""
     return memory.block(request.chat_id, request.input.text, known=me or "",
-                        cases=bound.binding.scope.kind != "topic")
+                        cases=bound.binding.scope.kind != "topic", include=include)
 
 
 def _keep(bindings: BbChatBindings, chat_id: str, sources: SourceScope | None,
@@ -133,10 +135,10 @@ def keep_answer(bindings: BbChatBindings, request: BbComplete) -> None:
         log.warning("Could not keep an answer for later chats: %s", type(error).__name__)
 
 
-def open_chats(bindings: BbChatBindings) -> BbOpenChats:
+def open_chats(bindings: BbChatBindings, skip: int = 0) -> BbOpenChats:
     library_id = bindings.kb.require().library_id
     with bindings.kb.db.read() as connection:
-        rows = chats_without_answers(connection, library_id, CHATS_PER_READ)
+        rows = chats_without_answers(connection, library_id, CHATS_PER_READ, skip)
     return BbOpenChats(chats=[BbOpenChat(chat_id=row.chat_id, request_ids=list(row.request_ids),
                                          whole=row.whole) for row in rows])
 
@@ -147,9 +149,10 @@ def fill_history(bindings: BbChatBindings, request: BbHistory) -> None:
     with bindings.kb.db.write() as connection:
         for item in request.answers:
             if item.question and item.asked_at:
+                note = from_agent(connection, request.chat_id, item.question)
                 record_question(connection, request.chat_id, item.request_id,
-                                item.asked_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), item.question,
-                                remember=not from_agent(connection, request.chat_id, item.question))
+                                item.asked_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "" if note else item.question, remember=not note)
     _keep(bindings, request.chat_id, sources,
           [(item.request_id, item.text) for item in request.answers if item.text],
           whole_chat=not request.partial)

@@ -965,7 +965,7 @@ def _promote_single_root(raw: dict[str, dict[str, Any]]) -> None:
                 t["child"] for t in data["tabs"] if isinstance(t, dict) and isinstance(t.get("child"), str)
             ]
         referenced.update(child_ids)
-        if comp in _CONTAINERS and any(c in raw for c in child_ids):
+        if isinstance(comp, str) and comp in _CONTAINERS and any(c in raw for c in child_ids):
             candidates.append(cid)
     roots = [cid for cid in candidates if cid not in referenced]
     if len(roots) != 1:
@@ -1002,6 +1002,43 @@ def _salvage_shapes(items: list[Any], path: str, dropped: list[str], depth: int 
         except ValidationError:
             dropped.append(here)
     return kept
+
+
+def _unknown_names(node: Any, model: Mapping[str, Any]) -> set[str]:
+    """Resolve the variables of checked expressions against the final model, including later updates."""
+    missing: set[str] = set()
+
+    def check(expr: Any, local: set[str]) -> None:
+        if not isinstance(expr, str) or not expr.strip():
+            return
+        for name in canvas_expr.validate_expr(expr) - local:
+            if name in model:
+                continue
+            value: Any = model
+            for key in name.split("."):
+                if not isinstance(value, Mapping) or key not in value:
+                    missing.add(name)
+                    break
+                value = value[key]
+
+    if isinstance(node, list):
+        for child in node:
+            missing.update(_unknown_names(child, model))
+    elif isinstance(node, dict):
+        if node.get("component") == "Chart":
+            for series in node["series"]:
+                check(series.get("expr"), {"x"})
+        if node.get("shape") == "curve":
+            for key in ("xExpr", "yExpr"):
+                check(node[key], {"t"})
+        if node.get("@call") in ("calc", "when"):
+            args = node["args"]
+            key = "expr" if node["@call"] == "calc" else "cond"
+            check(args.get(key), set(args) - {key})
+        children = node["args"] if "@call" in node and isinstance(node.get("args"), dict) else node
+        for child in children.values():
+            missing.update(_unknown_names(child, model))
+    return missing
 
 
 def build(payload: str, issues: list[str] | None = None) -> tuple[KbCanvasBlock, int]:
@@ -1041,6 +1078,14 @@ def build(payload: str, issues: list[str] | None = None) -> tuple[KbCanvasBlock,
                 details.append(f"{cid}: Text exceeds 4000 characters")
             if cid == ROOT:
                 root_error = describe(error).replace("Invalid block data", "The root component is invalid")
+    for cid, component in list(valid.items()):
+        unknown = _unknown_names(component.model_dump(mode="json", by_alias=True), data_model)
+        if unknown:
+            del valid[cid]
+            detail = f"{cid}: Unknown name {', '.join(sorted(unknown))}"
+            details.append(detail)
+            if cid == ROOT:
+                root_error = detail
     if ROOT not in valid:
         raise BlockError(root_error or "The root component is invalid.")
 
@@ -1174,8 +1219,9 @@ def markdown(block: KbCanvasBlock) -> list[str]:
         elif isinstance(component, KbCanvasChoice):
             lbl = _eval_str(component.label, dm) if component.label is not None else "Choice"
             cur = _eval_str(component.value, dm)
+            shown = next((o.label for o in component.options if o.value == cur), cur)
             opts = ", ".join(o.label for o in component.options)
-            put(f"- {md.text(lbl)}: {md.text(cur) or md.text(component.options[0].label)} [{md.text(opts)}]")
+            put(f"- {md.text(lbl)}: {md.text(shown)} [{md.text(opts)}]")
         elif isinstance(component, KbCanvasToggle):
             lbl = _eval_str(component.label, dm)
             cur = bool(_eval(component.value, dm))

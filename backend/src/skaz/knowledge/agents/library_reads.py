@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .tools import ToolContext
 
 LIBRARY_READS = frozenset({
     "skaz_search", "skaz_grep", "skaz_neighbors", "skaz_wiki_index", "skaz_read_page",
@@ -23,12 +27,13 @@ class LibraryReads:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._counts: dict[str, int] = {}
-        self.persistent: Callable[[str], Awaitable[int | None]] | None = None
+        self.persistent: Callable[[ToolContext], Awaitable[int | None]] | None = None
 
-    async def reserve(self, run_id: str) -> int | None:
+    async def reserve(self, context: ToolContext) -> int | None:
         """Reserve before dispatch. Return the ordinal, 0 if full, None if access ended."""
         if self.persistent is not None:
-            return await self.persistent(run_id)
+            return await self.persistent(context)
+        run_id = context.run_id
         with self._lock:
             count = self._counts.get(run_id, 0)
             if count >= MAX_LIBRARY_READS:

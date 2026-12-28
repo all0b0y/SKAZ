@@ -1,9 +1,11 @@
 import type { BbChatCursor, BbChatMessage, BbChatRequest, BbChatResponse } from '../../frontend/src/api/bbChat';
-import type { KbChatExport, KbMessage, KbSavedAnalysis } from '../../frontend/src/api/kb/types.gen';
+import type { KbChatExport, KbMessage, KbQuote, KbSavedAnalysis } from '../../frontend/src/api/kb/types.gen';
 import { mergeBbChatMessages } from '../../frontend/src/kb/api/bbChatClient';
 import { finalMessage } from '../../frontend/src/api/bbPresentation';
 import { canvasTurnId } from '../../frontend/src/api/bbCanvas';
 import { asTurns } from '../../frontend/src/api/bbTurns';
+import { planQuestion } from '../../frontend/src/api/bbPlan';
+import { BbBackendError } from './backend';
 import type { BbBackend } from './backend';
 import type { BbSession } from './bootstrap';
 import type { BbChatBinding, BbChatTuple } from './chatBindings';
@@ -11,8 +13,12 @@ import { presentationId } from './chatTimeline';
 import { historicalId } from './chatContinuation';
 
 type ContentRequest = Extract<BbChatRequest, { op: 'saveAnswer' | 'saveChat' | 'export' }>;
-type Dispatch = (request: BbChatRequest) => Promise<BbChatResponse>;
-interface Projection { message_id: string; role: 'user' | 'assistant'; text: string; created_at: string; reply_to?: string }
+export interface ContentRead { binding: BbChatBinding; exporting: boolean }
+export type ContentDispatch = (request: BbChatRequest, read?: ContentRead) => Promise<BbChatResponse>;
+interface Projection {
+  message_id: string; role: 'user' | 'assistant'; text: string; created_at: string; reply_to?: string;
+  quotes?: Array<KbQuote>; files?: Array<string>; state?: Exclude<BbChatMessage['state'], 'streaming'>;
+}
 interface VerifiedExport extends KbChatExport { scope_revision: string }
 export type BbExportProjection = BbChatTuple & { file_name: string; markdown: string; scope_revision: string };
 export interface BbContentRuntime {
@@ -30,8 +36,10 @@ function exportPart(part: KbMessage['parts'][number]) {
   return '';
 }
 
-function project(message: BbChatMessage): Projection | undefined {
-  if ((message.role !== 'user' && message.role !== 'assistant') || (message.role === 'assistant' && message.state !== 'done')) { return; }
+function project(message: BbChatMessage, exporting: boolean): Projection | undefined {
+  if (message.role !== 'user' && message.role !== 'assistant') {return;}
+  if (message.role === 'assistant' && (message.bbAssistant?.withheld || message.state === 'streaming' ||
+    (!exporting && message.state !== 'done'))) {return;}
   const starts = new Set(message.bbAssistant?.fragments.map((fragment) => fragment.partStart));
   // Two messages of one turn are two paragraphs, as on the screen.
   let text = message.parts.reduce((all, part, index) => {
@@ -43,20 +51,27 @@ function project(message: BbChatMessage): Projection | undefined {
     if (message.bbInputUnavailable) {text = '[Message details unavailable]';}
     else if (message.input?.text.trim()) {text = message.input.text;}
     else if (count) {text = '[' + count + (count === 1 ? ' attachment]' : ' attachments]');}
+    if (!message.bbPlanNote) {text = planQuestion(text).text;}
   }
-  if (!text.trim()) { return; }
-  return { message_id: message.id, role: message.role, text, created_at: message.created_at };
+  const line: Projection = { message_id: message.id, role: message.role, text, created_at: message.created_at };
+  if (exporting && message.role === 'user' && !message.bbInputUnavailable) {
+    if (message.input?.quotes.length) {line.quotes = message.input.quotes;}
+    if (message.bbFiles?.length) {line.files = message.bbFiles.map(file => file.name);}
+  }
+  if (exporting && message.role === 'assistant' && message.state !== 'streaming') {line.state = message.state;}
+  if (!text.trim() && !line.quotes?.length && !line.files?.length && (!line.state || line.state === 'done')) {return;}
+  return line;
 }
 
 /** Obtain the selected text from the bound SDK timeline. The renderer chooses IDs only. */
 export async function bbChatContent(
-  request: ContentRequest, dispatch: Dispatch, backend: BbBackend, bootstrap: BbContentRuntime,
-  receiveExport?: (projection: BbExportProjection) => void,
+  request: ContentRequest, dispatch: ContentDispatch, backend: BbBackend, bootstrap: BbContentRuntime,
+  receiveExport?: (projection: BbExportProjection) => void, binding?: BbChatBinding,
 ): Promise<BbChatResponse> {
   const session = bootstrap.getSession();
   if (!session) { return failure('The chat engine is still starting.'); }
   try {
-    const row = await backend.request<BbChatBinding>('GET', `/kb/internal/bb/bindings/${request.chatId}`);
+    const row = binding ?? await backend.request<BbChatBinding>('GET', `/kb/internal/bb/bindings/${request.chatId}`);
     if (row.library_id !== session.libraryId || row.project_id !== session.projectId || row.host_id !== session.hostId
       || row.chat_id !== request.chatId) { return failure('This conversation belongs to another library.'); }
     const pages: Array<Array<KbMessage>> = [];
@@ -66,7 +81,7 @@ export async function bbChatContent(
     let before: BbChatCursor | undefined;
     do {
       if (bootstrap.getSession() !== session) { return failure('The active library changed.'); }
-      const page = await dispatch({ op: 'snapshot', chatId: request.chatId, before });
+      const page = await dispatch({ op: 'snapshot', chatId: request.chatId, before }, {binding:row, exporting:request.op === 'export'});
       if (page.kind === 'error') { return page; }
       if (page.kind !== 'snapshot' || page.chat.id !== request.chatId) { return failure('Couldn’t confirm this conversation.'); }
       pages.push(page.chat.messages);
@@ -88,11 +103,11 @@ export async function bbChatContent(
     const aliases = new Map<string, Array<string>>();
     const canvasTurns: Array<{chatId: string; turnId: string}> = [];
     for (const turn of asTurns(rows)) {
-      const question = turn.question && project(turn.question);
+      const question = turn.question && project(turn.question, request.op === 'export');
       if (question) {messages.push(question);}
       for (const entry of turn.answers) {
         const message = finalMessage(entry);
-        const line = project(message);
+        const line = project(message, request.op === 'export');
         if (!line) {continue;}
         if (message.bbAssistant?.beforePartial) { return failure('Couldn’t verify the full answer. Open the chat and try again.'); }
         if (question) {line.reply_to = question.message_id;}
@@ -150,5 +165,11 @@ export async function bbChatContent(
     }
     const page = await backend.request<KbSavedAnalysis>('POST', request.op === 'saveAnswer' ? '/kb/internal/bb/save-answer' : '/kb/internal/bb/save-chat', body);
     return { kind: 'saved', page };
-  } catch { return failure('Couldn’t read or save this conversation.'); }
+  } catch (error) {
+    if (request.op !== 'export' && error instanceof BbBackendError && error.reason?.trim()) {
+      return {kind:'error', code:error.code ?? 'BB_CONTENT_UNAVAILABLE',
+        message:error.code ? error.reason + ' (' + error.code + ')' : error.reason};
+    }
+    return failure('Couldn’t read or save this conversation.');
+  }
 }

@@ -9,12 +9,14 @@ from dataclasses import dataclass
 
 from ..agents.context_parts import ContextKind
 from ..agents.prompting import untrusted_block
+from ..chats.context import recent_minutes
 from ..permissions.source_scope import SourceScope
 from ..research.collect import Evidence, collect
 from ..research.intent import ResearchPlan, plan
 from ..research.stages import enabled
 from ..research.tables import Result, survey, verify
 from .bb_bindings import BbBindingConflict, BbChatBindings
+from .bb_delivery import Delivery
 from .bb_explore import explore_scope
 from .bb_models import BbCompose
 
@@ -62,7 +64,7 @@ class Preparation:
                     "missing": result.omitted,
                     "take": result.take,
                     "limits": result.facts()["targets"],
-                    "percentile": result.percentile,
+                    "percentile": float(result.percentile),
                     "ties": result.ties,
                     "prices": [str(n) for n in result.numbers[: result.take]]
                     if result.statistic == "mean" and result.take <= 12
@@ -89,7 +91,8 @@ class Preparation:
             and not re.search("средн|average|mean", self.task.question, re.I)
         )
 
-    def instructions(self, checked: bool, *, source_chars: Counter[ContextKind] | None = None) -> str:
+    def instructions(self, checked: bool, *, delivery: Delivery | None = None,
+                     source_chars: Counter[ContextKind] | None = None) -> str:
         parts = []
         if self.evidence.failed or self.evidence.partial:
             parts.append("The first local pass is incomplete. Do not claim exhaustive coverage.")
@@ -111,6 +114,12 @@ class Preparation:
                     source_chars["wiki" if wiki else "materials"] += len(facts)
             else:
                 parts.append("Independent arithmetic check failed. Do not publish an unverified statistic.")
+        elif self.task.exhaustive and self.evidence.passages:
+            parts.append(
+                "No checked table result. The data could not establish a comparable sample for all "
+                "requested conditions or a definite calculation method and rank. Check each condition "
+                "against the rows. Do not substitute a different sample or guess a number."
+            )
         if self.task.independent:
             parts.append(
                 "Distinguish evidence from speculation. Account for contrary or missing evidence. "
@@ -125,14 +134,22 @@ class Preparation:
             )
         if not self.selected:
             note = self.evidence.note(source_chars=source_chars)
+            if note and delivery:
+                shown = delivery.block("research", note, same=(
+                    "The same local excerpts were found. Use the earlier passages and cite their sources."
+                ))
+                if shown != note and source_chars is not None:
+                    source_chars.clear()
+                note = shown
             if note:
                 parts.append(note)
         return "\n\n".join(parts)
 
-    async def render(self, *, source_chars: Counter[ContextKind] | None = None) -> tuple[str, str]:
+    async def render(self, *, delivery: Delivery | None = None,
+                     source_chars: Counter[ContextKind] | None = None) -> tuple[str, str]:
         checked = self.calculation is not None and enabled("VERIFY") and await verify(self.calculation)
         checked, marker = self._receipt(checked)
-        return self.instructions(checked, source_chars=source_chars), marker
+        return self.instructions(checked, source_chars=source_chars, delivery=delivery), marker
 
     def question(self) -> str | None:
         if self.calculation and _PRICE_CLAIM.fullmatch(self.task.claim):
@@ -176,6 +193,10 @@ def prepare(bindings: BbChatBindings, request: BbCompose) -> Preparation | None:
         return None
     with bindings.kb.db.read() as conn:
         bound = bindings.resolve(conn, request)
+    # The recording excerpt already answers an explicit time window. A second, unbounded
+    # keyword pass over the same session would reintroduce speech outside it.
+    if not refs and bound.binding.scope.kind == "session" and recent_minutes(msg.text) is not None:
+        return None
     scope = bound.sources
     if refs:
         if scope and any(not scope.allows(k) for k in refs):

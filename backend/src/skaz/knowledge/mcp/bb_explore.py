@@ -8,10 +8,7 @@ with topics. Neither has the web, connected apps, files, skills or wiki edits.
 """
 from __future__ import annotations
 
-import hashlib
 import json
-import threading
-from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
 from pydantic import TypeAdapter
@@ -29,8 +26,8 @@ from ..explore.resume import where_stopped
 from ..explore.topic_rules import live_topic
 from ..explore.watch_store import WatchStore
 from ..explore.watching import report_view
-from ..memory.recall import AGAIN_AFTER, turns_before
 from ..service import KnowledgeService
+from .bb_delivery import Delivery
 from .bb_models import BbCompose, BindingScope, ExploreSources, TopicSources
 
 if TYPE_CHECKING:
@@ -45,7 +42,6 @@ EXPLORE_TOOLS = (SPECIALIST_TOOLS | MAIN_TOOLS) - frozenset(TOOL_NAMES)
 TURN_PAPERS = 12
 TURN_TOPICS = 20
 TURN_STEPS = 8
-KEPT_CHATS = 256
 
 _SPECIALIST = "The topic of this conversation, as SKAZ keeps it now."
 _MAIN = "The user's topics, as SKAZ keeps them now."
@@ -83,11 +79,8 @@ class ExploreTurns:
     def __init__(self, desk: TopicDesk, calls: CallStore) -> None:
         self.desk = desk
         self.calls = calls
-        self._lock = threading.Lock()
-        #: chat id → (what was sent, with which message).
-        self._sent: OrderedDict[str, tuple[str, str]] = OrderedDict()
 
-    def block(self, request: BbCompose) -> str:
+    def block(self, request: BbCompose, delivery: Delivery) -> str:
         scope = explore_scope(self.desk.kb, request.chat_id)
         if scope is None:
             return ""
@@ -98,7 +91,7 @@ class ExploreTurns:
             return ""
         handed = _FROM_AGENT if isinstance(scope, TopicSources) and self._handed(request) else ""
         return "\n\n".join(filter(None, (
-            self._kept(request, scope, header, body), self._steps(scope), self._paper(request, scope),
+            self._kept(delivery, scope, header, body), self._steps(scope), self._paper(request, scope),
             handed)))
 
     def _handed(self, request: BbCompose) -> bool:
@@ -117,20 +110,13 @@ class ExploreTurns:
         body = {"stopped_at": stopped, "your_steps": steps}
         return f"{_STEPS}\n{untrusted_block('explore steps', json.dumps(body, ensure_ascii=False, indent=1))}"
 
-    def _kept(self, request: BbCompose, scope: TopicSources | ExploreSources, header: str,
+    @staticmethod
+    def _kept(delivery: Delivery, scope: TopicSources | ExploreSources, header: str,
               body: dict[str, Any]) -> str:
         text = json.dumps(body, ensure_ascii=False, indent=1)
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        if self._has(request, digest):
-            what = "the topic and its dossier" if isinstance(scope, TopicSources) else "the topics"
-            return _SAME.format(what=what)
-        if request.request_id:
-            with self._lock:
-                self._sent[request.chat_id] = digest, request.request_id
-                self._sent.move_to_end(request.chat_id)
-                if len(self._sent) > KEPT_CHATS:
-                    self._sent.popitem(last=False)
-        return f"{header}\n{untrusted_block('explore topics', text)}"
+        what = "the topic and its dossier" if isinstance(scope, TopicSources) else "the topics"
+        block = f"{header}\n{untrusted_block('explore topics', text)}"
+        return delivery.block("topics", block, same=_SAME.format(what=what))
 
     def _paper(self, request: BbCompose, scope: TopicSources | ExploreSources) -> str:
         """The paper that "this" means goes with every message: it changes without a word in the chat."""
@@ -152,18 +138,6 @@ class ExploreTurns:
             return None
         last = max(own, key=lambda paper: paper.brought_at or paper.created_at)
         return next(paper for paper in own if (paper.run_id, paper.portion) == (last.run_id, last.portion))
-
-    def _has(self, request: BbCompose, digest: str) -> bool:
-        """Whether the agent already holds this state. A message that never left does not count."""
-        with self._lock:
-            sent = self._sent.get(request.chat_id)
-        if sent is None or sent[0] != digest:
-            return False
-        with self.desk.kb.db.read() as connection:
-            left = connection.execute(
-                "SELECT 1 FROM bb_chat_turn_inputs WHERE chat_id = ? AND request_id = ?"
-                " AND dispatched_at IS NOT NULL", (request.chat_id, sent[1])).fetchone()
-            return left is not None and turns_before(connection, request.chat_id) % AGAIN_AFTER != 0
 
     def _topic(self, topic_id: str) -> tuple[str, dict[str, Any]]:
         page = self.desk.page(topic_id)

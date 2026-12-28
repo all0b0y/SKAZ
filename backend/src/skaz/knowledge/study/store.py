@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Literal, cast
 
+from ..permissions.store import RunRef
 from ..store.database import KnowledgeDatabase
 from .scheduling import CardState, load_fsrs
 
@@ -183,6 +184,14 @@ class StudyStore:
                     block.updated_at,
                 ),
             )
+
+    def created(self, ref: RunRef, key: str) -> StudyBlock | None:
+        with self.db.read() as connection:
+            row = connection.execute(
+                "SELECT * FROM study_blocks WHERE chat_id=? AND message_id=? AND origin='agent' "
+                "AND json_extract(payload, '$.call_key')=? LIMIT 1", (ref.chat_id, ref.message_id, key),
+            ).fetchone()
+        return _block(row) if row else None
 
     def block(self, block_id: str) -> StudyBlock | None:
         with self.db.read() as connection:

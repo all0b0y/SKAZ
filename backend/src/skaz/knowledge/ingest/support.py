@@ -20,6 +20,7 @@ from ..agents.prompting import untrusted_block
 from ..decisions.ask import ask_layer, undecided_note
 from ..decisions.protocol import DecisionLayer, YesNoAnswer, YesNoQuestion
 from ..markdown.source import Fragment
+from ..markdown.text import normalize_text
 from .checks import CheckedBlock
 from .model import AnswerInvalid, parse_answer
 
@@ -94,12 +95,18 @@ def _window(text: str, quotes: Sequence[str], *, end: bool = False) -> str:
         return text
     spans: list[tuple[int, int]] = []
     apart: list[str] = []
-    for quote in quotes:
-        at = text.find(quote)
+    # Use the same text as quote_in_fragment. Without a stored offset, every occurrence
+    # matters: the first can be affirmative and the next one explicitly denied.
+    if quotes:
+        text = normalize_text(text)
+    for quote in dict.fromkeys(quotes):
+        needle = normalize_text(quote)
+        at = text.find(needle) if needle else -1
         if at < 0:
             apart.append(quote)
-        else:
-            spans.append((max(0, at - QUOTE_MARGIN), min(len(text), at + len(quote) + QUOTE_MARGIN)))
+        while at >= 0:
+            spans.append((max(0, at - QUOTE_MARGIN), min(len(text), at + len(needle) + QUOTE_MARGIN)))
+            at = text.find(needle, at + 1)
     merged: list[tuple[int, int]] = []
     if not spans and not apart:
         spans = [(len(text) - MAX_FRAGMENT_CHARS, len(text)) if end else (0, MAX_FRAGMENT_CHARS)]
@@ -205,9 +212,13 @@ async def judge(claims: Sequence[Claim], decisions: DecisionLayer | None, ask: A
             answered = parse_answer(text, SupportOut)
         except AnswerInvalid:
             continue
+        votes: dict[int, set[bool]] = {}
         for entry in answered.statements:
             if 1 <= entry.item <= len(batch):
-                verdicts[batch[entry.item - 1]] = entry.supported
+                votes.setdefault(entry.item, set()).add(entry.supported)
+        for item, given in votes.items():
+            if len(given) == 1:
+                verdicts[batch[item - 1]] = given.pop()
     return verdicts
 
 

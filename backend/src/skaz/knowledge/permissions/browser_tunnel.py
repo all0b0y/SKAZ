@@ -29,6 +29,7 @@ class BrowserFailure(StrEnum):
     PRIVATE = "private"
     UNREACHABLE = "unreachable"
     TIMEOUT = "timeout"
+    HUMAN_CHECK = "human_check"
 
     @property
     def message(self) -> str:
@@ -38,6 +39,9 @@ class BrowserFailure(StrEnum):
             return "Your VPN hides the address of this site. SKAZ can’t check that it is public."
         if self is BrowserFailure.PRIVATE:
             return "This site points to a private address. SKAZ didn’t open it."
+        if self is BrowserFailure.HUMAN_CHECK:
+            return ("The search site asks for a human check. SKAZ doesn’t pass such checks, and searching "
+                    "there again won’t help now. Search another site directly, such as Wikipedia.")
         return "The site didn’t answer. Try again."
 
 

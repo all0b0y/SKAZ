@@ -4,21 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sqlite3
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-from ...native_io import disk_call
+from ...native_io import disk_call, drain_on_cancel
 from ..chats.model import MessageInput
-from ..errors import KnowledgeError, NameRejected
+from ..errors import KnowledgeError, NameRejected, storage_failure
 from ..permissions.broker import PermissionBroker, Verdict
 from ..permissions.store import PermissionKind, RunRef
 from ..sources.service import SourceService
 from .consent import has_secret, secret_name, shown_source
 from .service import Check, Extensions, SkillChoice
+from .setup_links import SetupTurn
 from .skill_source import MAX_SKILL
 from .stdio import allowed_variable, command_line, package_of
-from .transport import address, local
+from .transport import connection_address, local
 
 T = TypeVar("T")
 
@@ -73,15 +75,17 @@ class Keys:
         for name, value in given.items():
             if not (allowed_variable(name) if package else
                     _HEADER.fullmatch(name) and name.lower() not in _OWN_HEADERS):
-                raise NameRejected(f"SKAZ does not let a connection change “{name[:80]}”.")
+                raise NameRejected("SKAZ does not let a connection change this header or variable.")
             if len(value) > 1000 or not value.isprintable():
-                raise NameRejected(f"The value of “{name}” is not valid.")
+                raise NameRejected("The setting value is not valid.")
             typed_here = value and not _FIELD.search(value) and secret_name(name)
             if typed_here or has_secret(_FIELD.sub("", value)):
                 raise NameRejected("Never pass a key yourself. Leave the value empty: the user types it on "
                                    "SKAZ's card.")
             values[name] = value or "{" + name + "}"
         fields = tuple(dict.fromkeys(found for value in values.values() for found in _FIELD.findall(value)))
+        if len(fields) > MAX_KEYS:
+            raise NameRejected("Too many fields for one connection.")
         return cls("env" if package else "headers", values, fields)
 
     def filled(self, typed: Mapping[str, str]) -> dict[str, dict[str, str]]:
@@ -112,7 +116,9 @@ class ChatInstall:
         given: Callable[[RunRef, str], bool] | None = None,
         named: Callable[[RunRef, str], bool] | None = None,
         answer_within_s: float | None = None,
+        setup_turn: Callable[[RunRef], SetupTurn] | None = None,
     ) -> None:
+        self.setup_turn = setup_turn
         self.given = given or self._users_own
         self.named = named or (lambda _ref, _package: False)
         self.extensions = extensions
@@ -135,8 +141,9 @@ class ChatInstall:
         self, ref: RunRef, kind: PermissionKind, title: str, preview: Mapping[str, Any],
     ) -> Verdict:
         try:
-            async with asyncio.timeout(self.answer_within_s):
-                return await self.permissions.request(ref, kind, page_id=None, title=title, preview=preview)
+            async with asyncio.timeout(self.answer_within_s) as deadline:
+                return await self.permissions.request(ref, kind, page_id=None, title=title, preview=preview,
+                                                      deadline=deadline)
         except TimeoutError:
             raise NameRejected("The user has not decided yet. Nothing was added. End the turn; "
                                "they can ask for it again.") from None
@@ -165,16 +172,23 @@ class ChatInstall:
             if asked is not None:
                 await self.permissions.settle(asked.permission.id, reason=error.message)
             raise
+        except (OSError, sqlite3.Error) as error:
+            reason = storage_failure(error)
+            if asked is not None:
+                await self.permissions.settle(asked.permission.id, reason=reason)
+            raise NameRejected(reason) from error
 
-    async def _done(self, asked: Verdict | None) -> None:
+    async def _save(self, asked: Verdict | None, ref: RunRef, checked: Check) -> dict[str, Any]:
+        item = await self._attempt(asked, ref, lambda: disk_call(self.extensions.save, checked))
         if asked is not None:
             await self.permissions.settle(asked.permission.id, applied=True)
+        return item
 
     async def connect(self, ref: RunRef, source: str, *, env: Mapping[str, str] | None = None,
                       headers: Mapping[str, str] | None = None) -> dict[str, Any]:
         """``source``: a server address or an ``npx``/``uvx`` command."""
         package = source.startswith(("npx ", "uvx "))
-        url = command_line(source) if package else address(source)
+        url = command_line(source) if package else connection_address(source)
         keys = Keys.of(env or {}, headers or {}, package=package)
         if known := await self._present("mcp", url):
             return known
@@ -183,8 +197,13 @@ class ChatInstall:
             raise NameRejected("This package was not named in the user's messages or on a page opened in "
                                "this answer. Open the page that describes it with skaz_web_read first.")
         # Nothing leaves this computer on the way to a local server. Its card is enough.
-        if not package and not local(url) and not await disk_call(self.given, ref, url):
-            raise NameRejected(NOT_GIVEN)
+        turn = None
+        if not package and not local(url):
+            if not await disk_call(self.given, ref, url):
+                raise NameRejected(NOT_GIVEN)
+            if self.setup_turn:
+                turn = await disk_call(self.setup_turn, ref)
+                await turn.check_site(url)
         trust = ("unverified" if package else "local" if local(url)
                  else "verified" if url in self.extensions.mcp_sources else "unverified")
         explicit = not package and requested(text, url, mcp=True)
@@ -201,7 +220,8 @@ class ChatInstall:
             if asked.status != "allowed":
                 return self._refused(asked)
         checked = await self._attempt(
-            asked, ref, lambda: self.extensions.check_server(url, keys.filled(typed)))
+            asked, ref,
+            lambda: self.extensions.check_server(url, keys.filled(typed), fields=typed, turn=turn))
         info = checked.details
         moved = info["recipient"] != url and info["trust"] == "unverified"
         if (not explicit and not warn_first) or moved:
@@ -212,8 +232,7 @@ class ChatInstall:
             })
             if asked.status != "allowed":
                 return self._refused(asked)
-        item = await self._attempt(asked, ref, lambda: disk_call(self.extensions.save, checked))
-        await self._done(asked)
+        item = await drain_on_cancel(self._save(asked, ref, checked))
         return {"status": "ok", "id": item["id"], "name": item["name"], "operations": len(item["tools"]),
                 "next": "Pass this id to skaz_mcp_list as connection_id to see the operations. They can be "
                         "called from the user's next message."}
@@ -241,7 +260,8 @@ class ChatInstall:
                 raise NameRejected(NOT_GIVEN)
             if known := await self._present("skill", url):
                 return known
-            found = await self.extensions.find_skill(url)
+            turn = await disk_call(self.setup_turn, ref) if self.setup_turn else None
+            found = await self.extensions.find_skill(url, turn=turn)
             if isinstance(found, SkillChoice):
                 return {"status": "choose", "skills": found.skills[:MAX_CHOICE], "count": len(found.skills),
                         "next": "Call skaz_skill_install with the url of the one the user wants."}
@@ -265,8 +285,7 @@ class ChatInstall:
             })
             if asked.status != "allowed":
                 return self._refused(asked)
-        item = await self._attempt(asked, ref, lambda: disk_call(self.extensions.save, found))
-        await self._done(asked)
+        item = await drain_on_cancel(self._save(asked, ref, found))
         return {"status": "ok", "id": item["id"], "name": item["name"], "files": item["files"][:MAX_CHOICE],
                 **({"left_out": about["left_out"]} if about.get("left_out") else {}),
                 **({"warning": about["warning"]} if about.get("warning") else {}),

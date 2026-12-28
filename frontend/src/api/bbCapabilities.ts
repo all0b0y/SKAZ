@@ -69,8 +69,9 @@ export interface BbWikiCard {
   action: 'create' | 'edit' | 'rename' | 'delete';
   newTitle: string | null;
   linkingPages: number;
-  changes: ReadonlyArray<{ op: 'add' | 'replace' | 'remove'; before: string | null; after: string | null }>;
-  /** Changes past the first twenty. */
+  changes: ReadonlyArray<{ op: 'add' | 'replace' | 'remove'; before: string | null; after: string | null;
+    citationsBefore?: number; citationsAfter?: number }>;
+  /** Changes omitted by an older server. */
   more: number;
 }
 
@@ -118,6 +119,15 @@ export interface BbSetupCard {
   fields?: ReadonlyArray<string>;
 }
 
+export interface BbSearchRules {
+  never: Array<string>;
+  only: Array<string>;
+  prefer: Array<string>;
+  origin: 'settings' | 'chat';
+  everywhere_once: boolean;
+  only_empty: boolean;
+}
+
 interface ProductRecord {
   /** Set in the renderer for decisions from earlier segments of a chat. */
   originChatId?: string;
@@ -137,7 +147,7 @@ interface ProductRecord {
   wiki?: BbWikiCard;
   webSearch?: Pick<KbWebSearchPart, 'query' | 'engine' | 'searcher' | 'science' | 'browser'>
     & Partial<Pick<KbWebSearchPart, 'links' | 'call_id'>>
-    & { requestedAt?: number; decidedAt?: number };
+    & { requestedAt?: number; decidedAt?: number; rules?: BbSearchRules; hidden?: Array<{site: string; count: number}> };
 }
 
 export type BbProductInteraction = ProductRecord & (
@@ -149,7 +159,13 @@ export type BbProductInteraction = ProductRecord & (
 export type BbProductAnswer = { op: 'product.answer'; chatId: string; interactionId: string } & (
   | { optionIndex: number; text?: never } | { text: string; optionIndex?: never });
 
-export type BbAnswerResult = { kind: 'ok' } | { kind: 'message'; text: string };
+export type BbAnswerResult = { kind: 'ok' } | { kind: 'message'; text: string; requestId?: string };
+
+export interface BbProductPage {
+  interactions: ReadonlyArray<BbProductInteraction>;
+  cursor?: number;
+  partial?: true;
+}
 
 export type BbCapabilityRequest =
   | { op: 'toolGrants.list'; chatId: string }
@@ -163,7 +179,7 @@ export type BbCapabilityRequest =
   | { op: 'skills.list'; chatId: string }
   | { op: 'skills.get'; chatId: string; skillId: string }
   | { op: 'skills.setEnabled'; chatId: string; skillId: string; enabled: boolean }
-  | { op: 'product.list'; chatId: string }
+  | { op: 'product.list'; chatId: string; since?: number }
   | { op: 'product.decide'; chatId: string; interactionId: string; decision: BbProductDecision; memoryScope?: BbMemoryScope;
     /** Only for a card with `setup.fields`. */
     values?: Readonly<Record<string, string>> }
@@ -178,5 +194,5 @@ export type BbCapabilityResponse =
   | { kind: 'usage'; usage: BbUsage }
   | { kind: 'skills'; skills: ReadonlyArray<BbSkill> }
   | { kind: 'skill'; content: string }
-  | { kind: 'product'; interactions: ReadonlyArray<BbProductInteraction> }
+  | ({ kind: 'product' } & BbProductPage)
   | BbAnswerResult;

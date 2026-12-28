@@ -30,6 +30,7 @@ class KbCallStatement(BaseModel):
 class KbCallRead(BaseModel):
     paper: KbTopicPaperRef
     full_text: bool
+    part: bool = False
 
 
 class KbCallAnswer(BaseModel):

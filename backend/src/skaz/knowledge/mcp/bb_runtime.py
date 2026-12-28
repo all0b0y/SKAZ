@@ -16,6 +16,7 @@ from ...native_io import disk_call
 from ..agents.context_parts import ContextKind, add_characters, record_context
 from ..agents.library_reads import MAX_LIBRARY_READS
 from ..agents.tools import (
+    SOURCE_FILTER,
     TOOL_NAMES,
     AsyncHandler,
     ResultNarrowing,
@@ -32,24 +33,27 @@ from ..me.prompt import EDIT_TOOL
 from ..permissions.ask_tool import ASK_TOOL
 from ..permissions.source_scope import Narrowing, SourceScope, refuse_args
 from ..permissions.store import RunRef
-from ..permissions.web_read import WEB_READ_TOOL
+from ..permissions.web_read import WEB_READ_TOOL, WebReadArgs
 from ..permissions.web_tool import WEB_TOOL
 from ..permissions.wiki_tools import WIKI_TOOL_NAMES
 from ..research.collect import Evidence
-from ..research.intent import SEARCH_FIELDS, UNFAMILIAR, Grounds, plan, vocabulary
+from ..research.intent import SEARCH_FIELDS, UNFAMILIAR, Grounds, ResearchPlan, plan, vocabulary
 from ..research.intent import refusal as search_refusal
 from ..service import KnowledgeService
 from ..skills import SKILL_READER
+from ..study.checks import Dropped
 from ..study.tools import BB_STUDY_TOOL_NAMES
+from .bb_adoptions import active_library_id
 from .bb_bindings import _ENGINES, BbBindingConflict, BbChatBindings, ResolvedBinding
 from .bb_calculation import CALCULATE, calculation_tool
-from .bb_explore import EXPLORE_TOOLS, MAIN_TOOLS, SPECIALIST_TOOLS, explore_scope
+from .bb_explore import EXPLORE_TOOLS, MAIN_TOOLS, SPECIALIST_TOOLS
 from .bb_files import READ_FILE, read_file_tool
 from .bb_history import CHAT_HISTORY, chat_history_tool, history_enabled
 from .bb_me import BbMeEdits
 from .bb_models import BbActivate, BbBinding, BbCheckDispatch, BbRevoke, BbThread
 from .bb_plan import PLAN, PLANNERS
-from .bb_setup_mode import SetupMode
+from .bb_setup_mode import SetupMode, SetupReadArgs
+from .bb_study_access import study_scope, visible_page
 from .bb_turns import cancel_input, guard_dispatch, materialize_profile
 from .server import McpServer, _bearer
 from .tokens import McpRunScope, McpTokens
@@ -77,6 +81,13 @@ class BbGrant:
 
 
 @dataclass(frozen=True)
+class ProductAccess:
+    run_id: str
+    message_id: str
+    sources: SourceScope | None
+
+
+@dataclass(frozen=True)
 class _Session:
     thread: BbThread
     activation_id: str
@@ -84,6 +95,7 @@ class _Session:
     grant: str = field(repr=False)
     dispatch_key: str = field(repr=False)
     instruction_characters: int = 0
+    message_id: str | None = None
 
 
 def _wall_time_ms() -> int:
@@ -103,6 +115,16 @@ def _strings(data: object) -> Iterator[str]:
         yield data
 
 
+@dataclass
+class _Turn:
+    key: tuple[object, ...]
+    binding: ResolvedBinding
+    ref: RunRef
+    given: KbMessageInput | None
+    earlier: list[str] | None = None
+    task: ResearchPlan | None = None
+
+
 class BbChatMcp:
     def __init__(self, kb: KnowledgeService, *, port: int, ttl_s: float = GRANT_TTL_S,
                  clock_ms: Callable[[], int] = _wall_time_ms) -> None:
@@ -112,6 +134,7 @@ class BbChatMcp:
         self._clock_ms = clock_ms
         self._lock = threading.RLock()
         self._sessions: dict[str, _Session] = {}
+        self._turns: dict[str, _Turn] = {}
         # Compose precedes queuing. Count only receipts that actually dispatch. No message bodies
         # or instructions are retained, and abandoned queues cannot grow this cache indefinitely.
         self._turn_sizes: OrderedDict[tuple[str, str], Counter[ContextKind] | None] = OrderedDict()
@@ -129,13 +152,16 @@ class BbChatMcp:
         self._external_tools: frozenset[str] = frozenset()
         self._explore_tools: frozenset[str] = frozenset()
         self._on_forget: list[Callable[[str], None]] = []
+        self.product_ended: Callable[[str, str | None, tuple[str, ...]], None] | None = None
         self._files_used = False
         #: Closes the user's data to an answer that installs or connects something.
-        self.setup = SetupMode(kb, turn=self._setup_ref, given=self._turn_input, earlier=self._earlier)
+        self.setup = SetupMode(kb, question=self._setup_input, earlier=self._earlier)
         registry = ToolRegistry(kb)
         registry.add((PLAN, calculation_tool(self.turn_ref), read_file_tool(kb, self.turn_ref),
                       chat_history_tool(kb, self.wiki_ref)))
         registry.scope = self._tool_scope
+        registry.check_result = self._check_result
+        registry.current_message = self._current_message
         registry.count_context = self._count_tool_context
         registry.library_reads.persistent = self._reserve_read
         self.server = McpServer(registry, self._tokens)
@@ -162,7 +188,8 @@ class BbChatMcp:
     def register_web_tools(self, search: SkazTool, read: SkazTool) -> None:
         if (search.name, read.name) != (WEB_TOOL, WEB_READ_TOOL):
             raise ValueError("The BB web tool set does not match the approved search tools.")
-        self.server.registry.add((search, replace(read, run=self._setup_reading(read))))
+        args = SetupReadArgs if read.args is WebReadArgs else read.args
+        self.server.registry.add((search, replace(read, args=args, run=self._setup_reading(read))))
         self._web_tools = frozenset({search.name, read.name})
 
     def _setup_reading(self, usual: SkazTool) -> AsyncHandler:
@@ -175,6 +202,8 @@ class BbChatMcp:
                 page = await self.setup.read(context.run_id, args)
             except KnowledgeError as error:
                 raise ToolInputError(error.message) from error
+            if page is None and isinstance(args, SetupReadArgs) and (args.follow or args.find):
+                raise ToolInputError("This reader supports find and follow only during setup.")
             return page if page is not None else await usual.run(context, args)
 
         return run
@@ -209,48 +238,49 @@ class BbChatMcp:
         self.server.registry.add(tools)
         self._study_tools = names
 
-    def for_chat(self, chat_id: str) -> SourceScope | None:
-        """The sources a BB chat's tools may use (``None``: the whole library); a plain read."""
-        return self.bindings.resolve_chat(chat_id).sources
+    def for_chat(self, chat_id: str) -> SourceScope:
+        """Keep the caller's own grant even if the next turn starts while Study reads history."""
+        scope = SOURCE_FILTER.get()
+        if not isinstance(scope, SourceScope):
+            raise ToolInputError("This chat turn has ended.")
+        return scope
+
+    def _current_turn(self, run_id: str) -> _Turn | None:
+        with self._lock:
+            call = ToolContext(run_id, message_id=self._current_message(run_id))
+            if self._active(run_id, call=call) is None:
+                return None
+            return self._turns.get(run_id)
 
     def turn_ref(self, activation_id: str) -> RunRef | None:
         """Identify one immutable receipt even when the activation serves many turns."""
-        ref = self.product_ref(activation_id)
-        if ref is None:
-            return None
-        with self.bindings.kb.db.read() as connection:
-            row = connection.execute(
-                "SELECT COALESCE(t.request_id, a.read_message_id, a.id) AS request_id "
-                "FROM bb_chat_activations a LEFT JOIN bb_chat_turn_inputs t "
-                "ON t.chat_id = a.chat_id AND t.request_id = a.read_message_id "
-                "WHERE a.id = ? AND a.revoked = 0", (activation_id,),
-            ).fetchone()
-        return replace(ref, message_id=row["request_id"]) if row else None
+        turn = self._current_turn(activation_id)
+        return turn.ref if turn else None
 
-    def _setup_ref(self, activation_id: str) -> RunRef | None:
-        """Nothing is installed or connected from Explore, so its answers never close the library."""
-        ref = self.turn_ref(activation_id)
-        return ref if ref is not None and explore_scope(self.bindings.kb, ref.chat_id) is None else None
+    def _setup_input(self, run_id: str) -> tuple[RunRef, KbMessageInput] | None:
+        turn = self._current_turn(run_id)
+        if not turn or not turn.given or turn.binding.binding.scope.kind in ("topic", "explore"):
+            return None
+        return turn.ref, turn.given
 
     def turn_request(self, ref: RunRef) -> str | None:
         given = self._turn_input(ref)
         return given.text if given else None
 
     def _turn_input(self, ref: RunRef) -> KbMessageInput | None:
-        resolved = self._active(ref.run_id)
-        if resolved is None or resolved.binding.chat_id != ref.chat_id:
-            return None
-        with self.bindings.kb.db.read() as connection:
-            row = connection.execute(
-                "SELECT t.user_input FROM bb_chat_activations a JOIN bb_chat_turn_inputs t "
-                "ON t.chat_id = a.chat_id AND t.request_id = a.read_message_id "
-                "WHERE a.id = ? AND a.chat_id = ? AND t.request_id = ? "
-                "AND a.revoked = 0 AND t.answer_id IS NULL",
-                (ref.run_id, ref.chat_id, ref.message_id),
-            ).fetchone()
-        return KbMessageInput.model_validate_json(row["user_input"]) if row else None
+        turn = self._current_turn(ref.run_id)
+        return turn.given if turn and turn.ref == ref else None
 
     def _earlier(self, ref: RunRef) -> list[str]:
+        with self._lock:
+            turn = self._turns.get(ref.run_id)
+            if not turn or turn.ref != ref:
+                return []
+            if turn.earlier is None:
+                turn.earlier = self._load_earlier(ref)
+            return turn.earlier
+
+    def _load_earlier(self, ref: RunRef) -> list[str]:
         with self.bindings.kb.db.read() as connection:
             rows = connection.execute(
                 "SELECT user_input FROM bb_chat_turn_inputs WHERE chat_id = ? AND request_id != ? "
@@ -301,6 +331,18 @@ class BbChatMcp:
                 "SELECT 1 FROM bb_chat_activations WHERE id = ? AND chat_id = ?", (activation_id, chat_id),
             ).fetchone() is not None
 
+    def product_access(self, chat_id: str) -> ProductAccess | None:
+        """Activation replaces the previous session of this chat. Check it once for a list page."""
+        with self._lock:
+            session = next((s for s in self._sessions.values() if s.thread.chat_id == chat_id), None)
+            if session is None:
+                return None
+            resolved = self._active(session.activation_id)
+            if resolved is None:
+                return None
+            return ProductAccess(session.activation_id, session.message_id or session.activation_id,
+                                 resolved.sources)
+
     def product_ref(self, activation_id: str, *, full_scope: bool = False) -> RunRef | None:
         resolved = self._active(activation_id)
         if resolved is None or (full_scope and resolved.sources is not None):
@@ -310,7 +352,9 @@ class BbChatMcp:
 
     def wiki_fix_ref(self, activation_id: str, page_id: str) -> RunRef | None:
         resolved = self._active(activation_id)
-        if resolved is None or (resolved.sources is not None and not resolved.sources.allows(page_id)):
+        if resolved is None:
+            return None
+        if resolved.sources is not None and not resolved.sources.allows(page_id):
             return None
         binding = resolved.binding
         return RunRef(activation_id, binding.chat_id, activation_id, _ENGINES[binding.provider_id])
@@ -323,12 +367,12 @@ class BbChatMcp:
         if request.expected_scope_revision not in (None, bound.binding.scope_revision):
             raise BbBindingConflict("BB_SCOPE_CHANGED")
         prior = connection.execute(
-            "SELECT id, scope_revision, expires_at_ms, revoked FROM bb_chat_activations "
+            "SELECT id, scope_revision, source_snapshot, expires_at_ms, revoked FROM bb_chat_activations "
             "WHERE chat_id = ? AND request_id = ?", (request.chat_id, request.request_id),
         ).fetchone()
         if prior is not None:
             if (prior["revoked"] or prior["expires_at_ms"] <= now
-                    or prior["scope_revision"] != bound.grant_revision):
+                    or bound.at_grant(connection, prior) is None):
                 raise BbBindingConflict("BB_ACTIVATION_STALE")
             expires = int(prior["expires_at_ms"])
             if expires - now < self._ttl_ms // 2:
@@ -338,23 +382,41 @@ class BbChatMcp:
                 self._tokens.extend_run(str(prior["id"]))
             return str(prior["id"]), expires
         active = connection.execute(
-            "SELECT id, scope_revision, expires_at_ms FROM bb_chat_activations "
+            "SELECT id, scope_revision, source_snapshot, expires_at_ms FROM bb_chat_activations "
             "WHERE chat_id = ? AND revoked = 0", (request.chat_id,),
         ).fetchone()
         if active is not None:
             if (
                 not request.replace_active
                 and active["scope_revision"] == bound.grant_revision
+                and (granted := bound.at_grant(connection, active)) is not None
+                and granted.snapshot == bound.snapshot
                 and active["expires_at_ms"] > now
             ):
+                # A settings refresh may have a fresh request id. Independent simultaneous
+                # activations with unchanged tools still compete for the single grant.
+                live = self._sessions.get(active["id"])
+                old = self._tokens.resolve(live.grant) if live else None
+                if old and old.tools != self._granted(granted) and not request.dispatch_message_id:
+                    return str(active["id"]), int(active["expires_at_ms"])
                 raise BbBindingConflict("BB_ACTIVATION_ACTIVE")
             connection.execute("UPDATE bb_chat_activations SET revoked = 1 WHERE id = ?", (active["id"],))
         activation_id = secrets.token_urlsafe(24)
         expires = now + self._ttl_ms
+        receipt = connection.execute(
+            "SELECT scope_revision, source_snapshot FROM bb_chat_turn_inputs "
+            "WHERE chat_id=? AND request_id=?",
+            (request.chat_id, request.request_id),
+        ).fetchone()
+        if receipt and bound.at_grant(connection, receipt) is None:
+            raise BbBindingConflict("BB_SCOPE_CHANGED")
         connection.execute(
-            "INSERT INTO bb_chat_activations (id, chat_id, request_id, scope_revision, expires_at_ms) "
-            "VALUES (?, ?, ?, ?, ?)", (activation_id, request.chat_id, request.request_id,
-                                      bound.grant_revision, expires),
+            "INSERT INTO bb_chat_activations "
+            "(id, chat_id, request_id, scope_revision, expires_at_ms, source_snapshot) "
+            "VALUES (?, ?, ?, ?, ?, ?)", (activation_id, request.chat_id, request.request_id,
+                                         receipt["scope_revision"] if receipt else bound.grant_revision,
+                                         expires, receipt["source_snapshot"] if receipt else
+                                         bound.snapshot_key(connection)),
         )
         return activation_id, expires
 
@@ -388,26 +450,45 @@ class BbChatMcp:
                 if bound.binding.continuation_leaf_id:
                     raise BbBindingConflict("BB_ACTIVATION_STALE")
                 activation_id, expires = self._obtain_activation(connection, request, bound, now)
+                # An activation retry (including after restart) must advertise only the original
+                # tool privileges. A queued dispatch has its own, possibly narrower, receipt.
+                grant = connection.execute(
+                    "SELECT scope_revision, source_snapshot FROM bb_chat_turn_inputs "
+                    "WHERE chat_id=? AND request_id=?", (request.chat_id, request.dispatch_message_id),
+                ).fetchone() if request.dispatch_message_id is not None else None
+                if grant is None:
+                    grant = connection.execute(
+                        "SELECT scope_revision, source_snapshot FROM bb_chat_activations WHERE id=?",
+                        (activation_id,),
+                    ).fetchone()
+                granted = bound.at_grant(connection, grant)
+                if granted is None:
+                    raise BbBindingConflict("BB_SCOPE_CHANGED")
+                bound = granted
+                scope = McpRunScope(activation_id, self._granted(bound))
                 prompt = instructions(bound) if instructions else ""
                 if request.dispatch_message_id is not None:
                     self._dispatch(connection, activation_id, request.dispatch_message_id, now, len(prompt))
-                    # An actual Send now renews the grant. A retry keeps the stored deadline.
-                    expires = int(connection.execute(
-                        "SELECT expires_at_ms FROM bb_chat_activations WHERE id = ?", (activation_id,),
-                    ).fetchone()[0])
+                # Restore the receipt as well as the deadline on a retry or backend restart.
+                expires, message_id = connection.execute(
+                    "SELECT expires_at_ms, read_message_id FROM bb_chat_activations WHERE id = ?",
+                    (activation_id,),
+                ).fetchone()
+            if request.dispatch_message_id:
+                self.bindings.deliveries.dispatched(request.chat_id, request.dispatch_message_id)
             for session in tuple(self._sessions.values()):
                 replaced = (session.thread.chat_id == request.chat_id
                             and session.activation_id != activation_id)
                 if replaced or session.expires_at_ms <= now:
                     self._forget(session.activation_id)
             live = self._sessions.get(activation_id)
-            if live is None or self._tokens.resolve(live.grant) is None:
+            if live is None or not self._tokens.refresh_tools(live.grant, scope):
                 self.server.revoke_run(activation_id)
-                token = self.server.issue_mcp_token(McpRunScope(activation_id, self._granted(bound)))
+                token = self.server.issue_mcp_token(scope)
                 thread = BbThread(**{name: getattr(request, name) for name in BbThread.model_fields})
                 live = _Session(thread, activation_id, expires, token, secrets.token_urlsafe(32))
             self._sessions[activation_id] = replace(
-                live, expires_at_ms=expires, instruction_characters=len(prompt),
+                live, expires_at_ms=expires, instruction_characters=len(prompt), message_id=message_id,
             )
             return BbGrant(
                 bound.binding, activation_id, expires, live.grant, live.dispatch_key,
@@ -418,7 +499,10 @@ class BbChatMcp:
         self._on_forget.append(callback)
 
     def _forget(self, activation_id: str) -> None:
-        self._sessions.pop(activation_id, None)
+        self._turns.pop(activation_id, None)
+        session = self._sessions.pop(activation_id, None)
+        if session and self.product_ended:
+            self.product_ended(session.thread.chat_id, session.message_id or activation_id, ())
         self._rejected_searches.pop(activation_id, None)
         self.setup.forget(activation_id)
         self.server.revoke_run(activation_id)
@@ -427,6 +511,7 @@ class BbChatMcp:
 
     def forget_chat(self, chat_id: str) -> None:
         with self._lock:
+            self.bindings.deliveries.forget(chat_id)
             for key in tuple(self._turn_sizes):
                 if key[0] == chat_id:
                     del self._turn_sizes[key]
@@ -452,7 +537,27 @@ class BbChatMcp:
                                    (request.activation_id,))
             self._forget(request.activation_id)
 
-    def _active(self, activation_id: str, *, thread_id: str | None = None) -> ResolvedBinding | None:
+    def _current_message(self, activation_id: str) -> str | None:
+        # An immutable session snapshot before the tool's first await. SQLite confirms it on admission.
+        session = self._sessions.get(activation_id)
+        return session.message_id if session else None
+
+    def _call_chat(self, connection: sqlite3.Connection, context: ToolContext) -> str | None:
+        # Clients predating saved turns use the activation or a bare receipt as their message.
+        # A new grant alone must not reopen a chat that already dispatched a saved turn.
+        row = connection.execute(
+            "SELECT a.chat_id FROM bb_chat_activations a LEFT JOIN bb_chat_turn_inputs t "
+            "ON t.chat_id = a.chat_id AND t.request_id = a.read_message_id "
+            "WHERE a.id = ? AND a.read_message_id IS ? AND a.revoked = 0 AND a.expires_at_ms > ? "
+            "AND t.answer_id IS NULL AND (t.dispatched_at IS NOT NULL OR "
+            "(t.request_id IS NULL AND NOT EXISTS (SELECT 1 FROM bb_chat_turn_inputs "
+            "WHERE chat_id = a.chat_id AND dispatched_at IS NOT NULL)))",
+            (context.run_id, context.message_id, self._clock_ms()),
+        ).fetchone()
+        return str(row[0]) if row else None
+
+    def _active(self, activation_id: str, *, thread_id: str | None = None,
+                call: ToolContext | None = None) -> ResolvedBinding | None:
         with self._lock:
             session = self._sessions.get(activation_id)
             if session is None or (thread_id is not None and session.thread.thread_id != thread_id):
@@ -462,14 +567,44 @@ class BbChatMcp:
                 return None
             try:
                 with self.bindings.kb.db.read() as connection:
+                    # Always check the live receipt, revocation and deadline. Scope changes (including
+                    # direct SQL edits) advance a transactional revision even within the same turn.
                     active = connection.execute(
-                        "SELECT scope_revision FROM bb_chat_activations WHERE id = ? AND revoked = 0",
-                        (activation_id,),
+                        "SELECT a.chat_id,a.read_message_id,a.scope_revision,a.source_snapshot,"
+                        "r.authority,s.revision,t.id,t.request_id,t.answer_id,t.dispatched_at "
+                        "FROM bb_chat_activations a CROSS JOIN chat_context_revision r "
+                        "CROSS JOIN search_revision s LEFT JOIN bb_chat_turn_inputs t "
+                        "ON t.chat_id=a.chat_id AND t.request_id=a.read_message_id "
+                        "WHERE a.id=? AND a.revoked=0 AND a.expires_at_ms>?",
+                        (activation_id, self._clock_ms()),
                     ).fetchone()
-                    if active is not None:
+                    if active is not None and active["chat_id"] == session.thread.chat_id:
+                        if call is not None:
+                            if (active["read_message_id"] != call.message_id
+                                    or active["answer_id"] is not None):
+                                return None
+                            if not active["dispatched_at"] and self._call_chat(connection, call) is None:
+                                return None
+                        key = (*active, active_library_id(self.bindings.kb))
+                        cached = self._turns.get(activation_id)
+                        if cached and cached.key == key:
+                            return cached.binding
                         resolved = self.bindings.resolve(connection, session.thread)
-                        if active["scope_revision"] == resolved.grant_revision:
-                            return resolved
+                        if (granted := resolved.at_grant(connection, active)) is not None:
+                            binding = granted.binding
+                            message = active["request_id"] or active["read_message_id"] or activation_id
+                            ref = RunRef(activation_id, binding.chat_id, message,
+                                         _ENGINES[binding.provider_id])
+                            given = None
+                            if active["dispatched_at"] and active["answer_id"] is None:
+                                saved = connection.execute(
+                                    "SELECT user_input FROM bb_chat_turn_inputs WHERE id=?", (active["id"],)
+                                ).fetchone()
+                                given = KbMessageInput.model_validate_json(saved[0])
+                            if cached and cached.given != given:
+                                self.setup.forget(activation_id)
+                            self._turns[activation_id] = _Turn(key, granted, ref, given)
+                            return granted
             except (BbBindingConflict, NotFound, LibraryUnavailable):
                 pass
             self._forget(activation_id)
@@ -509,6 +644,7 @@ class BbChatMcp:
     def cancel_queued(self, request: BbCheckDispatch) -> None:
         with self._lock:
             if cancel_input(self.bindings, request):
+                self.bindings.deliveries.forget(request.chat_id, request.request_id)
                 key = request.chat_id, request.request_id.lower()
                 self._turn_sizes.pop(key, None)
                 self._profile_sizes.pop(key, None)
@@ -549,31 +685,39 @@ class BbChatMcp:
             if session is None:
                 return False
             with self.bindings.kb.db.write() as connection:
-                return self._dispatch(connection, session.activation_id, message_id, self._clock_ms(),
+                sent = self._dispatch(connection, session.activation_id, message_id, self._clock_ms(),
                                       session.instruction_characters,
                                       payload_hash=headers.get("x-skaz-profile-hash"))
+            if sent:
+                self.bindings.deliveries.dispatched(session.thread.chat_id, message_id)
+            return sent
 
     def _dispatch(self, connection: sqlite3.Connection, activation_id: str, message_id: str,
                   now: int, instruction_characters: int, *, payload_hash: str | None = None) -> bool:
         # Reusing a grant for a new message invalidates the old tools' in-flight research leases.
         # A retry for the same receipt keeps both the notes and its durable library budget.
         row = connection.execute(
-            "SELECT chat_id, read_message_id, scope_revision FROM bb_chat_activations "
+            "SELECT chat_id, read_message_id, scope_revision, source_snapshot FROM bb_chat_activations "
             "WHERE id = ? AND revoked = 0 AND expires_at_ms > ?", (activation_id, now),
         ).fetchone()
         if row is None:
             return False
-        guard_dispatch(connection, self.bindings, row["chat_id"], message_id,
-                       row["scope_revision"], start=True, payload_hash=payload_hash)
+        bound = self.bindings.resolve_chat(row["chat_id"])
+        if bound.at_grant(connection, row) is None:
+            raise BbBindingConflict("BB_SCOPE_CHANGED")
+        guard_dispatch(connection, self.bindings, row["chat_id"], message_id, bound,
+                       start=True, payload_hash=payload_hash)
         if row["read_message_id"] != message_id:
             chat_id = row["chat_id"]
             # A timed-out question stays actionable until a new message actually dispatches.
             # Merely composing, queueing or failing to deliver must leave its card intact.
-            connection.execute(
+            cancelled = connection.execute(
                 "UPDATE agent_questions SET status = 'cancelled' WHERE chat_id = ? AND status = 'superseded' "
-                "AND run_id IN (SELECT id FROM bb_chat_activations WHERE chat_id = ?)",
+                "AND run_id IN (SELECT id FROM bb_chat_activations WHERE chat_id = ?) RETURNING id",
                 (chat_id, chat_id),
-            )
+            ).fetchall()
+            if self.product_ended and (row["read_message_id"] or cancelled):
+                self.product_ended(chat_id, row["read_message_id"], tuple(item[0] for item in cancelled))
             key = chat_id, message_id.lower()
             counts = self._turn_sizes.get(key) or Counter()
             if size := self._profile_sizes.pop(key, 0):
@@ -593,15 +737,23 @@ class BbChatMcp:
             except sqlite3.Error:
                 log.warning("Could not save BB instruction counts.")
             expires = now + self._ttl_ms
+            # A new receipt advances the grant. Retrying the same one never refreshes its sources.
+            receipt = connection.execute(
+                "SELECT scope_revision, source_snapshot FROM bb_chat_turn_inputs "
+                "WHERE chat_id = ? AND request_id = ?", (chat_id, message_id),
+            ).fetchone()
             connection.execute(
-                "UPDATE bb_chat_activations SET read_message_id = ?, expires_at_ms = ? WHERE id = ?",
-                (message_id, expires, activation_id),
+                "UPDATE bb_chat_activations SET read_message_id = ?, expires_at_ms = ?, "
+                "scope_revision = ?, source_snapshot = ? WHERE id = ?",
+                (message_id, expires, receipt["scope_revision"] if receipt else bound.grant_revision,
+                 receipt["source_snapshot"] if receipt else bound.snapshot_key(connection), activation_id),
             )
             session = self._sessions.get(activation_id)
             if session is not None:
-                self._sessions[activation_id] = replace(session, expires_at_ms=expires)
+                self._sessions[activation_id] = replace(session, expires_at_ms=expires, message_id=message_id)
             self._tokens.extend_run(activation_id)
             self._tokens.reset_run_calls(activation_id)
+            self._turns.pop(activation_id, None)
             self._rejected_searches.pop(activation_id, None)
             self.server.calculations.end_turn(activation_id)
             self.server.registry.research.forget(activation_id)
@@ -615,26 +767,20 @@ class BbChatMcp:
 
         await disk_call(save)
 
-    async def _reserve_read(self, activation_id: str) -> int | None:
+    async def _reserve_read(self, context: ToolContext) -> int | None:
         # A grant may span multiple messages. The receipt survives reconnects, including
         # after expiry. A client without receipts uses the activation as its unit of work.
         def reserve() -> int | None:
             with self.bindings.kb.db.write() as connection:
-                now = self._clock_ms()
+                chat_id = self._call_chat(connection, context)
+                if chat_id is None:
+                    return None
                 row = connection.execute(
-                    "INSERT INTO bb_chat_read_counts(chat_id, message_id, reads) "
-                    "SELECT chat_id, COALESCE(read_message_id, id), 1 FROM bb_chat_activations "
-                    "WHERE id = ? AND revoked = 0 AND expires_at_ms > ? "
+                    "INSERT INTO bb_chat_read_counts(chat_id, message_id, reads) VALUES (?, ?, 1) "
                     "ON CONFLICT(chat_id, message_id) DO UPDATE SET reads = reads + 1 WHERE reads < ? "
-                    "RETURNING reads", (activation_id, now, MAX_LIBRARY_READS),
+                    "RETURNING reads", (chat_id, context.message_id or context.run_id, MAX_LIBRARY_READS),
                 ).fetchone()
-                if row is not None:
-                    return int(row[0])
-                active = connection.execute(
-                    "SELECT 1 FROM bb_chat_activations WHERE id = ? AND revoked = 0 AND expires_at_ms > ?",
-                    (activation_id, now),
-                ).fetchone()
-                return 0 if active is not None else None
+                return int(row[0]) if row else 0
 
         try:
             return await disk_call(reserve)
@@ -645,13 +791,19 @@ class BbChatMcp:
         # Serialise the final check with dispatch. Retrying a receipt cannot renew
         # this allowance, nor can switching from local search to a different route.
         with self._lock:
-            turn = self.turn_ref(run_id)
-            given = self._turn_input(turn) if turn else None
-            if turn is None or given is None:
+            current = self._current_turn(run_id)
+            if not current or not current.given:
                 return "RESEARCH_INACTIVE: search requires an active question. Do not retry elsewhere."
-            task = plan(given.text)
+            turn, given = current.ref, current.given
+            if current.task is None:
+                current.task = plan(given.text)
+            task = current.task
             stopped = self._rejected_searches[run_id] >= REFUSED_SEARCHES
-            error = None if stopped else search_refusal(task, name, args, self._grounds(turn, given))
+            folder = getattr(args, "folder", None)
+            selected = self.bindings.kb.folder_repo.get(folder) if folder and not stopped else None
+            error = None if stopped else search_refusal(
+                task, name, args, self._grounds(turn, given), folder_name=selected.name if selected else None,
+            )
             if not stopped and error is None:
                 return None
             if error is not None:
@@ -663,22 +815,55 @@ class BbChatMcp:
             return ("RESEARCH_LIMIT: stop searching. Report only supported results and the missing evidence. "
                     "Do not switch channels or retry.")
 
+    async def _check_result(self, context: ToolContext, scope: object) -> bool:
+        current = await disk_call(self._active, context.run_id, call=context)
+        if current is None:
+            return False
+        if current.sources is None:
+            return True
+        # Study can further narrow its selected pages. The original grant may never widen.
+        return isinstance(scope, SourceScope) and scope.only == current.sources.only and (
+            current.sources.excluded <= scope.excluded)
+
     async def _tool_scope(self, name: str, args: Any,
                           context: ToolContext | None) -> tuple[str | None, ResultNarrowing | None]:
         if context is None:
             return "The BB MCP grant is unavailable.", None
-        resolved = await disk_call(self._active, context.run_id)
+        resolved = await disk_call(self._active, context.run_id, call=context)
         if resolved is None:
-            return "The BB MCP grant is unavailable.", None
+            return "This chat turn has ended. Wait for a new message.", None
         if closed := await disk_call(self.setup.refusal, context.run_id, name, args):
             return closed, None
         if name in SEARCH_FIELDS and not await disk_call(self.setup.on, context.run_id):
             error = await disk_call(self._check_search, context.run_id, name, args)
             if error:
                 return error, None
-        if resolved.sources is None:
-            return None, None
-        if name in self._wiki_tools:
+        if self._current_message(context.run_id) != context.message_id:
+            return "This chat turn has ended. Wait for a new message.", None
+        if name in self._wiki_tools and resolved.sources is not None:
             return "Wiki editing requires full library access for this chat.", None
-        refusal = refuse_args(name, args, resolved.sources)
-        return (refusal, None) if refusal is not None else (None, Narrowing(name, resolved.sources))
+        scope = resolved.sources
+        if scope is None:
+            if name in {"skaz_study_unclear", "skaz_study_past_questions", "skaz_study_mistakes"}:
+                # An explicit all-sources filter lives only for this authorized call. Outside
+                # the call for_chat still fails closed, even if a later turn has started.
+                return None, Narrowing(name, SourceScope(None, frozenset()))
+            return None, None
+        if name in {"skaz_study_make_deck", "skaz_study_make_test"}:
+            # Reject an out-of-scope citation before any material read, keeping independent items.
+            items = args.cards if name == "skaz_study_make_deck" else args.questions
+            for index, item in enumerate(items):
+                if reason := refuse_args(name, item, scope):
+                    items[index] = Dropped(index + 1, reason)
+        if name in {"skaz_study_read", "skaz_study_show", "skaz_study_unclear",
+                    "skaz_study_past_questions", "skaz_study_mistakes"}:
+            scope = await disk_call(study_scope, self.bindings.kb, resolved.binding.chat_id,
+                                    context.message_id or context.run_id, scope)
+        if name in {"skaz_study_read", "skaz_study_show"}:
+            pages = [args.page_id] if name == "skaz_study_read" else args.page_ids
+            for page in pages:
+                if not await disk_call(visible_page, self.bindings.kb, resolved.binding.chat_id, page, scope):
+                    return "This Study page is outside this chat's sources.", None
+            return None, Narrowing(name, scope)
+        refusal = refuse_args(name, args, scope)
+        return (refusal, None) if refusal is not None else (None, Narrowing(name, scope))

@@ -17,6 +17,7 @@ from functools import partial
 from pathlib import Path
 from time import monotonic
 from typing import Any, BinaryIO
+from weakref import WeakValueDictionary
 
 from pydantic import ConfigDict, Field
 
@@ -76,19 +77,25 @@ class WebPageReader:
         self.fetcher = fetcher or SafeFetcher()
         self.cache_dir = cache_dir or Path(tempfile.gettempdir()) / "skaz-web"
         self._snapshots: OrderedDict[tuple[str, str, str], _Snapshot] = OrderedDict()
+        self._opening: WeakValueDictionary[tuple[str, str, str], asyncio.Lock] = WeakValueDictionary()
 
     def _guard(self, chat_id: str, record: WebSearchRecord, original: str, destination: str) -> None:
         guard_read(self.store, self.rules, chat_id, record.id, original, destination)
 
     async def read(self, context: ToolContext | None, args: WebReadArgs) -> dict[str, Any]:
         ref = await disk_call(self.runs, context.run_id) if context is not None else None
-        if ref is None:
+        if context is None or ref is None or (context.message_id and context.message_id != ref.message_id):
             raise ToolInputError("Web page reading is only available in an active chat answer.")
         if len(args.url.encode("utf-8")) > 4096:
             raise ToolInputError("This web address is too long.")
         # A BB activation can span several answers. Pin pagination to the
         # original turn, but fetch afresh for the next question on that URL.
         key = (ref.run_id, ref.message_id, args.url)
+        async with self._opening.setdefault(key, asyncio.Lock()):
+            return await self._read(context, ref, args, key)
+
+    async def _read(self, context: ToolContext, ref: RunRef, args: WebReadArgs,
+                    key: tuple[str, str, str]) -> dict[str, Any]:
         cached = self._snapshots.get(key)
         if args.offset and not args.snapshot_id:
             raise ToolInputError("Continue with the snapshot_id returned by the first read.")
@@ -104,7 +111,7 @@ class WebPageReader:
         async def guard(destination: str) -> None:
             if len(destination.encode("utf-8")) > 4096:
                 raise ToolInputError("This web address is too long.")
-            current_run = await disk_call(self.runs, context.run_id) if context is not None else None
+            current_run = await disk_call(self.runs, context.run_id)
             if not ref.same_run(current_run):
                 raise ToolInputError("The chat answer has ended; page access is closed.")
             await disk_call(self._guard, ref.chat_id, record, args.url, destination)
@@ -216,7 +223,7 @@ class WebPageReader:
                         raise ToolInputError("The page is too large to read.")
                     write_bytes(html, self.cache_dir, encoded)
                 html.seek(0)
-                extraction = extract_page(CheckedPageFile(html, check), check=check)
+                extraction = extract_page(CheckedPageFile(html, check), check=check, chat=True)
             check()
             check_readable_page(extraction)
             title = extraction.title or domain_of(url) or "Web page"

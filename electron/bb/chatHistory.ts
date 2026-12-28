@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { BbChatCursor, BbChatMessage, BbChatRequest, BbChatResponse } from '../../frontend/src/api/bbChat';
 import { mergeBbChatMessages } from '../../frontend/src/kb/api/bbChatClient';
 import type { BbBackend } from './backend';
@@ -45,7 +46,19 @@ function withoutReceipts(rows: ReadonlyArray<BbChatMessage>): Array<Exchange> {
  * This fills in the others from BB: chats older than the copy and answers that ended out of sight.
  * It never starts BB and never keeps it awake. */
 export function createBbChatHistory({ backend, bootstrap, read, warn, delayMs = 15_000, gapMs = 250 }: HistoryOptions) {
-  const unreadable = new Set<string>();
+  const visited = new Map<string, string | null>();
+  // A turn can finish outside the foreground list. Keep its native identity
+  // only as long as its signature is retained for this session.
+  const byThread = new Map<string, string>();
+  const byChat = new Map<string, string>();
+  function forget(id: string) {
+    const thread = byChat.get(id);
+    if (thread) {byThread.delete(thread);}
+    byChat.delete(id);
+    visited.delete(id);
+  }
+  let filling: string | undefined;
+  let dirtied = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running: Promise<void> | undefined;
   let again = false;
@@ -55,6 +68,10 @@ export function createBbChatHistory({ backend, bootstrap, read, warn, delayMs = 
     const binding = await backend.request<BbChatBinding>('GET', `/kb/internal/bb/bindings/${chat_id}`);
     if (binding.chat_id !== chat_id || binding.library_id !== session.libraryId || binding.project_id !== session.projectId
       || binding.host_id !== session.hostId) { throw new Error('This chat belongs to another workspace.'); }
+    if (!valid()) {return;}
+    forget(chat_id);
+    byThread.set(binding.thread_id, chat_id);
+    byChat.set(chat_id, binding.thread_id);
     const wanted = new Map(request_ids.map(id => [id.toLowerCase(), id]));
     // A chat continued with another agent is read through its latest part.
     let source = chat_id;
@@ -93,6 +110,7 @@ export function createBbChatHistory({ backend, bootstrap, read, warn, delayMs = 
       const length = exchange.text.length + (exchange.question?.length ?? 0);
       if (!exchange.question && !exchange.text.trim()) { continue; }
       if (answers.length === MAX_BATCH || size + length > MAX_BATCH_TEXT) {
+        if (!valid()) {return;}
         await save(true);
         answers = [];
         size = 0;
@@ -102,6 +120,7 @@ export function createBbChatHistory({ backend, bootstrap, read, warn, delayMs = 
     }
     // While a turn runs, an earlier question may still get its answer: then none of them is closed yet.
     const running = rows.some(message => message.role === 'assistant' && message.state === 'streaming');
+    if (!valid()) {return;}
     await save(running && wanted.size - found().size > 1);
   }
 
@@ -109,20 +128,41 @@ export function createBbChatHistory({ backend, bootstrap, read, warn, delayMs = 
     const session = bootstrap.getSession();
     if (!session) { return; }
     const valid = () => !stopped && session === bootstrap.getSession();
-    const { chats } = await backend.request<{ chats: Array<OpenChat> }>('GET', PATH);
-    for (const chat of chats) {
-      if (unreadable.has(chat.chat_id)) { continue; }
-      if (!valid()) { return; }
-      try { await fill(chat, session, valid); }
-      catch {
+    let skip = 0;
+    while (valid()) {
+      const { chats } = await backend.request<{ chats: Array<OpenChat> }>('GET', skip ? PATH + '?skip=' + skip : PATH);
+      let retained = 0;
+      for (const chat of chats) {
         if (!valid()) { return; }
-        unreadable.add(chat.chat_id); // Asked again after BB connects anew.
+        const id = chat.chat_id;
+        const signature = createHash('sha256').update(JSON.stringify([chat.whole, chat.request_ids])).digest('hex');
+        const last = visited.get(id);
+        if (last === null || last === signature) { retained++; continue; }
+        filling = id;
+        dirtied = false;
+        try {
+          await fill(chat, session, valid);
+          if (valid() && !dirtied) {visited.set(id, signature);}
+        } catch {
+          if (!valid()) { return; }
+          visited.set(id, null);
+          retained++;
+        } finally {filling = undefined;}
+        if (visited.size > 50_000) {forget(visited.keys().next().value ?? '');}
+        await new Promise(resolve => { setTimeout(resolve, gapMs); });
       }
-      await new Promise(resolve => { setTimeout(resolve, gapMs); });
+      // Successful saves normally shrink the result set. Only advance past
+      // rows we know remain. A stopped question may reappear on the next page.
+      if (chats.length < 1000) {return;}
+      skip += retained;
     }
   }
 
-  function wake() {
+  function wake(answered?: string) {
+    if (answered) {
+      if (answered === filling) {dirtied = true;}
+      if (visited.get(answered) !== null) {forget(answered);}
+    }
     if (stopped) { return; }
     if (running) { again = true; return; }
     timer ??= setTimeout(() => {
@@ -134,10 +174,14 @@ export function createBbChatHistory({ backend, bootstrap, read, warn, delayMs = 
     }, delayMs);
     timer.unref?.();
   }
-  const unsubscribe = bootstrap.onSessionChanged(() => { unreadable.clear(); wake(); });
+  const unsubscribe = bootstrap.onSessionChanged(() => { visited.clear(); byChat.clear(); byThread.clear(); wake(); });
   wake();
   return {
     wake,
+    completed(chatId?: string, threadId?: string) {
+      const id = chatId ?? (threadId && byThread.get(threadId));
+      if (id) {wake(id);}
+    },
     async stop() {
       stopped = true;
       unsubscribe();

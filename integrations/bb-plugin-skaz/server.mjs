@@ -26,9 +26,10 @@ const reject = () => ({ action: /** @type {const} */ ('reject'),
  * on every resolution so removed and expired grants never attach to new sessions.
  * @param {string} directory
  * @param {{thread:{id:string},project:{id:string},host?:{id:string}|null,provider:{id:string}}} context
+ * @param {boolean} [forDispatch] The server can extend a queued grant past its local timestamp.
  * @returns {{ port: number, grant: string, dispatchKey: string, humanizerEnabled: boolean, instructions?: string } | null}
  */
-function readGrant(directory, context) {
+function readGrant(directory, context, forDispatch = false) {
   const { thread, project, host, provider } = context;
   if (!host || !THREAD_ID.test(thread.id) || !PROVIDERS.has(provider.id)) { return null; }
   const isWin = process.platform === 'win32';
@@ -53,7 +54,7 @@ function readGrant(directory, context) {
       const record = JSON.parse(bytes.toString('utf8', 0, length));
       if (record?.threadId !== thread.id || record.projectId !== project.id || record.hostId !== host.id
         || record.providerId !== provider.id || !Number.isSafeInteger(record.expiresAtMs)
-        || record.expiresAtMs <= Date.now() || !Number.isSafeInteger(record.port) || record.port < 1024
+        || (!forDispatch && record.expiresAtMs <= Date.now()) || !Number.isSafeInteger(record.port) || record.port < 1024
         || record.port > 65_535 || typeof record.grant !== 'string' || !GRANT.test(record.grant)
         || typeof record.dispatchKey !== 'string' || !GRANT.test(record.dispatchKey) || record.dispatchKey === record.grant
         || (record.instructions !== undefined
@@ -96,7 +97,7 @@ export default function skazPlugin(bb) {
       return { action: 'wait', reason: 'Waiting for access to the original SKAZ library.', recheckAt: Date.now() + 2000 };
     }
     const provider = { id: context.requestedExecution.providerId };
-    const active = readGrant(directory, { ...context, provider });
+    const active = readGrant(directory, { ...context, provider }, true);
     if (active) {
       const id = receiptText.slice(RECEIPT_PREFIX.length).toLowerCase();
       const threadId = context.thread.id;
@@ -161,7 +162,7 @@ export default function skazPlugin(bb) {
             const current = (await queue.list({ threadId })).find((row) => row.id === queued.id);
             if (!current?.editable || current.threadId !== threadId || current.waitingOn?.kind !== 'plugin'
               || current.waitingOn.pluginId !== bb.pluginId || JSON.stringify(current.content) !== fingerprint
-              || readGrant(directory, { ...context, provider })?.dispatchKey !== active.dispatchKey) { return; }
+              || readGrant(directory, { ...context, provider }, true)?.dispatchKey !== active.dispatchKey) { return; }
             await queue.update({ threadId, queuedMessageId: queued.id, expectedUpdatedAt: current.updatedAt, input });
             await bb.experimental_hooks.recheck('message.dispatch');
           })().catch(() => { /* An edited, deleted or newly claimed row wins. BB retries its own wait. */ });

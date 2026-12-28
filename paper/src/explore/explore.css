@@ -1,7 +1,6 @@
 /* Explore: one agent, its topics, and a specialist in each of them. */
 .x-view { position: absolute; inset: 0; }
 .x-pg { max-width: 940px; }
-.x-lbl { color: var(--kb-muted); font: 500 11px/1.3 var(--kb-font-mono); letter-spacing: .12em; text-transform: uppercase; }
 .x-okd { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px; color: var(--kb-muted-strong); font-size: 13px; white-space: nowrap; --is: 14px; }
 button.x-okd:hover { color: var(--kb-text); text-decoration: underline; text-underline-offset: 3px; }
 .x-name { display: inline-flex; align-items: center; height: 21px; padding: 0 8px; border-radius: 99px; background: var(--kb-raise); color: var(--kb-text); font: 560 12.5px/1 var(--kb-font);
@@ -105,7 +104,6 @@ button.x-dot:hover { scale: 1.28; }
 .tp-in[data-pane] .ch-col { padding-inline: 28px 40px; }
 .tp-bar { position: absolute; z-index: 7; top: 0; left: 0; right: 0; height: 52px; display: flex; align-items: center; gap: 2px; padding: 0 12px 0 14px; --is: 15px; }
 .tp-bar .btn[aria-pressed=true], .tp-bar .btn[aria-expanded=true] { background: var(--kb-raise); }
-.sp { flex: 1; }
 .x-back { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px 0 9px; border-radius: 99px; background: var(--kb-bg); box-shadow: inset 0 0 0 1px var(--kb-line-strong);
   color: var(--kb-muted-strong); font-size: 13px; font-weight: 540; white-space: nowrap; }
 .x-back:hover { background: var(--kb-hover); color: var(--kb-text); }
@@ -115,11 +113,6 @@ button.x-dot:hover { scale: 1.28; }
 .tp-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--kb-pane); box-shadow: -1px 0 0 var(--kb-line); animation: x-pane 240ms var(--ease); }
 @keyframes x-pane { from { opacity: 0; translate: 18px 0; } }
 [data-motion=calm] .tp-pane { animation: none; }
-.tp-h { flex: none; display: flex; align-items: center; gap: 4px; height: 52px; padding: 0 12px 0 24px; }
-.tp-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 24px 60px; outline: 0; }
-.tp-scroll h2 { margin-bottom: 8px; font: 680 21px/1.28 var(--kb-font-display); letter-spacing: -.02em; text-wrap: balance; overflow-wrap: anywhere; }
-.tp-scroll h3 { display: flex; align-items: baseline; gap: 8px; margin: 26px 0 8px; font: 680 14px/1.3 var(--kb-font-display); }
-.tp-scroll h3 small { color: var(--kb-muted); font: 450 12.5px/1.3 var(--kb-font); }
 .tp-fail { position: absolute; z-index: 9; top: 56px; left: 50%; translate: -50% 0; }
 .x-by2 { line-height: 1.5; }
 .x-src { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 0 14px; }
@@ -150,9 +143,6 @@ form.x-says__e { margin-top: 8px; padding-left: 16px; }
 .x-rows li > button:first-child:hover { background: var(--kb-hover); }
 .x-rows .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .x-rows :is(.i, .n) { flex: none; color: var(--kb-muted); font-size: 12.5px; }
-.x-aside > summary { display: flex; align-items: center; gap: 6px; margin-top: 14px; color: var(--kb-muted-strong); font-size: 13px; list-style: none; cursor: pointer; --is: 14px; }
-.x-aside > summary::-webkit-details-marker { display: none; }
-.x-aside:not([open]) > summary .i { rotate: -90deg; }
 .x-tidy { display: flex; align-items: flex-start; gap: 12px; margin-top: 10px; color: var(--kb-muted-strong); font-size: 13px; line-height: 1.45; }
 .x-tidy > details { flex: 1; min-width: 0; }
 .x-tidy summary { display: flex; align-items: flex-start; gap: 7px; list-style: none; cursor: pointer; --is: 14px; }
@@ -293,15 +283,9 @@ form.x-says__e { margin-top: 8px; padding-left: 16px; }
 .x-runc__p i[data-state=now] { background: var(--kb-text); }
 
 /* a proposal in the conversation, and how a topic is watched */
-.x-offer { display: flex; align-items: center; gap: 14px; padding: 13px 14px 13px 16px; border-radius: calc(18px * var(--sqk)); corner-shape: squircle; background: var(--kb-pane); box-shadow: var(--edge-line); line-height: 1.4; --is: 18px; }
 .ch-col > .x-offer, .ch-col > .x-rep { margin: 24px 0; }
 .ch-col > .x-act { margin: 14px 0 18px; }
 .x-call > .x-offer { margin-top: 8px; }
-.x-offer > .i { flex: none; color: var(--kb-muted); }
-.x-offer > div { flex: 1; min-width: 0; }
-.x-offer > .btn { flex: none; }
-.x-offer b { display: block; font-size: 14.5px; font-weight: 580; }
-.x-offer small { color: var(--kb-muted-strong); font-size: 13px; }
 .x-watch { font-size: 13.5px; }
 .x-watch__r { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .x-watch__r + .x-watch__r { margin-top: 12px; }
@@ -326,32 +310,11 @@ form.x-says__e { margin-top: 8px; padding-left: 16px; }
 .x-rep .x-near, .x-rep__t > .t-meta { margin: 4px 0 0 26px; }
 .x-start .x-rep { margin: 0 0 40px; }
 
-/* sorting: every paper that waits, with the advice of the specialist */
-.x-sort { margin: 14px 0 0; padding: 0; list-style: none; }
-.x-sort li { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 4px; padding: 14px 0; border-top: 1px solid var(--kb-line); }
-.x-sort .t { padding: 0; font-size: 14.5px; font-weight: 580; line-height: 1.35; text-align: left; overflow-wrap: anywhere; }
-.x-sort .t:hover { text-decoration: underline; text-decoration-color: var(--kb-line-strong); text-underline-offset: 3px; }
-.x-sort p { margin: 2px 0 0; color: var(--kb-muted-strong); font-size: 13.5px; line-height: 1.5; text-wrap: pretty; }
-.x-sort .seg { margin-top: 6px; }
-.x-sort li[data-choice=remove] .t { color: var(--kb-muted-strong); }
-.x-sort__f { flex: none; display: grid; gap: 10px; padding: 14px 24px 18px; border-top: 1px solid var(--kb-line); }
-.x-sort__f small { color: var(--kb-muted); font-size: 12.5px; line-height: 1.45; }
-.x-sort__f .btn { justify-content: center; }
 
 /* the dossier: explanations the user kept, and what is left of papers set aside */
 .x-kept { margin: 0; padding: 12px 16px; border-radius: calc(18px * var(--sqk)); corner-shape: squircle; background: var(--kb-bg); box-shadow: var(--edge-line); }
 .x-kept + .x-kept { margin-top: 10px; }
 .x-kept > figcaption { margin-bottom: 6px; font-size: 13.5px; font-weight: 580; overflow-wrap: anywhere; }
-.x-trace { margin: 0; padding: 0; list-style: none; }
-.x-trace li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--kb-line); font-size: 13.5px; line-height: 1.45; }
-.x-trace li:first-child { border-top: 0; }
-.x-trace div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.x-trace b { font-weight: 580; }
-.x-trace small { display: block; margin-top: 2px; color: var(--kb-muted); font-size: 12.5px; }
-.x-trace .btn { flex: none; }
-.x-trace .x-lnk { font-weight: 450; }
-.x-aside > .t-meta { margin: 6px 0 2px; }
-@container (max-width: 560px) { .x-offer { flex-wrap: wrap; } }
 
 /* a note of the main agent for the specialist: it comes from the side the agent is on */
 .x-note { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px 14px; border-radius: calc(18px * var(--sqk)); corner-shape: squircle; background: var(--kb-pane); box-shadow: var(--edge-line); --is: 16px; animation: x-note-in 420ms var(--ease); }

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import sqlite3
@@ -41,7 +42,7 @@ from ..markdown.page import PageDocument
 from ..notifications.feed import NotificationFeed, register_material_kinds
 from ..service import KnowledgeService, MaterialDetail, PageView
 from ..store.wiki_history import manual_change
-from . import history
+from . import history, recovery, review
 from .agent import AgentCaller, WikiJobFailed
 from .connections import Connections, after_user_edit, linked_pages
 from .context import NO_DETECTOR, WikiContext
@@ -63,11 +64,12 @@ from .gone import GoneMaterials
 from .graph import Graph, GraphIndex
 from .jobs import JobContext, WikiBusy, WikiJobs
 from .links import LinkResolver, LinkView, block_link_targets
+from .merge import merge
 from .move import move_material, retry_links
 from .note_drafts import DraftJobs, KbSaveNote, publish
 from .overview import FolderOverviews
 from .page_ops import PageDeletePlan, execute_page_delete, plan_page_delete, rename_page
-from .pages_io import page_path, reindex, rewrite
+from .pages_io import PageChanging, page_path, reindex, rewrite
 from .quality import count_deleted
 from .recheck import Recheck
 from .retract import retract_unquoted
@@ -184,6 +186,7 @@ class WikiService:
 
     def connect(self) -> None:
         """Fill the ingest seams and register the notification kinds (``wiring.wire_wiki``)."""
+        recovery.expire(self.kb)
         self.ingest.text_layer = CorrectionsLayer(self.store)
         self.ingest.recognition = self.recognition
         self.ingest.hook = self
@@ -585,7 +588,7 @@ class WikiService:
             try:
                 job = await self.ingest.request_ingest(material_id, kind="refresh")
             except KnowledgeError:
-                job = None  # already being added to the wiki: that run reads the corrected text
+                job = None  # a running build checks its source again when it finishes
         return removed, job
 
     def _retract_unquoted(self, material_id: str, segs: set[int]) -> int:
@@ -629,6 +632,7 @@ class WikiService:
 
                 if rewrite(library, path, build):
                     reindex(self.kb, library, path)
+                    self.kb.notification_repo.dismiss_missing_sides(page_id)
                     removed += len(taken)
         if removed:
             self.graph.refresh()
@@ -771,6 +775,8 @@ class WikiService:
             renamed = rename_page(self.kb, self.graph, page_id, title)
             if (before is not None and before.kind not in STUDY_KINDS
                     and renamed.stem != Path(before.rel_path).stem):
+                if before.kind == "concept":
+                    review.keep(self.kb, page_id)
                 append_page_log(self.kb.require(), self.ingest.settings().language,
                                 f"{Path(before.rel_path).stem} → {renamed.stem}", renamed=True)
         self.graph.refresh()
@@ -781,10 +787,12 @@ class WikiService:
     def page_delete_preview(self, page_id: str) -> PageDeletePlan:
         return plan_page_delete(self.kb, self.graph, page_id)
 
-    def delete_page(self, page_id: str) -> PageDeletePlan:
+    def delete_page(self, page_id: str, *, expected: str | None = None) -> PageDeletePlan:
         """Delete a page: links to it are unlinked, its sources stay (B20)."""
         with self.ctx.write_lock:
             plan = plan_page_delete(self.kb, self.graph, page_id)
+            if expected and hashlib.sha256(plan.original).hexdigest() != expected:
+                raise PageChanging("This page changed. Please check again.")
             execute_page_delete(self.kb, plan)
             if plan.page.kind == "concept":
                 count_deleted(self.kb)
@@ -801,6 +809,46 @@ class WikiService:
         self._refresh_index()
         self._touch()
         return plan
+
+    def merge_page(self, page_id: str, into_id: str) -> str:
+        with self.ctx.write_lock, manual_change("Merged pages"):
+            key = merge(self.kb, self.graph, page_id, into_id)
+        self._refresh_after_change()
+        self._touch()
+        return key
+
+    def undo_merge(self, undo_id: str) -> None:
+        with self.ctx.write_lock, manual_change("Undid merge"):
+            recovery.restore(self.kb, undo_id, self.ingest.text_layer, merge=True)
+        self._refresh_after_change()
+        self._touch()
+
+    def pages_to_check(self) -> list[review.ReviewPage]:
+        with self.ctx.write_lock:
+            return review.offer(self.kb, self.graph)
+
+    def check_page(self, page_id: str, choice: str, revision: str) -> str | None:
+        with self.ctx.write_lock:
+            current = review.offer(self.kb, self.graph, page_id)
+            if not current or current[0].revision != revision:
+                raise PageChanging("This page changed or no longer needs checking. Please check again.")
+            if choice == "keep":
+                review.keep(self.kb, page_id)
+                return None
+            if choice != "delete":
+                raise KnowledgeError("Choose Keep or Delete.")
+            return self.delete_page(page_id, expected=current[0].file_sha256).undo_id
+
+    def deleted_pages(self) -> list[recovery.DeletedPage]:
+        with self.ctx.write_lock:
+            return recovery.recent(self.kb)
+
+    def bring_back(self, undo_id: str) -> list[str]:
+        with self.ctx.write_lock:
+            warnings = recovery.restore(self.kb, undo_id, self.ingest.text_layer)
+        self._refresh_after_change()
+        self._touch()
+        return warnings
 
     def page_file(self, page_id: str) -> str:
         """Absolute path of a page's file (404 when the page or its file is gone)."""
@@ -888,10 +936,14 @@ class WikiService:
             self._loop_task = asyncio.create_task(self._loop(), name="kb-wiki-watch")
 
     async def _loop(self) -> None:
+        next_cleanup = time.monotonic() + 3600
         while True:
             await asyncio.sleep(INTERVAL_S)
             try:
                 # A scan that left out unreadable entries (iCloud still syncing) tries again (QA E9).
+                if time.monotonic() >= next_cleanup:
+                    await disk_call(recovery.expire, self.kb)
+                    next_cleanup = time.monotonic() + 3600
                 await disk_call(self.kb.retry_unreadable)
                 if await disk_call(self.watcher.check):
                     await disk_call(self.graph.refresh)

@@ -31,11 +31,17 @@ interface FeatureOptions {
 
 export function startBbFeatures({ bootstrap, backend, profileDirectory, expectedId, invalidate, consumeTarget, onAccountsChanged, warn }: FeatureOptions) {
   const activity = createChatActivity(bootstrap, (...change) => { invalidate(...change); history.wake(); },
-    (chatId) => { void chats.settled(chatId); });
+    (chatId) => { void chats.settled(chatId); },
+    (chatId, threadId) => { chats.resetList(); history.completed(chatId, threadId); });
   const chats = createProductBbChatService({
     bootstrap, backend, warn, observe:activity.observe, journalPath: path.join(profileDirectory, 'bb-chat-outbox.sqlite'),
   });
   const history = createBbChatHistory({ bootstrap, backend, warn, read: (request) => chats.snapshotForContent(request) });
+  const recover = () => {
+    if (bootstrap.getSession()) {void chats.resumeCompactions().catch(() => warn?.('Could not restore queued compactions.'));}
+  };
+  const stopRecovery = bootstrap.onSessionChanged(recover);
+  recover();
   const capabilities = createProductBbCapabilities({ bootstrap, backend });
   const providers = createBbProviders({
     profileDirectory, getContext: () => bootstrap.getProviderContext(), terminalCwd: path.join(profileDirectory, 'bb-provider-setup'),
@@ -43,6 +49,7 @@ export function startBbFeatures({ bootstrap, backend, profileDirectory, expected
   });
   const background = createProductBbBackground({ bootstrap, backend });
   const events = createBbChatWatch(bootstrap, backend, invalidate);
+  let watchVersion = 0;
   const deletion = createBbArchivedDeletion(bootstrap, backend);
   const changing = new Set<string>();
   const unbusy = [
@@ -64,7 +71,7 @@ export function startBbFeatures({ bootstrap, backend, profileDirectory, expected
     if (request.op === 'cancelSend') {return chats.dispatch(request);}
     await ready();
     if (request.op === 'saveAnswer' || request.op === 'saveChat' || request.op === 'export') {
-      return bbChatContent(request, (snapshot) => chats.snapshotForContent(snapshot), backend, bootstrap);
+      return bbChatContent(request, chats.snapshotForContent, backend, bootstrap);
     }
     if (request.op === 'list' && request.includeArchived) { await deletion.reconcile(); }
     if (request.op !== 'archive' && request.op !== 'restore' && request.op !== 'deleteArchived') { return chats.dispatch(request); }
@@ -81,14 +88,18 @@ export function startBbFeatures({ bootstrap, backend, profileDirectory, expected
       return await chats.dispatch(request);
     } finally { changing.delete(request.chatId); }
   }
-  const exportItems = createBbBatchExport({ backend, bootstrap, dispatch: (request) => chats.snapshotForContent(request), consumeTarget });
+  const exportItems = createBbBatchExport({ backend, bootstrap, dispatch: chats.snapshotForContent, consumeTarget });
   registerBbIpc(expectedId, {
     warmup: async () => {
       bbActivity.touch('warmup');
       void bootstrap.ensureStarted();
       await bootstrap.getSession()?.client.warmup?.();
     },
-    watch: async (id) => { if (id !== null) { await ready(); } return events.watch(id); },
+    watch: async (id, seen) => {
+      const version = ++watchVersion;
+      if (id !== null && !bootstrap.getSession()) { await ready(); }
+      if (version === watchVersion) { await events.watch(id, seen); }
+    },
     exportItems: async (input) => { await ready(); return exportItems(input); },
     status: () => bootstrap.getStatus(), chat,
     provider: async (request) => {
@@ -102,6 +113,8 @@ export function startBbFeatures({ bootstrap, backend, profileDirectory, expected
   return {
     prepareRuntimeGrants: chats.prepareRuntimeGrants,
     async close() {
+      watchVersion++;
+      stopRecovery();
       activity.stop();
       events.stop();
       for (const remove of unbusy) { remove(); }

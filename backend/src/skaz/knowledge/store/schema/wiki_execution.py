@@ -6,7 +6,7 @@ tables but before the version row runs it again. ``ALTER``s live only in ``UPGRA
 from __future__ import annotations
 
 NAME = "wiki_execution"
-VERSION = 5
+VERSION = 6
 
 _EXECUTION_SQL = """
 CREATE TABLE IF NOT EXISTS wiki_execution (
@@ -68,6 +68,24 @@ ALTER TABLE wiki_checkpoints_v5 RENAME TO wiki_checkpoints;
 ALTER TABLE wiki_checkpoint_answers_v5 RENAME TO wiki_checkpoint_answers;
 COMMIT;
 """
-SQL = _EXECUTION_SQL + _ROOT_INDEX_SQL + _CHECKPOINT_SQL.format(**_V3_COLUMNS, **_TABLES)
+# Recognition precedes the corrected text used by the writer's checkpoints. An optional
+# check can pause while writing continues, so neither revision can replace the other.
+_ANSWERS_SQL = """
+CREATE TABLE IF NOT EXISTS recognition_answers (
+    material_id TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    part INTEGER NOT NULL,
+    response TEXT NOT NULL,
+    PRIMARY KEY(material_id, part)
+);
+CREATE TABLE IF NOT EXISTS decision_answers (
+    material_id TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    question_key TEXT NOT NULL,
+    response TEXT NOT NULL,
+    PRIMARY KEY(material_id, question_key)
+);
+"""
+SQL = _EXECUTION_SQL + _ROOT_INDEX_SQL + _CHECKPOINT_SQL.format(**_V3_COLUMNS, **_TABLES) + _ANSWERS_SQL
 UPGRADES = {2: _CHECKPOINT_SQL.format(finished="", profile="", **_TABLES), 3: _WRITER_SQL, 4: _ROOT_SQL,
-            5: _UNCASCADED_SQL}
+            5: _UNCASCADED_SQL, 6: _ANSWERS_SQL}

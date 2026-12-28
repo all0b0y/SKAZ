@@ -11,11 +11,15 @@ don't. ``skaz_study_past_questions`` and ``skaz_study_mistakes`` read history an
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Annotated, Any, Protocol
+from weakref import WeakValueDictionary
 
-from pydantic import Field
+from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 
 from ...native_io import disk_call
 from ..agents.prompting import untrusted_block
@@ -24,11 +28,13 @@ from ..chats.store import ChatRepository
 from ..errors import KnowledgeError
 from ..permissions.source_scope import UNCLEAR_LEFT_OUT, SourceScope
 from ..permissions.store import RunRef
-from .checks import CardIn, QuestionIn
+from .checks import CardIn, Dropped, QuestionIn, Refused
 from .history import MAX_RESULT_BYTES, Wanted, mistakes, past_questions, wanted
-from .plan import MAX_QUESTIONS, PlanApproval, PlanTestArgs
+from .plan import MAX_QUESTIONS, PlanApproval, PlanTestArgs, asks_at_once
 from .scheduling import Mode
 from .service import StudyService
+from .store import StudyBlock
+from .unclear import MAX_ITEMS as UNCLEAR_PAGE_SIZE
 from .unclear import scoped_unclear_items
 
 if TYPE_CHECKING:
@@ -100,14 +106,42 @@ def _fit_text_lines(text: str, offset: int, limit: int, *,
     return "\n".join(chosen), next_offset
 
 
+def _items(model: type[CardIn] | type[QuestionIn], limit: int) -> Callable[[Any], Any]:
+    """Keep per-item errors in a mixed batch. For a wholly malformed call show the original schema."""
+    def parse(raw: Any) -> Any:
+        if not isinstance(raw, list) or not 1 <= len(raw) <= limit:
+            return raw
+        items: list[CardIn | QuestionIn | Dropped] = []
+        for number, value in enumerate(raw, 1):
+            try:
+                items.append(model.model_validate(value))
+            except ValidationError as exc:
+                error = exc.errors(include_input=False)[0]
+                field = ".".join(map(str, error["loc"]))[:100]
+                items.append(Dropped(number, f"{field or 'item'}: {error['msg']}"))
+        if all(isinstance(item, Dropped) for item in items):
+            # Raise the normal nested ValidationError, including paths such as cards.0.question.
+            if model is CardIn:
+                return TypeAdapter(list[CardIn]).validate_python(raw)
+            return TypeAdapter(list[QuestionIn]).validate_python(raw)
+        return items
+
+    return parse
+
+
+_Cards = Annotated[list[CardIn | SkipJsonSchema[Dropped]], BeforeValidator(_items(CardIn, MAX_CARDS))]
+_Questions = Annotated[list[QuestionIn | SkipJsonSchema[Dropped]],
+                       BeforeValidator(_items(QuestionIn, MAX_QUESTIONS))]
+
+
 class MakeDeckArgs(_Args):
     title: str = Field(min_length=1, max_length=120, description="Deck title (also its file name in Study).")
-    cards: list[CardIn] = Field(min_length=1, max_length=MAX_CARDS)
+    cards: _Cards = Field(min_length=1, max_length=MAX_CARDS)
 
 
 class MakeTestArgs(_Args):
     title: str = Field(min_length=1, max_length=120, description="Test title (also its file name in Study).")
-    questions: list[QuestionIn] = Field(min_length=1, max_length=MAX_QUESTIONS)
+    questions: _Questions = Field(min_length=1, max_length=MAX_QUESTIONS)
 
 
 class ShowArgs(_Args):
@@ -137,7 +171,8 @@ class UnclearArgs(_Args):
         default=None, max_length=120, description="Optional: only the marks of this deck or test page."
     )
     offset: int = Field(default=0, ge=0, description="Item offset when many items are marked.")
-    limit: int = Field(default=40, ge=1, le=MAX_HISTORY_ITEMS, description="Maximum items per call.")
+    limit: int = Field(default=UNCLEAR_PAGE_SIZE, ge=1, le=MAX_HISTORY_ITEMS,
+                       description="Maximum items per call.")
 
 
 class HistoryArgs(_Args):
@@ -168,6 +203,7 @@ class StudyTools:
         self.runs = runs
         #: A BB chat: its run lookup reads the database, and a made deck or test goes to Study at once.
         self.bb = bb
+        self._creating: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
         #: N7-4: the chat's sources (set by the runtime to the registry's hook). ``skaz_study_unclear``
         #: narrows its items itself before it wraps them as untrusted text — the registry's narrowing
         #: can't read a wrapped payload, nor an unanswered question's stripped source (Q1 n78 H-1 × p3).
@@ -177,7 +213,8 @@ class StudyTools:
         if context is None:
             raise ToolInputError(NOT_IN_CHAT)
         ref = await disk_call(self.runs, context.run_id) if self.bb else self.runs(context.run_id)
-        if ref is None:
+        if ref is None or (self.bb and context.message_id is not None
+                           and ref.message_id.lower() != context.message_id.lower()):
             raise ToolInputError(NOT_IN_CHAT)
         return ref
 
@@ -224,11 +261,11 @@ class StudyTools:
                 "skaz_study_make_deck",
                 "Make flashcards from the user's materials or wiki pages and show them in the chat. Each "
                 "source-backed answer (basis 'source', the default) needs a citation whose quote is copied "
-                "verbatim from the fragment; a card without one is dropped. Only when the user explicitly "
-                "asks in the chat for cards from your own knowledge, set basis 'agent' (with no citations) "
-                "on those cards — they are shown as 'Not based on your materials'; missing materials, "
-                "missing quotes or search errors never turn this on. Your own example or mnemonic goes in "
-                "explanation, never in the answer."
+                "verbatim from the fragment; a card without one is dropped. For your own knowledge, "
+                "set basis 'agent' with no citations. "
+                + ("SKAZ asks for approval on a card unless the user explicitly asked for this basis. "
+                   if self.bb else "This requires an explicit request in this chat turn. ")
+                + "Never use it as a fallback for missing evidence. Put mnemonics in explanation."
                 + made,
                 MakeDeckArgs,
                 run=self._run(self._make_deck),
@@ -273,7 +310,7 @@ class StudyTools:
                 "quote and where it is. A test question the user has not answered yet comes without its "
                 "answer, which option is right or its source (answered: false): explain what it asks, "
                 "never the answer. Read-only: you never change marks. Go through them one at a time; "
-                "at the end tell the user they can clear the marks with «Clear now» under your answer.",
+                "at the end tell the user they can clear the marks in Study → Unclear with «Clear now».",
                 UnclearArgs,
                 run=self._run(self._unclear),
                 timeout_s=30.0,
@@ -314,19 +351,14 @@ class StudyTools:
                 return await work(await self._ref(context) if not isinstance(args, ReadArgs) else None, args)
             except KnowledgeError as error:
                 raise ToolInputError(error.message) from error
+            except Refused as error:
+                raise ToolInputError(str(error)) from error
 
         return run
 
     async def _make_deck(self, ref: RunRef | None, args: MakeDeckArgs) -> dict[str, Any]:
         assert ref is not None
-        made = await disk_call(self.study.make_deck, ref, args.title, args.cards)
-        return {
-            "status": "shown",
-            "study_id": made.block.id,
-            "cards": len(made.block.payload.get("cards", [])),
-            "dropped": [{"card": d.index, "reason": d.reason} for d in made.dropped],
-            **await self._saved(made.block.id, bool(made.dropped)),
-        }
+        return await self._make(ref, args)
 
     async def _plan_test(self, ref: RunRef | None, args: PlanTestArgs) -> dict[str, Any]:
         assert ref is not None and self.plans is not None
@@ -334,36 +366,76 @@ class StudyTools:
 
     async def _make_test(self, ref: RunRef | None, args: MakeTestArgs) -> dict[str, Any]:
         assert ref is not None
-        if self.plans is not None and not await self.plans.allows(
-                ref, await disk_call(self.study.turn_user_request, ref)):
-            raise ToolInputError(f"Test not created. The user has not seen its plan yet: call {PLAN_TOOL} "
-                                 "first, then send these questions again, changed to fit the approved plan.")
-        consent = self.bb and any(q.basis == "agent" for q in args.questions)
+        return await self._make(ref, args)
+
+    async def _make(self, ref: RunRef, args: MakeDeckArgs | MakeTestArgs) -> dict[str, Any]:
+        if not self.bb:
+            return await self._create(ref, args, None)
+        # Serialize the approval, block insertion and save for this receipt, including simultaneous
+        # retries. The key on the block survives a lost response or a new activation.
+        data = json.dumps(args.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
+        key = hashlib.sha256(data.encode()).hexdigest()
+        async with self._creating.setdefault((ref.chat_id, ref.message_id), asyncio.Lock()):
+            if await disk_call(self.runs, ref.run_id) != ref:
+                raise ToolInputError(NOT_IN_CHAT)
+            prior = await disk_call(self.study.store.created, ref, key)
+            if prior is not None:
+                return await self._result(prior)
+            return await self._create(ref, args, key)
+
+    async def _create(self, ref: RunRef, args: MakeDeckArgs | MakeTestArgs,
+                      key: str | None) -> dict[str, Any]:
+        plan = None
+        if isinstance(args, MakeTestArgs) and self.plans is not None:
+            plan = await self.plans.current(ref)
+            if not plan and not asks_at_once(await disk_call(self.study.turn_user_request, ref)):
+                raise ToolInputError(f"Test not created. Call {PLAN_TOOL} first, then send these questions "
+                                     "again, changed to fit the approved plan.")
+        deck = isinstance(args, MakeDeckArgs)
+        items = args.cards if isinstance(args, MakeDeckArgs) else args.questions
+        consent = self.bb and any(not isinstance(i, Dropped) and i.basis == "agent" for i in items)
+        if consent and deck and await disk_call(self.study.allows_agent_knowledge, ref):
+            consent = False
         if consent:
-            choice = await self.consent.approve(ref, args.title) if self.consent else "unavailable"
+            choice = await self.consent.approve(ref, args.title, deck=deck) if self.consent else "unavailable"
             if choice == "declined":
+                if deck:
+                    raise ToolInputError("Пользователь выбрал «Отмена». Колода не создана. Не повторять.")
                 return {
                     "status": "cancelled", "reason": "user_declined",
                     "message": "Пользователь выбрал «Отмена». Тест не создан. Не повторять создание "
                                "и не запрашивать разрешение ещё раз.",
                 }
             if choice != "approved" or await disk_call(self.runs, ref.run_id) != ref:
-                raise ToolInputError("Test not created. This turn has no approval for agent knowledge.")
-        made = await disk_call(self.study.make_test, ref, args.title, args.questions, bb_consent=consent)
-        return {
-            "status": "shown",
-            "study_id": made.block.id,
-            "questions": len(made.block.payload.get("questions", [])),
-            "dropped": [{"question": d.index, "reason": d.reason} for d in made.dropped],
-            **await self._saved(made.block.id, bool(made.dropped)),
-        }
+                raise ToolInputError("This turn has no approval for agent knowledge. Nothing was created.")
+        if isinstance(args, MakeDeckArgs):
+            made = await disk_call(self.study.make_deck, ref, args.title, args.cards,
+                                   bb_consent=consent, call_key=key)
+        else:
+            made = await disk_call(self.study.make_test, ref, args.title, args.questions,
+                                   bb_consent=consent, call_key=key, plan=plan)
+        return await self._result(made.block)
 
-    async def _saved(self, block_id: str, dropped: bool = False) -> dict[str, Any]:
-        """Where the made deck or test is now: on the Study shelf (BB) or awaiting the user's choice."""
+    async def _result(self, block: StudyBlock) -> dict[str, Any]:
+        field = "cards" if block.kind == "deck" else "questions"
+        count = len(block.payload[field])
+        dropped = block.payload.get("dropped", [])
+        result = {"status": "shown", "study_id": block.id, field: count, "dropped": dropped,
+                  **await self._saved(block, bool(dropped))}
+        if planned := block.payload.get("planned"):
+            result["planned"] = planned
+            if count < planned:
+                result["note"] = (f"Tell the user that only {count} of the planned {planned} questions "
+                                  f"were created. {result.get('note', '')}").strip()
+        return result
+
+    async def _saved(self, block: StudyBlock, dropped: bool = False) -> dict[str, Any]:
         if not self.bb:
             return {"save": "the user decides in the block"}
+        if block.save_status == "saved":
+            return {"save": "saved to Study", "page_id": block.page_id}
         try:
-            saved = await disk_call(self.study.save, block_id, "allow")
+            saved = await disk_call(self.study.save, block.id, "allow")
         except KnowledgeError as error:
             # The deck or test is made and shown: a retry would make a second one.
             return {"save": f"not saved to Study: {error.message} Don't make it again; tell the user."}
@@ -430,6 +502,8 @@ class StudyTools:
         chat = await disk_call(ChatRepository(self.study.kb.db).get, ref.chat_id)
         folders = tuple(chat.folder_ids) if chat is not None else ()
         sources = await disk_call(self.scope.for_chat, ref.chat_id) if self.scope is not None else None
+        if args.concept_page_id and sources and (why := sources.refusal(args.concept_page_id, page=True)):
+            raise ToolInputError(why)
         want = await disk_call(wanted, self.study, args.topic, args.concept_page_id)
         found, left_out = await disk_call(read, self.study, folders, want, sources)
         chosen = _fit(found[args.offset : args.offset + args.limit], tag=f"study {what}", limit_bytes=22_000)

@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Icon, report, useData } from '../core';
+import { report, useData } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
 import type { KbSortPaper } from '../types';
 import type { Allow } from './consent';
-import { Options } from './Options';
+import { SortFooter, SortHeader, SortItem, SortOffer as Offer } from '../shared/Sorting';
+import { Options } from '../shared/Options';
 import { byline } from './SearchCard';
 import { sortingOf, sortPapers } from './topics';
 
@@ -16,9 +17,8 @@ const begun = new Map<string, ReadonlyMap<string, Choice>>();
 const papers = (n: number) => n + (n === 1 ? ' paper' : ' papers');
 
 export function SortOffer({ waiting, sort }: { waiting: number; sort: () => void }) {
-  return <section className="x-offer" aria-label="Papers that wait"><Icon name="list-checks"/>
-    <div><b>{papers(waiting)} {waiting === 1 ? 'waits' : 'wait'} for your decision</b><small>The specialist can say about each what it would keep and what it would remove. You decide.</small></div>
-    <button type="button" className="btn line sm" data-act="x-sort" onClick={sort}>Sort papers</button></section>;
+  return <Offer label="Papers that wait" title={papers(waiting) + (waiting === 1 ? ' waits' : ' wait') + ' for your decision'}
+    hint="The specialist can say about each what it would keep and what it would remove. You decide." action="Sort papers" sort={sort}/>;
 }
 
 type Props = { topicId: string; chatId: string | undefined; allow: Allow; open: (workId: string) => void; close: () => void };
@@ -55,8 +55,7 @@ export function SortPane({ topicId, chatId, allow, open, close }: Props) {
   }
   const what = [keep.length && 'keep ' + keep.length, remove.length && 'remove ' + remove.length].filter(Boolean).join(', ');
   return <>
-    <header className="tp-h"><span className="x-lbl">Sort papers</span><span className="sp"/>
-      <button type="button" className="ib sm" aria-label="Close sorting" data-tip="Close" data-tip-pos="below" onClick={close}><Icon name="x"/></button></header>
+    <SortHeader title="Sort papers" close={close}/>
     {!data ? error ? <div className="tp-scroll"><p role="alert">{error.message}</p><button type="button" className="btn line sm" onClick={reload}>Retry</button></div> : <AnimalLoader size="page" label="Collecting the papers…"/>
       : <><div className="tp-scroll" tabIndex={-1}>
         <h2>{data.total ? papers(data.total) + (data.total === 1 ? ' waits' : ' wait') + ' for you' : 'Nothing waits for you'}</h2>
@@ -65,13 +64,11 @@ export function SortPane({ topicId, chatId, allow, open, close }: Props) {
             : silent ? 'The specialist did not answer' + (items.some(item => item.advice) ? ' about some of them. Those are not marked.' : ', so nothing is marked. You can decide yourself.')
               : 'The specialist has marked what it would do. Change anything you disagree with.'}</p>
         {data.total > items.length && <p className="t-meta">Here are {items.length} of them. The rest come after these.</p>}
-        <ul className="x-sort">{items.map(item => <li key={item.paper.work.id} data-work={item.paper.work.id} data-choice={choice(item)}>
-          <button type="button" className="t" onClick={() => open(item.paper.work.id)}>{item.paper.work.title}</button>
-          <span className="t-meta">{byline(item.paper)}</span>
-          {item.why && <p>{item.why}</p>}
+        <ul className="x-sort">{items.map(item => <SortItem key={item.paper.work.id} work={item.paper.work.id} choice={choice(item)}
+          title={item.paper.work.title} open={() => open(item.paper.work.id)} by={byline(item.paper)} reason={item.why}>
           <Options label={'What to do with «' + item.paper.work.title + '»'} items={choices} value={choice(item)} disabled={busy} choose={next => pick(item.paper.work.id, next)}/>
-        </li>)}</ul></div>
-      {!!items.length && <footer className="x-sort__f"><small>Kept papers go to Materials. Of a removed one the dossier keeps a short trace, so it does not come back.</small>
-        <button type="button" className="btn fill" data-act="x-sort-go" disabled={busy || !chatId || !what} onClick={() => void sort()}>{busy && <AnimalLoader size="icon"/>}{what ? what.slice(0, 1).toUpperCase() + what.slice(1) : 'Nothing is marked'}</button></footer>}</>}
+        </SortItem>)}</ul></div>
+      {!!items.length && <SortFooter hint="Kept papers go to Materials. Of a removed one the dossier keeps a short trace, so it does not come back."
+        busy={busy} disabled={!chatId} what={what} sort={sort}/>}</>}
   </>;
 }

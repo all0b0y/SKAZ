@@ -96,7 +96,7 @@ async def test_the_current_chat_archived_and_other_library_chats_are_not_shown(
         connection.execute(
             "UPDATE bb_chat_bindings SET library_id = 'lib-other' WHERE chat_id = 'chat-foreign'")
     now, grant = await _open(client, "now")
-    await _ask(client, now, grant, "q-now", "Кубит сейчас", "Кубит")
+    await _ask(client, now, grant, "q-now", "Кубит сейчас", None)
     everything = await _rows(client, now, grant, "SELECT chat_id FROM exchanges")
     listed = await _rows(client, now, grant, "SELECT chat_id, exchanges FROM chats")
     assert everything == [{"chat_id": "chat-one"}]
@@ -373,6 +373,7 @@ async def test_a_chat_older_than_the_copy_is_read_once_with_its_questions(
     rest = {**old, "answers": [stopped, first], "whole": True, "partial": False}
     assert (await _control(client, "history", rest)).status_code == 204
     assert [row for row in await missing() if row["whole"]] == []
+    await _ask(client, now, grant, "n-2", "Что с небом?", None)
     assert await _rows(client, now, grant, "SELECT question, answer FROM exchanges ORDER BY asked") == [
         {"question": "Почему небо голубое?", "answer": "Синий свет рассеивается сильнее."},
         {"question": "Прервано", "answer": ""}]

@@ -4,8 +4,8 @@ import { prepareAccountTools } from '../bbAccountEnv';
 import { bbProviderToolsPath } from '../bbRuntime';
 import { createSignIns } from './deviceSignIn';
 import { signInProcess } from './signInProcess';
-import { BB_PROVIDER_IDS, isBbProviderRequest } from '../../frontend/src/api/bbProviders';
-import type { BbProviderHealth, BbProviderId, BbProviderInstallState, BbProviderResult,
+import { BB_PROVIDER_IDS, isBbProviderRequest, MAX_MODEL_ID, MAX_REASONING } from '../../frontend/src/api/bbProviders';
+import type { BbProviderHealth, BbProviderId, BbProviderInstallState, BbProviderModel, BbProviderResult,
   BbProviderStatus } from '../../frontend/src/api/bbProviders';
 import { installPrivateHermes } from './hermesInstaller';
 import { CODEX_VERSION, installPrivateCodex, installPrivateOpenCode, OPEN_CODE_VERSION, supportsPrivateProviderInstall } from './providerNpmInstallers';
@@ -68,15 +68,23 @@ function describe(id: BbProviderId, entry: ProviderCatalogEntry | undefined, sta
 
 async function resolveStatus(context: BbProviderContext, logins: ReturnType<typeof createAgentLogins>, providerId?: BbProviderId) {
   const ids = providerId ? [providerId] : BB_PROVIDER_IDS;
-  const [entries, replies, signedIn] = await Promise.all([
+  const [entries, replies] = await Promise.all([
     context.client.providers.catalog(),
-    Promise.all(ids.map((id) => context.client.system.providerStates({ hostId: context.hostId, providerId: id }))),
-    Promise.all(ids.map((id) => id === 'codex' ? undefined : logins.check(id))),
+    Promise.allSettled(ids.map(async id => context.client.system.providerStates({ hostId: context.hostId, providerId: id }))),
   ]);
-  return ids.map((id, index) => {
-    const state = replies[index]?.providers.find((row) => row.providerId === id);
-    return { status: describe(id, entries.find((entry) => entry.id === id), state, signedIn[index] === true), state };
-  });
+  return Promise.all(ids.map(async (id, index) => {
+    const reply = replies[index];
+    const entry = entries.find(row => row.id === id);
+    try {
+      if (reply?.status !== 'fulfilled') { throw new Error('Agent unavailable'); }
+      const state = reply.value.providers.find(row => row.providerId === id);
+      const signedIn = id !== 'codex' && entry?.available && entry.enabled && entry.pluginEnabled
+        && state?.status === 'ready' && await logins.check(id);
+      return { status: describe(id, entry, state, signedIn === true), state };
+    } catch {
+      return { status: describe(id, entry && { ...entry, available: false }, undefined, false), state: undefined };
+    }
+  }));
 }
 
 function detectedInstallation(status: BbProviderStatus) {
@@ -84,6 +92,15 @@ function detectedInstallation(status: BbProviderStatus) {
     return status.version === CODEX_VERSION && (status.health === 'ready' || status.health === 'unauthenticated' || status.health === 'expired');
   }
   return (status.health === 'detected' || status.health === 'ready') && (status.id !== 'acp-opencode' || status.version === OPEN_CODE_VERSION);
+}
+
+function publicModel(model: ProviderModel): BbProviderModel {
+  return {
+    id: model.model, displayName: model.displayName, routeProviderId: model.routeProviderId ?? null,
+    reasoning: model.supportedReasoningEfforts.map(row => row.reasoningEffort).filter(level => level.length <= MAX_REASONING),
+    defaultReasoning: model.defaultReasoningEffort?.length <= MAX_REASONING ? model.defaultReasoningEffort : null,
+    isDefault: model.isDefault,
+  };
 }
 
 export function createBbProviders(options: {
@@ -94,21 +111,71 @@ export function createBbProviders(options: {
   onForget?: () => Promise<void> | void;
 }) {
   const logins = createAgentLogins(options.profileDirectory);
+  const signingIn = new Set<Promise<void>>();
   const signIns = createSignIns(task => {
-    void signInProcess(task, options.profileDirectory, options.terminalCwd).catch(() => task.finish(false))
-      .finally(() => { forgetModels(task.id); if (task.id !== 'codex') { logins.forget(task.id); } });
+    const work = signInProcess(task, options.profileDirectory, options.terminalCwd).catch(() => task.finish(false))
+      .finally(() => { signingIn.delete(work); forgetModels(task.id); if (task.id !== 'codex') { logins.forget(task.id); } });
+    signingIn.add(work);
   });
   const shutdown = new AbortController();
   const opening = new Map<BbProviderId,symbol>();
   const privateInstalls = new Map<BbProviderId, Promise<void>>();
   const privateStates = new Map<BbProviderId, BbProviderInstallState['status']>();
-  const models = new Map<string, { at: number; result: BbProviderResult }>();
-  let modelsClient: BbProviderSdk | undefined;
+  // A generation owns both in-flight requests and their results. Dropping it
+  // also isolates late replies from a previous account on the very same SDK.
+  type Catalog = {
+    common?: { at: number; rows: Array<BbProviderModel> };
+    choices: Map<string, { at: number; row?: BbProviderModel }>;
+    pending: Map<string, Promise<BbProviderResult>>;
+  };
+  const catalogs = new Map<BbProviderId, Catalog>();
+  let owner: BbProviderContext | undefined;
   const now = options.now ?? Date.now;
 
   function forgetModels(id?: BbProviderId) {
-    if (!id) { models.clear(); return; }
-    for (const key of models.keys()) { if (key.startsWith(`${id}\n`)) { models.delete(key); } }
+    if (id) { catalogs.delete(id); } else { catalogs.clear(); }
+  }
+
+  async function listModels(context: BbProviderContext, providerId: BbProviderId, selectedModel?: string): Promise<BbProviderResult> {
+    const catalog: Catalog = catalogs.get(providerId) ?? { choices: new Map(), pending: new Map() };
+    catalogs.set(providerId, catalog);
+    const key = selectedModel ?? '';
+    const pending = catalog.pending.get(key);
+    if (pending) { return pending; }
+    const { common, choices } = catalog;
+    const choice = choices.get(key);
+    if (common && now() - common.at < MODELS_TTL_MS && (common.rows.length || choice?.row)) {
+      if (!selectedModel || common.rows.some(row => row.id === selectedModel)) {
+        return { ok: true, action: 'models', models: common.rows };
+      }
+      if (choice && now() - choice.at < MODELS_TTL_MS) {
+        return { ok: true, action: 'models', models: choice.row ? [choice.row, ...common.rows] : common.rows };
+      }
+    }
+    const { client, hostId, projectId } = context;
+    const load = client.providers.models({ hostId, projectId, providerId, selectedModel }).then((response): BbProviderResult => {
+      const current = options.getContext();
+      if (catalogs.get(providerId) !== catalog || current?.client !== client || current.hostId !== hostId
+        || current.projectId !== projectId || response.modelLoadError) {
+        return { ok: false, error: 'The provider could not list its models.' };
+      }
+      const entries = new Map(response.models.filter(m => m.model && m.model.length <= MAX_MODEL_ID).map(m => [m.model, publicModel(m)]));
+      const rows = [...entries.values()];
+      const special = response.selectedOnlyModels.find(m => m.model === selectedModel);
+      const row = special && (entries.get(key) ?? publicModel(special));
+      const models = row ? [row, ...rows.filter(m => m.id !== key)] : rows;
+      const at = now();
+      if (models.length) {
+        catalog.common = { at, rows };
+        if (selectedModel) {
+          choices.set(key, { at, row });
+          if (choices.size > 64) { choices.delete(choices.keys().next().value ?? ''); }
+        }
+      }
+      return { ok: true, action: 'models', models };
+    }).finally(() => catalog.pending.delete(key));
+    catalog.pending.set(key, load);
+    return load;
   }
 
   async function startPrivateInstall(context: BbProviderContext, id: BbProviderId): Promise<BbProviderInstallState> {
@@ -178,9 +245,12 @@ export function createBbProviders(options: {
     }
     const context = options.getContext();
     if (!context) { return { ok: false, error: 'The private agent service is starting. Try again.' }; }
-    const { client, hostId, projectId } = context;
+    const { client } = context;
     const { action, providerId } = payload;
-    if (modelsClient !== client) { forgetModels(); modelsClient = client; }
+    if (owner?.client !== client || owner.hostId !== context.hostId || owner.projectId !== context.projectId) {
+      forgetModels();
+      owner = { ...context };
+    }
     try {
       switch (action) {
         case 'statuses': {
@@ -191,21 +261,7 @@ export function createBbProviders(options: {
           forgetModels(providerId);
           return { ok: true, action, providers: await providerStatuses(context, providerId) };
         }
-        case 'models': {
-          const key = `${providerId}\n${payload.selectedModel ?? ''}`;
-          const hit = models.get(key);
-          if (hit && now() - hit.at < MODELS_TTL_MS) { return hit.result; }
-          const response = await client.providers.models({ hostId, projectId, providerId, selectedModel: payload.selectedModel });
-          if (response.modelLoadError) { return { ok: false, error: 'The provider could not list its models.' }; }
-          const entries = new Map([...response.selectedOnlyModels, ...response.models].map((model) => [model.model, model]));
-          const result: BbProviderResult = { ok: true, action, models: Array.from(entries.values(), (model) => ({
-            id: model.model, displayName: model.displayName, routeProviderId: model.routeProviderId ?? null,
-            reasoning: model.supportedReasoningEfforts.map(({ reasoningEffort }) => reasoningEffort),
-            defaultReasoning: model.defaultReasoningEffort, isDefault: model.isDefault,
-          })) };
-          if (modelsClient === client) { models.set(key, { at: now(), result }); }
-          return result;
-        }
+        case 'models': return await listModels(context, providerId, payload.selectedModel);
         case 'install': {
           if (payload.kind !== 'install') { return { ok: false, error: 'Use the provider’s official instructions to update.' }; }
           return { ok: true, action, install: await startPrivateInstall(context, providerId) };
@@ -245,7 +301,8 @@ export function createBbProviders(options: {
     async close() {
       shutdown.abort();
       signIns.close();
-      await Promise.allSettled(privateInstalls.values());
+      forgetModels();
+      await Promise.allSettled([...privateInstalls.values(), ...signingIn]);
     },
   };
 }

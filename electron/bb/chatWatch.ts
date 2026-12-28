@@ -19,7 +19,9 @@ const suffix = { codex: 'codex', 'acp-hermes-agent': 'hermes', 'acp-opencode': '
 type Provider = keyof typeof suffix;
 
 type Stages = {
-  window?: { remaining: number; model: string | null; provider: Provider };
+  configured?: string | null;
+  compacting?: boolean;
+  window?: { turn: string; remaining: number; model: string | null; provider: Provider };
   released?: { at: number; actionAt: number; contextMs: number; afterIdleStop: boolean };
   stop?: number;
 };
@@ -91,14 +93,39 @@ export function forgetWindow(client: ChatOwner, threadId: string) {
   if (known) { known.window = undefined; }
 }
 
+export function configureWindow(client: ChatOwner, threadId: string, model: string | null) {
+  const info = stages(client, threadId);
+  if (info.configured !== model) {info.window = undefined;}
+  info.configured = model;
+}
+
+// A refused command must leave the last exact measurement intact.
+export function compactWindow(client: ChatOwner, threadId: string, state: string) {
+  const info = stages(client, threadId);
+  info.compacting = state === 'running';
+  if (state === 'done') {info.window = undefined;}
+}
+
 export function availableTokens(client: ChatOwner, threadId: string, provider: Provider, model?: string | null) {
-  const info = clocks.get(client)?.get(threadId)?.window;
+  const trace = clocks.get(client)?.get(threadId);
+  const info = !trace?.compacting && trace?.window;
   return info && info.provider === provider && info.model === (model ?? null) ? info.remaining : undefined;
 }
 
 /** Add numeric clocks after the normal BB fragment validator has accepted an event. */
 export function createTimedAssistantText(client: ChatOwner, threadId: string, providerId: Provider, model: string | null = null) {
   const text = createLiveAssistantText(threadId);
+  configureWindow(client, threadId, model);
+  let owner: {turn: string; model: string | null; configured: string | null} | undefined;
+  const requestModel = (turn: string, name: unknown) => {
+    if (owner?.turn !== turn || typeof name !== 'string') {return;}
+    owner.model = name;
+    const info = stages(client, threadId);
+    if (info.window?.turn === turn) {
+      if (info.configured === owner.configured) {info.window.model = name;}
+      else {info.window = undefined;}
+    }
+  };
   let measured: { turn: string; startedAt: number; actionAt: number; contextMs: number; dispatchedAt: number } | undefined;
   const subscribedAt = Date.now();
   let eventAt: number | undefined;
@@ -109,12 +136,22 @@ export function createTimedAssistantText(client: ChatOwner, threadId: string, pr
     if (text.cursor === cursor) {return changed;}
     const row = record(event);
     const data = record(row?.data);
-    if (row?.type === 'thread/contextWindowUsage/updated' && !row.parentToolCallId && !data?.parentToolCallId) {
+    const turn = record(row?.scope)?.turnId;
+    if (row?.type === 'turn/started' && isRootTurn(event) && typeof turn === 'string') {
+      const named = record(data?.execution)?.model ?? data?.model;
+      const configured = stages(client, threadId).configured;
+      const selected = configured === undefined ? model : configured;
+      owner = {turn, configured: selected, model: typeof named === 'string' ? named : selected};
+    }
+    if (row?.type === 'thread/compacted' && isRootTurn(event)) {compactWindow(client, threadId, 'done');}
+    if (row?.type === 'thread/contextWindowUsage/updated' && isRootTurn(event) && owner && turn === owner.turn) {
       const usage = record(data?.contextWindowUsage);
       const capacity = count(usage?.modelContextWindow);
       const used = count(usage?.usedTokens);
-      if (capacity !== null && capacity > 0 && capacity <= 100_000_000 && used !== null && used >= 0) {
-        stages(client, threadId).window = { remaining: Math.max(0, capacity - used), model, provider: providerId };
+      const info = stages(client, threadId);
+      if (usage?.estimated !== true && capacity !== null && capacity > 0 && capacity <= 100_000_000 && used !== null && used >= 0
+        && info.configured === owner.configured) {
+        info.window = { turn: owner.turn, remaining: Math.max(0, capacity - used), model: owner.model, provider: providerId };
       }
     }
     if (usageSink && event && typeof event === 'object' && 'createdAt' in event
@@ -160,7 +197,7 @@ export function createTimedAssistantText(client: ChatOwner, threadId: string, pr
     }
     return update;
   }
-  return { get cursor() { return text.cursor; }, accept, snapshot, published: () => text.published() };
+  return { get cursor() { return text.cursor; }, accept, snapshot, requestModel, published: () => text.published() };
 }
 
 type WatchSession = Pick<BbSession, 'libraryId' | 'projectId' | 'hostId'> & {
@@ -221,7 +258,7 @@ function eventMetadata(value: unknown) {
 /** Resolve by the native clientRequestId. A fragment from a steered or aggregate turn
  * must go through the full authorized projection before it can be published. */
 async function streamReceipt(owner: WatchSession['client'], threadId: string, turnId: string,
-  cursor: number, signal: AbortSignal): Promise<string | undefined> {
+  cursor: number, signal: AbortSignal, requestModel: (turn: string, name: unknown) => void): Promise<string | undefined> {
   let beforeSeq = cursor + 1;
   const ids = new Set<string>();
   let started = false;
@@ -239,6 +276,7 @@ async function streamReceipt(owner: WatchSession['client'], threadId: string, tu
         // In descending order a request newer than the turn's start is a
         // steering input. Buffered text may still include the previous answer.
         if (!started) {return;}
+        requestModel(turnId, record(data.execution)?.model);
         const metadata = readEvidence(data.input);
         if (metadata?.includes('"aggregate"')) {return;}
         return readReceipt(data.input);
@@ -262,7 +300,7 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
   let revision = 0;
   let wanted: string | null = null;
   let reconnecting: ReturnType<typeof setTimeout> | undefined;
-  let active: { id: string; session: WatchSession; unsubscribe: () => void } | undefined;
+  let active: { id: string; threadId: string; session: WatchSession; unsubscribe: () => void } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   function detach() {
     revision++;
@@ -273,12 +311,9 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
     active?.unsubscribe();
     active = undefined;
   }
-  async function watch(id: string | null) {
-    wanted = id;
+  async function connect(id: string, seen?: number, recovering = false) {
     const session = bootstrap.getSession();
-    if (session && active?.session === session && active.id === id) { return; }
-    detach();
-    if (!session || !id) { return; }
+    if (!session) { return; }
     const generation = revision;
     const row = await backend.request<BbChatBinding>('GET', '/kb/internal/bb/bindings/' + id);
     if (generation !== revision || bootstrap.getSession() !== session || row.chat_id !== id
@@ -322,11 +357,67 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
       else { timer ??= setTimeout(flush, delay); }
     };
     const controller = new AbortController();
-    let stream: { turn: string; receipt?: string } | undefined;
+    type Stream = { turn: string; receipt?: string; visible?: boolean; denied?: boolean; checking?: Promise<boolean>; until?: number };
+    let stream: Stream | undefined;
+    let recheck: ReturnType<typeof setTimeout> | undefined;
+    function resetStream() {
+      clearTimeout(recheck);
+      stream = undefined;
+    }
+    function hide(entry: Stream) {
+      if (!current() || entry !== stream) {return;}
+      clearTimeout(recheck);
+      if (entry.visible) {invalidate(id, {turnId:entry.turn, items:[], withheld:true});}
+      entry.visible = false;
+      notify(new Set(['state']));
+    }
+    function permitted(entry: Stream): Promise<boolean> {
+      if (entry.denied || !entry.receipt || !current() || entry !== stream) {return Promise.resolve(false);}
+      if (entry.checking) {return entry.checking;}
+      if (entry.until && entry.until > Date.now()) {return Promise.resolve(true);}
+      clearTimeout(recheck);
+      const due = Date.now() + 900;
+      entry.checking = backend.request<{inputs:object; withheld?:Array<string>}>('POST',
+        '/kb/internal/bb/turn-inputs', {chat_id:id,thread_id:threadId,host_id:row.host_id,
+          project_id:row.project_id,provider_id:row.provider_id,request_ids:[entry.receipt],check_only:true},
+        controller.signal).then(verified => {
+        if (!current() || entry !== stream) {return false;}
+        if (!verified?.inputs || verified.withheld?.length) {
+          entry.denied = true;
+          hide(entry);
+          return false;
+        }
+        entry.until = due;
+        recheck = setTimeout(() => {
+          entry.until = undefined;
+          void permitted(entry);
+        }, Math.max(0, due - Date.now()));
+        return true;
+      }).catch(() => {
+        if (current() && entry === stream) {
+          hide(entry);
+          // A temporary failure needs a fresh authorized replay.
+          reconnecting ??= setTimeout(reconnect, 1000);
+        }
+        return false;
+      }).finally(() => {entry.checking = undefined;});
+      return entry.checking;
+    }
     const packets = createLivePackets();
     const text = createTimedAssistantText(session.client, threadId, row.provider_id, row.model);
     let pulling = false;
     let queued = false;
+    // A state notification or a reconnect already requests a full snapshot.
+    let reconciled = recovering;
+    function checkCompletion(event: unknown) {
+      const item = record(event);
+      const seq = count(item?.seq);
+      if (!reconciled && item?.threadId === threadId && item.type === 'turn/completed' &&
+        isRootTurn(item) && seq !== null && (seen === undefined || seq > seen)) {
+        reconciled = true;
+        notify(new Set(['state']));
+      }
+    }
     const pull = async () => {
       if (!current()) { return; }
       queued = true;
@@ -341,8 +432,9 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
             const recentTurns = await session.client.threads.events.list({ threadId, types: ['turn/started', 'turn/completed'],
               order: 'desc', limit: 10, signal: controller.signal });
             if (!current() || !array(recentTurns) || !recentTurns.length) { return; }
-            const first = recentTurns.find(isRootTurn);
+            const first = recentTurns.find(event => record(event)?.threadId === threadId && isRootTurn(event));
             if (!first) { return; }
+            for (const event of recentTurns) {checkCompletion(event);}
             text.accept(first);
             if (typeof first === 'object' && 'type' in first && first.type === 'turn/completed') { continue; }
           }
@@ -353,30 +445,41 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
           if (!current() || !array(rows)) { return; }
           let changed = false;
           for (const event of rows) {
-            if (record(event)?.type === 'turn/input/accepted') {stream = undefined;}
+            checkCompletion(event);
+            const frame = record(event);
+            const before = text.cursor;
             changed = text.accept(event) || changed;
+            if (stream && before !== text.cursor && isRootTurn(event) && frame) {
+              const sameTurn = record(frame.scope)?.turnId === stream.turn;
+              if (sameTurn && frame.type === 'turn/input/accepted') {
+                // A steering input can turn plain text into an aggregate. The
+                // previous receipt no longer authorizes a live projection.
+                if (stream.visible) {hide(stream);}
+                resetStream();
+              } else if (frame.type === 'turn/started' || (sameTurn && frame.type === 'turn/completed')) {resetStream();}
+            }
           }
           const update = text.snapshot();
           if (changed && update) {
-            let permitted = true;
+            let allowed = true;
             if (row.scope_revision) {
               if (stream?.turn !== update.turnId) {
-                stream = {turn:update.turnId,
-                  receipt:await streamReceipt(session.client,threadId,update.turnId,text.cursor ?? cursor,controller.signal)};
+                resetStream();
+                const receipt = await streamReceipt(session.client, threadId, update.turnId, text.cursor ?? cursor,
+                  controller.signal, text.requestModel);
+                if (!current()) {return;}
+                stream = { turn:update.turnId, receipt };
               }
-              if (!current()) {return;}
-              const receipt = stream.receipt;
-              const verified = receipt && await backend.request<{inputs:object; withheld?:Array<string>}>('POST',
-                '/kb/internal/bb/turn-inputs', {chat_id:id,thread_id:threadId,host_id:row.host_id,
-                  project_id:row.project_id,provider_id:row.provider_id,request_ids:[receipt],check_only:true},
-                controller.signal);
-              if (!current()) {return;}
-              permitted = !!verified && !!verified.inputs && !verified.withheld?.length;
+              const entry = stream;
+              allowed = await permitted(entry);
+              if (!current() || stream !== entry) {return;}
+              if (allowed) {entry.visible = true;}
+              else if (!entry.receipt) {notify(new Set(['state']));}
             }
-            if (permitted) {
+            if (allowed) {
               packets(update, packet => invalidate(id, packet));
               text.published();
-            } else {notify(new Set(['state']));}
+            }
           }
           // A completed turn is always reconciled through the normal snapshot.
           if (changed && !update) { notify(new Set(['state'])); }
@@ -393,7 +496,7 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
     const releaseChange = session.client.subscribe({ event: 'thread:changed', threadId, callback(event) {
       if (!current() || (event && typeof event === 'object' && 'id' in event && event.id !== undefined && event.id !== threadId)) { return; }
       const metadata = eventMetadata(event);
-      if (!metadata) { notify(); return; }
+      if (!metadata) { reconciled = true; notify(); return; }
       const { types } = metadata;
       if (types.some((type) => typeof type === 'string' && LIVE_TEXT_EVENTS.includes(type))) { void pull(); }
       const changes = new Set<PaperChatChange>();
@@ -416,31 +519,55 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
       }
       if (metadata.status !== undefined) { watchDecisions(running(metadata.status)); }
       else if (inTurn !== undefined) { watchDecisions(inTurn); }
+      if (changes.has('state')) {reconciled = true;}
       if (changes.size) { notify(changes); }
-      else if (!types.length && metadata.waiting === undefined && metadata.status === undefined) { notify(); }
+      else if (!types.length && metadata.waiting === undefined && metadata.status === undefined) { reconciled = true; notify(); }
     } });
+    // The client repeats its last state to a new listener. Only a connection
+    // that opens after this subscription can have missed events.
+    let offline = false;
     const releaseConnection = session.client.subscribe({ event: 'realtime:connection', callback(event) {
-      if (event && typeof event === 'object' && 'state' in event && event.state === 'connected') { notify(); void pull(); }
+      const state = record(event)?.state;
+      if (!current() || typeof state !== 'string') {return;}
+      if (state !== 'connected') {offline = true;}
+      else if (offline) {reconnect();}
     } });
-    active = { id, session, unsubscribe() { watchDecisions(false); controller.abort(); releaseConnection(); releaseChange(); } };
+    active = { id, threadId, session, unsubscribe() { resetStream(); watchDecisions(false); controller.abort(); releaseConnection(); releaseChange(); } };
     watchDecisions(running(status));
+    if (recovering) {notify();}
     void pull();
   }
-  function reconnect() {
+  async function watch(id: string | null, seen?: number, recovering = false) {
+    wanted = id;
+    if (!recovering && active?.id === id && active.session === bootstrap.getSession()) {
+      const previous = active;
+      const fresh = await backend.request<BbChatBinding>('GET', '/kb/internal/bb/bindings/' + id).catch(() => null);
+      if (previous !== active) {return;}
+      if (fresh && fresh.chat_id === id && fresh.thread_id === previous.threadId && fresh.archived_at_ms === null
+        && fresh.library_id === previous.session.libraryId && fresh.project_id === previous.session.projectId
+        && fresh.host_id === previous.session.hostId) {
+        configureWindow(previous.session.client, previous.threadId, fresh.model);
+        return;
+      }
+    }
     detach();
-    const id = wanted;
-    if (!id || !bootstrap.getSession()) { return; }
-    const connected = watch(id);
+    if (!id) {return;}
     const generation = revision;
-    void connected.then(() => {
-      if (revision === generation && active?.id === id) { invalidate(id); }
-    }).catch(() => {
-      if (revision === generation && bootstrap.getSession()) {
+    try {await connect(id, seen, recovering);}
+    catch {
+      if (revision === generation && wanted === id && bootstrap.getSession()) {
         reconnecting = setTimeout(reconnect, 2000);
         reconnecting.unref?.();
       }
-    });
+    }
   }
-  const unsubscribe = bootstrap.onSessionChanged?.(reconnect);
+  function reconnect() { void watch(wanted, undefined, true); }
+  let lastSession = bootstrap.getSession();
+  const unsubscribe = bootstrap.onSessionChanged?.(() => {
+    const next = bootstrap.getSession();
+    if (lastSession && lastSession !== next) {clocks.delete(lastSession.client);}
+    lastSession = next;
+    reconnect();
+  });
   return { watch, stop() { wanted = null; unsubscribe?.(); detach(); } };
 }

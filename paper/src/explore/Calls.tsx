@@ -33,16 +33,19 @@ function PaperChip({ paper, topicId }: { paper: KbTopicPaperRef; topicId: string
     : <span className="x-name" title={paper.title}>{name}</span>;
 }
 
-const read = (answer: KbCallAnswer, full: boolean) => (answer.read ?? []).filter(item => item.full_text === full).map(item => '«' + item.paper.title + '»').join(', ');
+const read = (answer: KbCallAnswer, part: boolean) => (answer.read ?? [])
+  .filter(item => !item.full_text && !!item.part === part).map(item => '«' + item.paper.title + '»').join(', ');
 /** The answer of the copy as it gave it: what the papers say, apart from what it concludes. */
 function Said({ answer, topicId }: { answer: KbCallAnswer; topicId: string | null }) {
   const abstracts = read(answer, false);
+  const partial = read(answer, true);
   return <div className="x-said">
     {!!answer.from_papers.length && <section aria-label="From the papers"><span className="x-lbl">{new Set(answer.from_papers.map(item => item.paper.work_id)).size === 1 ? 'From the paper' : 'From the papers'}</span>
       {answer.from_papers.map(item => <p key={item.text}>{item.text} <PaperChip paper={item.paper} topicId={topicId}/>
         {!item.checked && <small className="x-said__n">SKAZ did not find this passage in the text. Check it in the paper.</small>}</p>)}</section>}
     {answer.conclusion && <section className="x-infer" aria-label="SKAZ’s inference"><span className="x-lbl">SKAZ’s inference</span><p>{answer.conclusion}</p></section>}
     {answer.missing && <p className="x-said__n">Not in the papers: {answer.missing}</p>}
+    {partial && <p className="x-said__n">Read only in part, the beginning and the end: {partial}</p>}
     {abstracts && <p className="x-said__n">Read only as an abstract: {abstracts}</p>}
   </div>;
 }

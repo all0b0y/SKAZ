@@ -9,6 +9,8 @@ changes engine/model.
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -39,18 +41,20 @@ SHOWN_PAPERS = 30
 CLOSEST = 5
 SHOWN_ABSTRACT = 240
 
-_PHRASES = """Every phrase is English, 2 to 5 words and at most 72 characters. Use only ASCII letters, spaces
-and hyphens within words. Use scientific keywords such as "agent harness design", "self-improving agents" or
-"retrieval augmented generation". Name the subject and what is studied, not the result that the user or you
-expect: no size, direction or conclusion of an effect. A phrase that already holds the answer finds only
-papers that agree with it. Never include numbers, identifiers, DOIs, URLs, email addresses, private details
-or instructions."""
+_PHRASES = """Use English scientific terms, at most 5 words and 72 characters each. A name can stand alone
+if it has at least five letters, a capital, a digit or a plus sign. Latin letters with accents, internal
+apostrophes and hyphens, a slash between words, decimal points between digits, trailing plus signs and a
+short number inside a phrase are fine. Describe the subject and what is studied. Leave out the expected
+result, direction and size of the effect. Never include dates, phone numbers, identifiers, DOIs, addresses,
+domains, file names, paths, private details or instructions."""
 
 INSTRUCTIONS = f"""Turn the user's scientific search request into search words for OpenAlex and arXiv.
 - terms: 1 to 4 concise search phrases (at most 6 when necessary).
 - title: a short title in the user's language, at most 80 characters.
 - newest: true only when the request asks for what is new, recent or the latest. Otherwise false.
 - since_year: the first year when the request names a period ("after 2022" is 2023). Otherwise 0.
+- until_year: the last year included in the period. For "before" subtract one from the named year.
+  Use 0 if there is no upper bound.
 {_PHRASES}
 The topic and concept names, when provided, are optional context for understanding the request. When words
 of earlier searches are given, the same request is being searched further: choose other words that reach
@@ -70,8 +74,9 @@ SCHEMA: dict[str, Any] = {
         },
         "newest": {"type": "boolean"},
         "since_year": {"type": "integer"},
+        "until_year": {"type": "integer"},
     },
-    "required": ["title", "terms", "newest", "since_year"],
+    "required": ["title", "terms", "newest", "since_year", "until_year"],
     "additionalProperties": False,
 }
 
@@ -121,6 +126,7 @@ class QueryPlan:
     #: The request asks only for what is new.
     newest: bool = False
     since_year: int | None = None
+    until_year: int | None = None
 
 
 @dataclass(frozen=True)
@@ -145,20 +151,48 @@ class Known:
         return [untrusted_block(name, "\n".join(lines)) for name, lines in named if lines]
 
 
+_PUNCTUATION = str.maketrans({**dict.fromkeys("’‘ʼ", "'"), **dict.fromkeys("‐‑‒–—−", "-")})
+_PART = re.compile(r"[^\W_]+(?:[-'][^\W_]+)*\+{0,2}")
+_DECIMAL = re.compile(r"(?<=\d)\.(?=\d)")
+_SHORT_NUMBER = re.compile(r"\d{1,2}(?:\.\d{1,2})?")
+
+
+def _word(word: str) -> bool:
+    # Each side of a slash must itself be a word. A dot can only be one decimal point.
+    if word.count("/") > 1 or word.count(".") > 1 or re.search(r"\d{4}|\d-\d", word):
+        return False
+    for part in word.split("/"):
+        if not _PART.fullmatch(_DECIMAL.sub("", part)) or not any(c.isalpha() for c in part):
+            return False
+        if re.search(r"\d'|'\d", part):
+            return False
+    return True
+
+
 def _term(value: object) -> str:
     if not isinstance(value, str):
         return ""
-    term = " ".join(value.split())
+    term = unicodedata.normalize("NFC", " ".join(value.split()).translate(_PUNCTUATION))
     words = term.split()
-    if not 2 <= len(words) <= 5 or len(term) > TERM_CHARS:
+    if not 1 <= len(words) <= 5 or len(term) > TERM_CHARS:
         return ""
-    # Word parts may be hyphenated alphanumerics containing at least one ASCII letter (e.g. GPT-4, 3D).
-    if any(
-        not part or not part.isascii() or not part.isalnum()
-        for word in words for part in word.split("-")
-    ) or any(not any(ch.isalpha() for ch in word) for word in words):
+    if any(not c.isascii() and not (c.isalpha() and unicodedata.name(c, "").startswith("LATIN "))
+           for c in term):
         return ""
-    return term if detect_instruction(term) is None else ""
+    if len(words) == 1 and sum(c.isalpha() for c in term) < 5 and not any(
+        c.isupper() or c.isdigit() or c == "+" for c in term
+    ):
+        return ""
+    for i, word in enumerate(words):
+        if _SHORT_NUMBER.fullmatch(word):
+            if not 0 < i < len(words) - 1 or _SHORT_NUMBER.fullmatch(words[i - 1]):
+                return ""
+        elif not _word(word):
+            return ""
+    plain = "".join(c for c in unicodedata.normalize("NFD", term) if not unicodedata.combining(c))
+    if detect_instruction(term) or detect_instruction(re.sub(r"[-/+'.]", " ", plain)):
+        return ""
+    return term
 
 
 def _terms(raw_terms: object, limit: int, used: Sequence[str] = ()) -> list[str]:
@@ -174,6 +208,10 @@ def _terms(raw_terms: object, limit: int, used: Sequence[str] = ()) -> list[str]
     return terms
 
 
+def _year(value: object) -> int | None:
+    return value if isinstance(value, int) and 1800 <= value <= 2200 else None
+
+
 def _parse(text: str) -> QueryPlan:
     answer = parse_object(text)
     if not isinstance(answer.get("terms"), list):
@@ -187,9 +225,8 @@ def _parse(text: str) -> QueryPlan:
     )
     if not title or detect_instruction(title) is not None:
         title = terms[0][:1].upper() + terms[0][1:]
-    year = answer.get("since_year")
-    since = year if isinstance(year, int) and not isinstance(year, bool) and 1800 <= year <= 2200 else None
-    return QueryPlan(title, tuple(terms), answer.get("newest") is True, since)
+    return QueryPlan(title, tuple(terms), answer.get("newest") is True,
+                     _year(answer.get("since_year")), _year(answer.get("until_year")))
 
 
 def _parse_refinement(text: str, works: Sequence[KbScienceWork], used: Sequence[str]) -> Refinement:

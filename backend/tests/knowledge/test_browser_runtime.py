@@ -13,6 +13,7 @@ from skaz.knowledge.agents.engine import EngineId
 from skaz.knowledge.agents.web import NO_SEARCHER
 from skaz.knowledge.api.agents import _web_search
 from skaz.knowledge.chats.model import MessageInput
+from skaz.knowledge.mcp.bb_setup_mode import SetupReadArgs
 from skaz.knowledge.permissions.browser_tools import BROWSER_GUIDE, BrowserReadArgs, BrowserSearchArgs
 from skaz.knowledge.permissions.web_read import WEB_READ_TOOL, WebReadArgs
 from skaz.knowledge.permissions.web_tool import WEB_TOOL, WebSearchArgs
@@ -50,7 +51,9 @@ async def test_desktop_registers_only_browser_tools(
                 assert browser.policy.rules is runtime.kb_search_rules
                 search, read = registry.get(WEB_TOOL), registry.get(WEB_READ_TOOL)
                 assert search and search.args is BrowserSearchArgs and search.run == browser.search
-                assert read and read.args is BrowserReadArgs and read.run == browser.read
+                assert read and read.args is BrowserReadArgs
+                # In BB chats the reader first asks the setup mode, which opens pages itself.
+                assert (read.run == browser.read) is (browser is chat)
                 for resource in (browser, browser.reader):
                     close = Mock(wraps=resource.close)
                     monkeypatch.setattr(resource, "close", close)
@@ -74,7 +77,9 @@ async def test_standalone_requires_a_connected_search_provider(kb_config: AppCon
             for registry in (runtime.kb_tools, runtime.kb_bb_mcp.server.registry):
                 search, read = registry.get(WEB_TOOL), registry.get(WEB_READ_TOOL)
                 assert search and search.args is WebSearchArgs
-                assert read and read.args is WebReadArgs
+                # In BB chats the setup mode adds find and follow to the usual fields.
+                expected = WebReadArgs if registry is runtime.kb_tools else SetupReadArgs
+                assert read and read.args is expected and issubclass(expected, WebReadArgs)
         finally:
             runtime.close()
 

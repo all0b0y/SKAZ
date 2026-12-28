@@ -91,8 +91,12 @@ function rebase(edits: Edits, plan: AgentPlan) {
 export function usePlan(plan: AgentPlan | undefined, busy: boolean, store?: DraftStore) {
   const [edits, set] = useState<Edits|undefined>(() => store?.read().plan)
   const [notice, notify] = useState<{text:string}>()
+  // On reopening the field can mount before its first plan snapshot.
+  const [seen, markSeen] = useState(!!plan)
+  if (plan && !seen) {markSeen(true)}
+  const loading = !plan && !seen
   // Never send a queued edit against another turn, even when its steps and sequence are identical.
-  if (edits && (!plan || edits.turnId !== plan.turnId || edits.ended !== (!busy || !!plan.ended))) {
+  if (!loading && edits && (!plan || edits.turnId !== plan.turnId || edits.ended !== (!busy || !!plan.ended))) {
     set(undefined)
     if (edits.rows.some(changed)) {notify({text:'The active plan changed. Your earlier edits cannot be applied to this turn.'})}
   } else if (edits && plan && edits.seq !== plan.sourceSeq) {
@@ -104,10 +108,10 @@ export function usePlan(plan: AgentPlan | undefined, busy: boolean, store?: Draf
   const rows = edits?.seq === plan?.sourceSeq ? edits?.rows : undefined
   const message = rows ? envelope(rows) : ''
   useLayoutEffect(() => {
-    if (store) {store.patch({plan:message ? edits : undefined})}
-  }, [store,edits,message])
+    if (store && !loading) {store.patch({plan:message ? edits : undefined})}
+  }, [store,edits,message,loading])
   function accepted() {
-    if (store && store.read().plan === edits) {store.patch({plan:undefined})}
+    if (store && store.read().plan === edits) {store.patch({plan:undefined});void store.flush()}
     if (rows && plan && edits) {set(old => old !== edits ? old : { ...edits, rows: rows.filter(r => !r.removed)
       .map((r, i) => ({ status: r.status, text: r.text, id: r.id, original: r.text, step: i + 1, sent: !!changed(r) })) })}
   }

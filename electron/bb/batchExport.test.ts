@@ -16,7 +16,7 @@ describe('verified batch chat export', () => {
       engine: 'codex', model: null, state: 'done', parts: [{ type: 'text', text: 'A checked answer.' }],
       input: null, saved_page_id: null, failure: null };
     const request = vi.fn().mockResolvedValueOnce({ ...tuple, library_id: 'lib' })
-      .mockResolvedValueOnce({ ...tuple, library_id: 'lib' }).mockResolvedValueOnce({
+      .mockResolvedValueOnce({
         file_name: response.file_name, content: response.markdown, format: 'markdown', scope_revision: scopeRevision,
       })
       .mockRejectedValueOnce(new BbBackendError(404, 'BB_BINDING_NOT_FOUND'))

@@ -66,3 +66,15 @@ it('reads MDN search headings from its open shadow root without collecting unrel
   });
   expect(project('https://example.org/search', html, results).links).toEqual([]);
 });
+
+// Found live on 28 December 2026. The page never gets results, so waiting for them only wastes the user's time.
+it('names the human check of DuckDuckGo instead of waiting for results', () => {
+  const doc = document.implementation.createHTMLDocument('MIT at DuckDuckGo');
+  doc.body.innerHTML = '<main>Loading</main>';
+  const search = { document: doc, location: new URL('https://duckduckgo.com/?q=MIT'), URL };
+  expect(runInNewContext(snapshot, search)).toMatchObject({ pending: true, check: false });
+  doc.body.innerHTML = '<div class="anomaly-modal__mask"><div class="anomaly-modal__modal" data-testid="anomaly-modal">'
+    + '<div class="anomaly-modal__title">Unfortunately, bots use DuckDuckGo too.</div></div></div>';
+  expect(runInNewContext(snapshot, search)).toMatchObject({ pending: false, check: true, links: [] });
+  expect(runInNewContext(snapshot, { ...search, location: new URL('https://example.org/article') })).toMatchObject({ check: false });
+});

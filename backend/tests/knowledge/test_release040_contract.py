@@ -116,7 +116,8 @@ def test_route_manifest_covers_current_routers() -> None:
 def test_schema_append_is_idempotent_and_preserves_existing_database(existing: bool) -> None:
     connection = sqlite3.connect(":memory:")
     connection.execute("PRAGMA foreign_keys=ON")
-    old_modules = tuple(module for module in MODULES if module.NAME not in AREAS)
+    # The chat's version tokens watch the tables of these areas, so they came later too.
+    old_modules = tuple(module for module in MODULES if module.NAME not in (*AREAS, "chat_context"))
     if existing:
         apply_schemas(connection, old_modules)
         connection.execute("INSERT INTO settings(key,value) VALUES ('c0_sentinel','\"keep me\"')")

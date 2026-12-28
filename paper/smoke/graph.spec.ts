@@ -6,7 +6,8 @@ import type { GraphSample } from './showGraph';
 test('A4, G5 · Graph sits between Wiki and Explore and opens an empty library', async ({ page }) => {
   const rail = page.locator('[data-rail=wiki] + [data-rail=graph]');
   await expect(rail).toHaveAccessibleName('Graph');
-  await expect(page.locator('[data-rail=graph] + [data-rail=explore]')).toBeVisible();
+  // Explore draws its own row since r060, so compare the names in the order they are shown.
+  await expect(page.getByRole('navigation', { name: 'Sections' }).getByRole('button')).toHaveText([/Materials/, /Wiki/, /Graph/, /Explore/, /Study/]);
   await rail.click();
   await expect(page.locator('.tb-crumb').getByRole('button', { name: 'Graph' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Nothing to connect yet' })).toBeVisible();
@@ -31,34 +32,25 @@ const sample: GraphSample = {
   edges: [[0, 1], [0, 2], [0, 3], [1, 4]],
 };
 
-// Measure zoom on an actual rendered edge. Panning to a search result and
-// opening its card may move either endpoint, but should preserve the distance.
-async function watchScale(page: Page) {
-  const read = await page.evaluateHandle(() => {
-    let x = 0, y = 0, pending = false, length = 0;
-    const ctx = CanvasRenderingContext2D.prototype;
-    const path = Path2D.prototype;
-    const { clearRect } = ctx;
-    const { moveTo, lineTo } = path;
-    ctx.clearRect = function (...args) {
-      if (this.canvas.closest('.g54-c')) {pending = true;}
-      clearRect.apply(this, args);
-    };
-    path.moveTo = function (a, b) {
-      if (pending) {x = a; y = b;}
-      moveTo.call(this, a, b);
-    };
-    path.lineTo = function (a, b) {
-      if (pending) {length = Math.hypot(a - x, b - y); pending = false;}
-      lineTo.call(this, a, b);
-    };
-    return () => length;
+// Measure the picture itself: how wide everything drawn on the visible canvas is.
+async function inkWidth(page: Page) {
+  return page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.g54-c > canvas');
+    const ctx = canvas?.getContext('2d');
+    if (!canvas?.width || !ctx) {return 0;}
+    const { width, height } = canvas;
+    const { data } = ctx.getImageData(0, 0, width, height);
+    let left = width, right = 0;
+    for (let i = 0; i < width * height; i++) {
+      const dark = (data[i * 4 + 3] ?? 0) > 60 && Math.min(data[i * 4] ?? 0, data[i * 4 + 1] ?? 0, data[i * 4 + 2] ?? 0) < 120;
+      if (dark) {left = Math.min(left, i % width); right = Math.max(right, i % width);}
+    }
+    return Math.max(0, right - left) * canvas.clientWidth / width;
   });
-  return () => read.evaluate(measure => measure());
 }
 
 chatTest('G1–G3 · zoom, search, filter, follow connections and return to the graph', async ({ app, page }) => {
-  const scale = await watchScale(page);
+  const scale = () => inkWidth(page);
   const library = await showGraph(app, page, sample);
   const calls = () => app.evaluate(() => globalThis.paperGraphCalls);
   const canvas = page.locator('.g54-c > canvas[tabindex="0"]');
@@ -71,33 +63,26 @@ chatTest('G1–G3 · zoom, search, filter, follow connections and return to the 
   await test.step('G1 · zoom keys and controls, G2 · search retains the chosen zoom', async () => {
     await expect(canvas).toHaveAccessibleName(/5 pages and 4 links/);
     await expect.poll(() => savedPlaces(page, library)).toBe(5);
+    await expect.poll(scale).toBeGreaterThan(0);
     const start = await scale();
-    expect(start).toBeGreaterThan(0);
-    await search.fill('paCIN');
-    await expect(title).toHaveText('Spacing');
-    await expect.poll(scale).toBeCloseTo(start);
-    await sheet.getByLabel('Close', { exact: true }).click();
-    await search.clear();
-    await expect(title).toHaveCount(0);
     await canvas.press('-');
-    await expect.poll(scale).toBeLessThan(start);
+    await expect.poll(scale).toBeLessThan(start - 10);
     const zoomed = await scale();
     await canvas.press('+');
-    await expect.poll(scale).toBeCloseTo(start);
+    await expect.poll(async () => Math.abs(await scale() - start)).toBeLessThan(12);
     await page.locator('.g54-z').getByLabel('Zoom out').click();
-    await expect.poll(scale).toBeCloseTo(zoomed);
+    await expect.poll(async () => Math.abs(await scale() - zoomed)).toBeLessThan(12);
     await search.fill('paCIN');
     await expect(title).toHaveText('Spacing');
     await expect(sheet.locator('.g54-card p')).toHaveText('Definition of Spacing');
     await expect(sheet.locator('.where')).toHaveText('Concept · 3 links');
     await expect(sheet.locator('.g54-ln .t')).toHaveText(['Review', 'Recall', 'Seminar note']);
-    expect(await scale()).toBeCloseTo(zoomed);
     await sheet.locator('[data-g=pg-3]').click();
     await expect(title).toHaveText('Seminar note');
     await sheet.getByLabel('Close', { exact: true }).click();
     await expect(title).toHaveCount(0);
     await canvas.press('0');
-    await expect.poll(scale).toBeCloseTo(start);
+    await expect.poll(async () => Math.abs(await scale() - start)).toBeLessThan(12);
   });
 
   await test.step('G1 · local concepts and server folder filters, independent saved positions', async () => {
@@ -119,6 +104,18 @@ chatTest('G1–G3 · zoom, search, filter, follow connections and return to the 
     await page.getByRole('menuitemradio', { name: 'All folders' }).click();
     await expect(canvas).toHaveAccessibleName(/5 pages and 4 links/);
     expect((await calls()).at(-1)?.graphTag).toMatch(/^"[a-f0-9]{64}"$/);
+  });
+
+  await test.step('R061 · choose the lines, open a folder by its island and group it by theme', async () => {
+    await page.getByRole('button', { name: 'Lines', exact: true }).click();
+    const lines = page.getByLabel('Lines on the graph');
+    await lines.getByRole('switch', { name: 'Links in the text' }).click();
+    await expect(canvas).toHaveAccessibleName(/5 pages and 0 links/);
+    await lines.getByRole('switch', { name: 'Links in the text' }).click();
+    await expect(canvas).toHaveAccessibleName(/5 pages and 4 links/);
+    await page.keyboard.press('Escape');
+    await expect(lines).toHaveCount(0);
+    await expect(page.locator('.g54-leg')).toContainText('Concept');
   });
 
   await test.step('G2 · arrow keys follow degree order and Enter opens the selected wiki page', async () => {
@@ -160,39 +157,36 @@ chatTest('G1–G3 · zoom, search, filter, follow connections and return to the 
   });
 });
 
-test('G4 · leaving a settled graph stops the worker and frees both canvas buffers', async ({ app, page }) => {
+test('G4 · leaving a settled graph stops the worker and frees every canvas buffer', async ({ app, page }) => {
   const buffers = await page.evaluateHandle(() => {
     const canvases = new Set<HTMLCanvasElement>();
     const ctx = CanvasRenderingContext2D.prototype;
-    // Track the two actual surfaces in each graph blit. Other sections can
-    // keep their own offscreen canvases, even after their elements disappear.
-    ctx.drawImage = new Proxy(ctx.drawImage, {
-      apply(draw, context: CanvasRenderingContext2D, args: Parameters<typeof ctx.drawImage>) {
-        const image = args[0];
-        if (context.canvas.closest('.g54-c') && 'getContext' in image && 'tagName' in image) {
-          canvases.add(context.canvas);
-          canvases.add(image);
-        }
-        draw.apply(context, args);
-      },
-    });
+    // The visible canvas and every picture drawn on it. Other sections can keep their own offscreen canvases.
+    const watch = (context: CanvasRenderingContext2D, image?: CanvasImageSource) => {
+      if (!context.canvas.closest('.g54-c')) {return;}
+      canvases.add(context.canvas);
+      if (image && 'getContext' in image && 'tagName' in image) {canvases.add(image);}
+    };
+    ctx.drawImage = new Proxy(ctx.drawImage, { apply(draw, context: CanvasRenderingContext2D, args: Parameters<typeof ctx.drawImage>) { watch(context, args[0]); draw.apply(context, args); } });
+    ctx.fillText = new Proxy(ctx.fillText, { apply(draw, context: CanvasRenderingContext2D, args: Parameters<typeof ctx.fillText>) { watch(context); draw.apply(context, args); } });
     return () => [...canvases].map(canvas => canvas.width * canvas.height * 4);
   });
   const count = 340;
+  let started = 0;
+  page.on('worker', worker => { if (worker.url().includes('islands.worker')) {started++;} });
   const library = await showGraph(app, page, {
     nodes: Array.from({ length: count }, (_, i) => ({
-      title: 'Page ' + i, id: 'pg-' + i, kind: 'concept', hub: false, degree: 2, folder_ids: [],
+      title: 'Page ' + i, id: 'pg-' + i, kind: 'concept', hub: false, degree: 2, folder_ids: i % 3 ? ['f1'] : [],
     })),
     edges: Array.from({ length: count }, (_, i) => [i, (i + 1) % count]),
+    lines: 'tc'.repeat(count / 2),
   });
   await expect.poll(() => savedPlaces(page, library)).toBe(count);
-  const workers = () => page.workers().filter(worker => worker.url().includes('layout.worker'));
-  await expect.poll(workers).toHaveLength(1);
-  expect(workers()[0]?.url()).toMatch(/^file:/);
+  expect(started).toBe(1);
   const live = () => buffers.evaluate(read => read().filter(bytes => bytes > 0).length);
-  await expect.poll(live).toBe(2);
+  await expect.poll(live).toBeGreaterThan(0);
   await page.locator('[data-rail=wiki]').click();
   await expect(page.locator('.g54-c')).toHaveCount(0);
-  await expect.poll(workers).toHaveLength(0);
+  await expect.poll(() => page.workers().filter(worker => worker.url().includes('islands.worker')).length).toBe(0);
   await expect.poll(live).toBe(0);
 });

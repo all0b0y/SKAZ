@@ -151,9 +151,15 @@ def _answer_line(answer: KbCallAnswer) -> dict[str, Any]:
         "from_the_papers": [{"text": one.text, "paper": one.paper.title, "work_id": one.paper.work_id,
                              "passage_found": one.checked} for one in answer.from_papers],
         "conclusion": answer.conclusion, "missing": answer.missing,
-        "read": [{"paper": one.paper.title, "what": "full text" if one.full_text else "abstract"}
-                 for one in answer.read],
+        "read": [{
+            "paper": one.paper.title,
+            "what": "part of the full text" if one.part else "full text" if one.full_text else "abstract",
+        } for one in answer.read],
     }
+
+
+def _query_key(query: str | None) -> str:
+    return " ".join((query or "").casefold().split())
 
 
 class MainTools:
@@ -166,6 +172,8 @@ class MainTools:
         self._own_topic = own_topic
         #: Messages whose words name another topic too, and whether that was said about a question.
         self._told: set[tuple[str, bool]] = set()
+        # A parallel call can arrive before the first one is visible in the message's history.
+        self._starting: set[tuple[str, str, str | None, str]] = set()
 
     def tools(self) -> tuple[SkazTool, ...]:
         return (
@@ -201,11 +209,11 @@ class MainTools:
             raise ToolInputError("Topics are not available in this chat.")
         return ref
 
-    async def _asked(self, ref: RunRef, request: str) -> None:
+    async def _asked(self, ref: RunRef, request: str, *, correction: bool = False) -> None:
         message = await disk_call(self._message, ref)
         if message is None:
             raise ToolInputError("The answer to this message is over.")
-        if (reason := own_request(message, request)) is not None:
+        if (reason := own_request(message, request, correction=correction)) is not None:
             raise ToolInputError(reason)
         if await disk_call(self.actions.calls.is_note, ref.chat_id, message):
             raise ToolInputError("This message is a note from the main agent, not the user's words. Offer "
@@ -274,6 +282,10 @@ class MainTools:
         result = {"status": "answered", "topic": call.title, **_answer_line(call.answer),
                   "note": "The user has this answer on the screen. Do not repeat it: one short sentence, or "
                           "a comparison when you asked several topics."}
+        if (not args.work_ids and not any(item.full_text or item.part for item in call.answer.read)
+                and await disk_call(self.actions.copies.needs_work_ids, args.topic_id, args.question)):
+            result["note"] += (" No paper was identified for full reading. Find the paper in skaz_topics "
+                               "and ask again with its work_id in work_ids.")
         if int(call.details.get("in_a_row") or 0) >= SUGGEST_GOING:
             result["suggest"] = "Several questions in a row to this topic: suggest going there to discuss it."
         return result
@@ -298,26 +310,34 @@ class MainTools:
 
     async def _act(self, context: ToolContext | None, args: TopicActionArgs) -> dict[str, Any]:
         ref = await self._active(context)
-        await self._asked(ref, args.request)
+        await self._asked(ref, args.request, correction=args.action == "correct_search")
         await self._which(ref, args.topic_id, args.request)
         return await self._once(ref, args)
 
     async def _search(self, context: ToolContext | None, args: TopicSearchArgs) -> dict[str, Any]:
         ref = await self._active(context)
-        await self._asked(ref, args.request)
+        await self._asked(ref, args.request, correction=args.action == "correct_search")
         return await self._once(ref, TopicActionArgs(
             action=args.action, request=args.request, topic_id=await self._own(ref), query=args.query))
 
     async def _once(self, ref: RunRef, args: TopicActionArgs) -> dict[str, Any]:
-        for step in await self._steps(ref):
-            if self._same(step, args):
+        key = None
+        if args.action == "search":
+            key = (ref.chat_id, ref.message_id, args.topic_id, _query_key(args.query))
+            if key in self._starting:
                 raise ToolInputError("This is done already for this message.")
+            self._starting.add(key)
         try:
+            if any(self._same(step, args) for step in await self._steps(ref)):
+                raise ToolInputError("This is done already for this message.")
             call = await self._do(ref, args)
         except ContractFailure as error:
             raise ToolInputError(f"It did not work ({error.code}). Tell the user so.") from error
         except KnowledgeError as error:
             raise ToolInputError(error.message) from error
+        finally:
+            if key is not None:
+                self._starting.discard(key)
         if call is None:
             return {"status": "unchanged", "note": "It is like that already. Nothing was done."}
         if call.state == "waiting":
@@ -330,8 +350,8 @@ class MainTools:
             done["note"] = ("SKAZ looks for new papers by itself while it is open and tells the user here. "
                             "The first ones come at the next check, not now.")
         if call.details.get("act") == "correct":
-            done["note"] = ("The search goes on with it, from this step on. What it has compared already "
-                            "stays.")
+            done["note"] = ("Papers already shown stay on screen. The search checks the remaining papers "
+                            "against the correction and reuses earlier wiki comparisons.")
         elif call.details.get("did") == "papers":
             done["note"] = "The next papers are on the screen."
         elif call.kind == "search":
@@ -344,7 +364,9 @@ class MainTools:
         if step.state in ("failed", "undone"):
             return False
         act = {"search": "start", "next_papers": "next", "correct_search": "correct"}.get(args.action)
-        if act is not None:  # one search for a new topic, and one for each topic that is there
+        if act is not None:
+            if act == "start" and _query_key(step.text) != _query_key(args.query):
+                return False
             return (step.kind == "search" and step.details.get("act", "start") == act
                     and (args.topic_id is None or step.topic_id == args.topic_id))
         if args.action == "watch" and step.details.get("every") != args.every:

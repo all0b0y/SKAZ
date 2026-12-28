@@ -1,6 +1,6 @@
 import type {
   BbAnswerResult, BbCapabilityRequest, BbCapabilityResponse, BbNativeAnswer, BbNativeApprovalKind, BbProductAnswer,
-  BbNativeDecision, BbNativeInteraction, BbNativeQuestion, BbProductDecision, BbProductInteraction, BbResolvedApproval,
+  BbNativeDecision, BbNativeInteraction, BbNativeQuestion, BbProductDecision, BbProductInteraction, BbProductPage, BbResolvedApproval,
 } from '../../frontend/src/api/bbCapabilities';
 import { count, keys, record, text } from './capabilityValues';
 import type { CapabilityObject, CapabilityValue } from './capabilityValues';
@@ -40,7 +40,7 @@ export interface BbCapabilitySdk extends BbSkillSdk {
 
 export interface BbProductCapabilities {
   answer(request: BbProductAnswer): Promise<BbAnswerResult>;
-  list(chatId: string): Promise<ReadonlyArray<BbProductInteraction>>;
+  list(chatId: string, since?: number): Promise<BbProductPage | ReadonlyArray<BbProductInteraction>>;
   decide(chatId: string, interactionId: string, decision: BbProductDecision,
     more?: { memoryScope?: 'this_chat' | 'all_chats'; values?: Readonly<Record<string, string>> }): Promise<void>;
   saveFile?(chatId: string, interactionId: string, fileId: string): Promise<void>;
@@ -110,7 +110,12 @@ export function parseBbCapabilityRequest(candidate: unknown): BbCapabilityReques
       const afterSeq = count(input.afterSeq);
       if (afterSeq !== null) { return { op, chatId, afterSeq }; }
     }
-    if (op === 'usage.get' || op === 'artifacts.save' || op === 'skills.list' || op === 'product.list'
+    if (op === 'product.list' && keys(input, [...base, 'since'])) {
+      if (input.since === undefined) {return { op, chatId };}
+      const since = count(input.since);
+      if (since !== null) {return { op, chatId, since };}
+    }
+    if (op === 'usage.get' || op === 'artifacts.save' || op === 'skills.list'
       || op === 'toolGrants.list' || op === 'toolGrants.clear') {
       if (keys(input, base)) {return { op, chatId };}
     }
@@ -467,6 +472,7 @@ function pendingScope(chatId: string, binding: BbCapabilityBinding, interactionI
 
 async function applyToolGrant(deps: BbCapabilitiesDependencies, sdk: BbCapabilitySdk, chatId: string,
   binding: BbCapabilityBinding, key: string, item: Extract<BbNativeInteraction, {kind: 'approval'}>,
+  listed: () => ReturnType<NonNullable<BbCapabilitiesDependencies['toolGrants']>>,
 ): Promise<BbNativeInteraction | null> {
   const grants = deps.toolGrants;
   if (!grants || binding.archived || !item.decisions.includes('allow_once')) { return item; }
@@ -475,7 +481,7 @@ async function applyToolGrant(deps: BbCapabilitiesDependencies, sdk: BbCapabilit
   return state.run(chatId, async () => {
     if (state.previous(scope) === null) { return null; }
     try {
-      const saved = await grants(chatId, binding, 'list');
+      const saved = await listed();
       deps.assertSession();
       if (!saved.keys.includes(key)) {
         state.remember(scope, key);
@@ -487,6 +493,12 @@ async function applyToolGrant(deps: BbCapabilitiesDependencies, sdk: BbCapabilit
       if (checked?.kind !== 'approval' || checked.id !== item.id || !checked.decisions.includes('allow_once')
         || grantKey(current, binding) !== key) { return item; }
       deps.assertSession();
+      const confirmed = await grants(chatId, binding, 'list');
+      deps.assertSession();
+      if (!confirmed.keys.includes(key)) {
+        state.remember(scope, key);
+        return { ...item, decisions: ['allow_once', 'allow_chat', 'deny'] as const };
+      }
       await sdk.threads.interactions.resolve({ ...target, resolution: {kind:'request_answer', value:{action:'accept'}} });
       state.remember(scope, null);
       return null;
@@ -503,7 +515,10 @@ export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
     const input = parseBbCapabilityRequest(candidate);
     const binding = await deps.resolveBinding(input.chatId);
     if (input.op === 'product.answer') {return deps.product.answer(input);}
-    if (input.op === 'product.list') {return { kind: 'product', interactions: await deps.product.list(input.chatId) };}
+    if (input.op === 'product.list') {
+      const page = await deps.product.list(input.chatId, input.since);
+      return { kind: 'product', ...('interactions' in page ? page : { interactions: page }) };
+    }
     if (input.op === 'product.decide') {
       const { memoryScope, values } = input;
       if (memoryScope || values) {
@@ -555,16 +570,25 @@ export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
           approvalHistory(sdk, binding, input.afterSeq).catch(() => undefined),
         ]);
         if (!Array.isArray(rows)) {throw new Error('Invalid agent interactions.');}
+        const names = new Map<string, Promise<string | null>>();
+        let permissions: ReturnType<NonNullable<typeof deps.toolGrants>> | undefined;
+        const listed = () => {
+          if (!deps.toolGrants) {throw new Error('Tool permissions are unavailable.');}
+          return permissions ??= deps.toolGrants(input.chatId, binding, 'list');
+        };
         const interactions = await Promise.all(rows.map(async (row) => {
           let item = normalizeNative(row, binding);
           const key = grantKey(row, binding);
           if (key && item?.kind === 'approval') {
-            item = await applyToolGrant(deps, sdk, input.chatId, binding, key, item);
+            item = await applyToolGrant(deps, sdk, input.chatId, binding, key, item, listed);
           }
           if (item?.kind !== 'approval' || item.detail !== 'skaz_mcp_call') {return item;}
           const fields = codexTool(record(record(row)?.payload), binding.providerId);
           const id = fields?.connectionId;
-          const name = id ? await deps.product.connectionName?.(id).catch(() => null) : null;
+          if (id && deps.product.connectionName && !names.has(id)) {
+            names.set(id, deps.product.connectionName(id).catch(() => null));
+          }
+          const name = id ? await names.get(id) : null;
           const app = name ?? id ?? 'Connected app';
           return { ...item, detail: app + ' · ' + (fields?.operation ?? 'Request an action'),
             note: 'This step only lets the agent ask SKAZ. A matching chat permission may already exist.' };

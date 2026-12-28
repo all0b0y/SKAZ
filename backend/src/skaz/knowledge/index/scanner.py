@@ -127,7 +127,7 @@ def _pick(candidates: Mapping[str, Sequence[T]], known: Mapping[str, str],
     return chosen
 
 
-def read_page(library: Library, path: Path) -> ScannedPage:
+def read_page(library: Library, path: Path, *, mark_edits: bool = True) -> ScannedPage:
     """Parse one page; rewrite marker lines of externally edited blocks.
 
     Raises ``PageFormatError``/``UnicodeDecodeError`` for files that are not
@@ -141,7 +141,7 @@ def read_page(library: Library, path: Path) -> ScannedPage:
             owner = "user_edited" if block.owner == "agent" else block.owner
             document = document.with_block(block.remarked(owner=owner))
             edited.append(block.id)
-    if edited and library.rewrite_page(path, data, render_page(document)):
+    if edited and mark_edits and library.rewrite_page(path, data, render_page(document)):
         data = path.read_bytes()
     blocks = []
     for ordinal, entry in enumerate(document.entries(), start=1):

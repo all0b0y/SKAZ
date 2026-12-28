@@ -64,9 +64,10 @@ async def test_wiki_index_lists_pages_with_summary_filters_and_pages(library: tu
     assert [page["id"] for page in concepts["pages"]] == ["pg-entropy"]
     first = payload(await tools.call("skaz_wiki_index", {"limit": 1}))
     assert first["total"] == 2 and len(first["pages"]) == 1
-    assert first["has_more"] and first["next_offset"] == 1
-    rest = payload(await tools.call("skaz_wiki_index", {"limit": 1, "offset": 1}))
+    assert first["has_more"] and first["next_offset"]
+    rest = payload(await tools.call("skaz_wiki_index", {"limit": 1, "offset": first["next_offset"]}))
     assert rest["has_more"] is False and rest["next_offset"] is None
+    assert payload(await tools.call("skaz_wiki_index", {"limit": 1, "offset": 1}))["pages"] == rest["pages"]
     missing = await tools.call("skaz_wiki_index", {"folder": "Химия"})
     assert missing.is_error and missing.text.startswith("Folder not found.")
 

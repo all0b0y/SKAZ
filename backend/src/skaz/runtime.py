@@ -180,6 +180,8 @@ class Runtime:
         self.kb_study = StudyService(self.kb, self.kb_wiki,
                                      language=lambda: self.kb_ingest.settings().language,
                                      text_layer=lambda: self.kb_ingest.text_layer)
+        self.kb_bb_mcp.bindings.study = self.kb_study
+        self.kb_bb_mcp.bindings.text_layer = self.kb_ingest.text_layer
         #: W-2: agents' own web searches wait for Allow once / Allow in this chat / Deny here.
         self.kb_web = WebSearchBroker(WebSearchStore(self.kb.db), self.kb_waits)
 
@@ -225,6 +227,7 @@ class Runtime:
                                     permissions=self.kb_permissions, questions=self.kb_questions,
                                     study=self.kb_study, web=self.kb_web,
                                     sources=lambda: self.kb_sources)
+        self.kb_bb_mcp.product_ended = self.kb_chats.product_ended
         self.kb_chats.background_engine = self.kb_background_agents.select
         if self.kb_me_graph is None and not legacy_retired(self.kb):
             attach_me_tools(self.kb_chats)
@@ -237,6 +240,7 @@ class Runtime:
             self.kb_agents.installs.running_for(cast(Any, engine)) is not None)
         self.kb_extensions = Extensions(
             self.kb, FileSecretStore(self.config.data_dir / "secrets" / "apps"))
+        self.kb_bb_mcp.on_forget(self.kb_extensions.calls.forget)
         self.kb_chats.external_skill_state = self.kb_extensions.skill_session_state
         self.kb_tools.add(attach_external_tools(
             self.kb_extensions, self.kb_chats, self.kb_permissions, self.kb_sources,
@@ -244,9 +248,11 @@ class Runtime:
         from .knowledge.extensions.tools import attach_bb as attach_bb_external_tools
 
         self.kb_bb_mcp.register_external_tools(attach_bb_external_tools(
-            self.kb_extensions, self.kb_permissions, self.kb_bb_mcp.product_ref, sources=self.kb_sources,
+            self.kb_extensions, self.kb_permissions, self.kb_bb_mcp.turn_ref, sources=self.kb_sources,
             turn=self.kb_bb_mcp.setup_turn, earlier=self.kb_bb_mcp.setup_earlier,
             given=self.kb_bb_mcp.setup.allows, named=self.kb_bb_mcp.setup.names,
+            setup_read=lambda chat: self.kb_bb_mcp.bindings.deliveries.setup_read(chat, mark=True),
+            setup_active=self.kb_bb_mcp.setup.on, setup_turn=self.kb_bb_mcp.setup.install_turn,
         ))
         self.kb_wiki_edits.runs = self.kb_chats.run_ref
         #: N7-4: a chat's «Use only these sources» / «Exclude from this chat», kept by the library tools.

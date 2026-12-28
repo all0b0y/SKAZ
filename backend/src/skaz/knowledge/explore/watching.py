@@ -91,30 +91,33 @@ class Watcher:
                 if await disk_call(self.store.missed, topic.id) >= MISSED:
                     outcome.asleep.append(topic)
                 elif not await self._look(topic, outcome):
-                    self._held = True
-                    break  # the catalogues or the model do not answer now: the others wait for the next look
+                    break
         told = await disk_call(self.store.report, outcome)
         if told is not None:
             await disk_call(self._notify, told)
         return told
 
     async def _look(self, topic: WatchedTopic, outcome: Outcome) -> bool:
-        """``False``: it has to go on later."""
-        run_id = await disk_call(self.store.unfinished, topic.id)
+        """Return False only when the catalogues must wait for all topics."""
         try:
+            run_id = await disk_call(self.store.unfinished, topic.id)
             if run_id is None:
                 run_id = await self._begin(topic)
-            elif not await self._go_on(run_id):
-                return False
+            else:
+                await self._go_on(run_id)
+            if run_id is None:  # its first search has not chosen the words yet
+                await disk_call(self.store.looked, topic.id, utc_now_ms())
+                return True
+            job, brought = await self._ended(run_id)
         except KnowledgeError as error:
             logger.warning("Topic %s was not looked for new papers: %s", topic.id, type(error).__name__)
-            return False
-        if run_id is None:  # its first search has not chosen the words yet
-            await disk_call(self.store.looked, topic.id, utc_now_ms())
+            self._held = True
             return True
-        job, brought = await self._ended(run_id)
         if job is not None and job.state == "paused":
-            return False
+            # Leave watched_at and the checkpoint intact. A failed comparison belongs to this topic.
+            self._held = True
+            return not (job.stop_reason in ("science_consent_required", "openalex_daily_limit")
+                        or (job.stop_reason == "provider_unavailable" and job.stage == "collect"))
         if job is not None:
             await disk_call(self.store.looked, topic.id, job.created_at.isoformat())
             if job.state == "done" and not brought:
@@ -128,15 +131,14 @@ class Watcher:
         return await self.funnel.watch(topic.id, title=topic.title, query=wanted.query, rounds=wanted.rounds,
                                        notes=wanted.notes, since=(topic.watched_at - LATE).date())
 
-    async def _go_on(self, run_id: str) -> bool:
+    async def _go_on(self, run_id: str) -> None:
         job = await disk_call(self.funnel.job_store.get, run_id)
         if job is None or job.state != "paused":
-            return True
+            return
         if job.checkpoint is None or (job.retry_at is not None and job.retry_at > self._clock()):
-            return False
+            return
         await self.funnel.resume(run_id, KbContinue(
             checkpoint_id=job.checkpoint.id, revision=job.checkpoint.revision))
-        return True
 
     async def _ended(self, run_id: str) -> tuple[KbExploreJob | None, int]:
         await self.funnel.settled(run_id)

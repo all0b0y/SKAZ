@@ -5,7 +5,7 @@ import json
 
 from ..api.citation_details import Details, citation_details
 from ..api.schemas import KbCitation
-from ..chats.resolve import quote_status
+from ..chats.resolve import chat_quote
 from ..sources.guard.visibility import ExclusionsUnreadable, excluded_segs, read_excluded
 from .bb_bindings import BbChatBindings
 from .bb_models import BbCitations, BbMaterialActivity
@@ -80,10 +80,10 @@ def resolve_citations(bindings: BbChatBindings, request: BbCitations) -> list[Kb
             if excluded is None or seg in excluded:
                 continue
             fragment, title = record
-            status = quote_status(ref.quote, fragment.text)
+            status, words = chat_quote(ref.quote, fragment.text)
             result.append(KbCitation(material_id=material_id, seg=seg, available=True, material_title=title,
                                      quote_status=status, claim_status="unverified", lookup_index=lookup,
-                                     quote=ref.quote if status == "matched" else None,
+                                     quote=words if status == "matched" else None,
                                      start_ms=fragment.start_ms, end_ms=fragment.end_ms,
                                      page=fragment.page, **meta))
         return result

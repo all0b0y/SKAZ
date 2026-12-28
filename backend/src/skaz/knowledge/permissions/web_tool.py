@@ -73,8 +73,8 @@ def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None
             return {"status": "error", "reason": NO_SEARCHER}
         gate = ChatWebGate(broker, ref)
         try:
-            async with asyncio.timeout(approval_timeout_s):
-                verdict = await gate.approve(WebQuery(WEB_TOOL, query, searcher=searcher))
+            async with asyncio.timeout(approval_timeout_s) as deadline:
+                verdict = await gate.approve(WebQuery(WEB_TOOL, query, searcher=searcher), deadline=deadline)
         except TimeoutError:
             return {"status": "cancelled", "message": "This search approval expired. Nothing was sent."}
         if not verdict.allowed:

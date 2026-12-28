@@ -88,7 +88,7 @@ class QuestionBroker:
         return any(record.id in self._futures for record in self.store.pending_questions(chat_id=chat_id))
 
     async def ask(self, run: RunRef, question: str, options: Sequence[QuestionOption],
-                  *, wait_s: float | None = None, study_consent: bool = False,
+                  *, wait_s: float | None = None, study_consent: bool = False, deck: bool = False,
                   plan: Mapping[str, Any] | None = None) -> Reply:
         text = " ".join(question.split())
         if not text:
@@ -104,14 +104,14 @@ class QuestionBroker:
                                 chat_id=run.chat_id, message_id=run.message_id,
                                 run_id=run.run_id, engine=run.engine, question=text[:4_000], options=clean,
                                 status="pending", answer=None, created_at=self._clock(), answered_at=None,
-                                detail=plan)
+                                detail={"deck": True} if study_consent and deck else plan)
         future: asyncio.Future[Reply] = asyncio.get_running_loop().create_future()
-        if not await disk_call(self.store.add_question, record, single=wait_s is not None):
-            raise QuestionInvalid("The previous question is still open.")
         self._futures[record.id] = future
-        log.info("Question %s (%s) waits for the user", record.id, run.engine)
         self.waits.begin(run.run_id)
         try:
+            if not await disk_call(self.store.add_question, record, single=wait_s is not None):
+                raise QuestionInvalid("The previous question is still open.")
+            log.info("Question %s (%s) waits for the user", record.id, run.engine)
             self._notify(record)
             if wait_s is not None and not (await asyncio.wait({future}, timeout=wait_s))[0]:
                 # The answer and timeout race on the same conditional UPDATE. If the answer
@@ -154,6 +154,8 @@ class QuestionBroker:
         future = self._futures.get(question_id)
         if record.status == "pending" and future is not None and not future.done():
             updated = await disk_call(self.store.update_question, question_id, expect=("pending",),
+                                      accepted_plan=(record.id.startswith(STUDY_PLAN) and option_index == 0
+                                                     and text is None),
                                       status="answered", answer=chosen, answered_at=self._clock())
             if updated is None:
                 raise PermissionConflict(ANSWERED, "ALREADY_ANSWERED")

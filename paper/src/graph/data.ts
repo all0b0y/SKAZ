@@ -1,12 +1,25 @@
 import { mark } from '../shared/metrics'
 import { api, RequestError } from '../shared/network'
-import type { KbCompactGraph, KbGraph, KbGraphEdge, KbGraphNode } from '../types'
+import type { KbCompactGraph, KbGraphEdge, KbGraphNode } from '../types'
+
+export type LineKind = 'connection' | 'text' | 'auto'
+export interface Named { id: string; name: string }
+export interface GraphMaterial extends Named { topic: string | null }
+export type SheetNode = KbGraphNode & { material_ids: Array<string> }
+export type SheetEdge = KbGraphEdge & { line: LineKind }
+export interface SheetGraph {
+  nodes: Array<SheetNode>
+  edges: Array<SheetEdge>
+  folders: Array<Named>
+  materials: Array<GraphMaterial>
+  topics: Array<Named>
+}
 
 type Folder = string | undefined
 type Library = {
   id: string
-  graphs: Map<Folder, { tag: string; graph: KbGraph }>
-  pending: Map<Folder, Promise<KbGraph>>
+  graphs: Map<Folder, { tag: string; graph: SheetGraph }>
+  pending: Map<Folder, Promise<SheetGraph>>
 }
 
 // Keep only a few decoded views. Graphs and validators never enter storage.
@@ -22,25 +35,46 @@ window.addEventListener('paper:wiki-changed', () => {library = undefined})
 const kinds = new Set<KbGraphNode['kind']>(['concept', 'note', 'analysis', 'folder'])
 const invalid = () => new Error('The graph data could not be read.')
 
-function expand(data: KbCompactGraph): KbGraph {
-  const { ids, titles, folders, hubs } = data
+function names(rows: Array<Named>) {
+  if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || !row.id ||
+    typeof row.name !== 'string') || new Set(rows.map(row => row.id)).size !== rows.length) {throw invalid()}
+  return rows
+}
+
+function idAt(rows: Array<Named>, index: number) {
+  const item = rows[index]
+  if (!Number.isInteger(index) || !item) {throw invalid()}
+  return item.id
+}
+
+const letters = new Map<string, LineKind>([['c', 'connection'], ['t', 'text'], ['a', 'auto']])
+
+function expand(data: KbCompactGraph): SheetGraph {
+  const { ids, titles, folders, hubs, sources, lines } = data
   if (!Array.isArray(ids) || !Array.isArray(data.edges) || new Set(ids).size !== ids.length ||
-    [titles, folders, hubs, data.kinds].some(column => !Array.isArray(column) || column.length !== ids.length)) {
+    !Array.isArray(data.materials) || typeof lines !== 'string' || lines.length !== data.edges.length ||
+    [titles, folders, hubs, data.kinds, sources].some(column => !Array.isArray(column) || column.length !== ids.length)) {
     throw invalid()
   }
-  const nodes = ids.map<KbGraphNode>((id, i) => {
+  const topics = names(data.topics)
+  const materials = data.materials.map<GraphMaterial>(({ id, title, topic }) =>
+    ({ id, name: title, topic: topic === null ? null : idAt(topics, topic) }))
+  names(materials)
+  const nodes = ids.map<SheetNode>((id, i) => {
     const title = titles[i], kind = data.kinds[i], folderIds = folders[i], hub = hubs[i]
-    if (typeof id !== 'string' || !id || typeof title !== 'string' || !kind || !kinds.has(kind) ||
+    const own = sources[i]
+    if (!Array.isArray(own) || typeof id !== 'string' || !id || typeof title !== 'string' || !kind || !kinds.has(kind) ||
       !Array.isArray(folderIds) || folderIds.some(folder => typeof folder !== 'string') || typeof hub !== 'boolean') {
       throw invalid()
     }
-    return { id, title, kind, folder_ids: folderIds, hub, degree: 0 }
+    return { id, title, kind, folder_ids: folderIds, material_ids: own.map(index => idAt(materials, index)), hub, degree: 0 }
   })
   // Like GraphIndex, count each neighbour once even when both pages link
-  // to one another. Keep all edges, in order, for the layout worker.
+  // to one another. Keep all kinds so the sheet can filter them locally.
   const pairs = new Set<number>()
-  const edges = data.edges.map<KbGraphEdge>(pair => {
-    if (!Array.isArray(pair) || pair.length !== 2) {throw invalid()}
+  const edges = data.edges.map<SheetEdge>((pair, i) => {
+    const line = letters.get(lines.charAt(i))
+    if (!line || !Array.isArray(pair) || pair.length !== 2) {throw invalid()}
     const [a, b] = pair
     if (a === undefined || b === undefined || !Number.isInteger(a) || !Number.isInteger(b)) {throw invalid()}
     const source = nodes[a], target = nodes[b]
@@ -52,13 +86,13 @@ function expand(data: KbCompactGraph): KbGraph {
       if (source !== target) {target.degree++}
     }
     const cross = !source.folder_ids.some(folder => target.folder_ids.includes(folder))
-    // The compact view carries topology only. G3 asks for the full edge data.
-    return { source: source.id, target: target.id, kind: 'link', cross_folder: cross, page_id: null, block_id: null }
+    return { source: source.id, target: target.id, line, kind: line === 'connection' ? line : 'link',
+      cross_folder: cross, page_id: null, block_id: null }
   })
-  return { nodes, edges }
+  return { nodes, edges, folders: names(data.folder_names), materials, topics }
 }
 
-async function read(scope: Library, folder: Folder): Promise<KbGraph> {
+async function read(scope: Library, folder: Folder): Promise<SheetGraph> {
   const cached = scope.graphs.get(folder)
   const start = performance.now()
   const result = await api.request<KbCompactGraph | null>({
@@ -68,7 +102,7 @@ async function read(scope: Library, folder: Folder): Promise<KbGraph> {
   mark('read', performance.now() - start)
   if (scope !== library) {throw new Error('The library changed while loading the graph.')}
   if (!result.ok) {throw new RequestError(result.detail, result.status, result.code, result.errorData)}
-  let graph: KbGraph
+  let graph: SheetGraph
   if (result.status === 304) {
     if (!cached || result.graphTag !== cached.tag) {throw invalid()}
     graph = cached.graph
@@ -84,11 +118,11 @@ async function read(scope: Library, folder: Folder): Promise<KbGraph> {
   return graph
 }
 
-export function cachedGraph(libraryId: string, folderId?: string): KbGraph | undefined {
+export function cachedGraph(libraryId: string, folderId?: string): SheetGraph | undefined {
   return library?.id === libraryId ? library.graphs.get(folderId)?.graph : undefined
 }
 
-export async function loadGraph(libraryId: string, folderId?: string): Promise<KbGraph> {
+export async function loadGraph(libraryId: string, folderId?: string): Promise<SheetGraph> {
   if (!libraryId) {throw new Error('Open a library to see its graph.')}
   if (library?.id !== libraryId) {library = { id: libraryId, graphs: new Map(), pending: new Map() }}
   const scope = library

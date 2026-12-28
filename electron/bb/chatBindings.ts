@@ -36,7 +36,8 @@ export interface BbChatBindings {
   bind(tuple: BbChatTuple & { title: string; title_auto?: boolean; scope: BbChatScope; model?: string; effort?: string | null;
     continuation?: boolean; include_history?: boolean; continuation_version?: string; search_rules?: KbChatSearchRulesUpdate;
     parent_chat_id?: string; expected_parent_scope_revision?: string; expected_library_id?: string }): Promise<BbChatBinding>;
-  authorize(binding: BbChatBinding): Promise<void>;
+  authorize(binding: BbChatBinding, renewal?: boolean): Promise<void>;
+  grantExpired?(binding: BbChatBinding): boolean;
   hasPendingDecision?(binding: BbChatBinding): Promise<boolean>;
   retireGrant?(binding: BbChatBinding): void;
   /** SKAZ's standing rules, as the agent of this chat got them when its session started. */
@@ -63,5 +64,5 @@ export interface BbChatBindings {
   studyParts?(binding: BbChatBinding, studyIds: Array<string>, titles?: Array<string>): Promise<Array<KbStudyPart>>;
   legacySnapshot?(chatId: string): Promise<KbChat | null>;
   /** Returns scoped SKAZ context as data for the provider. */
-  compose?(binding: BbChatBinding, request: BbChatSend): Promise<PreparedInput>;
+  compose?(binding: BbChatBinding, request: BbChatSend, options?: {contextReset?: boolean}): Promise<PreparedInput>;
 }

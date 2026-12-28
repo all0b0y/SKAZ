@@ -47,7 +47,7 @@ def _relation(node: etree._Element) -> str:
     return next((str(value) for key, value in node.attrib.items() if str(key).endswith("}id")), "")
 
 
-def pptx_slides(data: bytes) -> list[str]:
+def pptx_slides(data: bytes, *, hidden: set[int] | None = None) -> list[str]:
     """The text of every slide in presentation order, its speaker notes last."""
     with _open(data, "ppt/presentation.xml") as archive:
         try:
@@ -55,9 +55,12 @@ def pptx_slides(data: bytes) -> list[str]:
             slides: list[str] = []
             for item in _xml(archive, "ppt/presentation.xml").iterfind(".//{*}sldId"):
                 target = targets.get(_relation(item))
-                lines = [] if target is None else [
+                slide = _xml(archive, target) if target is not None else None
+                if hidden is not None and slide is not None and slide.get("show") in ("0", "false", "off"):
+                    hidden.add(len(slides) + 1)
+                lines = [] if slide is None else [
                     "".join(run.text or "" for run in paragraph.iterfind(".//{*}t")).strip()
-                    for paragraph in _xml(archive, target).iterfind(".//{*}p")
+                    for paragraph in slide.iterfind(".//{*}p")
                 ]
                 slides.append("\n".join(line for line in lines if line))
         except (KeyError, etree.XMLSyntaxError, BadZipFile) as error:
@@ -84,7 +87,9 @@ def _rows(sheet: etree._Element, shared: list[str]) -> Iterator[tuple[int, list[
             if seen > MAX_CELLS:
                 raise SourceRejected("This spreadsheet has too many cells to read at once.")
             kind = cell.get("t")
-            if kind == "inlineStr":
+            if cell.find("{*}f") is not None and not cell.findtext("{*}v"):
+                value = "[formula not calculated]"
+            elif kind == "inlineStr":
                 value = "".join(node.text or "" for node in cell.iterfind(".//{*}t"))
             else:
                 raw = cell.findtext("{*}v") or ""
@@ -105,7 +110,7 @@ def _rows(sheet: etree._Element, shared: list[str]) -> Iterator[tuple[int, list[
             yield int(number) if number.isdigit() else position, cells
 
 
-def xlsx_sheets(data: bytes) -> list[tuple[str, str]]:
+def xlsx_sheets(data: bytes, *, hidden: set[int] | None = None) -> list[tuple[str, str]]:
     """Every sheet as tab-separated lines that start with the row number. Values, never formulas.
 
     Dates stay the serial numbers the file stores: a guess at a cell's format could change the value.
@@ -126,6 +131,8 @@ def xlsx_sheets(data: bytes) -> list[tuple[str, str]]:
                 path = targets.get(_relation(item), "")
                 if path not in archive.NameToInfo:
                     continue
+                if hidden is not None and item.get("state") in ("hidden", "veryHidden"):
+                    hidden.add(len(sheets) + 1)
                 lines = [f"{number}\t" + "\t".join(cells)
                          for number, cells in _rows(_xml(archive, path), shared)]
                 sheets.append((str(item.get("name") or f"Sheet {len(sheets) + 1}"), "\n".join(lines)))

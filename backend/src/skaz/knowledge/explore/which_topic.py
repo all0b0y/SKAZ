@@ -37,9 +37,13 @@ def marks(words: str, text: str) -> frozenset[str]:
     """The words that stand in the text, whatever their endings."""
     there = set(re.findall(r"\w+", folded(text).casefold()))
     short = {stem for stem in map(_stem, there) if len(stem) >= _LONG_ENOUGH}
-    return frozenset(stem for stem in stems(words)
-                     if any(word.startswith(stem) for word in there)
-                     or any(stem.startswith(other) for other in short))
+
+    def matches(stem: str) -> bool:
+        if len(stem) == 2:
+            return stem in there
+        return any(word.startswith(stem) for word in there) or any(stem.startswith(other) for other in short)
+
+    return frozenset(stem for stem in stems(words) if matches(stem))
 
 
 def rivals(words: str, chosen: Named, topics: list[Named], *, better: bool = False) -> list[Named]:

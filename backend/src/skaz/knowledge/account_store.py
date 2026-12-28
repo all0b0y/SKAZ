@@ -1,6 +1,7 @@
 """Per-profile account metadata, independent of library scans and switches."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 
@@ -39,11 +40,13 @@ class Book:
 
 def _upsert(conn: sqlite3.Connection, row: KbAccount) -> None:
     conn.execute(
-        "INSERT INTO provider_accounts(id,provider,label,kind,base_url,key_last4,state,checked_at) "
-        "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,"
+        "INSERT INTO provider_accounts(id,provider,label,kind,base_url,key_last4,state,"
+        "checked_at,agent_states) "
+        "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,"
         "base_url=excluded.base_url,key_last4=excluded.key_last4,state=excluded.state,"
-        "checked_at=excluded.checked_at",
-        (row.id, row.provider, row.label, row.kind, row.base_url, row.key_last4, row.state, row.checked_at),
+        "checked_at=excluded.checked_at,agent_states=excluded.agent_states",
+        (row.id, row.provider, row.label, row.kind, row.base_url, row.key_last4, row.state, row.checked_at,
+         json.dumps(row.agent_states)),
     )
 
 
@@ -56,7 +59,9 @@ class AccountStore:
         book = Book({}, {agent: [] for agent in AGENTS})
         with self.db.read() as conn:
             for row in conn.execute("SELECT * FROM provider_accounts ORDER BY rowid"):
-                book.accounts[row["id"]] = KbAccount.model_validate(dict(row))
+                book.accounts[row["id"]] = KbAccount.model_validate({
+                    **dict(row), "agent_states": json.loads(row["agent_states"]),
+                })
             order = "SELECT agent, account_id FROM agent_accounts ORDER BY position"
             for agent, ident in conn.execute(order):
                 book.agents[agent].append(ident)

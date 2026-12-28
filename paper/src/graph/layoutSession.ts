@@ -4,7 +4,6 @@ import type { Sim, SimNode } from './layout';
 
 export interface LayoutSession {
   consume: () => boolean;
-  motion: (quiet: boolean) => void;
   drag: (node: SimNode, fixed: boolean) => void;
   dispose: () => void;
 }
@@ -12,10 +11,10 @@ export interface LayoutSession {
 const layoutWorker = () => new Worker(new URL('./layout.worker.ts', import.meta.url), { type: 'module', name: 'SKAZ graph layout' });
 
 /** Owns exactly one graph generation. Only a RAF consumes coordinates; DOM state never restarts it. */
-export function startLayout(sim: Sim, initiallyQuiet: boolean, repaint: () => void, failed: () => void, every = 0, makeWorker = layoutWorker): LayoutSession {
+export function startLayout(sim: Sim, quiet: boolean, repaint: () => void, failed: () => void, every = 0, makeWorker = layoutWorker): LayoutSession {
   const worker = makeWorker();
   let pending: LayoutFrame | null = null;
-  let quiet = initiallyQuiet; let edit = 0; let closed = false;
+  let edit = 0; let closed = false;
   const send = (message: LayoutCommand) => { if (!closed) { worker.postMessage(message); } };
   const recycle = (frame: LayoutFrame) => worker.postMessage({ type: 'recycle', xy: frame.xy } satisfies LayoutCommand, [frame.xy.buffer]);
   const dispose = () => {
@@ -46,7 +45,6 @@ export function startLayout(sim: Sim, initiallyQuiet: boolean, repaint: () => vo
       }
       recycle(frame); return use;
     },
-    motion(value) { if (value !== quiet) { quiet = value; send({ type: 'motion', quiet }); } },
     drag(n, fixed) { edit += 1; send({ type: 'drag', index: n.index, x: n.x, y: n.y, fixed, edit }); },
     dispose,
   };

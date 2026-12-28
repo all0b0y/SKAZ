@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import secrets
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -12,16 +13,19 @@ from typing import Any
 
 from pydantic import Field
 
-from ...native_io import disk_call
+from ...native_io import disk_call, drain_on_cancel
 from ..agents.tools import SkazTool, ToolContext, ToolInputError
 from ..answer_blocks.part import PageSource
 from ..chats.fix_part import fix_from_json, fix_to_json
 from ..chats.model import Message, Selection
 from ..chats.selection import selected_sources
 from ..chats.wiki_fix import FIX_TOOL, NOT_MARKED, FixArgs, WikiFixes
-from ..errors import KnowledgeError
+from ..errors import KnowledgeError, NotFound, storage_failure
+from ..markdown.page import parse_page
 from ..permissions.broker import PermissionBroker
 from ..permissions.store import RunRef
+from ..permissions.wiki_tools import FileState
+from ..wiki.pages_io import PageChanging, page_path
 from .bb_models import BbCompose
 
 FIX_PREVIEW_KIND = "bb_wiki_fix"
@@ -125,12 +129,14 @@ class BbWikiFixes:
             ).fetchone()
         if prior is not None:
             raise ToolInputError("You already proposed a fix for this block in this answer.")
-        part = self.existing.checked_proposal(source.pages, args)
-        with self._lock:
-            if key in self._pending:
-                raise ToolInputError("You already proposed a fix for this block in this answer.")
-            self._pending.add(key)
-        return fix_to_json(part), key
+        with self.existing.kb.writing():
+            part = self.existing.checked_proposal(source.pages, args)
+            _, path = page_path(self.existing.kb, part.page_id)
+            block = parse_page(path.read_bytes().decode("utf-8")).block(part.block_id)
+            if block is None:
+                raise ToolInputError("The reviewed Wiki paragraph changed. Read the page again.")
+        return {**fix_to_json(part), "block_sha": hashlib.sha256(block.render().encode()).hexdigest(),
+                "citations_before": len(block.cites), "citations_after": len(block.cites)}, key
 
     async def _propose(self, context: ToolContext | None, args: BbFixArgs) -> dict[str, Any]:
         ref = await disk_call(self.runs, context.run_id, args.page_id) if context is not None else None
@@ -140,38 +146,60 @@ class BbWikiFixes:
             preview, key = await disk_call(self._plan, ref, args)
         except KnowledgeError as error:
             raise ToolInputError(error.message) from error
+        with self._lock:
+            if key in self._pending:
+                raise ToolInputError("You already proposed a fix for this block in this answer.")
+            self._pending.add(key)
         try:
             try:
-                async with asyncio.timeout(240):
+                async with asyncio.timeout(240) as deadline:
                     verdict = await self.broker.request(
                         ref, "edit", page_id=args.page_id, title=str(preview["page_title"]),
                         preview={FIX_PREVIEW_KIND: preview, "bb_wiki_review_id": key}, honor_chat_grant=False,
+                        deadline=deadline,
                     )
             except TimeoutError:
-                return {"status": "cancelled"}
+                return {"status": "cancelled", "reason": "This approval expired."}
             if verdict.status != "allowed":
                 return {"status": verdict.status}
-            try:
-                done = await disk_call(self._write, ref, preview)
-            except asyncio.CancelledError:
-                await asyncio.shield(self.broker.settle(
-                    verdict.permission.id, status="cancelled", reason="The answer was stopped.",
-                ))
-                raise
-            if not done:
-                await self.broker.settle(verdict.permission.id, reason="The reviewed Wiki paragraph changed.")
-                return {"status": "stale"}
-            await self.broker.settle(verdict.permission.id, applied=True)
-            return {"status": "applied"}
+
+            async def commit() -> dict[str, Any]:
+                try:
+                    snapshot = await disk_call(self._write, ref, preview)
+                except (NotFound, PageChanging, FileNotFoundError):
+                    snapshot = None
+                except (OSError, sqlite3.Error) as error:
+                    reason = storage_failure(error)
+                    await self.broker.settle(verdict.permission.id, reason=reason)
+                    return {"status": "failed", "reason": reason}
+                if snapshot is None:
+                    reason = "The reviewed Wiki paragraph changed. Read the page again."
+                    await self.broker.settle(verdict.permission.id, reason=reason)
+                    return {"status": "stale", "reason": reason}
+                await self.broker.settle(verdict.permission.id, applied=True,
+                                         undo={"files": [snapshot.to_json()]})
+                return {"status": "applied"}
+
+            return await drain_on_cancel(commit())
         finally:
             with self._lock:
                 self._pending.discard(key)
 
-    def _write(self, ref: RunRef, preview: dict[str, Any]) -> bool:
+    def _write(self, ref: RunRef, preview: dict[str, Any]) -> FileState | None:
+        part = fix_from_json(preview)
         with self.existing.kb.writing():
-            if not ref.same_run(self.runs(ref.run_id, str(preview["page_id"]))):
-                return False
-            return self.existing.write(fix_from_json(preview))
+            if not ref.same_run(self.runs(ref.run_id, part.page_id)):
+                return None
+            library, path = page_path(self.existing.kb, part.page_id)
+            before = path.read_bytes()
+            document = parse_page(before.decode("utf-8"))
+            block = document.block(part.block_id)
+            if (document.meta.skaz_id != part.page_id or block is None
+                    or hashlib.sha256(block.render().encode()).hexdigest() != preview["block_sha"]):
+                return None
+            if not self.existing.write(part):
+                return None
+            return FileState(library.relative(path), before, hashlib.sha256(path.read_bytes()).hexdigest())
 
     def tool(self) -> SkazTool:
         return SkazTool(

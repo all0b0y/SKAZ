@@ -206,6 +206,12 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'PUT', pattern: /^\/kb\/wiki\/pages\/[^/]+\/blocks\/[^/]+$/ },
   { method: 'DELETE', pattern: /^\/kb\/wiki\/pages\/[^/]+\/blocks\/[^/]+$/ },
   { method: 'POST', pattern: /^\/kb\/wiki\/pages\/[^/]+\/blocks\/[^/]+\/recheck$/ },
+  { method: 'POST', pattern: /^\/kb\/wiki\/pages\/[a-zA-Z0-9_-]{1,128}\/merge$/ },
+  { method: 'POST', pattern: /^\/kb\/wiki\/merges\/[a-f0-9]{32}\/undo$/, noBody: true },
+  { method: 'GET', pattern: /^\/kb\/wiki\/recently-deleted$/ },
+  { method: 'POST', pattern: /^\/kb\/wiki\/recently-deleted\/[a-f0-9]{32}\/restore$/, noBody: true },
+  { method: 'GET', pattern: /^\/kb\/wiki\/check$/ },
+  { method: 'POST', pattern: /^\/kb\/wiki\/check\/[a-zA-Z0-9_-]{1,128}$/ },
   // B20: rename and delete a page (with its preview); its file path stays main-only.
   { method: 'PATCH', pattern: /^\/kb\/wiki\/pages\/[^/]+$/ },
   { method: 'DELETE', pattern: /^\/kb\/wiki\/pages\/[^/]+$/ },

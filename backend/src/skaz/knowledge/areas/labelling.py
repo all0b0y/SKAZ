@@ -143,8 +143,8 @@ class MaterialLabeller:
     async def label(self, request: TopicRequest) -> str | None:
         current = await disk_call(self.labels.topics.labels)
         found = current.get(request.material_id)
-        if found is not None and found[1] == "user":
-            return found[0]  # the user's choice stays; re-processing never overrides it
+        if found is not None:
+            return found[0]  # reprocessing never reclassifies an already sorted material
         outcome = await self.labels.ask(request.ask, [request.material_id], request.language)
         if outcome.unreadable or not outcome.labelled:
             await request.log("The topic answer could not be used; Sort materials on the Explore map sorts "

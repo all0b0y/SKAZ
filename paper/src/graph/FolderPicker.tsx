@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { get, Icon, Popover } from '../core'
 import { INBOX, usePages } from '../materials/catalog'
 import type { KbFolder } from '../types'
+import type { Named } from './data'
 
-type Props = { libraryId: string; folder?: KbFolder; choose: (folder?: KbFolder) => void }
+type Props = { libraryId: string; folder?: Named; choose: (folder?: Named) => void }
 
 function FolderMenu({ libraryId, folder, choose, anchor, close }: Props & { anchor: HTMLElement; close: () => void }) {
   const { items, footer } = usePages<KbFolder>('folders:graph:' + libraryId, async after => {

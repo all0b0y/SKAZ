@@ -75,6 +75,8 @@ def cited_paper(work: Mapping[str, Any], liked: Liked) -> str | None:
 def why_here(work: Mapping[str, Any], *, fit: int | None, label: KbFindingLabel,
              refs: Sequence[KbExplorePageRef], liked: Liked, today: date) -> str:
     """One to three short sentences instead of a score."""
+    if work.get("is_retracted"):
+        return f"Retracted. {reason_for(label, refs)}"
     parts = [_FIT.get(fit or 0, ""), reason_for(label, refs)]
     cited, age = int(work.get("cited_by_count") or 0), _age(work, today)
     if (kept := cited_paper(work, liked)) and plain_title(kept):

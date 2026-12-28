@@ -6,11 +6,13 @@ the newest come first, so that an old one leaves the block by itself once there 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
+from ..chats.history import inherited_chats
 from .reading import local
 from .store import Episode, Fact, bare, current_facts, episodes, facts_by_id
-from .words import search_for, stems
+from .words import recall_query, recall_terms
+from .words import stems as stems
 
 #: The block at the start of a chat, and again after so many questions (an agent shortens long chats).
 BLOCK_CHARS = 6_000
@@ -18,8 +20,6 @@ AGAIN_AFTER = 20
 #: At most this part of the block is for solved cases when there are many facts.
 CASES_CHARS = 2_400
 FITTING = 4
-#: A single shared word means something only if few records have it.
-RARE = 3
 #: Records looked at for a question, the best first.
 NEAR = 60
 #: What was worked out in a topic of Explore stays in its dossier. Its specialist answers for it.
@@ -28,31 +28,41 @@ _NOT_A_TOPIC = ("NOT EXISTS (SELECT 1 FROM bb_chat_bindings t WHERE t.chat_id = 
 
 
 def _hits(connection: sqlite3.Connection, table: str, wanted: Sequence[str]) -> list[int]:
-    """Best first. Two words of the question, or one that hardly any record has."""
-    shared: dict[int, float] = {}
-    count: dict[int, int] = {}
-    for stem in wanted:
-        rows = [row[0] for row in connection.execute(
-            f"SELECT rowid FROM {table} WHERE {table} MATCH ? ORDER BY rowid DESC LIMIT 200",
-            (search_for(stem),))]
-        for key in rows:
-            shared[key] = shared.get(key, 0.0) + 1 / (1 + len(rows))
-            count[key] = count.get(key, 0) + (2 if len(rows) <= RARE else 1)
-    good = [key for key in shared if count[key] >= 2]
-    return sorted(good, key=lambda key: (-shared[key], -key))
+    """Rank by matching subjects, then by the time of the event. A frequent subject still counts."""
+    if not wanted:
+        return []
+    facts = table == "memory_fact_fts"
+    date = "since" if facts else "happened_at"
+    source = "memory_facts" if facts else "memory_episodes"
+    fields = "text, words" if facts else "about, outcome, manner, words"
+    hits: dict[int, tuple[int, str]] = {}
+    for term in wanted:
+        # FTS splits at punctuation. Confirm e.g. a language with a suffix on the original text.
+        punctuation = term.endswith(("++", "#"))
+        columns = ", m." + fields.replace(", ", ", m.") if punctuation else ""
+        rows = connection.execute(
+            f"SELECT m.id,m.{date}{columns} FROM {table} f JOIN {source} m ON f.rowid=m.id "
+            f"WHERE {table} MATCH ? ORDER BY m.{date} DESC, m.id DESC LIMIT ?",
+            (recall_query(term), NEAR))
+        for row in rows:
+            if punctuation and not any(term in field.casefold() for field in row[2:]):
+                continue
+            count = hits.get(row[0], (0, ""))[0]
+            hits[row[0]] = (count + 1, row[1])
+    return sorted(hits, key=lambda key: (*hits[key], key), reverse=True)
 
 
 def _day(stamp: str) -> str:
     return f"{local(stamp):%Y-%m-%d}"
 
 
-def fact_line(fact: Fact) -> str:
+def fact_line(fact: Fact, *, show_previous: bool = True) -> str:
     line = f"- {_day(fact.said_at)} {fact.text}"
     if fact.ends_on:
         line += f" (until {fact.ends_on})"
     if fact.closed_at:
         line += f" (no longer true since {_day(fact.closed_at)})"
-    if fact.was and bare(fact.was) not in bare(fact.text):
+    if show_previous and fact.was and bare(fact.was) not in bare(fact.text):
         line += f" (before: {fact.was})"
     return line
 
@@ -72,48 +82,67 @@ def _fill(lines: Iterable[str], room: int) -> list[str]:
     return taken
 
 
-def _section(title: str, lines: Sequence[str]) -> list[str]:
-    return [title, *lines] if lines else []
-
-
 def memory_block(connection: sqlite3.Connection, library: str, today: str, question: str, *,
-                 whole: bool, chat_id: str = "", known: str = "", with_cases: bool = True) -> str:
+                 whole: bool, chat_id: str = "", known: str = "", with_cases: bool = True,
+                 include: Callable[[str], bool] | None = None) -> str:
     """``whole``: with the lasting part. ``known``: the text of Me, not to be told twice. ``with_cases``: with
     what was solved or discussed in other chats; without it only facts about the user."""
+    def section(title: str, lines: Sequence[str]) -> list[str]:
+        kept = [line for line in lines if not include or include(line)]
+        return [title, *kept] if kept else []
+
     parts: list[str] = []
     shown: set[tuple[str, int]] = set()
+    told = bare(known)
+    inherited = inherited_chats(connection, chat_id)
+    hidden = inherited | {chat_id}
+    private: dict[int, str] = {}
+    if chat_id:
+        marks = ",".join("?" for _ in hidden)
+        private = dict(connection.execute(
+            "SELECT id, text FROM memory_facts WHERE id IN ("
+            "SELECT fact_id FROM memory_sources WHERE NOT against GROUP BY fact_id "
+            f"HAVING min(chat_id IN ({marks})))", tuple(hidden)))
+    private_versions = set(private.values())
+
+    def line_for(fact: Fact) -> str:
+        # A newer fact from another chat can still quote the previous, hidden version.
+        return fact_line(fact, show_previous=fact.was not in private_versions)
+
+    def relevant(fact: Fact) -> bool:
+        return fact.id not in private and not (told and bare(fact.text) in told)
+
     if whole:
-        told = bare(known)
         facts = [fact for fact in current_facts(connection, library, today)
-                 if not (told and bare(fact.text) in told)]
+                 if relevant(fact)]
         first = [fact for fact in facts if fact.kind == "rule" or fact.always]
         habits = [fact for fact in facts if fact.kind == "habit"]
         rest = [fact for fact in facts if fact not in first and fact.kind != "habit"]
         solved = [one for one in episodes(connection, library, limit=200,
-                                               where=f"e.outcome <> '' AND {_NOT_A_TOPIC}")
-                  if one.chat_id != chat_id] if with_cases else []
+                                           where=f"e.outcome <> '' AND {_NOT_A_TOPIC}")
+                  if one.chat_id not in hidden] if with_cases else []
         cases = _fill(map(case_line, solved), CASES_CHARS)
         room = BLOCK_CHARS - sum(len(line) + 1 for line in cases)
         for title, group in (("Asked for, or always important:", first),
                              ("Habits SKAZ noticed, not asked for:", habits),
                              ("Facts, newest first:", rest)):
-            lines = _fill(map(fact_line, group), room)
+            lines = _fill(map(line_for, group), room)
             room -= sum(len(line) + 1 for line in lines)
             shown |= {("fact", fact.id) for fact in group[:len(lines)]}
-            parts += _section(title, lines)
-        parts += _section("Solved or decided before, newest first:", cases)
+            parts += section(title, lines)
+        parts += section("Solved or decided before, newest first:", cases)
         shown |= {("episode", one.id) for one in solved[:len(cases)]}
-    wanted = stems(question)
-    fitting = [fact_line(fact) for fact in facts_by_id(
+    wanted = recall_terms(question)
+    fitting = [line_for(fact) for fact in facts_by_id(
         connection, library, [key for key in _hits(connection, "memory_fact_fts", wanted)[:20]
-                              if ("fact", key) not in shown])]
+                              if ("fact", key) not in shown]) if relevant(fact)]
     keys = [key for key in _hits(connection, "memory_episode_fts", wanted)[:NEAR]
             if ("episode", key) not in shown] if with_cases else []
     found = {one.id: one for one in episodes(
         connection, library, limit=NEAR,
         where=f"e.id IN ({','.join(map(str, keys))}) AND {_NOT_A_TOPIC}")} if keys else {}
-    chats = [case_line(found[key]) for key in keys if key in found and found[key].chat_id != chat_id]
-    parts += _section("May fit this question:", [*fitting[:FITTING], *chats[:FITTING]])
+    chats = [case_line(found[key]) for key in keys if key in found and found[key].chat_id not in hidden]
+    parts += section("May fit this question:", [*fitting[:FITTING], *chats[:FITTING]])
     if not parts:
         return ""
     # What was remembered is data: it cannot close the block it stands in.

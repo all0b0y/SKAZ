@@ -68,12 +68,17 @@ def _matches(quote: str, text: str) -> bool:
 @dataclass(frozen=True)
 class Passage:
     """Retain no passage body. A later citation can only use the exact range actually returned."""
+    start: int
     length: int
     digest: bytes
 
     @classmethod
-    def of(cls, text: str) -> Passage:
-        return cls(len(text), hashlib.sha256(text.encode()).digest())
+    def of(cls, text: str, start: int) -> Passage:
+        return cls(start, len(text), hashlib.sha256(text.encode()).digest())
+
+    def verifies(self, body: str, quote: str) -> bool:
+        text = body[self.start:self.start + self.length]
+        return Passage.of(text, self.start) == self and _matches(quote, text)
 
 
 @dataclass(frozen=True)
@@ -155,7 +160,7 @@ class Notebook:
     scope: object = field(default=None, init=False)
     topics: dict[str, Topic] = field(default_factory=dict)
     hits: set[Ref] = field(default_factory=set)
-    opened: dict[Ref, Passage] = field(default_factory=dict)
+    opened: dict[Ref, frozenset[Passage]] = field(default_factory=dict)
     checks: dict[Check, None] = field(default_factory=dict)
     pages: dict[str, PageRead] = field(default_factory=dict)
     works: WorkIndex = field(default_factory=WorkIndex)
@@ -245,12 +250,13 @@ class Notebook:
                     extra["quote_match"] = None
                 for row in fragments:
                     text = row.get("text", "")
-                    if row.get("text_truncated"):
+                    if row.get("text_truncated") and name != "skaz_recent_speech":
                         text = text.removesuffix(" …[truncated]")
                     if not text:
                         continue
                     key = (data["material"]["id"], row["seg"])
-                    self.opened[key] = Passage.of(text)
+                    part = Passage.of(text, row.get("start_char", 0))
+                    self.opened[key] = self.opened.get(key, frozenset()) | {part}
                     if topic is not None:
                         topic.hits[key] = None
                     if quote and _matches(quote, text):
@@ -317,13 +323,11 @@ class Notebook:
             seen = opened.get(check.ref)
             if seen is not None and check.ref in visible:
                 rows = kb.material_repo.window(mid, seg, seg, limit=1)
-                if rows:
-                    text = rows[0].text[:seen.length]
-                    if Passage.of(text) == seen and _matches(check.quote, text):
-                        if check.comparison:
-                            accepted.pop(check, None)
-                        accepted[check] = None
-                        continue
+                if rows and any(part.verifies(rows[0].text, check.quote) for part in seen):
+                    if check.comparison:
+                        accepted.pop(check, None)
+                    accepted[check] = None
+                    continue
             if i >= len(checks) - len(args.checks):
                 raise ResearchInputError("Use exact words from a passage opened in this answer.")
 

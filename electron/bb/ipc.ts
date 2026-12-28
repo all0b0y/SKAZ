@@ -15,7 +15,7 @@ import { isTrustedFrame } from '../ipcSender';
 interface BbServices {
   warmup(): Promise<void>;
   exportItems(input: unknown): Promise<KbExportItemsResult>;
-  watch(chatId: string | null): Promise<void>;
+  watch(chatId: string | null, seen?: number): Promise<void>;
   status(): BbStatus;
   chat(request: BbChatRequest): Promise<BbChatResponse>;
   provider(request: BbProviderRequest): Promise<BbProviderResult>;
@@ -32,12 +32,15 @@ export function registerBbIpc(expectedId: () => number | null, services: BbServi
     checkFrame(event);
     return services.exportItems(request);
   });
-  ipcMain.handle(CHANNELS.bbWatch, (event, id: unknown) => {
+  ipcMain.handle(CHANNELS.bbWatch, (event, id: unknown, seen?: unknown) => {
     checkFrame(event);
     if (id !== null && (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/u.test(id))) {
       throw new Error('Invalid chat identity.');
     }
-    return services.watch(id);
+    if (seen !== undefined && (typeof seen !== 'number' || !Number.isSafeInteger(seen) || seen < 0)) {
+      throw new Error('Invalid chat cursor.');
+    }
+    return services.watch(id, seen);
   });
   ipcMain.handle(CHANNELS.bbWarmup, (event) => {
     checkFrame(event);

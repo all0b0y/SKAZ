@@ -24,6 +24,7 @@ from .protocol import (
     ChoiceAnswer,
     ChoiceQuestion,
     DeciderId,
+    KeepBatch,
     Question,
     ScoreAnswer,
     ScoreQuestion,
@@ -161,7 +162,8 @@ class SubscriptionDecider:
     async def ask(self, question: Question) -> Answer:
         return (await self.ask_many([question]))[0]
 
-    async def ask_many(self, questions: Sequence[Question]) -> Sequence[Answer]:
+    async def ask_many(self, questions: Sequence[Question], *,
+                       keep: KeepBatch | None = None) -> Sequence[Answer]:
         answers: list[Answer] = [Undecided("Not asked.")] * len(questions)
         slots = asyncio.Semaphore(PARALLEL)
         outage = Outage(PARALLEL)
@@ -172,6 +174,8 @@ class SubscriptionDecider:
                 given = outage.instead(len(batch)) or await self._ask([questions[index] for index in batch])
                 outage.saw(given)
                 elapsed = int((time.monotonic() - started) * 1000 / len(batch))
+                if keep is not None:
+                    await keep([questions[i] for i in batch], given)
             for index, answer in zip(batch, given, strict=True):
                 answers[index] = answer
                 if self._observer is not None:

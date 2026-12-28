@@ -7,7 +7,13 @@ export type Provider = {id:string;label:string;kind:'key'|'signin'|'local';agent
 export type Account = {
   id:string; provider:string; label:string; kind:Provider['kind']; base_url:string|null;
   key_last4:string|null; state:'ok'|'refused'|'unchecked'; checked_at:string|null; external_agent:Agent|null;
+  agent_states?:Partial<Record<Agent,'ok'|'refused'>>;
 };
+export function accountState(account:Account, agent:Agent) {
+  const states = account.agent_states;
+  const state = states && typeof states === 'object' && !Array.isArray(states) ? states[agent] : undefined;
+  return state === 'ok' || state === 'refused' ? state : account.state;
+}
 export type AccountList = {
   accounts:Array<Account>;providers:Array<Provider>;agents:Record<Agent,Array<string>>;
   // What an agent could not do with the saved keys. Empty when every agent uses them.
@@ -36,6 +42,10 @@ export const editAccount = (id:string,data:Edit) => changed(send<AccountList>('P
 export async function checkAccount(id:string) {
   const data=await changed(send<AccountList>('POST',path(id) + '/check'));
   const account=data.accounts.find(a=>a.id===id);
+  if (account?.kind==='signin') {
+    const retry=signInAgain(data,account);
+    if (retry) {toast(retry, 'info'); return;}
+  }
   if (account?.state==='unchecked') {
     toast(account.kind==='signin' ? 'Could not verify this sign-in. Sign in again to confirm it.' :
       'Could not check this account. Try again.', 'info');
@@ -53,7 +63,13 @@ export function usedBy(data:AccountList, id:string) {
 }
 
 export function assigned(data:AccountList, agent:Agent) {
-  return data.agents[agent].flatMap(id=>data.accounts.filter(a=>a.id===id && a.state!=='refused'));
+  return data.agents[agent].flatMap(id=>data.accounts.filter(a=>a.id===id && accountState(a,agent)!=='refused'));
+}
+
+export function signInAgain(data:AccountList, account:Account) {
+  if (account.kind!=='signin') {return '';}
+  const refused=usedBy(data,account.id).filter(agent=>accountState(account,agent)==='refused');
+  return refused.length ? refused.map(agent=>agentLabels[agent]).join(', ')+' · Sign in again.' : '';
 }
 
 export function impact(data:AccountList, account:Account) {

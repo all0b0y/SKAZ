@@ -16,7 +16,7 @@ const inProgress = new Set(['starting','running','active','stopping']);
  * Only previously verified local chat identities can cross IPC. Events never supply content. */
 export function createChatActivity(bootstrap: {
   getSession(): Session | undefined; onSessionChanged(callback: () => void): () => void;
-}, invalidate: PaperChatListener, settled?: (chatId: string) => void) {
+}, invalidate: PaperChatListener, settled?: (chatId: string) => void, changedList?: (answered?: string, threadId?: string) => void) {
   // The user may leave after the initial idle snapshot, before BB accepts the send.
   const known = new Map<string, { id:string; waiting:boolean; running:boolean }>();
   const pending = new Set<string>();
@@ -56,6 +56,10 @@ export function createChatActivity(bootstrap: {
       const event = record(value);
       const meta = record(event?.metadata);
       const chat = typeof event?.id === 'string' && known.get(event.id);
+      const completed = Array.isArray(meta?.eventTypes) && meta.eventTypes.includes('turn/completed');
+      const local = meta?.projectId === undefined || meta.projectId === current.projectId;
+      changedList?.(chat && completed && local ? chat.id : undefined,
+        completed && local && typeof event?.id === 'string' ? event.id : undefined);
       if (!chat || !meta || (meta.projectId !== undefined && meta.projectId !== current.projectId)) {return;}
       const waiting = typeof meta.hasPendingInteraction === 'boolean' && chat.waiting !== meta.hasPendingInteraction;
       if (waiting) {chat.waiting = Boolean(meta.hasPendingInteraction);}
@@ -73,7 +77,8 @@ export function createChatActivity(bootstrap: {
     }});
     const offConnection = current.client.subscribe({event:'realtime:connection',callback(value) {
       if (!valid() || record(value)?.state !== 'connected') {return;}
-      for (const chat of known.values()) {if (chat.running || chat.waiting) {queue(chat.id);}}
+      changedList?.();
+      for (const chat of known.values()) {if (chat.running || chat.waiting) {changedList?.(chat.id); queue(chat.id);}}
     }});
     release = () => {offConnection();offList();};
   }

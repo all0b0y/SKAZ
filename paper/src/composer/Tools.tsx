@@ -14,8 +14,8 @@ interface Options { anchor: HTMLElement, chatId?: string, close: () => void, ins
 
 const canUse = (tool: Tool) => !!tool.command && tool.enabled !== false
 
-function useTools(chatId?: string) {
-  const sources = useData('settings:skills', () => get<KbToolsSettings>('/kb/settings/tools'))
+function useTools(chatId?: string, commandsOnly = false) {
+  const sources = useData(commandsOnly ? null : 'settings:skills', () => get<KbToolsSettings>('/kb/settings/tools'))
   const skills = useData(chatId ? 'settings:skills:bb:' + chatId : null, async () => {
     if (!chatId) {return []}
     const reply = await api.bbCapability?.({op:'skills.list',chatId})
@@ -52,7 +52,7 @@ function useTools(chatId?: string) {
 export function Slash({ anchor, close, chatId, query, insert, field, own, run }: Options & {
   query: string, field: HTMLTextAreaElement, own: ReadonlyArray<ChatCommand>, run: (command: ChatCommand) => void
 }) {
-  const { rows, loading, error } = useTools(chatId)
+  const { rows, loading, error } = useTools(chatId, true)
   const typed = (command: string) => command.toLowerCase().startsWith('/' + query.toLowerCase())
   const skazCommands = chatCommands.filter(c => own.includes(c.command) && typed(c.command))
   const skills = rows.flatMap(r => canUse(r) && r.command && typed(r.command) && !chatCommands.some(c => c.command === r.command)

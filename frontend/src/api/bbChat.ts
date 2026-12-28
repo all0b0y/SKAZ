@@ -1,3 +1,4 @@
+import { planQuestion } from './bbPlan';
 import type { AgentPlan } from './bbPlan';
 import type { KbChat, KbChatExport, KbChatSummary, KbChatSearchRulesUpdate, KbMessage, KbMessageInput, KbOpenContext, KbSavedAnalysis } from './kb/types.gen';
 
@@ -6,7 +7,7 @@ export type BbChatProvider = 'codex' | 'acp-hermes-agent' | 'acp-opencode';
 export const BB_HISTORY_RANGE = 2 ** 36;
 /** Generate a one-line title for a new conversation. */
 export function bbQuestionTitle(text: string): string {
-  return text.replaceAll(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() || 'Chat';
+  return planQuestion(text).text.replaceAll(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() || 'Chat';
 }
 export type BbChatScope = { kind: 'all' }
   | { kind: 'session'; material_id: string }
@@ -17,7 +18,11 @@ export type BbChatScope = { kind: 'all' }
   | { kind: 'topic'; topic_id: string }
   /** The main agent of Explore. */
   | { kind: 'explore' };
-export interface BbChatCursor { anchorSeq: number; anchorId: string; segmentId?: string }
+export interface BbChatCursor {
+  anchorSeq: number; anchorId: string; segmentId?: string;
+  /** For a cut inside a native segment, repeat its SDK page and stop at the named row. */
+  native?: { anchorSeq: number; anchorId: string } | null;
+}
 
 export interface BbChatMessageFragment {
   id: string;
@@ -28,6 +33,8 @@ export interface BbChatMessageFragment {
   phase?: 'commentary' | 'final';
   sourceSeqStart: number;
   sourceSeqEnd: number;
+  /** Present only during a live preview. Match a cumulative delta before reusing checked parts. */
+  liveText?: string;
   partStart: number;
   partEnd: number;
 }
@@ -35,6 +42,7 @@ export interface BbChatMessageFragment {
 /** Cumulative, top-level prose observed for one foreground native turn. */
 export interface BbLiveAssistantText {
   turnId: string;
+  withheld?: boolean;
   actionAt?: number;
   /** Wall time of the last accepted prose change. Preserved on replay. */
   lastTextAt?: number;
@@ -90,6 +98,7 @@ export type BbChatMessage = KbMessage & {
   bbReplyTo?: string;
   bbFiles?: Array<{id: string; name: string}>;
   bbInputUnavailable?: boolean;
+  bbPlanNote?: string;
   bbAssistant?: BbChatAssistant;
   /** Compactions that happened right after this message. */
   bbCompactions?: Array<BbCompaction>;
@@ -103,6 +112,7 @@ export type BbChatSnapshot = { plan?: AgentPlan; chainIds?: Array<string>;
 export interface BbChatSend {
   op: 'send';
   requestId: string;
+  libraryId?: string;
   startedAt?: number;
   chatId?: string;
   input: KbMessageInput & { reader_anchor?: string; sources_revision?: string };
@@ -115,10 +125,10 @@ export interface BbChatSend {
   searchRules?: KbChatSearchRulesUpdate;
 }
 
-export type BbSourcePreview = { kind: 'sources'; sources: Array<{ kind: 'mention' | 'attachment' | 'quote'; index: number;
+export type BbSourcePreview = { kind: 'sources'; pictures_over_limit?: number; sources: Array<{ kind: 'mention' | 'attachment' | 'quote'; index: number;
   state: 'included' | 'partial' | 'unavailable' | 'omitted'; reason?: string; from_seg?: number;
   start_char?: number; useful_chars?: number; packet_chars?: number }>; revision?: string; requires_visual: boolean; can_text_only: boolean };
-export type BbPreviewRequest = Omit<BbChatSend, 'op' | 'requestId' | 'startedAt'> & { op: 'previewSources' };
+export type BbPreviewRequest = Omit<BbChatSend, 'op' | 'requestId' | 'startedAt' | 'libraryId'> & { op: 'previewSources' };
 
 export type BbChatRequest = BbChatSend | BbPreviewRequest
   | { op: 'cancelSend'; requestId: string }
@@ -144,6 +154,8 @@ export interface BbChatQueueItem { id: string; text: string; createdAt: number }
 export type BbChatResponse =
   | { kind: 'sendCancelled' }
   | { kind: 'snapshot'; source: 'bb' | 'archive'; chat: BbChatSnapshot; older: BbChatCursor | null; archived: boolean;
+    /** No unchecked answer is included. Retry the page before displaying it. */
+    readError?: 'BB_RECEIPTS_UNAVAILABLE';
     retryMessageId?: string;
     /** The conversation belongs to Explore: to the topic, or to the main agent when there is none. */
     explore?: { topicId?: string } }

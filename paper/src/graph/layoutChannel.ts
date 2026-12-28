@@ -8,7 +8,7 @@ export interface LayoutSeed {
   xy: Float32Array<ArrayBuffer>; degrees: Uint32Array<ArrayBuffer>; endpoints: Uint32Array<ArrayBuffer>;
 }
 export interface LayoutFrame { xy: Float32Array<ArrayBuffer>; settled: boolean; edit: number }
-export type LayoutCommand = LayoutSeed | { type: 'motion'; quiet: boolean }
+export type LayoutCommand = LayoutSeed
   | { type: 'drag'; index: number; x: number; y: number; fixed: boolean; edit: number }
   | { type: 'recycle'; xy: Float32Array<ArrayBuffer> };
 

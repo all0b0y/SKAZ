@@ -1,12 +1,14 @@
+import { planQuestion } from '../../../frontend/src/api/bbPlan'
 import { ChatPapers } from '../explore/ChatPapers'
 import { isPageHidden } from '../shared/visibility';
 import { TAGS, WorkMark } from './reference'
 import { AnswerFooter } from './SaveAnswer'
-import { tokenLabel } from '../composer/references'
+import { sameChatData } from './snapshot'
+import { shortMaterialLabel, tokenLabel } from '../composer/references'
 import { PlanHistory } from '../composer/Plan'
 import { Fragment, memo, useId, useMemo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Icon, mark, openReader, report } from '../core'
+import { Icon, mark, openReader, report, useData } from '../core'
 import { useBeside } from './beside'
 import { lastWorkAt, useClockTick, useWorkStatus } from './activity'
 import type { WorkTiming } from './activity'
@@ -19,7 +21,7 @@ import type { FollowUp } from './question'
 import type { PaperQuestion } from '../../../electron/paperContract'
 import type { Decisions } from './decisions';
 import { linkTo } from './dialogs'
-import { copy, copyTextOfQuestion, engineNames, quotesOf, textOf } from './model';
+import { copy, copyTextOfQuestion, engineNames, questionPresentation, quotesOf, textOf } from './model';
 import type { Turn } from './model';
 import { snapshotActivityPhase, StreamingText } from './stream';
 import type { LiveText } from './stream';
@@ -347,10 +349,24 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
   </div>
 }
 
-function Question({ message }: { message: BbChatMessage }) {
+function Question({message}: {message:BbChatMessage}) {
+  const text = message.bbInputUnavailable ? '' : textOf(message)
+  const materials = text.includes('@') && message.input?.mentions.filter(ref =>
+    ref.type === 'material' && !text.includes(tokenLabel(ref.title)))
+  return materials && materials.length ? <ShortQuestion message={message} materials={materials}/> : <QuestionBody message={message}/>
+}
+
+function ShortQuestion({message,materials}: {message:BbChatMessage; materials:KbMessageInput['mentions']}) {
+  const {data} = useData('mentions:sent:' + JSON.stringify(materials.map(ref => ref.id)),async () =>
+    new Map(await Promise.all(materials.map(async ref => [ref.id,await shortMaterialLabel(ref)] as const))))
+  return <QuestionBody message={message} labels={data}/>
+}
+
+function QuestionBody({ message, labels }: { message: BbChatMessage; labels?:Map<string,string|undefined> }) {
   const noteOf = useBeside()?.note
   const unavailable = 'bbInputUnavailable' in message && message.bbInputUnavailable === true
-  const text = unavailable ? '' : textOf(message)
+  const question = questionPresentation(message)
+  const text = unavailable ? '' : question.text
   const note = text ? noteOf?.(text) : undefined
   const copyValue = unavailable ? '' : copyTextOfQuestion(message)
   const mentions = message.input?.mentions ?? []
@@ -358,7 +374,7 @@ function Question({ message }: { message: BbChatMessage }) {
   let offset = 0
   const chips: typeof mentions = []
   for (const ref of mentions) {
-    const label = tokenLabel(ref.title, ref.type === 'chat' ? 26 : 28)
+    const label = labels?.get(ref.id) ?? tokenLabel(ref.title, ref.type === 'chat' ? 26 : 28)
     const at = text.indexOf(label, offset)
     if (at < 0) { chips.push(ref); continue }
     content.push(text.slice(offset, at), <button type="button" key={at} className="m50-tok m50-tok--sent"
@@ -376,6 +392,7 @@ function Question({ message }: { message: BbChatMessage }) {
         <Icon name={ref.type === 'chat' ? 'message-circle' : 'file-text'} />{ref.title}</button>)}
     </div>}
     <Quotes input={message.input}/>
+    {!unavailable && question.note && <div className="x-note">Plan changed: {question.note}</div>}
     </div>
     <div className="msg__acts">
       <button type="button" className="ib sm" data-tip="Copy" aria-label="Copy question" disabled={!copyValue.trim()} onClick={() => void copy(copyValue).catch(report)}><Icon name="copy" /></button>
@@ -563,6 +580,7 @@ export const TurnView = memo(function TurnView({ papers, steps: done, turn, inde
       sendMessage={sendMessage} onDecision={() => live?.waitForResume(engine)} />}
   </Trace>
   const links = new Map<string,KbWebLink>()
+  let inlineSearches = 0
   const include = (link: KbWebLink) => {
     if (!URL.canParse(link.url)) {return}
     const url = new URL(link.url)
@@ -571,11 +589,14 @@ export const TurnView = memo(function TurnView({ papers, steps: done, turn, inde
   }
   for (const message of finals) {
     for (const part of message.parts) {
-      if (part.type === 'web_search' && part.status === 'allowed') {part.links.forEach(include)}
+      if (part.type === 'web_search' && part.status === 'allowed' && part.links.length) {inlineSearches++;part.links.forEach(include)}
     }
   }
-  const searches = decisions?.product.filter(item => item.status === 'allowed' && item.webSearch?.links?.length) ?? []
-  for (const item of searches) {item.webSearch?.links?.forEach(include)}
+  const searches = decisions?.product.filter(item => item.webSearch && (item.status === 'allowed' ||
+    (item.status === 'denied' && item.auto && item.webSearch.rules))) ?? []
+  for (const item of searches) {if (item.status === 'allowed') {item.webSearch?.links?.forEach(include)}}
+  const showWeb = links.size > 0 || searches.some(item => item.webSearch?.hidden?.length ||
+    (item.webSearch?.rules && (item.effect === 'applied' || item.status === 'denied')))
   const owner = answer?.bbOriginChatId ?? chatId
   return <CanvasTurn chatId={owner} turnId={answer ? canvasTurnId(answer) : turn.id} language={ru() ? 'ru' : 'en'}>
   <article className={'turn' + (last ? ' is-last' : '') + (live ? ' is-live' : '')} data-i={index} id={'turn-' + index}
@@ -597,12 +618,10 @@ export const TurnView = memo(function TurnView({ papers, steps: done, turn, inde
           ? null : <Answer key={message.id} message={message} chatId={owner} writable={writable && owner === chatId} followUp={followUp} />)}
         {live && <StreamingText bus={live} answer={answer?.role === 'assistant' ? turn.answers.at(-1) : undefined}
           questionSeq={question?.seq} inputSeq={question?.bbInputSeq} stopped={!!frozen} chatId={writable ? chatId : undefined} />}
-        {live && answer?.parts.some(part => part.type === 'answer_block' && part.kind !== 'canvas') && <Answer
-          message={{ ...answer, parts: answer.parts.filter(part => part.type === 'answer_block' && part.kind !== 'canvas') }}
-          chatId={chatId} writable={writable} streaming />}
         {papers && <ChatPapers papers={papers} />}
         {decisions && writable && <McpFiles chatId={owner} items={decisions.product}/>}
-        {!!links.size && <WebLinks title={searches.length === 1 ? searches[0]?.title ?? 'Sources' : 'Sources'} links={[...links.values()]}/>}
+        {showWeb && <WebLinks title={inlineSearches + searches.length > 1 ? 'Search results' : searches[0]?.title ?? 'Sources'}
+          links={[...links.values()]} searches={searches} chatId={last && writable && owner === chatId ? chatId : undefined}/>}
         {stopped && (partial || retry) && <div className="stopped">
           {partial && (ru() ? 'Ответ не завершён.' : 'This answer is incomplete.')}
           {retry && <button type="button" onClick={retry}>Retry delivery</button>}
@@ -615,12 +634,13 @@ export const TurnView = memo(function TurnView({ papers, steps: done, turn, inde
       </>}
     </div>
   </article></CanvasTurn>
-})
+}, (before, after) => sameChatData(before, after))
 
 export type Pending = { input?: KbMessageInput; text: string; begin: number; started: number; shownMs?: number; previous?: string; agent?: string; sending?: boolean }
 
 export function PendingTurn({ pending, frozen, onStop }: { pending: Pending; frozen?: boolean; onStop?: () => void }) {
-  const note = useBeside()?.note?.(pending.text)
+  const question = planQuestion(pending.text)
+  const note = useBeside()?.note?.(question.text)
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => {
       if (pending.shownMs !== undefined || isPageHidden()) {return}
@@ -630,7 +650,9 @@ export function PendingTurn({ pending, frozen, onStop }: { pending: Pending; fro
     return () => cancelAnimationFrame(frame)
   }, [pending])
   return <article className="turn is-last is-live">
-    {note ?? <div className="msg msg--user"><div className="prompt-bubble"><p className="q">{pending.text}</p><Attachments input={pending.input}/><Quotes input={pending.input}/></div></div>}
+    {note ?? <div className="msg msg--user"><div className="prompt-bubble"><p className="q">{question.text}</p>
+      <Attachments input={pending.input}/><Quotes input={pending.input}/>
+      {question.note && <div className="x-note">Plan changed: {question.note}</div>}</div></div>}
     <div className="msg msg--asst">{frozen
       ? <span className="th__label" role="status"><WorkMark/> {ru() ? 'Останавливаю…' : 'Stopping…'}</span>
       : <Trace started={pending.started} agent={pending.agent} sending={pending.sending ?? false} live steps={[]} onStop={onStop} />}</div>

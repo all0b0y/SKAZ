@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { KbFailure } from '../../frontend/src/api/kb/types.gen';
-import { planChangeNote } from '../../frontend/src/api/bbPlan';
+import { citationProse, finishedProse } from '../../frontend/src/api/bbFences';
+import { planChangeNote, planQuestion } from '../../frontend/src/api/bbPlan';
 import { bbAssistantMessageId as assistantMessageId } from '../../frontend/src/api/bbCanvas';
 import type { BbChatMessage } from '../../frontend/src/api/bbChat';
 import type { KbCitation, KbMessage, KbMessagePart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
@@ -79,7 +80,7 @@ interface CitationMatch {
 function refs(text: string): Array<CitationMatch> {
   const matches: Array<CitationMatch> = [];
   const pattern = /⟦m:(mat-[a-zA-Z0-9_-]{1,96}):(?:seg-)?([1-9]\d{0,8})(?:\|([^⟦⟧\r\n]{0,4000}))?⟧|\b(mat-[a-zA-Z0-9_-]{1,96}):seg-([1-9]\d{0,7})\b/gu;
-  for (const match of text.matchAll(pattern)) {
+  for (const match of citationProse(text).matchAll(pattern)) {
     const id = match[1] ?? match[4];
     const quote = match[3]?.trim().replaceAll(/^["“”«»']+|["“”«»']+$/gu, '').trim();
     if (id) {
@@ -165,6 +166,18 @@ export function flattened(rows: Array<unknown>, cap: number, outcomes?: Map<stri
 function conversational(row: RawTimelineRow): boolean {
   return row.kind === 'work' || (row.kind === 'system' && row.operationKind === 'reasoning')
     || (row.kind === 'conversation' && (row.role === 'assistant' || (row.role === 'user' && row.initiator === 'user')));
+}
+
+/** Keep the original turn wrappers: their status, duration and model belong
+ * to every slice of the turn, including a slice made entirely of work rows. */
+export function selectedTimelineRows(rows: Array<unknown>, selected: ReadonlySet<RawTimelineRow>, depth = 0): Array<RawTimelineRow> {
+  if (depth > 6) {return [];}
+  return rows.flatMap(row => {
+    if (!record(row)) {return [];}
+    if (row.kind !== 'turn' || !Array.isArray(row.children)) {return selected.has(row) ? [row] : [];}
+    const children = selectedTimelineRows(row.children, selected, depth + 1);
+    return children.length ? [{...row, children}] : [];
+  });
 }
 
 export function leadingAssistantTurn(rows: Array<unknown>, threadId?: string): string | undefined {
@@ -282,9 +295,11 @@ function work(row: RawTimelineRow, id: string): KbToolPart & { command?: string;
     call_id: typeof row.callId === 'string' ? row.callId : id, status };
 }
 
-function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: unknown, outcomes: ReadonlyMap<string, KbMessage['state']>, started: boolean): KbMessage | null {
+function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: unknown, outcomes: ReadonlyMap<string, KbMessage['state']>, started: boolean): BbChatMessage | null {
   if (isPlanCall(row)) { return null; }
-  const { id, sourceSeqStart, createdAt, kind, role, text } = row;
+  const { id, sourceSeqStart, createdAt, kind, role } = row;
+  const question = kind === 'conversation' && role === 'user' && typeof row.text === 'string' ? planQuestion(row.text) : undefined;
+  const text = question?.text ?? row.text;
   if (options.threadId && row.threadId !== options.threadId) { return null; }
   if (typeof id !== 'string' || typeof sourceSeqStart !== 'number' || !Number.isSafeInteger(sourceSeqStart)
       || typeof createdAt !== 'number' || !Number.isFinite(createdAt) || Math.abs(createdAt) > 8.64e15) {return null;}
@@ -296,7 +311,7 @@ function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: un
     if (role === 'assistant' && (legacyManagerMessage(id) || (options.completedAnswerTurns
       && (typeof row.turnId !== 'string' || !options.completedAnswerTurns.has(row.turnId))))) { return null; }
     if (role === 'assistant' && !text.length) { return null; }
-    const note = role === 'user' ? planChangeNote(text) : undefined;
+    const note = role === 'user' && !question?.note ? planChangeNote(text) : undefined;
     if (note) {
       messageRole = 'assistant';
       const change: KbToolPart & { note: string } = {
@@ -326,7 +341,7 @@ function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: un
   const startup = systemError && options.engine === 'opencode' && !started;
   const failure = state === 'failed' ? known ?? chatFailure([row.title, row.detail].filter(s => typeof s === 'string').join(' '),
     startup ? reason => options.warn?.(reason) : undefined) : null;
-  return { id, seq: sourceSeqStart, role: messageRole, created_at: new Date(createdAt).toISOString(), engine: options.engine,
+  return { id, seq: sourceSeqStart, role: messageRole, ...(question?.note && {bbPlanNote: question.note}), created_at: new Date(createdAt).toISOString(), engine: options.engine,
     model: typeof row.model === 'string' && row.model.length <= 256 ? row.model : null, state, parts, failure, saved_page_id: null, input: messageRole === 'user' && typeof text === 'string'
       ? { text, mentions: [], quotes: [], attachments: [] } : null };
 }
@@ -346,7 +361,7 @@ async function presentCompleted(
 ): Promise<void> {
   let batch: Array<BbAnswerInput> = [];
   let characters = 0;
-  const byId = new Map<string, KbMessage>();
+  const byId = new Map<string, {message: KbMessage; tail: string}>();
   const apply = async () => {
     if (!batch.length) { return; }
     const asked = new Set(batch.map(({ id }) => id));
@@ -361,11 +376,14 @@ async function presentCompleted(
       }
     }
     for (const presentation of projected) {
-      const message = asked.has(presentation.id) ? byId.get(presentation.id) : undefined;
-      if (message) {
+      const target = asked.has(presentation.id) ? byId.get(presentation.id) : undefined;
+      if (target) {
+        const {message, tail} = target;
         // Linked saved answers are metadata. Preserve the native body if source projection is empty.
-        if (presentation.parts.length) { message.parts = presentation.parts; }
-        message.saved_page_id = presentation.savedPageId;
+        if (presentation.parts.length) {
+          message.parts = tail ? [...presentation.parts, {type:'text', text:tail}] : presentation.parts;
+        }
+        if (message.state === 'done') {message.saved_page_id = presentation.savedPageId;}
       }
     }
     batch = [];
@@ -373,15 +391,23 @@ async function presentCompleted(
     characters = 0;
   };
   for (const { row, message, inputSeq } of entries) {
-    if (message.role !== 'assistant' || message.state !== 'done') { continue; }
+    if (message.role !== 'assistant' || (message.state !== 'done' && message.state !== 'streaming')) { continue; }
     const part = message.parts[0];
     if (part?.type !== 'text' || !part.text.trim() || part.text.length > 200_000) { continue; }
-    if (batch.length >= 64 || characters + part.text.length > 1_000_000) { await apply(); }
+    let text = part.text;
+    if (message.state === 'streaming') {
+      // Never submit an unfinished fence. Reuse the normal source checks for
+      // paragraphs already followed by a blank line or another SDK row.
+      if (!/⟦[wp]:|skaz-connection/iu.test(text)) {continue;}
+      text = finishedProse(text, message !== entries.at(-1)?.message);
+      if (!/⟦[wp]:|skaz-connection/iu.test(text)) {continue;}
+    }
+    if (batch.length >= 64 || characters + text.length > 1_000_000) { await apply(); }
     const id = presentationId(message.id);
-    byId.set(id, message);
+    byId.set(id, {message, tail: part.text.slice(text.length)});
     const aliases = typeof row.turnId === 'string' ? [presentationId(assistantMessageId(row.turnId,inputSeq))] : undefined;
-    batch.push({ id, text: part.text, aliases });
-    characters += part.text.length;
+    batch.push({ id, text, aliases });
+    characters += text.length;
   }
   await apply();
 }
@@ -444,7 +470,9 @@ function grouped(entries: Array<ProjectedRow>, options: ProjectionOptions, bound
     if (key !== undefined && index) { callPositions.set(key, index.length); }
     const phase = row.kind === 'conversation' && (row.phase === 'commentary' || row.phase === 'final' || row.phase === 'final_answer')
       ? row.phase === 'commentary' ? 'commentary' : 'final' : undefined;
-    index?.push({ id: message.id, callId, ...interval, ...(phase && {phase}), sourceSeqStart: message.seq, sourceSeqEnd,
+    const liveText = message.state === 'streaming' && typeof row.text === 'string' &&
+      message.parts.some(p => p.type === 'page' || p.type === 'web_cite' || p.type === 'connection') ? row.text : undefined;
+    index?.push({ id: message.id, callId, ...interval, ...(liveText && {liveText}), ...(phase && {phase}), sourceSeqStart: message.seq, sourceSeqEnd,
       partStart, partEnd: group.parts.length });
     group.saved_page_id = message.saved_page_id ?? group.saved_page_id;
   }

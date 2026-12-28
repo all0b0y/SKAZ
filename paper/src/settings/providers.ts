@@ -49,13 +49,18 @@ export function statusLabel(status?: BbProviderStatus) {
 export function useCatalog(engine: Engine, status?: BbProviderStatus, selectedModel?: string | null, passive = false) {
   const available = status?.enabled && ['ready','detected'].includes(status.health);
   const providerId = engines[engine].id;
-  return useData(available ? 'agents:models:' + providerId : null, async () => {
-    const result = await requestProvider({action:'models',providerId,selectedModel:selectedModel || undefined}).catch((error: unknown) => {
+  const key = 'agents:models:' + providerId;
+  async function load(selection?: string) {
+    const result = await requestProvider({action:'models',providerId,selectedModel:selection}).catch((error: unknown) => {
       throw new Error(names[engine] + ' could not list its models.', { cause: error });
     });
     if (result.action !== 'models') {throw new Error(names[engine] + ' model list unavailable.');}
     return result.models;
-  }, passive);
+  }
+  const common = useData(available ? key : null, () => load(), passive);
+  const missing = selectedModel && common.data && !common.error && !common.data.some(row => row.id === selectedModel);
+  const choice = useData(missing ? key + ':' + selectedModel : null, () => load(selectedModel ?? undefined), passive);
+  return missing ? choice : common;
 }
 
 const providerLabels = new Map<string, {label:string;mark:string}>();

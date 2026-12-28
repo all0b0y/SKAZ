@@ -109,7 +109,8 @@ async def test_bb_consent_scope_alias_revocation_and_file(
 
     async def invoke(ident: str, operation: str, decision: str | None) -> dict[str, Any]:
         previous = {r["id"] for r in (await client.get(path, headers=MAIN)).json()["interactions"]}
-        args = {"connection_id": ident, "tool": operation, "arguments": {"text": "x" * 8206 + "ok"}}
+        args = {"connection_id": ident, "tool": operation, "again": True,
+                "arguments": {"text": "x" * 8206 + "ok"}}
         job = asyncio.create_task(_mcp(client, grant, "thread-qa", "tools/call",
                                        {"name": "skaz_mcp_call", "arguments": args}))
         if decision:

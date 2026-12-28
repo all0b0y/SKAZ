@@ -18,7 +18,7 @@ from pydantic_monty import (
     ResourceLimits,
 )
 
-from .calculation_program import ERRORS, MAX_OUTPUT, InvalidProgram, prepare
+from .calculation_program import ERRORS, MAX_OUTPUT, InvalidProgram, NameDiagnostic, prepare
 
 _LIMITS: ResourceLimits = {
     "max_feed_duration_secs": 2.0,
@@ -111,7 +111,7 @@ async def calculate(code: str, *, checks: Sequence[str] = ()) -> dict[str, objec
     try:
         program = prepare(code, checks)
     except InvalidProgram as exc:
-        return _failure(str(exc), exc.line, exc.check)
+        return _failure(exc.message, exc.line, exc.check)
     except (SyntaxError, RecursionError, OverflowError, ValueError):
         return _failure(_REASONS["syntax"])
     try:
@@ -127,7 +127,11 @@ async def calculate(code: str, *, checks: Sequence[str] = ()) -> dict[str, objec
         kind = detail.partition(":")[0]
         if detail == "TypeError: 'list' object is not an iterator":
             kind = "iterator"
-        line, check = program.locations([frame.line for frame in exc.traceback()])
+        frames = exc.traceback()
+        line, check = program.locations([frame.line for frame in frames])
+        if (frames and (kind in ("NameError", "UnboundLocalError") or "suspension limit" in detail)
+                and (name := program.blocked_name(frames[-1].line, frames[-1].column))):
+            return _failure(NameDiagnostic(name), line, check)
         return _failure(_REASONS.get(kind, _REASONS["operation"]), line, check)
     except TimeoutError:
         return _failure(_REASONS["TimeoutError"])

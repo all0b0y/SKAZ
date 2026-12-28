@@ -289,6 +289,8 @@ def paragraphs(parts: Sequence[Part], time_of: TimeOf | None = None) -> list[Chu
             add_text(part.text[start:])
         elif isinstance(part, WebCitePart):
             add_text(" " + md.link(part.title or part.url, part.url))
+        elif isinstance(part, CitePart) and part.quote_status == "out_of_focus":
+            add_text("[Source outside Focus]")
         elif isinstance(part, CitePart | PagePart):
             add_chip(part)
         elif isinstance(part, ConnectionPart):

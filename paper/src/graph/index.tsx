@@ -1,24 +1,38 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { addMaterial, get, go, Icon, useData, useLook, useRoute } from '../core'
+import { addMaterial, get, go, Icon, Popover, useData, useLook, useRoute } from '../core'
+import { Switch } from '../settings/controls'
 import { AnimalLoader } from '../shared/AnimalLoader'
-import type { KbFolder, KbGraph, KbLibrary } from '../types'
+import type { KbLibrary } from '../types'
 import { cachedGraph, loadGraph } from './data'
+import type { Named, SheetGraph } from './data'
 import { FolderPicker } from './FolderPicker'
 import { PageList } from './PageList'
-import { graphView } from './graphView'
-import type { Places } from './graphView'
+import { islandView } from './islandView'
 import { readInk } from './ink'
+import type { View } from './layout'
 import { PageCard, selection } from './PageCard'
-import type { Selection } from './PageCard'
 import { loadPlaces, savePlaces } from './places'
+import type { Places } from './places'
+import { DEFAULT_LINES, sceneOf, visible } from './scene'
+import type { By, Lines } from './scene'
 import { Figure, Strip } from '../shell/Strip'
 import './graph.css'
 
-function onlyConcepts(graph: KbGraph): KbGraph {
-  const nodes = graph.nodes.filter(node => node.kind === 'concept')
-  const keep = new Set(nodes.map(node => node.id))
-  return { nodes, edges: graph.edges.filter(edge => keep.has(edge.source) && keep.has(edge.target)) }
+const switches = [['connection', 'Connections'], ['text', 'Links in the text'], ['auto', 'Automatic lists']] as const
+
+function LinePicker({ lines, change }: { lines: Lines; change: (lines: Lines) => void }) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
+  return <>
+    <button type="button" className="btn sm" aria-haspopup="dialog" aria-expanded={!!anchor}
+      onClick={event => setAnchor(anchor ? null : event.currentTarget)}>Lines<Icon name="chevron-down" /></button>
+    {anchor && <Popover anchor={anchor} label="Lines on the graph" onClose={() => setAnchor(null)} className="g54-lines">
+      <div className="pop__sec">Lines on the graph</div>
+      {switches.map(([kind, label]) => <label key={kind}>{label}
+        <Switch label={label} value={lines[kind]} onChange={value => change({ ...lines, [kind]: value })} />
+      </label>)}
+    </Popover>}
+  </>
 }
 
 function EmptyGraph() {
@@ -34,19 +48,24 @@ type Scope = { libraryId: string; initialPage?: string; indexing: boolean }
 
 function GraphScreen({ libraryId, initialPage, indexing }: Scope) {
   const { theme, accent, base, glass, motion } = useLook()
-  const [folder, setFolder] = useState<KbFolder>()
+  const [folder, setFolder] = useState<Named>()
   const folderId = folder?.id
+  const [themeGroups, setThemeGroups] = useState(false)
+  const by: By = folder ? themeGroups ? 'theme' : 'material' : 'folder'
+  const [lines, setLines] = useState(DEFAULT_LINES)
   const [concepts, setConcepts] = useState(false)
   const [query, setQuery] = useState('')
-  const [page, setPage] = useState<Selection | null>(null)
-  const [graph, setGraph] = useState<KbGraph>()
+  const [selected, choose] = useState<string | null>(initialPage ?? null)
+  const [graph, setGraph] = useState<SheetGraph | undefined>(() => cachedGraph(libraryId))
   const [error, setError] = useState('')
   const [attempt, retry] = useState(0)
   const canvas = useRef<HTMLCanvasElement>(null)
-  const view = useRef<ReturnType<typeof graphView>>()
+  const view = useRef<ReturnType<typeof islandView>>()
   const palette = useRef<ReturnType<typeof readInk>>()
   const places = useRef<Places>()
-  const selected = useRef(initialPage ?? null)
+  const kept = useRef<{ folderId?: string; by: By; view: View }>()
+  const [loaded, setLoaded] = useState<{ folderId?: string; by: By }>()
+  const ready = loaded?.by === by && loaded.folderId === folderId
 
   // The Undo action in a chat toast survives navigation to this screen.
   useEffect(() => {
@@ -55,18 +74,20 @@ function GraphScreen({ libraryId, initialPage, indexing }: Scope) {
     return () => window.removeEventListener('paper:wiki-changed', changed)
   }, [])
 
-  // Revalidate the transport's ETag on each opening, including a warm layout.
   useEffect(() => {
     let live = true
-    // A busy index can hold the validator for seconds. If this session has
-    // already drawn this folder, show it while the server checks its ETag.
-    const positions = loadPlaces(libraryId, folderId).then(saved => {
+    void loadPlaces(libraryId, folderId, by).then(saved => {
       if (!live) {return}
       places.current = saved
-      const preview = cachedGraph(libraryId, folderId)
-      if (preview && saved.size) {setGraph(previous => previous ?? preview)}
+      setLoaded({ folderId, by })
     })
-    void Promise.all([loadGraph(libraryId, folderId), positions]).then(([data]) => {
+    return () => {live = false}
+  }, [libraryId, folderId, by])
+
+  // Revalidate on each opening, independently of local grouping and line filters.
+  useEffect(() => {
+    let live = true
+    void loadGraph(libraryId, folderId).then(data => {
       if (!live) {return}
       setGraph(data)
       setError('')
@@ -79,17 +100,27 @@ function GraphScreen({ libraryId, initialPage, indexing }: Scope) {
     return () => { live = false }
   }, [libraryId, folderId, indexing, attempt])
 
-  const choose = useCallback((key: string | null) => {
-    const current = view.current
-    if (!current) {return}
-    const next = selection(current.sim, key)
-    selected.current = next?.node.id ?? null
-    current.select(selected.current)
-    setPage(next)
-  }, [])
+  const data = useMemo(() => {
+    if (!graph) {return}
+    const nodes = concepts ? graph.nodes.filter(node => node.kind === 'concept') : graph.nodes
+    return visible({ ...graph, nodes }, lines)
+  }, [graph, concepts, lines])
+  const empty = !folder && data && data.nodes.length < 3
+  const scene = useMemo(() => data && sceneOf(data, by), [data, by])
+  const page = useMemo(() => data && selected ? selection(data, selected) : null, [data, selected])
+  const titles = useMemo(() => new Map(data?.nodes.map(node => [node.id, node.title.toLowerCase()])), [data])
 
-  const empty = !folder && graph && graph.nodes.length < 3
-  const data = useMemo(() => graph && concepts ? onlyConcepts(graph) : graph, [graph, concepts])
+  const filter = useCallback((next: boolean, target?: Named) => {
+    choose(null)
+    setQuery('')
+    setConcepts(next)
+    if (folderId !== target?.id) {
+      setError('')
+      setGraph(cachedGraph(libraryId, target?.id))
+      setFolder(target)
+      setThemeGroups(false)
+    }
+  }, [folderId, libraryId])
   useLayoutEffect(() => {
     palette.current = undefined
     view.current?.repaint()
@@ -97,13 +128,20 @@ function GraphScreen({ libraryId, initialPage, indexing }: Scope) {
 
   useLayoutEffect(() => {
     const element = canvas.current
-    if (!element || !data?.nodes.length || empty) {return}
-    const current = graphView(element, data, {
+    if (!element || !scene?.graph.nodes.length || empty || !ready) {return}
+    const last = kept.current
+    const current = islandView(element, scene, {
       ink: () => palette.current ??= readInk(element),
       reduced: motion !== 'full',
       places: places.current,
+      view: last?.by === by && last.folderId === folderId ? last.view : undefined,
       onSelect: choose,
       onOpen: openPage,
+      onIsland: id => {
+        if (!id || folderId) {return}
+        const target = scene.graph.folders.find(item => item.id === id)
+        if (target) {filter(concepts, target)}
+      },
       onRest: settled => {
         // A Concepts layout must not evict the saved positions of notes.
         if (concepts && places.current) {
@@ -111,45 +149,35 @@ function GraphScreen({ libraryId, initialPage, indexing }: Scope) {
           for (const [id, point] of settled) {merged.set(id, point)}
           places.current = merged
         } else {places.current = settled}
-        void savePlaces(libraryId, folderId, places.current)
+        void savePlaces(libraryId, folderId, places.current, by)
       },
     })
     view.current = current
-    const initial = selected.current ? requestAnimationFrame(() => choose(selected.current)) : 0
     return () => {
-      cancelAnimationFrame(initial)
+      kept.current = current.moved ? { folderId, by, view: current.camera } : undefined
       current.dispose()
       view.current = undefined
     }
-  }, [data, empty, concepts, motion, libraryId, folderId, choose])
+  }, [scene, empty, concepts, motion, libraryId, folderId, filter, by, ready])
 
-  function filter(next: boolean, target?: KbFolder) {
-    choose(null)
-    selected.current = null
-    setQuery('')
-    setConcepts(next)
-    if (folderId !== target?.id) {
-      setError('')
-      setGraph(undefined)
-      setFolder(target)
-    }
-  }
+  useLayoutEffect(() => {view.current?.select(page?.node.id ?? null)}, [page, scene, motion, ready])
+
   function search(value: string) {
     setQuery(value)
     const needle = value.trim().toLowerCase()
-    choose(needle ? view.current?.sim.order.find(n => n.node.title.toLowerCase().includes(needle))?.id ?? null : null)
+    choose(needle ? view.current?.order.find(id => titles.get(id)?.includes(needle)) ?? null : null)
   }
   function keyboard(event: KeyboardEvent<HTMLCanvasElement>) {
     const current = view.current
     if (!current || event.defaultPrevented || event.nativeEvent.isComposing) {return}
     const { key } = event
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) {
-      const { order } = current.sim
-      const index = order.findIndex(n => n.id === selected.current)
+      const { order } = current
+      const index = order.indexOf(page?.node.id ?? '')
       const forward = key === 'ArrowRight' || key === 'ArrowDown'
       const next = forward ? index + 1 : index < 1 ? order.length - 1 : index - 1
-      choose(order[next % order.length]?.id ?? null)
-    } else if (key === 'Enter' && selected.current) {openPage(selected.current)}
+      choose(order[next % order.length] ?? null)
+    } else if (key === 'Enter' && page) {openPage(page.node.id)}
     else if (key === '+' || key === '=') {current.zoom(1.25)}
     else if (key === '-' || key === '−') {current.zoom(0.8)}
     else if (key === '0') {current.fit()}
@@ -174,7 +202,17 @@ function GraphScreen({ libraryId, initialPage, indexing }: Scope) {
       : <div className="g54-c">
         <canvas ref={canvas} tabIndex={0} onKeyDown={keyboard}
           aria-label={'Graph of ' + data.nodes.length + ' pages and ' + data.edges.length + ' links. Arrow keys choose a page, Enter opens it.'} />
-        <div className="g54-leg"><span><i />Concept</span><span><i className="m" />Note</span></div>
+        <div className="g54-top">
+          {folder && <span className="seg" role="group" aria-label="Group by">
+            <button type="button" aria-pressed={!themeGroups} onClick={() => setThemeGroups(false)}>By material</button>
+            <button type="button" aria-pressed={themeGroups} onClick={() => setThemeGroups(true)}>By theme</button>
+          </span>}
+          <LinePicker lines={lines} change={setLines} />
+        </div>
+        <div className="g54-leg"><span><i />Concept</span><span><i className="m" />Note</span>
+          {!!scene?.between.length && <span><i className="s" />{by === 'folder' ? 'In two folders' :
+            by === 'material' ? 'In two materials' : 'In two themes'}</span>}
+        </div>
         <div className="g54-z">
           <button type="button" className="ib sm" aria-label="Zoom out" data-tip="Zoom out" data-tip-pos="below" onClick={() => view.current?.zoom(0.8)}><Icon name="minus" /></button>
           <button type="button" className="ib sm" aria-label="Zoom in" data-tip="Zoom in" data-tip-pos="below" onClick={() => view.current?.zoom(1.25)}><Icon name="plus" /></button>

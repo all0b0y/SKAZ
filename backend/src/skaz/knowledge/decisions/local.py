@@ -38,7 +38,7 @@ from ...native_io import disk_call
 from ..processes import CHILDREN
 from .llama import TOO_SLOW, LlamaClient, LocalMode
 from .policy import Thresholds, apply_thresholds
-from .protocol import Answer, DeciderId, Question, Undecided
+from .protocol import Answer, DeciderId, KeepBatch, Question, Undecided
 from .systemone import DecisionObserver, primitive_of
 
 LocalState = Literal["not_downloaded", "downloading", "failed", "ready", "running"]
@@ -694,7 +694,8 @@ class LocalDecider:
     async def ask(self, question: Question) -> Answer:
         return (await self.ask_many([question]))[0]
 
-    async def ask_many(self, questions: Sequence[Question]) -> Sequence[Answer]:
+    async def ask_many(self, questions: Sequence[Question], *,
+                       keep: KeepBatch | None = None) -> Sequence[Answer]:
         started = time.monotonic()
         try:
             base_url, api_key = await self.manager.ensure_running()
@@ -702,11 +703,18 @@ class LocalDecider:
             answers: list[Answer] = [Undecided(error.message, transient=True) for _ in questions]
         else:
             with self.manager.asking():
-                raw = await self.client.answer(base_url, questions, mode=self.manager.model.mode,
-                                               api_key=api_key)
+                model = self.manager.model
+
+                async def settled(batch: Sequence[Question], values: Sequence[Answer]) -> None:
+                    if keep is not None:
+                        await keep(batch, [apply_thresholds(q, a, model.thresholds)
+                                           for q, a in zip(batch, values, strict=True)])
+
+                raw = await self.client.answer(base_url, questions, mode=model.mode, api_key=api_key,
+                                               keep=settled if keep is not None else None)
             if any(isinstance(answer, Undecided) and answer.reason == TOO_SLOW for answer in raw):
                 await self.manager.stop()  # it hangs: the next step gets a fresh one
-            thresholds = self.manager.model.thresholds
+            thresholds = model.thresholds
             answers = [apply_thresholds(question, answer, thresholds)
                        for question, answer in zip(questions, raw, strict=True)]
         if self._observer is not None:

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { BbPreviewRequest, BbSourcePreview, KbMessageInput, KbSelection, KbTextSelection } from '../types'
 import { chatRequest } from '../chats/model'
 import type { Content } from './drafts'
@@ -24,10 +24,10 @@ export function buildInput(content:Content, selection?:KbTextSelection | KbSelec
   }
   const limit = references.length > 50 || files.length > 50 ? 'Choose up to 50 references and 50 files per message.' :
     pin && pin.text.length > 8000 ? 'Select up to 8,000 characters.' :
-    input.text.length > 100_000 ? 'Use up to 100,000 characters in one message.' : ''
+    (content.text.length > 100_000 || input.text.length > 100_000) ? 'Use up to 100,000 characters in one message.' : ''
   return {input,references,files,items,limit,study:items.find(x => x.block)}
 }
-type Result = {key:string, data?:BbSourcePreview, error?:string}
+type Result = {key:object, text:string, data?:BbSourcePreview, error?:string}
 export function previewProblem(input:KbMessageInput, result:BbSourcePreview) {
   const expected = {mention: input.mentions.length,attachment: input.attachments.length,quote:input.quotes.length}
   const seen = new Set<string>()
@@ -50,33 +50,45 @@ export function previewProblem(input:KbMessageInput, result:BbSourcePreview) {
 // Preview only explicit references. No extra calls for ordinary typing. A
 // response for a previous question, scope or model cannot unlock this one.
 export function useSourcePreview(request:BbPreviewRequest | undefined, scope:string) {
-  const key = request ? JSON.stringify([request,scope]) : ''
+  // Words can change the final budget, but not which sources we preview while typing.
+  const key = request ? JSON.stringify([{...request,input:{...request.input,text:undefined}},scope]) : ''
+  const identity = useMemo(() => ({key}), [key])
   const [result,show] = useState<Result>()
   const latest = useRef(0)
-  const activeKey = useRef(key)
-  useLayoutEffect(() => {activeKey.current = key},[key])
+  const active = useRef<typeof identity>()
   const timer = useRef<number>()
-  const running = useRef<{key:string, promise:Promise<BbSourcePreview | undefined>}>()
-  function check() {
-    if (!request || key !== activeKey.current) {return}
+  const running = useRef<{text:string, promise:Promise<BbSourcePreview | undefined>}>()
+  useLayoutEffect(() => {
+    active.current = identity
+    function cancel() {
+      active.current = undefined
+      latest.current++
+      running.current = undefined
+      window.clearTimeout(timer.current)
+    }
+    return cancel
+  },[identity])
+  function check(text = request?.input.text) {
+    if (!request || text === undefined || identity !== active.current) {return}
     window.clearTimeout(timer.current)
-    if (running.current?.key === key) {return running.current.promise}
-    const promise = fetchPreview(request)
-    running.current = {key,promise}
+    if (running.current?.text === text) {return running.current.promise}
+    const promise = fetchPreview({...request,input:{...request.input,text}})
+    running.current = {text,promise}
     void promise.finally(() => {if (running.current?.promise === promise) {running.current = undefined}})
     return promise
   }
   async function fetchPreview(input:BbPreviewRequest) {
     const n = ++latest.current
-    show({key})
+    const {text} = input.input
+    show({key:identity,text})
     try {
       const data = await chatRequest(input)
       if (data.kind !== 'sources') {throw new Error('Could not check the selected sources.')}
-      if (activeKey.current !== key || n !== latest.current) {return}
-      show({key,data})
+      if (active.current !== identity || n !== latest.current) {return}
+      show({key:identity,text,data})
       return data
     } catch (error) {
-      if (key === activeKey.current && n === latest.current) {show({key,error:error instanceof Error ? error.message : 'Could not check the selected sources.'})}
+      if (identity === active.current && n === latest.current) {show({key:identity,text,error:error instanceof Error ? error.message : 'Could not check the selected sources.'})}
     }
   }
   const currentCheck = useRef(check)
@@ -86,10 +98,15 @@ export function useSourcePreview(request:BbPreviewRequest | undefined, scope:str
     timer.current = window.setTimeout(() => {void currentCheck.current()},225)
     return () => {window.clearTimeout(timer.current)}
   },[key])
-  const current = key && result?.key === key ? result : undefined
+  const current = key && result?.key === identity ? result : undefined
   const data = current?.data
   const problem = request && data ? previewProblem(request.input,data) : current?.error
-  return {data,problem,check}
+  async function forSend(text:string) {
+    if (identity !== active.current) {return}
+    const verified = current?.text === text && data && !problem ? data : await check(text)
+    return identity === active.current ? verified : undefined
+  }
+  return {data,problem,check,forSend}
 }
 
 const reasons = new Map(Object.entries({

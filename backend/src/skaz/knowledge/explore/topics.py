@@ -65,8 +65,12 @@ def matches(words: str, work: Mapping[str, Any]) -> tuple[int, int]:
     wanted = stems(words)
     title, abstract = (re.findall(r"\w+", folded(str(work.get(part) or "")).casefold())
                        for part in ("title", "abstract"))
-    return (sum(any(word.startswith(stem) for word in title) for stem in wanted),
-            sum(any(word.startswith(stem) for word in abstract) for stem in wanted))
+
+    def hits(tokens: list[str]) -> int:
+        return sum(stem in tokens if len(stem) == 2 else any(word.startswith(stem) for word in tokens)
+                   for stem in wanted)
+
+    return hits(title), hits(abstract)
 
 
 class TopicDesk:
@@ -136,7 +140,7 @@ class TopicDesk:
         return None
 
     async def next(self, topic_id: str) -> KbTopicNext:
-        """The next papers of the topic: what waits, else the last search goes wider, else a new one."""
+        """Show waiting papers, then resume the newest paused search before starting another."""
         self.funnel.ensure_ready()
         live = await disk_call(self.store.resolve, topic_id)
         run_ids = await disk_call(self.store.run_ids, live)
@@ -147,16 +151,18 @@ class TopicDesk:
             if run_id in runs and (portion := await disk_call(self.funnel.portions.bring, runs[run_id])):
                 return KbTopicNext(did="papers", run_id=run_id, portion=portion)
         run_ids = [run_id for run_id in run_ids if run_id in runs and not runs[run_id].request.get("watch")]
-        newest = await disk_call(self.funnel.job_store.get, run_ids[0]) if run_ids else None
-        if newest is not None and newest.state == "paused" and newest.checkpoint is not None:
-            if newest.retry_at is not None and newest.retry_at > datetime.now(UTC):
-                spent = newest.stop_reason == "openalex_daily_limit"
+        for run_id in run_ids:
+            job = await disk_call(self.funnel.job_store.get, run_id)
+            if job is None or job.state != "paused" or job.checkpoint is None:
+                continue
+            if job.retry_at is not None and job.retry_at > datetime.now(UTC):
+                spent = job.stop_reason == "openalex_daily_limit"
                 raise TopicConflict(
                     ("OpenAlex's free limit for today is used up." if spent else "The catalogue is busy.")
-                    + f" This search can go on after {newest.retry_at.astimezone():%Y-%m-%d %H:%M}.")
-            await self.funnel.resume(newest.id, KbContinue(
-                checkpoint_id=newest.checkpoint.id, revision=newest.checkpoint.revision))
-            return KbTopicNext(did="wider", run_id=newest.id)
+                    + f" This search can go on after {job.retry_at.astimezone():%Y-%m-%d %H:%M}.")
+            await self.funnel.resume(job.id, KbContinue(
+                checkpoint_id=job.checkpoint.id, revision=job.checkpoint.revision))
+            return KbTopicNext(did="wider", run_id=job.id)
         topic = await disk_call(self.store.topic, live)
         queries = (str(runs[run_id].request.get("query") or "") for run_id in run_ids)
         query = next(filter(None, queries), topic.ask or topic.title)[:SCIENCE_TOPIC_CHARS]

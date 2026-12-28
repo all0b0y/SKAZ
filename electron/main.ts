@@ -522,7 +522,8 @@ function startDesktop(): void {
     },
     onAccountsChanged: async () => {
       if (await bb.hasCodexHomeChanged()) {
-        await bbBootstrap.restartRuntime();
+        // The account operation itself counts as busy until this callback returns.
+        void bbBootstrap.restartRuntime().catch(() => manager.getLog().write('WARNING', 'bb', 'Could not restart the agent runtime.'));
       }
     },
     expectedId: () => mainWindow?.webContents.id ?? null,

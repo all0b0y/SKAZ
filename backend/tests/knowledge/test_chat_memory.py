@@ -20,7 +20,7 @@ from skaz.knowledge.service import KnowledgeService
 from skaz.knowledge.store.schema.chats import WIKI_STUDY_CHAT_ID
 from tests.conftest import TOKEN
 
-from .test_bb_chat_mcp import client  # noqa: F401
+from .test_bb_chat_mcp import _control, client  # noqa: F401
 from .test_bb_turn_receipts import _compose
 from .test_chat_history import _ask, _open, _rows
 
@@ -404,7 +404,7 @@ async def test_undo_takes_back_all_of_a_night_and_it_is_not_done_again(world: Wo
     await world.night(**changes)
     assert world.facts() == ["Теперь работаю в музее."]
     assert world.memory.undo(1) and world.facts() == before
-    world.chat("new", "2026-11-02", ("Привет", "Да."))
+    world.chat("new", "2026-11-02", ("Чем полить фикус", "Водой."))
     await world.read()
     assert await world.night(**changes) == "night" and world.facts() == before
 
@@ -725,7 +725,7 @@ async def test_a_forgotten_habit_has_nothing_to_come_back_from(world: World) -> 
     await world.night(habits=[habit])
     assert "Wanted: Слова оставить свои" in world.model.asked[-1]
     assert world.memory.forget(world.number(habit["text"]))
-    world.chat("next", "2026-10-05", ("Спасибо", "Пожалуйста."))
+    world.chat("next", "2026-10-05", ("Чем полить фикус", "Водой."))
     await world.read()
     # Even a model that points at the same chats again brings it back from nothing.
     await world.night(habits=[{**habit, "text": "Хочет, чтобы письма лишь проверяли."}])
@@ -821,9 +821,15 @@ async def test_a_new_chat_starts_with_the_memory_and_a_bound_one_without(
     await _ask(client, now, grant, "n-1", "Привет", "Здравствуйте.")
     # Later only what fits the question.
     assert "Плюшка" not in (await _compose(client, now, "n-2", "Сколько будет дважды два?")).json()["text"]
-    assert "Кошку зовут Плюшка." in (await _compose(client, now, "n-3", "Имя моей кошки?")).json()["text"]
+    # It came with the first message, which was sent. A chat that has lost its history gets it again.
+    asked = await _compose(client, now, "n-3", "Имя моей кошки?")
+    assert "Кошку зовут Плюшка." not in asked.json()["text"]
+    lost = await _control(client, "compose", {**now, "request_id": "n-3", "context_reset": True,
+                                              "input": {"text": "Имя моей кошки?"}})
+    assert "Кошку зовут Плюшка." in lost.json()["text"]
     assert "Плюшка" not in (await _compose(client, bound, "b-1", "Имя моей кошки?")).json()["text"]
 
+    await _ask(client, now, grant, "n-5", "Поищи в памяти", None)
     rows = await _rows(client, now, grant, "SELECT fact, until, was, chat_id FROM facts "
                                            "WHERE search MATCH 'кошк*'")
     assert rows == [{"fact": "Кошку зовут Плюшка.", "until": "", "was": "", "chat_id": "chat-old"}]

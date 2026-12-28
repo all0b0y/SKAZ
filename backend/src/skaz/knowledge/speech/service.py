@@ -769,6 +769,8 @@ class SpeechService:
             connection.execute("DELETE FROM materials WHERE id = ?", (material_id,))
             # WR1: kept wiki answers don't cascade from the rebuilt index; they go with the material.
             connection.execute("DELETE FROM wiki_checkpoints WHERE material_id = ?", (material_id,))
+            connection.execute("DELETE FROM recognition_answers WHERE material_id = ?", (material_id,))
+            connection.execute("DELETE FROM decision_answers WHERE material_id = ?", (material_id,))
             connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?", (material_id,))
         self._forget_carrier(material_id)
 

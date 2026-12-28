@@ -16,13 +16,15 @@ Measures: faithful (statements that follow from the passages they cite), complet
 the pages), extra pages (labelled as not worth a page), missing pages, duplicates, wrong merges (a page
 resting on two materials labelled as different), and cost. A model judges the first two, so ``score`` lists
 everything it refused: read that list before trusting a number. The last lines hold the result against the
-limits the owner approved (``LIMITS``); ``score`` ends with 1 when one of them is broken.
+limits the owner approved (``LIMITS``); ``score`` ends with 1 for an incomplete result or broken limit.
+Use ``score --only`` for a diagnosis on a subset, without a verdict on the full set.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -59,8 +61,8 @@ def materials() -> list[dict[str, Any]]:
 
 @asynccontextmanager
 async def decision_server(server: str, model: str) -> AsyncIterator[str]:
-    from decisions_benchmark import free_port, wait_health
     from httpx import AsyncClient
+    from scripts.decisions_benchmark import free_port, wait_health
 
     port = free_port()
     process = subprocess.Popen(
@@ -88,22 +90,27 @@ class NativeLayer:
 
         self.client, self.base = LlamaClient(http, timeout_s=120), base
         self.apply, self.thresholds = apply_thresholds, T_DECISION_2B.thresholds
-        self.asked = self.undecided = 0
-        self.seconds = 0.0
+        self.by_job: dict[str, list[tuple[int, int, float]]] = {}
+
+    def totals(self, jobs: set[str]) -> dict[str, Any]:
+        turns = [turn for job in jobs for turn in self.by_job.get(job, ())]
+        return {"asked": sum(n for n, _, _ in turns), "undecided": sum(n for _, n, _ in turns),
+                "seconds": round(sum(t for _, _, t in turns), 3)}
 
     async def ask(self, question: Any) -> Any:
         return (await self.ask_many([question]))[0]
 
     async def ask_many(self, questions: Any) -> list[Any]:
         from skaz.knowledge.decisions.protocol import Undecided
+        from skaz.knowledge.ingest.execution import current_execution
 
         started = time.monotonic()
         answers = [self.apply(question, answer, self.thresholds)
                    for question in questions
                    for answer in await self.client.answer(self.base, [question], mode="native")]
-        self.seconds += time.monotonic() - started
-        self.asked += len(answers)
-        self.undecided += sum(isinstance(answer, Undecided) for answer in answers)
+        scope = current_execution()
+        self.by_job.setdefault(scope.job_id if scope else "", []).append((
+            len(answers), sum(isinstance(a, Undecided) for a in answers), time.monotonic() - started))
         return answers
 
 
@@ -147,6 +154,9 @@ async def build(args: argparse.Namespace, layer: NativeLayer | None) -> None:
         ingest.decisions = layer
         ids: dict[str, str] = {}
         rows = []
+        main_jobs: set[str] = set()
+        follow_ups: dict[str, dict[str, Any]] = {}
+        wait_seconds = 0.0
         for material in materials():
             if args.only and material["id"] not in args.only:
                 continue
@@ -160,7 +170,26 @@ async def build(args: argparse.Namespace, layer: NativeLayer | None) -> None:
             job = await ingest.request_ingest(made.manifest.id)
             while not (record := ingest.job(job.id)).finished or job.id in ingest.active_jobs():
                 await asyncio.sleep(0.2)
-            seconds = round(time.monotonic() - started, 1)
+            finished = time.monotonic()
+            seconds = round(finished - started, 1)
+            main_jobs.add(job.id)
+            # busy includes the gap between publishing "done" and starting the listeners.
+            # Finish this root before timing the next material or reading its final pages.
+            while ingest.busy or runtime.kb_wiki.busy:
+                await asyncio.sleep(0.02)
+            wait_seconds += time.monotonic() - finished
+            record = ingest.job(job.id)
+            root = record.execution.root_job_id if record.execution else job.id
+            for child in ingest.jobs.list_all():
+                if (child.id in main_jobs or child.id in follow_ups or child.execution is None
+                        or child.execution.root_job_id != root):
+                    continue
+                follow_ups[child.id] = {
+                    "id": child.id, "material": material["id"], "kind": child.kind,
+                    "state": child.state, "error": child.error,
+                    "model_seconds": child.execution.usage.duration_ms / 1000,
+                    "usage": usage(kb, child.id),
+                }
             rows.append({"id": material["id"], "state": record.state, "error": record.error,
                          "seconds": seconds, "counters": record.counters, "usage": usage(kb, job.id),
                          "journal": [entry.message for entry in record.journal]})
@@ -176,18 +205,30 @@ async def build(args: argparse.Namespace, layer: NativeLayer | None) -> None:
                                 "quote": cite.quote} for cite in block.cites]}
                     for block in document.blocks()
                     if block.kind in ("from_source", "explanation", "connection") and block.cites]})
-        while ingest.active_jobs() or runtime.kb_wiki.busy:
-            await asyncio.sleep(0.2)  # follow-up jobs still hold the database
     finally:
         runtime.close()
     shutil.rmtree(home)  # removes the link to the sign-in, not what it points to
+    background = background_usage(follow_ups, wait_seconds, layer)
+    print("Follow-up jobs:", len(follow_ups), "additional wait:", background["seconds"], "s",
+          background["usage"], flush=True)
     Path(args.out).write_text(json.dumps({
         "name": Path(args.out).stem, "model": args.model, "effort": args.effort,
         "decisions": Path(args.decisions).name if args.decisions else None,
-        "decision_layer": {"asked": layer.asked, "undecided": layer.undecided,
-                           "seconds": round(layer.seconds, 1)} if layer else None,
+        "decision_layer": layer.totals(main_jobs) if layer else None,
+        "follow_ups": background,
         "materials": rows, "pages": pages}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"wrote {args.out}")
+
+
+def background_usage(jobs: dict[str, dict[str, Any]], seconds: float,
+                     layer: NativeLayer | None) -> dict[str, Any]:
+    """Wall time beyond the main jobs and model time of the individual, possibly parallel jobs."""
+    totals = {}
+    for key in ("calls", "input_tokens", "output_tokens"):
+        values = [job["usage"][key] for job in jobs.values()]
+        totals[key] = None if None in values else sum(values)
+    return {"seconds": round(seconds, 3), "jobs": list(jobs.values()), "usage": totals,
+            "decision_layer": layer.totals(set(jobs)) if layer else None}
 
 
 def usage(kb: Any, job_id: str) -> dict[str, Any]:
@@ -215,15 +256,16 @@ def names_of(page: dict[str, Any]) -> set[str]:
     return {match_key(name) for name in names if name}
 
 
-async def supported(layer: NativeLayer, pairs: list[tuple[str, str]]) -> list[float]:
+async def supported(layer: NativeLayer, pairs: list[tuple[str, str]]) -> list[float | None]:
     from skaz.knowledge.decisions.protocol import YesNoAnswer
     from skaz.knowledge.ingest.support import Claim, support_question
 
-    result = []
+    result: list[float | None] = []
     for passage, statement in pairs:
-        [answer] = await layer.client.answer(layer.base, [support_question(Claim(passage, statement))],
-                                             mode="native")
-        result.append(answer.p_yes if isinstance(answer, YesNoAnswer) else 0.5)
+        answers = await layer.client.answer(layer.base, [support_question(Claim(passage, statement))],
+                                            mode="native")
+        answer = answers[0] if len(answers) == 1 else None
+        result.append(answer.p_yes if isinstance(answer, YesNoAnswer) and 0 <= answer.p_yes <= 1 else None)
     return result
 
 
@@ -235,51 +277,91 @@ async def score(args: argparse.Namespace) -> bool:
     async with decision_server(args.server, args.judge) as base, httpx.AsyncClient() as http:
         for path in args.results:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
-            measured = await score_one(data, NativeLayer(http, base))
-            if before is not None:
-                spent = {row["id"]: row["seconds"] for row in before["materials"] if row["state"] == "done"}
-                both = [row for row in data["materials"] if row["state"] == "done" and row["id"] in spent]
-                if both:
-                    measured["time against before"] = (
-                        sum(row["seconds"] for row in both) / sum(spent[row["id"]] for row in both))
-            broken = broken_limits(measured)
-            for name, value in measured.items():
-                kind, limit = LIMITS[name]
-                state = "BROKEN" if name in broken else "ok"
-                print(f"    limit {name}: {value:.2f} ({kind} {limit}) {state}")
-            kept = kept and not broken
+            measured = await score_one(data, NativeLayer(http, base), before=before, only=args.only)
+            kept = report(measured) and kept
     return kept
 
 
-async def score_one(data: dict[str, Any], judge: NativeLayer) -> dict[str, float]:
+def report(measured: dict[str, float]) -> bool:
+    if measured.get("incomplete"):
+        print("INCOMPLETE — no verdict on the limits.")
+        return False
+    if measured.get("subset"):
+        print("Diagnostic subset only — not a full result. Limits apply to the full set.")
+        return True
+    broken = broken_limits(measured)
+    for name, (kind, limit) in LIMITS.items():
+        if name in measured:
+            state = "BROKEN" if name in broken else "ok"
+            print(f"    limit {name}: {measured[name]:.2f} ({kind} {limit}) {state}")
+    return not broken
+
+
+def _completed(data: dict[str, Any], expected: set[str], *, timed: bool) -> dict[str, dict[str, Any]]:
+    rows = {}
+    for row in data.get("materials", []):
+        name = row["id"]
+        if name not in expected:
+            continue
+        if name in rows or row.get("state") != "done":
+            raise ValueError(f"{name}: duplicate or unfinished material")
+        seconds = row.get("seconds")
+        if timed and (type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0):
+            raise ValueError(f"{name}: missing or invalid time")
+        rows[name] = row
+    if missing := expected - rows.keys():
+        raise ValueError(f"missing materials: {', '.join(sorted(missing))}")
+    return rows
+
+
+async def score_one(data: dict[str, Any], judge: NativeLayer, *, before: dict[str, Any] | None = None,
+                    only: list[str] | None = None) -> dict[str, float]:
     from skaz.knowledge.ingest.checks import CheckedBlock
     from skaz.knowledge.ingest.pages import match_key
     from skaz.knowledge.ingest.support import ABOUT, Passages
     from skaz.knowledge.markdown.source import Fragment
 
-    ran = {row["id"] for row in data["materials"]}
-    labels = {material["id"]: material for material in materials() if material["id"] in ran}
+    print(f"\n## {data['name']} · {data['model']} {data['effort']} · decisions: {data['decisions']}")
+    labels = {material["id"]: material for material in materials()}
+    expected = set(only or labels)
+    measured: dict[str, float] = {}
+    if only:
+        print("Diagnostic subset — not a full result:", ", ".join(only))
+        measured["subset"] = 1
+    # Check the whole comparison before spending any judge calls. Never time just the intersection.
+    try:
+        if not expected <= labels.keys():
+            raise ValueError("unknown material requested")
+        rows = _completed(data, expected, timed=before is not None)
+        if before is not None:
+            baseline = _completed(before, expected, timed=True)
+            measured["time against before"] = (sum(row["seconds"] for row in rows.values())
+                                               / sum(row["seconds"] for row in baseline.values()))
+    except ValueError as error:
+        print("INCOMPLETE:", error)
+        return {"incomplete": 1}
+    labels = {name: label for name, label in labels.items() if name in expected}
     across = json.loads((FIXTURES / "across.json").read_text(encoding="utf-8"))
     passages = {name: Passages([Fragment(seg=seg, text=text) for seg, text in
                                 enumerate(material["paragraphs"], start=1)])
                 for name, material in labels.items()}
-    claims, about = [], []
+    claims = []
     for page in data["pages"]:
         for statement in page["statements"]:
             if statement["kind"] != "from_source":
                 continue
             name = statement["cites"][0]["material"]
+            if name not in labels:
+                continue
             cites = [cite for cite in statement["cites"] if cite["material"] == name]
             block = CheckedBlock("from_source", statement["text"], tuple(cite["seg"] for cite in cites),
                                  quotes=tuple((cite["seg"], cite["quote"] or "") for cite in cites))
             claim = ABOUT.format(name=page["title"], text=statement["text"])
             claims.append((passages[name].of(block), claim))
-            about.append(name)
     verdicts = await supported(judge, claims)
-    refused = [(value, claims[index][1]) for index, value in enumerate(verdicts) if value < 0.5]
+    faithful = sum(v is not None and v >= 0.5 for v in verdicts)
 
-    print(f"\n## {data['name']} · {data['model']} {data['effort']} · decisions: {data['decisions']}")
-    total = {"pages": 0, "wanted": 0, "found": 0, "extra": 0, "facts": 0, "known": 0}
+    total = {"pages": 0, "wanted": 0, "found": 0, "extra": 0, "facts": 0, "known": 0, "unknown": 0}
     for name, material in labels.items():
         mine = [page for page in data["pages"]  # a connection that names the material makes no page from it
                 if any(cite["material"] == name for s in page["statements"] if s["kind"] != "connection"
@@ -295,33 +377,46 @@ async def score_one(data: dict[str, Any], judge: NativeLayer) -> dict[str, float
         extra = sorted(set(range(len(mine))) - known)
         text = "\n".join(f"{page['title']}: {s['text']}" for page in data["pages"] for s in page["statements"]
                          if any(cite["material"] == name for cite in s["cites"]))
-        kept = await supported(judge, [(text, fact) for fact in material["facts"]]) if text else (
-            [0.0] * len(material["facts"]))
-        row = next(item for item in data["materials"] if item["id"] == name)
+        kept: list[float | None] = (await supported(judge, [(text, fact) for fact in material["facts"]])
+                                    if text else [0.0] * len(material["facts"]))
+        row = rows[name]
+        passed = sum(value is not None and value >= 0.5 for value in kept)
         total = {key: total[key] + value for key, value in {
             "pages": len(mine), "wanted": len(material["pages"]), "found": len(found), "extra": len(extra),
-            "facts": len(kept), "known": sum(value >= 0.5 for value in kept)}.items()}
+            "facts": len(kept), "known": passed, "unknown": kept.count(None)}.items()}
         thin = sum(len(page["statements"]) == 1 for page in mine)
         print(f"{name:<17} pages {len(mine):>3} (one statement: {thin}) · wanted found "
-              f"{len(found)}/{len(material['pages'])} · facts {sum(v >= 0.5 for v in kept)}/{len(kept)} · "
-              f"{row['seconds']} s, {row['usage']['calls']} calls, "
+              f"{len(found)}/{len(material['pages'])} · facts {passed}/{len(kept)} · "
+              f"{row.get('seconds', '?')} s, {row['usage']['calls']} calls, "
               f"{row['usage']['input_tokens']}+{row['usage']['output_tokens']} tokens")
         print("    not labelled as a page:", ", ".join(mine[index]["title"] for index in extra) or "-")
         print("    missing pages:", ", ".join(g[0] for g in material["pages"] if g not in found) or "-")
         print("    missing facts:", " | ".join(
-            fact for fact, value in zip(material["facts"], kept, strict=True) if value < 0.5) or "-")
-    print(f"TOTAL faithful {len(claims) - len(refused)}/{len(claims)}"
+            fact for fact, value in zip(material["facts"], kept, strict=True)
+            if value is not None and value < 0.5) or "-")
+        if None in kept:
+            print("    unknown facts:", " | ".join(
+                fact for fact, value in zip(material["facts"], kept, strict=True) if value is None))
+    print(f"TOTAL faithful {faithful}/{len(claims)}"
           f" · facts {total['known']}/{total['facts']} · wanted pages {total['found']}/{total['wanted']}"
-          f" · extra pages {total['extra']}/{total['pages']}")
-    for value, claim in refused:
-        print(f"    not supported ({value:.2f}): {claim}")
+          f" · extra pages {total['extra']}/{total['pages']}"
+          f" · unknown: {verdicts.count(None)} claims, {total['unknown']} facts")
+    for value, (_, claim) in zip(verdicts, claims, strict=True):
+        if value is None:
+            print(f"    unknown: {claim}")
+        elif value < 0.5:
+            print(f"    not supported ({value:.2f}): {claim}")
     duplicates = merges = 0
     for pair in across["same"]:
+        if not set(pair["materials"]) <= expected:
+            continue
         wanted = {match_key(item) for item in pair["names"]}
         holding = [page["title"] for page in data["pages"] if names_of(page) & wanted]
         duplicates += max(0, len(holding) - 1)
         print(f"    same «{pair['concept']}»: {len(holding)} page(s) {holding}")
     for pair in across["apart"]:
+        if not set(pair["materials"]) <= expected:
+            continue
         joined = [page["title"] for page in data["pages"] if set(pair["materials"]) <= {
             cite["material"] for s in page["statements"] if s["kind"] == "from_source"
             for cite in s["cites"]}]  # a connection may name both, a page's own statements may not
@@ -330,11 +425,16 @@ async def score_one(data: dict[str, Any], judge: NativeLayer) -> dict[str, float
         print(f"    apart «{pair['concept']}»: {verdict}")
     if data["decision_layer"]:
         print("    decision layer:", data["decision_layer"])
+    if background := data.get("follow_ups"):
+        print("    follow-up jobs:", len(background["jobs"]), "additional wait:", background["seconds"],
+              "s", background["usage"], "decision layer:", background["decision_layer"])
 
     def share(part: int, whole: int, empty: float) -> float:
         return part / whole if whole else empty
 
-    return {"faithful": share(len(claims) - len(refused), len(claims), 0.0),
+    return {**measured, "faithful": share(faithful, len(claims), 0.0),
+            "faithful unknown": verdicts.count(None), "facts unknown": total["unknown"],
+            "incomplete": verdicts.count(None) + total["unknown"],
             "facts": share(total["known"], total["facts"], 1.0),
             "wanted pages": share(total["found"], total["wanted"], 1.0),
             "extra pages": share(total["extra"], total["pages"], 0.0),
@@ -358,6 +458,7 @@ def main() -> None:
     runner.add_argument("--decisions")
     scorer = commands.add_parser("score")
     scorer.add_argument("results", nargs="+")
+    scorer.add_argument("--only", nargs="+", help="diagnose selected material ids without a full verdict")
     scorer.add_argument("--before", help="a result of the older code, to hold the time against")
     scorer.add_argument("--server", required=True)
     scorer.add_argument("--judge", required=True)
@@ -370,4 +471,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
     main()

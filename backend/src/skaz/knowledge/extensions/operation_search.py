@@ -1,12 +1,16 @@
 """Local MCP discovery. Saved operations are hints, never permission to dispatch a call."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import threading
+from collections import OrderedDict
 from typing import Any
 
 from ..agents.tools import DEFAULT_MAX_OUTPUT_BYTES, ToolInputError, _fit, render, size
 from .consent import clean_text, public_value
+from .portions import fitting
 from .service import Extensions
 
 # Keep the format inside the existing envelope reserve, preserving the original page of rows.
@@ -102,7 +106,13 @@ def operation_row(tool: dict[str, Any]) -> dict[str, Any]:
 
 def fit_catalog(field: str, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
     page, more = _fit("skaz_mcp_list", {"status": "ok"}, field, rows, _PAGE_BYTES)
-    if page or not rows:
+    if page:
+        # Escapes guarding the untrusted-data fence can expand after JSON encoding.
+        count = fitting(len(page), lambda n: size(render(
+            "skaz_mcp_list", {"status": "ok", field: page[:n]})) <= _PAGE_BYTES)
+        if count:
+            return page[:count], count < len(rows)
+    if not rows:
         return page, more
     # A single oversized row must never return an empty page with the same offset.
     first = rows[0].copy()
@@ -128,7 +138,7 @@ def _previews(page: list[dict[str, Any]], catalog: list[dict[str, Any]]) -> None
         if not tools:
             continue
         names = [{"name": t["name"]} for t in tools]
-        cost = size(compact_json({"tools": names}))
+        cost = size(render("skaz_mcp_list", {"tools": names})) - size(render("skaz_mcp_list", {})) + 2
         if cost <= available:
             row["tools"] = names
             previews.extend(zip(names, tools, strict=True))
@@ -136,7 +146,7 @@ def _previews(page: list[dict[str, Any]], catalog: list[dict[str, Any]]) -> None
     # Reserve names across the whole page before spending the rest on any one service's schemas.
     for name, tool in previews:
         schema = _inline_schema(tool, browsing=True)
-        cost = size(compact_json(schema))
+        cost = size(render("skaz_mcp_list", schema)) - size(render("skaz_mcp_list", {})) + 2
         if schema and cost <= available:
             name.update(schema)
             available -= cost
@@ -152,10 +162,86 @@ def _hits(terms: set[str], words: set[str]) -> set[str]:
     )}
 
 
+# Stems cover inflections. A literal hit in any service wins over all translations.
+_TERMS = {
+    "най": "find search lookup", "иск": "find search", "поищ": "find search", "поиск": "search",
+    "покаж": "show list", "вывед": "list show", "спис": "list", "проч": "read get fetch",
+    "чита": "read", "откро": "open read", "получ": "get fetch", "загруз": "load download",
+    "созда": "create add new", "сдел": "make create", "добав": "add create", "запиш": "write save",
+    "сохра": "save", "отправ": "send post", "пришл": "send", "напиш": "write send",
+    "обнов": "update refresh", "измени": "edit update change", "исправ": "edit update",
+    "удал": "delete remove", "перемест": "move", "заплан": "schedule", "проверь": "check",
+    "счет": "invoice bill account", "оплат": "pay payment", "заказ": "order", "клиент": "client customer",
+    "встреч": "meeting appointment event", "событи": "event", "календар": "calendar",
+    "расписан": "schedule", "дат": "date", "предстоящ": "upcoming", "звон": "call",
+    "документ": "document doc", "файл": "file", "папк": "folder directory", "замет": "note",
+    "архив": "archive", "таблиц": "table sheet", "строк": "row", "страниц": "page",
+    "задач": "task todo issue", "дела": "task todo", "проект": "project", "отчет": "report",
+    "пись": "email mail message", "почт": "mail email", "сообщ": "message", "чат": "chat",
+    "канал": "channel", "контакт": "contact", "комментар": "comment", "ответ": "reply response",
+    "пользовател": "user", "команд": "team", "билет": "ticket", "заявк": "ticket request",
+    "напомин": "reminder", "карт": "card", "доск": "board", "статус": "status",
+}
+
+
+def _translated(query: str) -> set[str]:
+    return {term for word in _words(query.replace("ё", "е").replace("Ё", "Е"))
+            for stem, terms in _TERMS.items() if word.startswith(stem) for term in terms.split()}
+
+
+def _hint(catalog: list[dict[str, Any]], connection_id: str | None) -> str:
+    examples: dict[str, None] = {}
+    for item in catalog:
+        if connection_id is None or connection_id == item["id"]:
+            for tool in item["tools"]:
+                name = tool["name"]
+                if clean_text(name) != name:
+                    continue
+                for word in _WORD.findall(_CAMEL.sub(" ", name)):
+                    if word.isascii() and word.isalpha() and 2 <= len(word) <= 32:
+                        examples[word.lower()] = None
+                if len(examples) >= 6:
+                    break
+        if len(examples) >= 6:
+            break
+    suffix = " such as " + ", ".join(list(examples)[:6]) if examples else ""
+    return "Try English keywords from operation names" + suffix + "."
+
+
+class CatalogPages:
+    """Remember the ordered catalog a chat first paged through. Never store query text or schemas."""
+
+    def __init__(self) -> None:
+        self._seen: OrderedDict[bytes, bytes] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def changed(self, chat: str, query: str | None, connection: str | None, offset: int,
+                items: list[dict[str, Any]]) -> bool:
+        key = hashlib.sha256(compact_json([chat, query, connection]).encode()).digest()
+        source = ((item["id"], item.get("name"), item.get("alias"), item.get("recipient"), item["tools"])
+                  for item in items if not connection or item["id"] == connection)
+        digest = hashlib.sha256()
+        for row in source:
+            digest.update(json.dumps(row, sort_keys=True).encode())
+        with self._lock:
+            if offset:
+                return self._seen.get(key) != digest.digest()
+            self._seen[key] = digest.digest()
+            self._seen.move_to_end(key)
+            if len(self._seen) > 512:
+                self._seen.popitem(last=False)
+            return False
+
+
+def changed_page() -> dict[str, Any]:
+    return {"status": "changed", "tools": [], "next_offset": 0,
+            "hint": "The operation list changed. Start again at offset zero."}
+
+
 def _matches(
     catalog: list[dict[str, Any]], query: str, connection_id: str | None, offset: int,
+    terms: set[str],
 ) -> tuple[list[dict[str, Any]], int]:
-    terms = _words(query)
     literal = query.strip().casefold()
     ranked: list[tuple[tuple[bool, int, int, int], dict[str, Any], dict[str, Any], str]] = []
     for item in catalog:
@@ -191,12 +277,17 @@ def _matches(
 
 def local_page(
     extensions: Extensions, query: str | None, connection_id: str | None, offset: int,
+    pages: CatalogPages | None = None, chat: str = "",
 ) -> dict[str, Any]:
     snapshot = getattr(extensions, "active_catalog", None)
     catalog = snapshot() if snapshot else []
+    if pages and pages.changed(chat, query, connection_id, offset, catalog):
+        return changed_page()
     if query is not None:
         field = "tools"
-        rows, total = _matches(catalog, query, connection_id, offset)
+        rows, total = _matches(catalog, query, connection_id, offset, _words(query))
+        if not total and (terms := _translated(query)):
+            rows, total = _matches(catalog, query, connection_id, offset, terms)
     else:
         field = "connections"
         summaries = ([Extensions.connection_summary(item) for item in catalog]
@@ -207,4 +298,5 @@ def local_page(
         _previews(page, catalog[offset:])
     end = offset + len(page)
     return {"status": "ok", "call_format": CALL_FORMAT, field: page,
-            "next_offset": end if end < total else None}
+            "next_offset": end if end < total else None,
+            **({"hint": _hint(catalog, connection_id)} if query is not None and not total else {})}

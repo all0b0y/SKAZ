@@ -56,9 +56,18 @@ export async function loadPage(search: string, previous?: Page, collect = false)
 }
 
 function useCatalog(query: string) {
-  const { data: first, error, reload } = useData('chats:catalog:' + query, () => loadPage(query))
+  const loaded = useRef({query,count:0})
+  const { data: first, error, reload } = useData('chats:catalog:' + query, async () => {
+    let page = await loadPage(query)
+    // Rebuild the loaded prefix with fresh cursors, including moved/deleted rows.
+    while (page.next && !page.warning && loaded.current.query === query && page.rows.length < loaded.current.count) {
+      page = await loadPage(query,page)
+    }
+    return page
+  })
   const [result, setResult] = useState<{ first: Page; page: Page }>()
   const current = result?.first === first ? result?.page ?? first : first
+  useLayoutEffect(() => {loaded.current = {query,count:current?.rows.length ?? 0}},[query,current])
   // The history opens after the list has loaded, so its end can appear at any time.
   const [target, end] = useState<HTMLDivElement | null>(null)
   const [fetching, setFetching] = useState<Page>()

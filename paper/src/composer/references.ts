@@ -38,6 +38,19 @@ export function asMention(item: Item): KbRef {
   return { type: item.type === 'material' || item.type === 'chat' ? item.type : 'page', id: item.id, title: item.title.slice(0, 1000) }
 }
 
+function shortName(meta?: MaterialMeta) {
+  const author = meta?.by && surname(meta.by)
+  return author && meta?.year ? author + ' ' + meta.year : undefined
+}
+
+// Older messages keep the full title even when the field showed author and year.
+// Resolve by material id. Never turn a coincidental @word into a different link.
+export async function shortMaterialLabel(ref: KbRef) {
+  const found = await get<Suggestions>('/kb/paper/mentions',{q:ref.title.slice(0,200),limit:12})
+  const name = shortName(found.material_meta?.[ref.id])
+  return name && tokenLabel(name)
+}
+
 export function usePause(value: string | null, delay = 95) {
   const [current, set] = useState(value ? null : value)
   useEffect(() => {
@@ -69,10 +82,9 @@ export function useSuggestions(query: string | null, limit = 12, chatId?:string,
         if (!meta) {return item}
         const kind = meta.kind === 'text' ? 'note' : meta.kind === 'recording' ? 'audio' : meta.kind === 'video_link' ? 'video' : meta.kind
         const word = TYPE_WORD[kind] ?? (kind === 'docx' ? 'DOCX' : 'Doc')
-        const author = meta.by && surname(meta.by)
         return {...item, icon:MAT_KIND[kind]?.[0] ?? item.icon, word,
           sub:[meta.by?.split(',')[0],meta.year].filter(Boolean).join(' · ') || word,
-          short:author && meta.year ? author + ' ' + meta.year : undefined}
+          short:shortName(meta)}
       }),
       ...found.pages.map(r => {
         const word = r.kind.charAt(0).toUpperCase() + r.kind.slice(1)

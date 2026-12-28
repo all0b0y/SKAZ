@@ -32,10 +32,12 @@ MAX_TOKEN_CHARS = 1200
 MAX_FENCE_CHARS = 48_000
 _LIST_MARKER = r"(?:[-+*]|[0-9]{1,9}[.)])"
 _FENCE_PREFIX = rf"[ \t]{{0,12}}(?:{_LIST_MARKER}[ \t]{{1,4}})?"
-_FENCE_OPEN = re.compile(rf"^{_FENCE_PREFIX}(`{{3,}}|~{{3,}})([^`\r\n]*)\r?\n", re.MULTILINE)
-_FENCE_TAIL = re.compile(_FENCE_PREFIX + r"(?:[-+*]|[0-9]{1,9}[.)]?|`{1,2}|~{1,2}|(?:`{3,}|~{3,})[^`\n]*)?")
-_FENCE_CLOSE = re.compile(r"^[ \t]{0,12}`{3,}[ \t]*\r?$", re.MULTILINE)
-_Fence = Literal["connection", "block", "canvas", "possible", "candidate", "code"]
+_QUOTES = r"(?:[ \t]{0,12}>)*"
+_FENCE_OPEN = re.compile(rf"^({_QUOTES}){_FENCE_PREFIX}(`{{3,}}|~{{3,}})([^`\r\n]*)\r?\n", re.MULTILINE)
+_FENCE_TAIL = re.compile(
+    _QUOTES + _FENCE_PREFIX + r"(?:[-+*]|[0-9]{1,9}[.)]?|`{1,2}|~{1,2}|(?:`{3,}|~{3,})[^`\n]*)?")
+_SOURCES = r"(?P<refs>(?:⟦[^⟦⟧\r\n]*⟧[ \t]*)*)"
+_Fence = Literal["connection", "block", "canvas", "possible", "candidate", "code", "discard"]
 _MATERIAL = re.compile(r"(mat-[A-Za-z0-9-]{1,80}):(?:seg-)?([1-9]\d{0,8})(?:\|(.*))?", re.DOTALL)
 _PAGE = re.compile(r"(pg-[A-Za-z0-9-]{1,80})(?:#(c-[A-Za-z0-9-]{1,120}))?")
 _FRAME = re.compile(r"vis-[A-Za-z0-9-]{1,192}")
@@ -128,6 +130,31 @@ def parse_token(body: str) -> CiteToken | WebCiteToken | PageToken | FrameToken 
     return None
 
 
+_MEMBER = re.compile(
+    r"(?:(?:m:)?(mat-[A-Za-z0-9_-]{1,80}):)?(?:seg-)?([1-9]\d{0,8})"
+    r"(?:\s*[-–—]\s*(?:seg-)?([1-9]\d{0,8}))?"
+)
+
+
+def _material_group(body: str) -> list[Output]:
+    """Expand only unambiguous material references, with a hard limit even on wide ranges."""
+    result: list[Output] = []
+    material = None
+    for piece in re.split(r"[,;]", body[2:]):
+        match = _MEMBER.fullmatch(piece.strip())
+        if not match or not (material := match[1] or material):
+            return [TextOut("[Source unavailable]")]
+        first = int(match[2])
+        last = int(match[3] or first)
+        if last < first:
+            return [TextOut("[Source unavailable]")]
+        for seg in range(first, last + 1):
+            result.append(CiteToken(material, seg, None))
+            if len(result) == 20:
+                return result
+    return result
+
+
 def strip_tokens(text: str) -> str:
     """Model text with every bracket token removed (used for text inside connection blocks)."""
     return TOKEN_PATTERN.sub("", text).replace(OPEN, "").replace(CLOSE, "")
@@ -141,7 +168,8 @@ class StreamParser:
         self._after_disclosure = False
         self._fence: _Fence | None = None
         self._opening = ""
-        self._close = _FENCE_CLOSE
+        self._close: re.Pattern[str]
+        self._quote: re.Pattern[str] | None = None
 
     def feed(self, text: str) -> list[Output]:
         self._buffer += text
@@ -159,7 +187,7 @@ class StreamParser:
             if produced is None:
                 break
             out.extend(produced)
-        if self._fence and self._fence != "code":
+        if self._fence and self._fence not in ("code", "discard"):
             out.append(self._fenced(self._buffer, "unfinished"))
         elif self._buffer:
             out.append(TextOut(self._buffer.replace(OPEN, "")))
@@ -182,28 +210,42 @@ class StreamParser:
     def _step(self, *, final: bool) -> list[Output] | None:
         if not self._buffer:
             return None
-        if self._fence and self._fence != "code":
+        if self._fence in ("code", "discard"):
+            # Keep examples literal, including link tokens and nested shorter fences.
+            end = self._close.search(self._buffer, 0 if self._line_start else 1)
+            closed = end is not None and (final or end.end() < len(self._buffer))
+            length = (end.end() + 1 if closed and end is not None else
+                      len(self._buffer) if final else self._buffer.rfind("\n") + 1)
+            if not length:
+                return None
+            literal = self._fence == "code"
+            if closed and end is not None and not literal and end["refs"]:
+                length = end.start("refs")
+            line = self._consume(length)
+            if closed:
+                self._fence = None
+            self._line_start = line.endswith("\n")
+            return [TextOut(line)] if literal else []
+        if self._fence:
             return self._fence_step(final=final)
-        fence = self._fence_start(final=final)
+        fence = self._fence_start()
         token_at = self._buffer.find(OPEN)
         if fence is not None and (token_at < 0 or fence.start() <= token_at):
-            if self._fence == "code":
-                self._fence = None
-                return self._emit_text(self._consume(fence.end() + 1))
             after_disclosure = self._after_disclosure and fence.start() == 0
             before = self._consume(fence.start())
             self._opening = self._consume(fence.end() - fence.start())
-            ticks, info = fence.groups()
-            # An ordinary code fence's closing line must not open an unlabelled JSON fence.
-            self._close = (_FENCE_CLOSE if ticks == "```" else
-                           re.compile(r"^[ \t]{0,12}" + ticks + ticks[0] + r"*[ \t]*\r?$", re.MULTILINE))
-            self._line_start = True
+            quotes, ticks, info = fence.groups()
             opened = self._emit_text(before)
+            self._line_start = True
             label = info.strip().lower()
-            # Paper also recognises tildes for canvases. Other ~ fences
-            # remain ordinary examples and must shield nested backticks.
-            if (ticks[0] == "~" or after_disclosure) and label != CANVAS_FENCE_INFO:
+            if after_disclosure and label != CANVAS_FENCE_INFO:
                 label = "code"
+            depth = quotes.count(">")
+            prefix = rf"(?:[ \t]{{0,12}}>){{{depth}}}"
+            self._quote = re.compile("^" + prefix + r"[ \t]?", re.MULTILINE) if depth else None
+            refs = _SOURCES if label in ("", "json", BLOCK_FENCE_INFO, CANVAS_FENCE_INFO, FENCE_INFO) else ""
+            self._close = re.compile("^" + prefix + r"[ \t]{0,12}" + ticks + ticks[0] + r"*[ \t]*"
+                                     + refs + r"\r?$", re.MULTILINE)
             if label in (BLOCK_FENCE_INFO, CANVAS_FENCE_INFO):
                 self._fence = "block" if label == BLOCK_FENCE_INFO else "canvas"
                 opened.append(BlockStart())
@@ -216,10 +258,17 @@ class StreamParser:
                 opened.append(TextOut(self._opening))
             return opened
         if token_at >= 0:
+            # The info string of an ordinary code example can itself contain a token.
+            if not final and fence is None:
+                held = self._partial_fence_tail()
+                if held and token_at >= len(self._buffer) - held:
+                    return self._emit_text(self._consume(len(self._buffer) - held)) or None
             if token_at > 0:
                 return self._emit_text(self._consume(token_at))
             close = self._buffer.find(CLOSE)
             newline = self._buffer.find("\n")
+            if self._buffer.startswith(OPEN + "m:") and 0 <= self._buffer.find("|") < newline:
+                newline = -1  # A quoted passage may span lines, including between deltas.
             reopened = self._buffer.find(OPEN, 1)
             if reopened >= 0 and (close < 0 or reopened < close) and (newline < 0 or reopened < newline):
                 return self._orphan(reopened)  # another "⟦" before any "⟧": the first one is no token
@@ -232,6 +281,8 @@ class StreamParser:
                     self._line_start and self._fence is None and isinstance(token, KnowledgeOut)
                 )
                 self._line_start = self._after_disclosure
+                if token is None and body.startswith("m:"):
+                    return _material_group(body)
                 return [token] if token is not None else [TextOut("")]
             if newline >= 0:
                 return self._orphan(newline)
@@ -255,10 +306,7 @@ class StreamParser:
             self._consume(1)
         return [TextOut("")]
 
-    def _fence_start(self, *, final: bool) -> re.Match[str] | None:
-        if self._fence == "code":
-            close = self._close.search(self._buffer, 0 if self._line_start else 1)
-            return close if close and (final or close.end() < len(self._buffer)) else None
+    def _fence_start(self) -> re.Match[str] | None:
         for match in _FENCE_OPEN.finditer(self._buffer):
             if match.start() > 0 or self._line_start:
                 return match
@@ -274,7 +322,10 @@ class StreamParser:
 
     def _fence_step(self, *, final: bool) -> list[Output] | None:
         if self._fence == "possible":
-            body = self._buffer.lstrip()
+            body = self._unquote(self._buffer).lstrip()
+            # A fragment can end halfway through a nested quote marker even after blank lines.
+            if self._quote and "\n" not in body and not final and not body.startswith("{"):
+                return None
             if not body and len(self._buffer) <= MAX_FENCE_CHARS:
                 return None
             if body.startswith("{"):
@@ -285,24 +336,30 @@ class StreamParser:
         close = self._close.search(self._buffer, 0 if self._line_start else 1)
         if close is None or (close.end() == len(self._buffer) and not final):
             if len(self._buffer) > MAX_FENCE_CHARS:
-                payload, self._buffer = self._buffer, ""
+                # Do not release the remainder of an oversized explicit block as prose.
+                payload = self._consume(self._buffer.rfind("\n") + 1 or len(self._buffer))
                 output = self._fenced(payload, "too_long")
-                self._fence = "code"
+                self._fence = "code" if self._fence == "candidate" else "discard"
                 self._line_start = payload.endswith("\n")
                 return [output]
             return None  # wait for the closing fence; ``finish`` reports an unterminated block
         payload = self._consume(close.start())
-        closing = self._consume(close.end() - close.start() + 1)
+        # Leave a citation suffix in the input so it goes through normal validation.
+        length = close.start("refs") - close.start() if close["refs"] else close.end() - close.start() + 1
+        closing = self._consume(length)
         output = self._fenced(payload, "too_long" if len(payload) > MAX_FENCE_CHARS else "", closing)
         self._fence = None
         self._line_start = True
         return [output]
 
+    def _unquote(self, text: str) -> str:
+        return self._quote.sub("", text) if self._quote else text
+
     def _fenced(self, payload: str, cut: Cut = "", closing: str = "") -> ConnectionOut | BlockData | TextOut:
         if self._fence == "connection":
-            return ConnectionOut(payload)
+            return ConnectionOut(self._unquote(payload))
         if self._fence in ("block", "canvas"):
-            return BlockData(payload, cut, canvas=self._fence == "canvas")
+            return BlockData(self._unquote(payload), cut, canvas=self._fence == "canvas")
         if self._fence == "candidate":
-            return BlockData(payload, cut, self._opening + payload + closing)
+            return BlockData(self._unquote(payload), cut, self._opening + payload + closing)
         return TextOut(self._opening + payload + closing)

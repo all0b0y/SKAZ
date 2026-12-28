@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ...native_io import disk_call
 from ..errors import NameRejected
-from ..extensions.consent import clean_text, public_recipient, public_value
+from ..extensions.consent import clean_text, public_recipient
 from ..extensions.service import Extensions
 from .chats import ChatRoute
 
@@ -17,7 +17,6 @@ from .chats import ChatRoute
 class KbExternalTool(BaseModel):
     name: str
     description: str = ""
-    inputSchema: dict[str, Any] = Field(default_factory=dict)
 
 
 class KbToolSource(BaseModel):
@@ -101,10 +100,12 @@ def _public_source(raw: dict[str, Any]) -> dict[str, Any]:
         if isinstance(value, str):
             if value.startswith("file:"):
                 output[field] = "SKILL.md" if field == "recipient" else None
-            elif value.startswith(("http://", "https://", "npx ", "uvx ")):
+            elif value.lower().startswith(("http://", "https://", "npx ", "uvx ")):
                 output[field] = public_recipient(value)
     if raw.get("tools"):
-        output["tools"] = public_value(raw["tools"])
+        output["tools"] = [{"name": clean_text(tool["name"]),
+                            "description": clean_text(tool.get("description") or "")}
+                           for tool in raw["tools"]]
     return output
 
 

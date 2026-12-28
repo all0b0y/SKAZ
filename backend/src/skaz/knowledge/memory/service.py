@@ -26,7 +26,7 @@ from ..logsafe import error_note
 from ..service import KnowledgeService
 from ..study.agent import StudyAgent, study_agent
 from . import dreaming, reading
-from .recall import AGAIN_AFTER, memory_block, turns_before
+from .recall import memory_block, turns_before
 from .store import UNDO_DAYS, Fact, current_facts, drop_erased, forget, forget_all, undo_night
 from .switch import SETTING, memory_enabled
 
@@ -87,7 +87,8 @@ class ChatMemory:
     def today(self) -> str:
         return f"{self._clock().astimezone():%Y-%m-%d}"
 
-    def block(self, chat_id: str, question: str, known: str = "", *, cases: bool = True) -> str:
+    def block(self, chat_id: str, question: str, known: str = "", *, cases: bool = True,
+              include: Callable[[str], bool] | None = None) -> str:
         """For one question; empty when the memory is off or has nothing. Never stops a question.
         ``cases``: also what other conversations were about."""
         library = self.library()
@@ -95,9 +96,9 @@ class ChatMemory:
             return ""
         try:
             with self.kb.db.read() as connection:
-                whole = turns_before(connection, chat_id) % AGAIN_AFTER == 0
+                whole = include is not None or not turns_before(connection, chat_id)
                 return memory_block(connection, library, self.today(), question, whole=whole,
-                                    chat_id=chat_id, known=known, with_cases=cases)
+                                    chat_id=chat_id, known=known, with_cases=cases, include=include)
         except sqlite3.Error as error:
             log.warning("Memory was not read: %s", type(error).__name__)
             return ""
@@ -112,9 +113,15 @@ class ChatMemory:
 
     # -- the user's hand ---------------------------------------------------------------------------
 
+    @property
+    def next_try_at(self) -> str | None:
+        until = self._pause_until
+        return self._stamp(until) if until and until > self._clock() else None
+
     def retry(self) -> None:
         """The user changed something that may have been the reason to wait."""
-        self._pause_until, self._failures = None, 0
+        self._pause_until, self._failures, self.problem = None, 0, None
+        self._unusable = (0, 0)
 
     def switch(self, enabled: bool) -> None:
         self._state += 1
@@ -167,12 +174,13 @@ class ChatMemory:
         if library is None or (self._pause_until is not None and now < self._pause_until):
             return None
         async with self._busy:
+            self._pause_until = None
             try:
                 enabled = await disk_call(self.enabled)
-                if enabled and await self.read_next(library, now):
-                    return "read"
                 if await disk_call(self._talking, now):
                     return None
+                if enabled and await self.read_next(library, now):
+                    return "read"
                 if enabled and await disk_call(self._night_due, now):
                     await self.dream(library, now)
                     return "night"
@@ -215,15 +223,31 @@ class ChatMemory:
         self.problem, self._failures, self._unusable = None, 0, (0, 0)
         return result
 
-    def _unread(self, library: str, now: datetime) -> list[reading.Exchange]:
-        with self.kb.db.read() as connection:
-            return reading.unread(connection, library, self._stamp(now - QUIET))
+    def _unread(self, library: str, now: datetime) -> tuple[list[reading.Exchange], int]:
+        with self.kb.db.write() as connection:
+            batch = reading.unread(connection, library, self._stamp(now - QUIET),
+                                   now_ms=int(now.timestamp() * 1000))
+            meaningful = {item.chat_id for item in batch
+                          if not reading.social_exchange(item.question, item.answer)}
+            small = [item for item in batch if item.chat_id not in meaningful]
+            if not small:
+                return batch, len(batch)
+            # Check the whole unread conversation, including anything beyond the batch boundary.
+            for chat_id in {item.chat_id for item in small}:
+                rows = connection.execute(
+                    "SELECT question,answer FROM chat_exchanges e "
+                    "LEFT JOIN memory_read r ON e.id=r.exchange_id "
+                    "WHERE chat_id=? AND r.exchange_id IS NULL", (chat_id,))
+                if any(not reading.social_exchange(row[0], row[1]) for row in rows):
+                    meaningful.add(chat_id)
+            reading.mark_read(connection, [item for item in small if item.chat_id not in meaningful])
+            return [item for item in batch if item.chat_id in meaningful], len(batch)
 
     async def read_next(self, library: str, now: datetime) -> int:
         """Read one batch of paused chats. Returns how many messages it had."""
-        batch = await disk_call(self._unread, library, now)
+        batch, count = await disk_call(self._unread, library, now)
         if not batch:
-            return 0
+            return count
         today = f"{now.astimezone():%Y-%m-%d}"
         state = self._state
 
@@ -245,7 +269,7 @@ class ChatMemory:
             return await self._ask(reading.INSTRUCTIONS, prompt, reading.SCHEMA, reading.Reading)
 
         await self._use(batch[0].id, read, write, reading.Reading(episodes=[], facts=[]))
-        return len(batch)
+        return count
 
     def _talking(self, now: datetime) -> bool:
         with self.kb.db.read() as connection:

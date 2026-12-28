@@ -28,7 +28,7 @@ from .scheduling import RATING
 if TYPE_CHECKING:  # the service imports this module
     from .service import StudyService
 
-MAX_ITEMS = 40
+MAX_ITEMS = 40  # Default page size, including the original single-page helper.
 _GRADE = {int(value): name for name, value in RATING.items()}
 
 
@@ -146,13 +146,13 @@ def unclear_overview(
 
 def unclear_items(study: StudyService, folders: Sequence[str] | None, page_id: str | None = None
                   ) -> list[dict[str, Any]]:
-    """Items marked «Unclear» in ``folders`` (``None`` or empty = the whole library), oldest mark first."""
-    return scoped_unclear_items(study, folders, page_id, None)[0]
+    """First page of «Unclear» in these folders, oldest mark first."""
+    return scoped_unclear_items(study, folders, page_id, None)[0][:MAX_ITEMS]
 
 
 def scoped_unclear_items(study: StudyService, folders: Sequence[str] | None, page_id: str | None,
                          scope: SourceScope | None) -> tuple[list[dict[str, Any]], int]:
-    """:func:`unclear_items` as a chat with these sources may read them: (items, how many left out)."""
+    """All permitted marks, before pagination, and the number withheld by the chat's sources."""
     out: list[dict[str, Any]] = []
     left_out = 0
     wanted = set(folders or ())
@@ -185,8 +185,6 @@ def scoped_unclear_items(study: StudyService, folders: Sequence[str] | None, pag
                     entry["options"] = [{"text": text} for text in sorted([*item.answers, *item.wrong])]
                 entry.update({"answered": False, "last_answer": None})
                 out.append(entry)
-                if len(out) >= MAX_ITEMS:
-                    break
                 continue
             if item.type in ("choice", "multi"):
                 entry["options"] = [{"text": text, "right": True} for text in item.answers] + [
@@ -206,7 +204,5 @@ def scoped_unclear_items(study: StudyService, folders: Sequence[str] | None, pag
         if item.explanation:
             entry["agent_explanation"] = item.explanation
         out.append(entry)
-        if len(out) >= MAX_ITEMS:
-            break
     study.items.forget(orphans)
     return out, left_out

@@ -1,4 +1,5 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useSyncExternalStore } from 'react'
+import { isPageHidden } from '../shared/visibility'
 import type { Draft } from '../chats/model'
 import type { Choice } from './Picker'
 import type { Edits } from './Plan'
@@ -12,10 +13,15 @@ export interface Marked {
 }
 export interface Content {
   text:string, tokens:Array<Token>, refs:Array<Item>, pin?:Marked, textOnly?:boolean,
-  retry?:{ id:string, payload:Draft }
+  replyTo?:string
+  retry?:{ id:string, payload:Draft, lateText?:string }
 }
 export const blank: Content = {text:'',tokens:[],refs:[]}
 export function populated(d: Content) {return !!(d.text || d.refs.length || d.pin || d.tokens.length || d.textOnly)}
+// The send ledger fingerprints the serialized input, including field order.
+export function textMessage(text:string): Draft {
+  return {input:{text,attachments:[],mentions:[],quotes:[]},context:{}}
+}
 export function insertCommand(d: Content, command:string, pos:number, slash:boolean) {
   if (slash && /^\/[\w.:-]*$/u.test(d.text)) {
     return {value:{...d,text:command+' ',tokens:[]},pos:command.length+1}
@@ -63,8 +69,8 @@ function createDraft(key:string) {
   const listeners = new Set<()=>void>()
   let document = empty
   let status = {ready:!disk, warning:'', document}
-  let deleted = false, unreadable = false
-  let writing:Promise<void> | undefined
+  let deleted = false, unreadable = false, detached = false
+  let timer:number | undefined
   let reading:Promise<void> | undefined
   function publish(warning = status.warning) {
     status = {ready:true,warning,document}
@@ -81,36 +87,56 @@ function createDraft(key:string) {
       publish('The saved draft could not be opened. New edits will stay in this window only.')
     }
   }
-  // Coalesce typing while a write is in progress. A newer version always
-  // follows the older one, including an acknowledgement after navigation.
-  async function save() {
+  // Electron's paperDrafts serializes IPC calls per key. Hand the latest
+  // version to it immediately on exit, even if an older write is in flight.
+  function flush() {
+    if (timer === undefined) {return}
+    window.clearTimeout(timer)
+    timer = undefined
     if (!disk || unreadable || deleted) {return}
-    let saved: RecordV1
-    do {
-      saved = document
-      const used = populated(saved.current) || saved.pending || saved.recovered.length || saved.plan || saved.focus || saved.choice
-      try {
-        await disk(key, used ? JSON.stringify(saved) : null)
-        if (status.warning) {publish('')}
-      } catch {publish('Draft storage is unavailable. Keep this window open until you send.')}
-    } while (saved !== document && !deleted)
+    const saved = document
+    const used = populated(saved.current) || saved.pending || saved.recovered.length || saved.plan || saved.focus || saved.choice
+    return disk(key, used ? JSON.stringify(saved) : null).then(() => {
+      if (status.warning && !deleted) {publish('')}
+    }).catch(() => {
+      if (!deleted) {publish('Draft storage is unavailable. Keep this window open until you send.')}
+    })
   }
-  function patch(change: Partial<RecordV1>) {
+  function update(change: Partial<RecordV1>) {
     const fields: Array<keyof RecordV1> = ['current','pending','plan','focus','choice','recovered']
     if (deleted || !fields.some(field => field in change && change[field] !== document[field])) {return}
     document = {...document,...change,version:document.version+1}
-    publish()
-    if (disk && !unreadable && !writing) {
-      writing = save().finally(() => {writing = undefined})
+    if (disk && !unreadable) {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {void flush()},250)
     }
+    publish()
+    if ('pending' in change || detached || isPageHidden()) {return flush()}
   }
+  function patch(change: Partial<RecordV1>) {void update(change)}
   return {
-    load:() => reading ??= open(), patch,
+    key, load:() => reading ??= open(), patch, flush,
     read: () => document,
     snapshot: () => status,
-    subscribe:(listener:()=>void) => { listeners.add(listener); return () => {listeners.delete(listener)} },
-    edit:(next:Content | ((old:Content)=>Content)) => {patch({current:typeof next === 'function' ? next(document.current) : next})},
-    start(content: Content) {patch({pending:content,current:blank});return writing},
+    subscribe:(listener:()=>void) => {
+      listeners.add(listener)
+      detached = false
+      return () => {listeners.delete(listener);detached = listeners.size === 0}
+    },
+    edit(this:void, next:Content | ((old:Content)=>Content)) {
+      const old = document.current
+      const current = typeof next === 'function' ? next(old) : next
+      const different = old.retry && current.retry === old.retry && (current.text !== old.text ||
+        current.pin !== old.pin || current.textOnly !== old.textOnly || current.refs !== old.refs || current.tokens !== old.tokens)
+      patch({current:different ? {...current,retry:undefined} : current})
+    },
+    offer(content:Content) {
+      patch(populated(document.current) ? {recovered:[content,...document.recovered]} : {current:content})
+    },
+    start(content: Content) {return update({pending:content,current:blank})},
+    redirect(previous:Content, content:Content) {
+      if (document.pending === previous) {return update({pending:content})}
+    },
     finish(content:Content, accepted:boolean, retain = true) {
       if (document.pending !== content) {return}
       if (!accepted) {patch(failed(document,retain ? content : {...content,retry:undefined}));return}
@@ -123,7 +149,7 @@ function createDraft(key:string) {
       if (populated(document.current)) {recovered.push(document.current)}
       patch({current,recovered})
     },
-    discard() {deleted = true;document = empty;publish()}
+    discard() {deleted = true;window.clearTimeout(timer);document = empty;publish()}
   }
 }
 export function dropDraft(key:string) {
@@ -147,7 +173,7 @@ export async function offerDrafts(previous:string, next:string) {
   const source = draftStore(previous)
   await source.load()
   const {current,recovered} = source.read()
-  const drafts = [current,...recovered].flatMap(value => populated(value) ? [{...value,retry:undefined}] : [])
+  const drafts = [current,...recovered].flatMap(value => populated(value) ? [{...value,retry:undefined,replyTo:undefined}] : [])
   if (!drafts.length || previous === next) {return}
   const target = draftStore(next)
   await target.load()
@@ -160,6 +186,21 @@ export async function offerDrafts(previous:string, next:string) {
 export function useDraft(key:string) {
   const store = draftStore(key)
   const snapshot = useSyncExternalStore(store.subscribe,store.snapshot)
-  useEffect(() => {void store.load()},[store])
+  useLayoutEffect(() => {
+    void store.load()
+    const hide = () => {if (isPageHidden()) {void store.flush()}}
+    const flush = () => {void store.flush()}
+    window.addEventListener('pagehide',flush)
+    window.addEventListener('beforeunload',flush)
+    document.addEventListener('visibilitychange',hide)
+    document.addEventListener('paper-visibility',hide)
+    return () => {
+      window.removeEventListener('pagehide',flush)
+      window.removeEventListener('beforeunload',flush)
+      document.removeEventListener('visibilitychange',hide)
+      document.removeEventListener('paper-visibility',hide)
+      flush()
+    }
+  },[store])
   return {store,...snapshot}
 }

@@ -164,12 +164,12 @@ class AccountService:
         results = await asyncio.gather(*(signin_state(self.runtime, a, row.provider) for a in agents))
         if adding is not None and results[agents.index(adding)] is False:
             raise AccountError("Sign in to this account in the selected agent first.")
-        state = "unchecked"
-        if False in results:
-            state = "refused"
-        elif results and all(results):
-            state = "ok"
-        return row.model_copy(update={"state": state, "checked_at": _now() if state != "unchecked" else None})
+        states = {agent: "unchecked" if result is None else "ok" if result else "refused"
+                  for agent, result in zip(agents, results, strict=True)}
+        checked = set(states.values()) - {"unchecked"}
+        state = "ok" if "ok" in checked else "refused" if checked else "unchecked"
+        return row.model_copy(update={"agent_states": states, "state": state,
+                                      "checked_at": _now() if checked else None})
 
     async def _check(self, row: KbAccount, key: str | None, *, require_ok: bool) -> KbAccount:
         try:

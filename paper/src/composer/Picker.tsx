@@ -5,7 +5,7 @@ import { api, Brand, go, Icon, invalidate, Popover, report, send, toast } from '
 import type { BbChatSnapshot, BbProviderEngine, BbProviderModel, BbProviderStatus } from '../types'
 import { engineNames, methods, statusLabel, useCatalog, usePrefs, useStatuses } from '../settings/providers'
 import { ProviderMark } from '../settings/AccountForm'
-import { agentLabels, useAccounts } from '../settings/accounts'
+import { accountState, agentLabels, useAccounts } from '../settings/accounts'
 import type { Account, AccountList } from '../settings/accounts'
 import { PROVIDER_LABELS } from '../settings/paperObjects'
 import { effortNames, notes } from './paper'
@@ -163,13 +163,13 @@ export function ChoiceLabel({ picker }: {picker: PickerState}) {
 // under the first usable account in that agent's fallback order.
 function accountsFor(data: AccountList | undefined, engine: BbProviderEngine) {
   const assigned = data?.agents[engine].flatMap(id => data.accounts.filter(account => account.id === id)) ?? []
-  const failed = assigned.filter(account => account.state === 'refused')
+  const failed = assigned.filter(account => accountState(account,engine) === 'refused')
   // Missing providers may still come from an agent's own configuration.
   // A null entry means all assigned accounts for this route refused the key.
   const byProvider = new Map<string,Account | null>()
   for (const account of assigned) {
     const provider = engine !== 'hermes' && account.provider === 'chatgpt' ? 'openai' : account.provider
-    if (!byProvider.get(provider)) {byProvider.set(provider,account.state === 'refused' ? null : account)}
+    if (!byProvider.get(provider)) {byProvider.set(provider,accountState(account,engine) === 'refused' ? null : account)}
   }
   const match = (provider:string) => byProvider.get(engine !== 'hermes' && provider === 'chatgpt' ? 'openai' : provider)
   return {assigned, failed, match}

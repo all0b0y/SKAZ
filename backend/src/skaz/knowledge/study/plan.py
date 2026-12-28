@@ -6,6 +6,7 @@ which types. The user can change any of it. Questions are written only after tha
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Annotated, Any
@@ -89,37 +90,77 @@ def in_words(title: str, plan: TestPlan) -> str:
 #: «Сделай тест из 4 вопросов» as "at once" and skipped the plan (22 December). «Сразу по двум лекциям» and
 #: "all at once" say something else.
 _AT_ONCE = re.compile(
-    r"(?<!не )\bсразу\b(?!\s+(?:по|из|о|об|на|для|к|с|со|вс\w+|несколько|дв\w+|тр[иёе]\w*|после)\b)"
-    r"|\bбез\s+(?:\w+\s+){0,2}(?:план|описани|согласовани|уточнени|подтверждени)\w*"
-    r"|\bбез лишних вопросов\b"
-    r"|\b(?:план|описани[ея])\w*\s+не\s+(?:над|нуж)\w*"
-    r"|\bне\s+(?:над|нуж)\w*\s+(?:\w+\s+)?(?:план|описани)\w*"
-    r"|\bне\s+(?:показывай|спрашивай|уточняй|согласовывай)\w*"
-    r"|\b(?:right|straight) away\b|\bimmediately\b"
-    r"|\b(?:without|no|skip|don['’]?t (?:need|show))\s+(?:me\s+)?(?:a |the |any )?"
+    r"\bбез\s+(?:предварительн\w+\s+)?(?:плана|согласования|уточнений|подтверждения)\b"
+    r"|\bплан\s+не\s+(?:надо|нужен)\b"
+    r"|\bне\s+(?:(?:надо|нужен|показывай|спрашивай|предлагай|составляй)\s+(?:мне\s+)?план\w*"
+    r"|спрашивай(?:те)?(?=\s*(?:[.!?,]|$)))\b"
+    r"|\b(?:without|no|skip|don['’]?t (?:need|show|ask for))\s+(?:me\s+)?(?:a |the |any )?"
     r"(?:plan|outline|confirmation)\b"
-    r"|\b(?:don['’]?t|without) ask(?:ing)?\b",
+    r"|(?:^|[.,!?]\s*|\bда\s+)(?:давай\s+)?сразу(?=\s*(?:[.!?,]|$))"
+    r"|(?<!\bне )\b(?:давай|начн\w+|тест|квиз)\s+сразу\b(?!\s+(?:по|из|после|перед)\b)"
+    r"|(?<!\bне )\bсразу\s+(?:давай|начн\w+|тест|квиз)\b"
+    r"|\b(?:start|quiz|test|quiz me|start it|make it)\s+(?:(?:right|straight) away|immediately)\b"
+    r"(?!\s+(?:after|before|following)\b)",
     re.IGNORECASE,
+)
+_CREATE = r"(?:сдела\w+|состав\w+|созда\w+|подготов\w+|make|create|prepare|start)"
+_TEST = r"(?:тест|квиз|quiz|test)"
+_NOW = r"(?:сразу|immediately|right away)"
+_REQUEST = re.compile(
+    rf"(?<!\bне )(?<!\bnot )\b(?:{_NOW}\s+{_CREATE}|{_CREATE}\s+{_NOW})\s+"
+    rf"(?:\w+\s+){{0,3}}{_TEST}\b"
+    rf"|\b{_CREATE}\s+(?:\w+\s+){{0,3}}{_TEST}\s+(?:по|про|на тему|on|about)\s+"
+    rf"(?:[\w-]+\s+){{1,8}}(?<!\bне )(?<!\bnot ){_NOW}\s*(?:[.!?,]|$)", re.I,
 )
 
 
 def asks_at_once(words: str | None) -> bool:
-    return words is not None and _AT_ONCE.search(" ".join(words.split())) is not None
+    text = " ".join((words or "").split())
+    text = re.sub(r'«[^»]*»|"[^"]*"|“[^”]*”', " ", text)
+    return bool(_AT_ONCE.search(text) or _REQUEST.search(text))
 
 
-def planned(db: KnowledgeDatabase, ref: RunRef) -> bool:
-    """The user approved a plan in this chat and no test has been made from it yet. A plan that waited too
-    long counts from the user's next message: they saw it and may agree in their own words. One they
-    stopped has ``answered_at`` and doesn't count."""
+@dataclass(frozen=True)
+class ApprovedPlan:
+    id: str
+    count: int
+    knowledge: bool
+
+
+def planned(db: KnowledgeDatabase, ref: RunRef) -> ApprovedPlan | None:
+    """Use the most recent plan only. A missed card belongs to exactly one follow-up."""
     with db.read() as connection:
-        return connection.execute(
-            "SELECT 1 FROM agent_questions WHERE chat_id = ? AND id LIKE ? "
-            "AND ((status = 'answered' AND answer != ?) OR (status IN ('superseded', 'cancelled') "
-            "AND answered_at IS NULL AND message_id != ?)) "
-            "AND COALESCE(answered_at, created_at) >= COALESCE((SELECT MAX(created_at) FROM study_blocks "
-            "WHERE chat_id = ? AND kind = 'test' AND origin = 'agent'), '')",
-            (ref.chat_id, STUDY_PLAN + "%", CANCEL, ref.message_id, ref.chat_id),
-        ).fetchone() is not None
+        row = connection.execute(
+            "SELECT id, message_id, status, answer, answered_at, created_at, detail FROM agent_questions "
+            "WHERE chat_id=? AND id LIKE ? ORDER BY rowid DESC LIMIT 1", (ref.chat_id, STUDY_PLAN + "%"),
+        ).fetchone()
+        if not row or not row["detail"]:
+            return None
+        detail = json.loads(row["detail"])
+        if detail.get("used"):
+            return None
+        if "used" not in detail and connection.execute(
+            "SELECT 1 FROM study_blocks WHERE chat_id=? AND kind='test' AND origin='agent' "
+            "AND created_at >= ? LIMIT 1", (ref.chat_id, row["answered_at"] or row["created_at"]),
+        ).fetchone():
+            # Older plans only recorded consumption through the creation time of the resulting test.
+            return None
+        if row["status"] == "answered":
+            if row["answer"] == CANCEL or not row["answered_at"]:
+                return None
+        elif row["status"] in ("superseded", "cancelled") and row["answered_at"] is None:
+            recent = [r[0] for r in connection.execute(
+                "SELECT request_id FROM bb_chat_turn_inputs WHERE chat_id=? AND dispatched_at IS NOT NULL "
+                "ORDER BY dispatched_at DESC, id DESC LIMIT 2", (ref.chat_id,),
+            )]
+            if recent != [ref.message_id, row["message_id"]]:
+                return None
+        else:
+            return None
+        # Only the server-recorded button can grant knowledge. Free text can be identical to its label.
+        knowledge = (detail.get("knowledge") is True and detail.get("accepted") is True
+                     and row["answer"] == APPROVE)
+        return ApprovedPlan(row["id"], int(detail["count"]), knowledge)
 
 
 class PlanApproval:
@@ -134,13 +175,12 @@ class PlanApproval:
         except Refused as error:
             return {"status": "invalid", "reason": str(error)}
         detail = {"title": title, "about": plan.about, "topics": list(plan.topics), "count": plan.count,
-                  "types": list(plan.types), "knowledge": args.knowledge}
+                  "types": list(plan.types), "knowledge": args.knowledge, "used": False}
         reply = await self.questions.ask(ref, in_words(title, plan), _OPTIONS, wait_s=BB_WAIT_S, plan=detail)
         return _outcome(reply)
 
-    async def allows(self, ref: RunRef, words: str | None) -> bool:
-        """Whether a test may be made now; ``words`` is the message this answer replies to."""
-        return asks_at_once(words) or await disk_call(planned, self.questions.store.db, ref)
+    async def current(self, ref: RunRef) -> ApprovedPlan | None:
+        return await disk_call(planned, self.questions.store.db, ref)
 
 
 def _outcome(reply: Reply) -> dict[str, Any]:

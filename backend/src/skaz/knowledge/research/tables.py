@@ -44,7 +44,10 @@ _MONTHS = (
 )
 _AMOUNT = re.compile(r"\d{1,12}(?:[.,]\d{1,2})?")
 _PERCENT = re.compile(r"(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*%")
-_PERCENTILE = re.compile(r"(\d{1,3})(?:-?[йыiтh]+)?\s*(?:процентил|перцентил|percentile)")
+_RANK = r"(?:процентил\w*|перцентил\w*|percentiles?)"
+_PERCENTILE = re.compile(
+    rf"(?<![\w.,+\-−])(\d{{1,3}}(?:[.,]\d{{1,8}})?)(?:-?(?:й|ый|ой|го|st|nd|rd|th))?\s*{_RANK}\b"
+)
 _CUTOFF = re.compile(
     r"\b(не дороже|дешевле|дороже|не дешевле|меньше|больше|ровно)\s+(?:за\s*)?"
     r"\$?(\d{1,12}(?:[.,]\d{1,2})?)(?![\d%]|[.,]\d)"
@@ -59,7 +62,6 @@ _COMPARE = {
     "ровно": "==",
 }
 _OPERATORS = {"<=": operator.le, ">=": operator.ge, "<": operator.lt, ">": operator.gt, "==": operator.eq}
-_KIND = re.compile(r"(?:обычн\w*|стандартн\w*|базов\w*|standard|regular)(?: тариф| price)?$")
 
 
 @dataclass(frozen=True)
@@ -87,7 +89,7 @@ class Result:
     comparisons: tuple[tuple[str, int], ...] = ()
     conditions: tuple[tuple[str, str], ...] = ()
     members: tuple[str, ...] = ()
-    percentile: int = 0
+    percentile: Decimal = Decimal(0)
     ties: str = ""
 
     def facts(self) -> dict[str, Any]:
@@ -152,50 +154,109 @@ def _parse(evidence: Evidence) -> list[Row]:
     return rows
 
 
-def _filter(rows: list[Row], question: str) -> dict[str, set[str]] | None:
-    """Resolve dimensions, never using an amount to choose the dataset."""
+# Account for the whole request. Matching only the values present in the table
+# silently loses a second, absent condition (or an entire missing column).
+_CALCULATION = re.compile(
+    r"\b(?:како[йев]|каков[аы]?|какая|какого|чему|рав[её]н|равна|сколько|сравни|"
+    r"посчитай|рассчитай|найди|определи|покажи|вычисли|число|количество|составляет|"
+    r"средн(?:яя|ий|ее|юю|его|ей)|цен[аыуе]|стоимост[ьи]|тариф(?:а|ы|ов|у)?|сумм[аыу]|"
+    r"для|в|во|из|за|по|на|с|и|к|у|только|таблиц[еыау]|данным|записей|"
+    r"верхн\w*|самых|дорогих|начина\w*|порог[ау]?|включая|все[х]?|равн[ыае]+|"
+    r"метод\w*|линейн\w*|интерполяци\w*|ближайш\w*|ранг[ау]?|"
+    r"what|is|the|calculate|find|average|prices?|costs?|rates?|fees?|of|for|in|on|at|and|"
+    r"with|by|table|data|top|highest|most|expensive|linear|interpolation|nearest|rank|include|ties)\b"
+)
+_YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
+_DURATION = re.compile(
+    r"\b(?:(\d{1,4}|один|одну|one)\s*)?(минут(?:а|ы|у|е|ах)?|minutes?|час(?:а|у|ов|е|ах)?|hours?)\b"
+)
+_UNITS = {"usd": r"\b(?:usd|доллар\w*|dollars?)\b|\$", "rub": r"\b(?:rub|рубл\w*|руб)\b|₽",
+          "eur": r"\b(?:eur|евро|euros?)\b|€"}
+
+
+def _forms(value: str) -> str:
+    """Whole names with common Russian case endings, never an arbitrary prefix."""
+    words = []
+    for token in value.split():
+        exact = re.escape(token)
+        if re.fullmatch("[а-яё]{3,}", token):
+            if token.endswith(("ый", "ий", "ая", "ое")):
+                exact = token[:-2] + r"(?:ый|ий|ая|ое|ого|ой|ом|ую|ые|ых|ему|его|ем)"
+            elif token.endswith(("а", "я", "ь", "й")):
+                exact = token[:-1] + r"[аяьйеиыую]"
+            else:
+                exact += r"(?:а|е|у|ом)?"
+        words.append(exact)
+    return r"(?<!\w)" + r"\s+".join(words) + r"(?!\w)"
+
+
+def _filter(rows: list[Row], question: str, titles: set[str]) -> dict[str, set[str]] | None:
     if len({tuple(sorted(r.fields)) for r in rows}) != 1:
         return None
     keep: dict[str, set[str]] = {}
-    for field in rows[0].fields:
+    fields = rows[0].fields
+    # A monetary cutoff still constrains the currency of the selected rows.
+    rest = _CUTOFF.sub(lambda m: " $ " if "$" in m[0] else " ", question)
+    rest = _PERCENTILE.sub(" ", _PERCENT.sub(" ", rest))
+    if _YEAR.search(rest) and "period" not in fields:
+        return None
+    for field in fields:
         values = {r.fields[field].casefold() for r in rows}
-        chosen = {v for v in values if v and v in question}
-        if field == "place":
-            chosen = {
-                v
-                for v in values
-                if any(
-                    w.startswith(v.rstrip("аяийеь")) for w in tokens(question) if len(v.rstrip("аяийеь")) >= 3
-                )
-            }
-        elif field == "period":
-            year = re.search(r"\b(?:19|20)\d{2}\b", question)
-            month = next((i for i, m in enumerate(_MONTHS, 1) if m in question), None)
-            if year:
-                chosen = {
-                    v for v in values if v.startswith(year[0]) and (not month or v.endswith(f"-{month:02}"))
-                }
+        chosen: set[str] = set()
+        if field == "period":
+            years = set(_YEAR.findall(rest))
+            months = {i for i, m in enumerate(_MONTHS, 1) if re.search(rf"\b{m}\w*\b", rest)}
+            if len(years) > 1 or len(months) > 1 or (months and not years):
+                return None
+            if years:
+                year = years.pop()
+                chosen = {v for v in values if re.fullmatch(year + r"(?:-\d\d)?", v)
+                          and (not months or v.endswith(f"-{next(iter(months)):02}"))}
+                rest = _YEAR.sub(" ", rest)
+                rest = re.sub(r"\b(?:год[ау]?|г|year)\b", " ", rest)
+                if months:
+                    rest = re.sub(rf"\b{_MONTHS[months.pop()-1]}\w*\b", " ", rest)
                 if not chosen:
                     return None
         elif field == "minutes":
-            duration = re.search(r"\b(\d{1,4})\s*(минут\w*|minutes?|час\w*|hours?)\b", question)
-            if duration:
-                chosen = {str(int(duration[1]) * (60 if duration[2].startswith(("час", "hour")) else 1))}
-            elif re.search(r"\b(час[ау]?|hour)\b", question):
-                chosen = {"60"}
-            else:
-                chosen = set()
-        elif field == "currency" and not chosen:
-            for rx, unit in ((r"доллар|\$", "usd"), (r"рубл|₽", "rub"), (r"евро|€", "eur")):
-                if re.search(rx, question):
-                    chosen = {unit}
-                    break
-        elif field == "kind" and not chosen:
-            chosen = {v for v in values if _KIND.fullmatch(v)}
-        if len(chosen) > 1:
+            for duration in _DURATION.finditer(rest):
+                n = int(duration[1]) if duration[1] and duration[1].isdecimal() else 1
+                chosen.add(str(n * (60 if duration[2].startswith(("час", "hour")) else 1)))
+            rest = _DURATION.sub(" ", rest)
+        else:
+            if field == "currency":
+                for unit, pattern in _UNITS.items():
+                    if re.search(pattern, rest):
+                        chosen.add(unit)
+                        rest = re.sub(pattern, " ", rest)
+            for v in sorted(values - {""}, key=len, reverse=True):
+                pattern = _forms(v)
+                if re.search(pattern, rest):
+                    chosen.add(v)
+                    rest = re.sub(pattern, " ", rest)
+        if len(chosen) > 1 or not chosen <= values:
             return None
         if chosen:
             keep[field] = chosen
+    if "place" in keep:
+        rest = re.sub(r"\b(?:город[ае]?|г|city)\b", " ", rest)
+    if "kind" in keep:
+        rest = re.sub(r"\b(?:вида?|тип[ау]?|категори[ия]|kind|type)\b", " ", rest)
+    # A named subject may follow the metric in a single, identically titled data set.
+    if len(titles) == 1 and "place" not in fields and "kind" not in fields:
+        title = next(iter(titles)).casefold()
+        rest = re.sub(r"\b(?:цен[аыуе]|стоимост[ьи])\s+([^\W\d_]+)\b",
+                      lambda m: " " if m[1] in tokens(title) else m[0], rest)
+    # A quoted name may itself mean "average". After matching a known dimension,
+    # only spaces should remain between its quotes.
+    if any(re.search(r"\w", name) for name in re.findall(r"""[«“"']([^»”"']+)[»”"']""", rest)):
+        return None
+    # A plural noun can designate the objects being counted. An adjective (e.g.
+    # a missing category), a number, or a second qualifier cannot be dropped this way.
+    if "kind" not in fields:
+        rest = re.sub(r"\b(?:дорогих|сколько)\s+[а-яё]+(?:ий|ов)\b", " ", rest)
+    if re.search(r"[\w%$€₽+\-−]", _CALCULATION.sub(" ", rest)):
+        return None
     return keep
 
 
@@ -211,6 +272,10 @@ def survey(task: ResearchPlan, evidence: Evidence) -> Result | None:
         return None
     pct = _PERCENT.search(q)
     rank = _PERCENTILE.search(q)
+    if re.search(_RANK, q) and (not rank or len(re.findall(_RANK, q)) != 1):
+        return None
+    if rank and re.search(r"средн|average|\bmean\b", q):
+        return None
     if (pct and rank) or len(_PERCENT.findall(q)) > 1 or re.search(r"медиан|median", q):
         return None
     if not (pct or rank or re.search(r"средн|average|дешевле|дороже|ровно", q)):
@@ -223,7 +288,7 @@ def survey(task: ResearchPlan, evidence: Evidence) -> Result | None:
         and any(re.search(r"тариф[^.\n]{0,60}за (?:один |1 )?час\b", p.text, re.I) for p in evidence.passages)
     ):
         dimensions += " за час"
-    if not rows or (filters := _filter(rows, dimensions)) is None:
+    if not rows or (filters := _filter(rows, dimensions, {p.title for p in evidence.passages})) is None:
         return None
     comparable = [
         r for r in rows if all(r.fields[f].casefold() in accepted for f, accepted in filters.items())
@@ -300,11 +365,13 @@ def survey(task: ResearchPlan, evidence: Evidence) -> Result | None:
     take = int((fraction * len(pairs) / 100).to_integral_value(rounding=ROUND_CEILING))
     ties = ""
     if rank and re.search("линейн.+интерпол|linear interpolation", q):
-        lower, weight = divmod((len(pairs) - 1) * int(fraction), 100)
+        position = (len(pairs) - 1) * fraction / 100
+        lower = int(position)
+        weight = position - lower
         take = lower + 1
         ascending = pairs[::-1]
         members = ascending[lower : lower + 2] if weight else ascending[lower : lower + 1]
-        value = _money(Decimal(members[0][0] * (100 - weight) + members[-1][0] * weight) / 100)
+        value = _money(members[0][0] * (1 - weight) + members[-1][0] * weight)
         method = f"linear interpolation at 1+(N-1)*{fraction}/100 in ascending order"
         statistic = "linear"
     elif rank:
@@ -349,7 +416,7 @@ def survey(task: ResearchPlan, evidence: Evidence) -> Result | None:
         statistic,
         conditions=conditions,
         members=tuple(row[1][:80] for row in members),
-        percentile=int(fraction) if rank else 0,
+        percentile=fraction if rank else Decimal(0),
         ties=ties,
     )
 
@@ -367,14 +434,16 @@ async def verify(result: Result) -> bool:
         expected = result.value.replace(", ", "\n")
     else:
         expected = str(int(Decimal(result.value) * 100))
-        if result.statistic == "linear":
+        if result.statistic in {"linear", "rank"}:
             if not 0 < result.percentile <= 100:
                 return False
-            source += f"pos = (len(data)-1)*{result.percentile}\n"
-            source += "i = pos//100\na = data[i]\nb = data[min(i+1,len(data)-1)]\n"
-            source += "print(a + ((b-a)*(pos%100)+50)//100)"
-        elif result.statistic == "rank":
-            source += "print(data[k-1])"
+            numerator, denominator = result.percentile.as_integer_ratio()
+            source += f"p = {numerator}\nd = {100 * denominator}\n"
+            if result.statistic == "linear":
+                source += "pos = (len(data)-1)*p\ni = pos//d\na = data[i]\nb = data[min(i+1,len(data)-1)]\n"
+                source += "print(a + (2*(b-a)*(pos%d)+d)//(2*d))"
+            else:
+                source += "print(data[(len(data)*p-1)//d])"
         elif result.statistic == "cutoff":
             source += "print(data[-k])"
         elif result.statistic == "mean":

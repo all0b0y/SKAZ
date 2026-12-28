@@ -33,9 +33,11 @@ from .topic_rules import topic_key
 from .topic_store import paper_ref
 from .topics import TopicDesk
 
-#: Papers read in full for one question, and the room for all their texts together.
+#: A question includes the dossier, paper headers, abstracts and possibly a second turn for quotes.
 FULL_TEXTS = 2
-TEXT_CHARS = 60_000
+REQUEST_CHARS = 300_000
+TEXT_CHARS = 240_000
+REPEAT_CHARS = 20_000
 #: Abstracts of the other papers.
 ABSTRACTS = 20
 ABSTRACT_CHARS = 2_000
@@ -88,6 +90,29 @@ class _Source:
     ref: KbTopicPaperRef
     text: str
     full: bool
+    retracted: bool = False
+    ending: str = ""
+    omitted: int = 0
+
+    def fit(self, room: int) -> _Source:
+        if len(self.text) <= room:
+            return self
+        start = room // 2
+        end = room - start
+        return replace(self, text=self.text[:start], ending=self.text[-end:],
+                       omitted=len(self.text) - room, full=False)
+
+    def block(self) -> str:
+        what = "full text" if self.full else "abstract only" if self.text else "only the title is known"
+        body = self.text
+        if self.omitted:
+            what = "part of the full text"
+            body += f"\n\n[Middle omitted: {self.omitted} characters]\n\n{self.ending}"
+        status = "Retracted.\n" if self.retracted else ""
+        return untrusted_block(
+            "paper", f"work_id: {self.ref.work_id}\n{status}title: {self.ref.title[:1_000]}\n"
+                     f"read: {what}\n\n{body}",
+        )
 
 
 def _named(question: str, papers: Sequence[KbFinding], work_ids: Sequence[str]) -> list[KbFinding]:
@@ -98,6 +123,8 @@ def _named(question: str, papers: Sequence[KbFinding], work_ids: Sequence[str]) 
         score = {paper.work.id: len(words & set(topic_key(paper.work.title).split())) for paper in papers}
         chosen = sorted((paper for paper in papers if score[paper.work.id]),
                         key=lambda paper: -score[paper.work.id])
+        if len(chosen) > FULL_TEXTS and score[chosen[0].work.id] == score[chosen[FULL_TEXTS].work.id]:
+            return []
     return chosen or (list(papers) if len(papers) <= FULL_TEXTS else [])
 
 
@@ -107,17 +134,22 @@ class SpecialistCopy:
         self.texts = texts
         self._registry = registry
 
+    def needs_work_ids(self, topic_id: str, question: str) -> bool:
+        """A hint for the main agent only, outside the saved answer shown to the user."""
+        papers = [p for p in self.desk.paper_views(topic_id) if p.state != "dismissed"]
+        return len(papers) > FULL_TEXTS and not _named(question, papers, ())
+
     async def answer(self, chat_id: str, topic_id: str, question: str,
                      work_ids: Sequence[str] = ()) -> KbCallAnswer:
         page = await disk_call(self.desk.page, topic_id)
         papers = [paper for paper in await disk_call(self.desk.paper_views, page.topic.id)
                   if paper.state != "dismissed" or paper.work.id in work_ids]
         sources = await self._sources(papers, _named(question, papers, work_ids))
-        said = await self._ask(chat_id, _prompt(page, sources, question))
-        kept = {note.text: {paper.work_id for paper in note.papers} for note in page.notes}
+        prompt, kept = _prompt(page, sources, question)
+        said = await self._ask(chat_id, prompt)
         answer = _checked(said, sources, kept)
         if said.from_papers and not any(statement.checked for statement in answer.from_papers):
-            again = await self._ask(chat_id, _prompt(page, sources, question), said)
+            again = await self._ask(chat_id, prompt, said)
             answer = _checked(again, sources, kept)
         return answer
 
@@ -125,25 +157,35 @@ class SpecialistCopy:
         chosen = list(named[:FULL_TEXTS])
         texts = dict(zip((paper.work.id for paper in chosen),
                          await asyncio.gather(*(self._full(paper) for paper in chosen)), strict=True))
-        room = TEXT_CHARS // max(1, sum(1 for text in texts.values() if text))
         rest = [paper for paper in papers if paper.work.id not in texts]
-        sources = []
+        sources: list[_Source] = []
         for paper in [*chosen, *rest][:ABSTRACTS]:
             work, full = paper.work, texts.get(paper.work.id)
             abstract = work.abstract if is_real_abstract(work.abstract, work.title) else ""
             sources.append(_Source(
                 paper_ref(work.model_dump(mode="json"), paper.read_url),
-                full[:room] if full else (abstract or "")[:ABSTRACT_CHARS], bool(full)))
+                full or (abstract or "")[:ABSTRACT_CHARS], bool(full), retracted=bool(work.is_retracted)))
+        # Split the space evenly. A short paper leaves the unused part of its share to the other one.
+        room = TEXT_CHARS - sum(len(s.text) for s in sources if not s.full)
+        indices = sorted((i for i, s in enumerate(sources) if s.full), key=lambda i: len(sources[i].text))
+        for n, index in enumerate(indices):
+            share = room // (len(indices) - n)
+            room -= min(share, len(sources[index].text))
+            sources[index] = sources[index].fit(share)
         return sources
 
     async def _full(self, paper: KbFinding) -> str:
         try:
             async with asyncio.timeout(READ_TIMEOUT_S):
-                if paper.material_id is not None and (own := await self.texts.own(paper.material_id)):
+                if (
+                    paper.material_id is not None
+                    and paper.imported_content not in ("abstract_only", "link_only")
+                    and (own := await self.texts.own(paper.material_id))
+                ):
                     return own
-                found, _ = await self.texts.full(paper.work.id)
         except TimeoutError:
             return ""
+        found, _ = await self.texts.full(paper.work, page_timeout=READ_TIMEOUT_S)
         return found[0] if found else ""
 
     async def _ask(self, chat_id: str, prompt: str, before: _Said | None = None) -> _Said:
@@ -157,8 +199,8 @@ class SpecialistCopy:
                                 background_effort(chat.engine, chat.effort))
         messages = [TurnMessage("user", prompt)]
         if before is not None:
-            messages.append(TurnMessage("user", _REPEAT + "\n\n" + untrusted_block(
-                "previous answer", before.model_dump_json())))
+            previous = untrusted_block("previous answer", before.model_dump_json()[:REPEAT_CHARS])
+            messages.append(TurnMessage("user", _REPEAT + "\n\n" + previous))
         turn = AgentTurn(run_id="", messages=tuple(messages), instructions=COPY_RULES, tools=None,
                          model=model, effort=effort, response_schema=SCHEMA)
         for _ in range(2):
@@ -176,19 +218,28 @@ _REPEAT = ("None of the passages in the answer below stands in the papers as it 
            "copy every quote word for word from the text above, in its own language.")
 
 
-def _prompt(page: KbTopicPage, sources: Sequence[_Source], question: str) -> str:
-    topic = {"title": page.topic.title, "asked": page.topic.ask, "dossier": [
-        {"kind": note.kind, "text": note.text, "work_ids": [paper.work_id for paper in note.papers]}
-        for note in page.notes]}
-    parts = [untrusted_block("topic", json.dumps(topic, ensure_ascii=False, indent=1))]
-    for source in sources:
-        what = "full text" if source.full else "abstract only" if source.text else "only the title is known"
-        parts.append(untrusted_block(
-            "paper", f"work_id: {source.ref.work_id}\ntitle: {source.ref.title}\nread: {what}\n\n"
-                     f"{source.text}"))
-    if not sources:
-        parts.append("This topic has no papers yet.")
-    return "\n\n".join([*parts, "The question:\n" + question])
+def _prompt(
+    page: KbTopicPage, sources: Sequence[_Source], question: str,
+) -> tuple[str, dict[str, set[str]]]:
+    papers = [source.block() for source in sources] or ["This topic has no papers yet."]
+    rest = "\n\n" + "\n\n".join([*papers, "The question:\n" + question])
+    # Keep whole dossier entries and check quotes only against entries that actually went to the copy.
+    dossier: list[dict[str, object]] = []
+    topic = {"title": page.topic.title, "asked": page.topic.ask, "dossier": dossier}
+    retry = len(_REPEAT + "\n\n" + untrusted_block("previous answer", "")) + REPEAT_CHARS
+    room = REQUEST_CHARS - len(COPY_RULES) - len(json.dumps(SCHEMA)) - retry - len(rest)
+    room -= len(untrusted_block("topic", json.dumps(topic, ensure_ascii=False)))
+    kept: dict[str, set[str]] = {}
+    for note in page.notes:
+        ids = [paper.work_id for paper in note.papers]
+        line: dict[str, object] = {"kind": note.kind, "text": note.text, "work_ids": ids}
+        size = len(json.dumps(line, ensure_ascii=False)) + 2
+        if size > room:
+            break
+        dossier.append(line)
+        kept.setdefault(note.text, set()).update(ids)
+        room -= size
+    return untrusted_block("topic", json.dumps(topic, ensure_ascii=False)) + rest, kept
 
 
 def _checked(said: _Said, sources: Sequence[_Source], notes: dict[str, set[str]]) -> KbCallAnswer:
@@ -200,13 +251,14 @@ def _checked(said: _Said, sources: Sequence[_Source], notes: dict[str, set[str]]
         if source is None:
             continue
         kept = [text for text, work_ids in notes.items() if item.work_id in work_ids]
-        found = any(quote_status(item.quote, text) == "matched" for text in (source.text, *kept))
+        passages = (source.text, source.ending, *kept)
+        found = any(quote_status(item.quote, text, strict=True) == "matched" for text in passages if text)
         statements.append(KbCallStatement(text=item.text.strip(), paper=source.ref, quote=item.quote.strip(),
                                           checked=found))
     used = {statement.paper.work_id for statement in statements}
     return KbCallAnswer(
         from_papers=[one for one in statements if one.checked] or statements,
         conclusion=said.conclusion.strip(), missing=said.missing.strip(),
-        read=[KbCallRead(paper=source.ref, full_text=source.full) for source in sources
-              if source.full or source.ref.work_id in used],
+        read=[KbCallRead(paper=source.ref, full_text=source.full, part=bool(source.omitted))
+              for source in sources if source.full or source.omitted or source.ref.work_id in used],
     )

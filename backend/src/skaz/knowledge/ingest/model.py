@@ -68,6 +68,21 @@ class MatchChoiceOut(_Model):
 class MatchOut(_Model):
     choices: list[MatchChoiceOut]
 
+    @field_validator("choices", mode="before")
+    @classmethod
+    def _readable(cls, choices: Any) -> Any:
+        if not isinstance(choices, list):
+            return choices
+        kept = []
+        for choice in choices:
+            if isinstance(choice, dict) and any(isinstance(choice.get(k), bool) for k in ("item", "choice")):
+                continue
+            try:
+                kept.append(MatchChoiceOut.model_validate(choice))
+            except ValidationError:
+                continue  # the matching step retries only the missing items
+        return kept
+
 
 def _json(text: str) -> Any:
     stripped = text.strip()

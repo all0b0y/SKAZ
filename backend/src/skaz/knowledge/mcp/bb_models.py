@@ -5,7 +5,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, Base64Bytes, BaseModel, ConfigDict, Field, model_validator
 
-from ..api.schemas_chats import KbDiscussFinding, KbMessageInput, KbSend
+from ..api.schemas_chats import KbDiscussFinding, KbMessageInput, KbQuote, KbSend
 from ..api.schemas_search import KbChatSearchRulesUpdate
 from ..store.database import MAX_DB_INT
 
@@ -81,7 +81,7 @@ class BbBind(BbThread):
     parent_chat_id: Identifier | None = None
     expected_parent_scope_revision: Revision | None = None
     expected_library_id: Identifier | None = None
-    effort: str | None = Field(default=None, max_length=80)
+    effort: str | None = Field(default=None, max_length=50)
     continuation: bool = False
     continuation_version: str | None = Field(default=None, max_length=256)
     include_history: bool = False
@@ -168,6 +168,16 @@ class _Context(_Input):
     available_tokens: int | None = Field(default=None, strict=True, ge=0, le=100_000_000)
     chat_context: list[BbContextChat] = Field(default_factory=list, max_length=50)
 
+    @property
+    def context_budget(self) -> int:
+        """Available input bytes, including the question and any late profile release."""
+        free = self.available_tokens if self.available_tokens is not None else 128_000
+        return free - min(16_384, (free + 1) // 2)
+
+    def context_room(self, question: str) -> int:
+        """A conservative byte estimate limits excerpts, never the user's own words."""
+        return max(0, self.context_budget - len(question.encode()))
+
     @model_validator(mode="after")
     def bounded_context(self) -> _Context:
         if sum(len(item.text) for chat in self.chat_context for item in chat.messages) > 2_000_000:
@@ -180,6 +190,15 @@ class _Context(_Input):
 class BbSourceInput(KbSend):
     reader_anchor: str | None = Field(default=None, max_length=24_000)
     sources_revision: Revision | None = None
+
+    def pinned_bytes(self) -> int:
+        size = sum(len(quote.text.encode()) for quote in self.quotes)
+        if self.selection:
+            if self.selection.kind == "text":
+                size += len(self.selection.text.encode())
+            else:
+                size += sum(len(item.label.encode()) for item in self.selection.items)
+        return size
 
     @model_validator(mode="before")
     @classmethod
@@ -230,9 +249,19 @@ class BbCompose(BbThread, _Context):
     answer: BbAnswerText | None = None
     plan_change: bool = Field(default=False, strict=True)
     defer_profile: bool = Field(default=False, strict=True)
+    context_reset: bool = Field(default=False, strict=True)
+
+    @property
+    def holds_profile(self) -> bool:
+        return self.defer_profile and bool(self.request_id) and not self.plan_change
 
 
 class BbMessage(BbAnswerText):
+    text: str = Field(max_length=200_000)
+    state: Literal["done", "interrupted", "cancelled", "failed"] = "done"
+    quotes: list[KbQuote] = Field(default_factory=list, max_length=50)
+    files: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(
+        default_factory=list, max_length=50)
     role: Literal["user", "assistant"]
     reply_to: MessageId | None = None
     created_at: AwareDatetime | None = None
@@ -243,12 +272,18 @@ class BbTranscript(BbThread):
 
     @model_validator(mode="after")
     def bounded_ordered_messages(self) -> BbTranscript:
-        if sum(len(message.text) for message in self.messages) > 2_000_000:
+        if sum(len(msg.text) + sum(len(q.text) for q in msg.quotes) + sum(map(len, msg.files))
+               for msg in self.messages) > 2_000_000:
             raise ValueError("The transcript exceeds the projection limit.")
         ids: set[str] = set()
         questions: set[str] = set()
         for message in self.messages:
-            if message.message_id in ids or not message.text.strip():
+            if message.role == "assistant" and (message.quotes or message.files):
+                raise ValueError("Only a question can have attachments.")
+            if message.role == "user" and message.state != "done":
+                raise ValueError("Only answers can be interrupted.")
+            if message.message_id in ids or (not message.text.strip() and not message.files
+                                             and not message.quotes and message.state == "done"):
                 raise ValueError("The transcript includes a duplicate or empty message.")
             if message.reply_to is not None and (
                 message.role != "assistant" or message.reply_to not in questions
@@ -318,4 +353,4 @@ class BbSyncChat(_Input):
     title: str | None = Field(default=None, max_length=400)
     configure: bool = False
     model: str | None = Field(default=None, max_length=200)
-    effort: str | None = Field(default=None, max_length=80)
+    effort: str | None = Field(default=None, max_length=50)

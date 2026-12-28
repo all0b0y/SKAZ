@@ -14,6 +14,7 @@ import pytest
 from fastapi import FastAPI
 from PIL import Image
 
+from skaz.knowledge.extensions.credentials import Redactor
 from skaz.knowledge.extensions.tools import Call, attach_bb
 from skaz.knowledge.ingest.drafts import ConceptDraft
 from skaz.knowledge.ingest.matching import ConceptNames, find_candidates
@@ -87,6 +88,8 @@ async def test_attach_bb_decodes_text_files_and_keeps_binary_metadata(
         async def tools(self) -> list[dict[str, Any]]:
             return [tool_spec]
 
+        redact = Redactor()
+
         rpc = AsyncMock(return_value={
             "content": [
                 {
@@ -108,11 +111,13 @@ async def test_attach_bb_decodes_text_files_and_keeps_binary_metadata(
     monkeypatch.setattr(runtime.kb_extensions.transport, "session", _fake_session)
 
     class _FakeBroker:
+        store = type("S", (), {"mcp_uncertain": staticmethod(lambda *_: False)})
+
         async def request(self, *_args: Any, **_kwargs: Any) -> Any:
             return type("V", (), {
                 "status": "allowed",
                 "reason": None,
-                "permission": type("P", (), {"id": "perm-1"})(),
+                "permission": type("P", (), {"id": "perm-1", "preview": {}})(),
             })()
 
         async def settle(self, *_args: Any, **_kwargs: Any) -> None:

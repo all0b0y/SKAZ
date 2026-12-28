@@ -98,9 +98,11 @@ class ExploreService(Protocol):
 
 
 class NoveltyChecker(Protocol):
-    """Theses against the wiki, in batches; one model call per batch, the budget is the caller's."""
+    """One result per work in input order, empty if still unanswered after retry. The caller charges once."""
 
-    async def check(self, works: Sequence[KbScienceWork]) -> Sequence[Sequence[KbThesis]]: ...
+    async def check(
+        self, works: Sequence[KbScienceWork], about: str = "",
+    ) -> Sequence[Sequence[KbThesis]]: ...
 
 
 class JobStore(Protocol):

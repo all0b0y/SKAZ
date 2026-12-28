@@ -38,11 +38,12 @@ def count_deleted(kb: KnowledgeService) -> None:
 def wiki_quality(kb: KnowledgeService) -> WikiQuality:
     with kb.db.read() as connection:
         sums = ", ".join(f"COALESCE(SUM(json_extract(counters, '$.{name}')), 0)" for name in _COUNTERS)
-        # A material that was retried or refreshed is counted once, by its last finished job.
+        # A material that was retried or refreshed is counted once, by its last finished full build.
         checked = connection.execute(
             f"SELECT {sums} FROM ingest_jobs WHERE job_id IN (SELECT id FROM ("
             "SELECT j.id, max(j.created_at || printf('%012d', j.rowid)) FROM jobs j "
-            "WHERE j.kind IN ('ingest', 'refresh') AND j.state = 'done' "
+            "JOIN ingest_jobs i ON i.job_id = j.id "
+            "WHERE j.kind IN ('ingest', 'refresh') AND j.state = 'done' AND i.scope = 'full' "
             "GROUP BY coalesce(j.target_id, j.id)))").fetchone()
         concepts = connection.execute("SELECT COUNT(*) FROM pages WHERE kind = 'concept'").fetchone()[0]
         single = connection.execute(

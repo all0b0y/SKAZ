@@ -186,10 +186,10 @@ class FileSecretStore:
 
     # -- SecretStore -------------------------------------------------------
 
-    def stored_values(self) -> dict[str, str]:
+    def stored_values(self, *, strict: bool = False) -> dict[str, str]:
         """Never migrate ambient development/CI environment variables into the vault."""
         with _VAULT_LOCK:
-            return self._read_all()
+            return self._read_all(writing=strict)
 
     def use_accounts(self, aliases: dict[str, str]) -> None:
         with _VAULT_LOCK:

@@ -108,7 +108,7 @@ async def test_live_loopback_bb_authorization(
         before = len(first), len(second)
         old = {r["id"] for r in (await client.get(path, headers=MAIN)).json()["interactions"]}
         message = {"name": "skaz_mcp_call", "arguments": {
-            "connection_id": ident, "tool": operation, "arguments": {"title": TITLE},
+            "connection_id": ident, "tool": operation, "arguments": {"title": TITLE}, "again": True,
         }}
         job = asyncio.create_task(
             _mcp(client, tokens[target["chat_id"]], target["thread_id"], "tools/call", message)

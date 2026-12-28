@@ -5,7 +5,7 @@ import { Icon, report } from '../core'
 import { isElement } from '../shared/dom'
 import type { KbQuestionPart } from '../types'
 
-export type FollowUp = (answer: string) => Promise<void>
+export type FollowUp = (answer: string, requestId?: string) => Promise<void>
 
 export function ClosedQuestion({ part, who, send }: {
   part: Omit<KbQuestionPart, 'engine'>; who: string; send?: FollowUp

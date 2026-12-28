@@ -212,7 +212,7 @@ async def test_bb_counts_dispatched_instructions_not_queued_turns_or_grant_retri
         response = await _control(env.client, "activate", {**request, "dispatch_message_id": "turn-two"})
         assert response.status_code == 200, response.text
     excerpt = data_size(second, "The user has this material open next to the chat:")
-    materials = 2 * recording + excerpt + (2 if recording else 0)
+    materials = 2 * recording + excerpt
     expected = {"materials": materials, "skills": total + len(second) - materials}
     assert await counts(env, chat_id) == expected
     await prepare("turn-one")

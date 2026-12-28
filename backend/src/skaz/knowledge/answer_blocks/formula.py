@@ -50,7 +50,7 @@ def build(data: dict[str, Any], items: Items) -> KbFormulaBlock:
 
 
 def markdown(block: KbFormulaBlock, refs: md.Refs) -> list[str]:
-    return [*md.title(block.title), md.line(block.tex), "",
+    return [*md.title(block.title), f"$${block.tex}$$", "",
             *(f"- **{md.text(entry.symbol)}** — {md.text(entry.text)}{refs.of(entry)}"
               for entry in block.symbols)]
 

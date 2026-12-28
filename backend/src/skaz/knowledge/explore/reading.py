@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any, Protocol, cast
@@ -22,6 +21,7 @@ from ..errors import KnowledgeError
 from ..freshness.store import FreshnessStore
 from ..library.library import INBOX_ID
 from ..markdown.source import Origin
+from ..science.fulltext import is_real_abstract as is_real_abstract
 from ..science.protocols import (
     ScienceClient,
     ScienceConsentRequired,
@@ -40,21 +40,6 @@ from .rules import work_urls
 from .store import ExploreStore
 
 FULL_TEXT_KINDS = frozenset({"tei", "arxiv_html", "open_page"})
-#: A stub abstract some sources send in place of a real one («Research article: <title>»).
-_STUB_PREFIXES = ("research article:", "preprint:", "article:")
-_SUBSTANTIVE = re.compile(
-    r"\b(we|our|this (?:paper|study|work|article)|propos\w*|present\w*|investigat\w*|"
-    r"evaluat\w*|demonstrat\w*|results? (?:show|suggest|indicate)|experiment\w*)\b", re.IGNORECASE,
-)
-
-
-def is_real_abstract(abstract: str | None, title: str | None = None) -> bool:
-    text = (abstract or "").strip()
-    if len(text) < 80 or text.lower().startswith(_STUB_PREFIXES):
-        return False
-    if title and text.lower() == title.strip().lower():
-        return False
-    return not ("proceedings of " in text.lower() and not _SUBSTANTIVE.search(text))
 
 
 class Chats(Protocol):

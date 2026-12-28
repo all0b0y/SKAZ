@@ -32,6 +32,18 @@ export function planMessage(changes: ReadonlyArray<PlanChange>): string {
   }), end].join('\n');
 }
 
+interface PlanQuestion { text: string; note?: string }
+
+/** Split only for presentation. Dispatch and receipt checks use the original bytes. */
+export function planQuestion(text: string): PlanQuestion {
+  if (!text.startsWith(prefix + '\n')) {return {text};}
+  const boundary = text.indexOf('\n\n');
+  if (boundary < 0) {return {text};}
+  const note = planChangeNote(text.slice(0, boundary));
+  const question = text.slice(boundary + 2);
+  return note && question.trim() ? {text: question, note} : {text};
+}
+
 /** Only a structured request with the complete envelope becomes a trace step. */
 export function planChangeNote(text: string): string | undefined {
   if (!text.startsWith(prefix + '\n') || !text.endsWith('\n' + end)) { return undefined; }

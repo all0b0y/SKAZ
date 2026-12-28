@@ -6,7 +6,7 @@ import type { Item } from './references'
 
 export type FileState = {kind: ChatFile['kind']; size: number; state: 'loading' | 'ready' | 'failed'; reason?: string}
 const AT_ONCE = 3
-const PICTURE = /\.(?:png|jpe?g|webp|heic|heif|gif|bmp|tiff?)$/i
+export const PICTURE = /\.(?:png|jpe?g|webp|heic|heif|gif|bmp|tiff?)$/i
 // A message shows its files at once. Their names come back from the library a moment later.
 const names = new Map<string, string>()
 export const fileName = (id: string) => names.get(id)
@@ -62,8 +62,19 @@ const pictures = new Map<string, Promise<string | null>>()
 export function filePicture(id: string) {
   const known = pictures.get(id)
   if (known) {return known}
-  const next = (api.chatFiles?.picture(id) ?? Promise.resolve(null)).then(bytes =>
-    bytes && URL.createObjectURL(new Blob([bytes.slice()], {type:'image/png'}))).catch(() => null)
+  if (!api.chatFiles) {return Promise.resolve(null)}
+  const next: Promise<string | null> = api.chatFiles.picture(id).then(bytes =>
+    bytes && URL.createObjectURL(new Blob([bytes.slice()], {type:'image/png'}))).catch(() => {
+    if (pictures.get(id) === next) {pictures.delete(id)}
+    return null
+  })
   pictures.set(id, next)
+  if (pictures.size > 128) {
+    const oldest = pictures.keys().next().value
+    if (oldest) {
+      void pictures.get(oldest)?.then(url => {if (url) {URL.revokeObjectURL(url)}})
+      pictures.delete(oldest)
+    }
+  }
   return next
 }

@@ -36,6 +36,21 @@ function device(file:string,args:Array<string>,options:Launch,receive:SignInTask
 
 function literal(value:string) {return "'" + value.replaceAll("'", String.raw`'\''`) + "'";}
 
+async function stopLogin(dir: string) {
+  // Close the launch race too: a script which has not published its group
+  // yet will see this marker (or a removed directory) before exec.
+  await writeFile(join(dir, 'cancelled'), '', { mode: 0o600 });
+  const group = Number(await readFile(join(dir,'group'),'utf8').catch(() => undefined));
+  if (!Number.isSafeInteger(group) || group <= 1 || await readFile(join(dir,'status'),'utf8').catch(() => undefined)) {return;}
+  try {
+    process.kill(-group,'SIGTERM');
+    await delay(250);
+    process.kill(-group,'SIGKILL');
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) {throw error;}
+  }
+}
+
 // Run only the same pinned argv after an explicit fallback click. A private
 // completion marker contains an exit status, never the terminal's contents.
 async function terminal(file:string,args:Array<string>,options:Launch) {
@@ -52,8 +67,20 @@ async function terminal(file:string,args:Array<string>,options:Launch) {
     const script=join(dir,'Sign in.command');
     const result=join(dir,'status');
     const command=['/usr/bin/env','-i',...Object.entries(env).map(([name,value])=>name+'='+value),file,...args];
+    // With a tty, give the login its own foreground job (including CLI children).
+    // A detached, non-interactive launcher already owns a process group. Never
+    // signal the terminal's parent, or use a pid supplied by a login program.
+    const group=join(dir,'group');
+    const launch=command.map(literal).join(' ');
+    const begin = 'echo $$ > '+literal(group)+' && [ -d '+literal(dir)+' ] && [ ! -e '+literal(join(dir,'cancelled'))+' ] || exit 1';
     await writeFile(script,['#!/bin/sh','umask 077','cd '+literal(cwd)+' || exit 1',
-      command.map(literal).join(' '),'echo "$?" > '+literal(result),''].join('\n'),{mode:0o700,flag:'wx'});
+      'if [ -t 0 ]; then',
+      '  set -m',
+      '  /bin/sh -c '+literal(begin+'; exec '+launch),
+      'else',
+      '  '+begin,
+      '  '+launch,
+      'fi','echo "$?" > '+literal(result),''].join('\n'),{mode:0o700,flag:'wx'});
     if (process.platform==='darwin') {
       await run('/usr/bin/open',['-a','Terminal',script],{signal,timeout:10_000});
     } else {
@@ -69,7 +96,11 @@ async function terminal(file:string,args:Array<string>,options:Launch) {
       await delay(750,undefined,{signal});
     }
     return false;
-  } finally {await rm(dir,{recursive:true,force:true});}
+  } finally {
+    try {
+      if (signal.aborted) {await stopLogin(dir);}
+    } finally {await rm(dir,{recursive:true,force:true});}
+  }
 }
 
 export async function signInProcess(task:SignInTask,profile:string,cwd:string) {

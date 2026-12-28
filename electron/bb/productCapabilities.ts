@@ -1,9 +1,10 @@
-import type { BbMcpAction, BbMcpFile, BbProductInteraction, BbSetupCard, BbTestPlan, BbWikiCard } from '../../frontend/src/api/bbCapabilities';
+import type { BbMcpAction, BbMcpFile, BbProductInteraction, BbProductPage, BbSearchRules, BbSetupCard, BbTestPlan, BbWikiCard } from '../../frontend/src/api/bbCapabilities';
 import type { KbWebLink, KbWebSearchPart } from '../../frontend/src/api/kb/types.gen';
 import type { BbBootstrap, BbSession } from './bootstrap';
 import type { BbBackend } from './backend';
 import { saveMcpFile, saveWorkspaceArtifact } from './artifacts';
 import { count, record, text } from './capabilityValues';
+import { requestId as sendId } from './chatPolicy';
 import { createBbCapabilities, parseBbCapabilityRequest, question, setupField } from './interactions';
 import type { BbCapabilityBinding } from './interactions';
 
@@ -55,6 +56,46 @@ function searchLink(value: unknown): Array<KbWebLink> {
   return [{ url, title: text(link?.title) ?? url, site: parsed.hostname }];
 }
 
+// Search rules use normalized host names, never URLs or text supplied by a page.
+function site(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 253) {return false;}
+  const labels = value.split('.');
+  return labels.length > 1 && !/^\d+$/u.test(labels.at(-1) ?? '')
+    && labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu.test(label));
+}
+
+function sites(value: unknown): value is Array<string> {
+  return Array.isArray(value) && value.every(site);
+}
+
+function searchRules(value: unknown): BbSearchRules | undefined {
+  const rule = record(value);
+  if (!rule || !sites(rule.never) || !sites(rule.only) || !sites(rule.prefer)
+    || (rule.origin !== 'settings' && rule.origin !== 'chat')
+    || typeof rule.everywhere_once !== 'boolean' || typeof rule.only_empty !== 'boolean') {return;}
+  const { never, only, prefer, origin, everywhere_once, only_empty } = rule;
+  return { never, only, prefer, origin, everywhere_once, only_empty };
+}
+
+function hiddenSites(value: unknown) {
+  if (!Array.isArray(value)) {return;}
+  const hidden: Array<{site: string; count: number}> = [];
+  let total = 0;
+  for (const entry of value) {
+    const item = record(entry);
+    const n = count(item?.count);
+    if (!site(item?.site) || !n || !Number.isSafeInteger(total + n)) {return;}
+    total += n;
+    hidden.push({site: item.site, count: n});
+  }
+  return hidden;
+}
+
+function paragraph(value: unknown) {
+  const words = text(value, 8000);
+  return words && (words.length <= 4000 || Array.from(words).length <= 4000) ? words : null;
+}
+
 function wikiCard(value: unknown): BbWikiCard | null {
   const card = record(value);
   const action = card?.action;
@@ -62,11 +103,14 @@ function wikiCard(value: unknown): BbWikiCard | null {
   const changes = Array.isArray(card?.changes) ? card.changes : [];
   return { action, newTitle: text(card?.newTitle), linkingPages: typeof card?.linkingPages === 'number' ? card.linkingPages : 0,
     more: typeof card?.more === 'number' ? card.more : 0,
-    changes: changes.slice(0, 20).flatMap((candidate): BbWikiCard['changes'] => {
+    changes: changes.slice(0, 50).flatMap((candidate): BbWikiCard['changes'] => {
       const change = record(candidate);
       const op = change?.op;
+      const citationsBefore = count(change?.citations_before);
+      const citationsAfter = count(change?.citations_after);
       return op === 'add' || op === 'replace' || op === 'remove'
-        ? [{ op, before: text(change?.before, 2048), after: text(change?.after, 2048) }] : [];
+        ? [{ op, before: paragraph(change?.before), after: paragraph(change?.after),
+          ...(citationsBefore !== null && citationsAfter !== null && { citationsBefore, citationsAfter }) }] : [];
     }) };
 }
 
@@ -224,6 +268,10 @@ function productRows(value: unknown): Array<BbProductInteraction> {
       const call = text(search?.callId, 128);
       if (call && !entry.webSearch.browser && !entry.webSearch.science && /^[A-Za-z0-9_.:-]+$/u.test(call)) {entry.webSearch.call_id = call;}
       if (Array.isArray(search?.links)) { entry.webSearch.links = search.links.flatMap(searchLink); }
+      const rules = searchRules(search?.rules);
+      const hidden = hiddenSites(search?.hidden);
+      if (rules) {entry.webSearch.rules = rules;}
+      if (hidden) {entry.webSearch.hidden = hidden;}
     }
     return [entry];
   });
@@ -239,16 +287,26 @@ export function createProductBbCapabilities({ bootstrap, backend }: {
     const input = parseBbCapabilityRequest(raw);
     const session = bootstrap.getSession();
     if (!session) {throw new Error('SKAZ agents are unavailable.');}
-    const loadProduct = async (chatId: string, target?: string) => {
+    let consent = false;
+    const loadProduct = async (chatId: string, since?: number, target?: string): Promise<BbProductPage> => {
       const rows = new Map<string, BbProductInteraction>();
       let offset = 0;
+      let cursor: number | null = null;
       for (;;) {
         assertSession(bootstrap, session);
-        const route = ROOT + '/product/' + chatId + (offset ? '?offset=' + offset : '');
+        const query = offset ? '?offset=' + offset : since === undefined ? '' : '?since=' + since;
+        const route = ROOT + '/product/' + chatId + query;
         const page = record(await backend.request<unknown>('GET', route));
         assertSession(bootstrap, session);
+        if (!offset) {cursor = count(page?.cursor);}
+        const partial = page?.partial === true;
+        if (partial && (since === undefined || offset || page?.nextOffset)) {
+          throw new Error('Invalid SKAZ history page.');
+        }
         for (const row of productRows(page)) { rows.set(row.id, row); }
-        if ((target && rows.has(target)) || !page?.nextOffset) { return [...rows.values()]; }
+        if ((target && rows.has(target)) || !page?.nextOffset) {
+          return { interactions: [...rows.values()], ...(cursor !== null && {cursor}), ...(partial && {partial}) };
+        }
         if (page.nextOffset !== offset + 100) { throw new Error('Invalid SKAZ history page.'); }
         offset += 100;
       }
@@ -303,7 +361,11 @@ export function createProductBbCapabilities({ bootstrap, backend }: {
         answer: async ({ chatId, interactionId, text: reply, optionIndex }) => {
           assertSession(bootstrap, session);
           // Use the trusted record and its current state, never a purpose claimed by the renderer.
-          const current = (await loadProduct(chatId, interactionId)).find(row => row.id === interactionId);
+          const read = async () => (await loadProduct(chatId, undefined, interactionId)).interactions.find(row => row.id === interactionId);
+          const current = await read();
+          if (current?.kind === 'question' && current.purpose !== 'study_consent' && current.status === 'cancelled' && reply) {
+            return {kind: 'message', text: reply};
+          }
           if (current?.kind !== 'question' || current.status !== 'pending') {
             throw new Error('This question has expired.');
           }
@@ -311,25 +373,35 @@ export function createProductBbCapabilities({ bootstrap, backend }: {
             if (current.late || reply !== undefined || (optionIndex !== 0 && optionIndex !== 1)) {
               throw new Error('Choose one of the two consent buttons.');
             }
-            const ids = submitted.get(session) ?? new Set<string>();
-            const key = chatId + ':' + interactionId;
-            if (ids.has(key)) {throw new Error('This consent has already been submitted.');}
-            ids.add(key);
-            submitted.set(session, ids);
+            consent = true;
           }
           assertSession(bootstrap, session);
           const body = optionIndex === undefined ? { text: reply } : { option_index: optionIndex };
-          const result = record(await backend.request<unknown>('POST',
-            ROOT + '/product/' + chatId + '/' + interactionId + '/answer', body));
+          let response: unknown;
+          try {
+            response = await backend.request<unknown>('POST', ROOT + '/product/' + chatId + '/' + interactionId + '/answer', body);
+          } catch (error) {
+            // A transport failure is ambiguous. Only a confirmed cancellation
+            // after a rejected POST lets us forward the user's words instead.
+            if (!consent && reply && record(error)?.status === 409) {
+              const latest = await read();
+              if (latest?.kind === 'question' && latest.purpose !== 'study_consent' && latest.status === 'cancelled') {
+                return {kind: 'message', text: reply};
+              }
+            }
+            throw error;
+          }
           assertSession(bootstrap, session);
+          const result = record(response);
           if (result?.kind === 'ok') { return { kind: 'ok' }; }
           const message = text(result?.text, 10_100);
           if (current.purpose !== 'study_consent' && result?.kind === 'message' && message) {
-            return { kind: 'message', text: message };
+            const requestId = text(result.request_id, 36)?.toLowerCase();
+            return { kind: 'message', text: message, ...(requestId && sendId.test(requestId) && {requestId}) };
           }
           throw new Error('The question could not be answered.');
         },
-        list: (chatId) => loadProduct(chatId),
+        list: loadProduct,
         connectionName: async (id) => {
           assertSession(bootstrap, session);
           const result = record(await backend.request('GET', ROOT + '/connections/' + id));
@@ -349,6 +421,21 @@ export function createProductBbCapabilities({ bootstrap, backend }: {
         },
       },
     });
-    return await call(input);
+    if (input.op !== 'product.answer') {return call(input);}
+    // Claim the click before the asynchronous binding and question reads.
+    // Their replies may arrive after the first POST has already failed.
+    const key = JSON.stringify([input.chatId, input.interactionId]);
+    const ids = submitted.get(session) ?? new Set<string>();
+    if (ids.has(key)) {throw new Error('This consent has already been submitted.');}
+    ids.add(key);
+    submitted.set(session, ids);
+    try {
+      const result = await call(input);
+      if (!consent) {ids.delete(key);}
+      return result;
+    } catch (error) {
+      ids.delete(key);
+      throw error;
+    }
   };
 }

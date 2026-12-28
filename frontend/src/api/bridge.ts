@@ -170,7 +170,7 @@ export interface ChatFilesApi {
 }
 
 export interface BridgeApi {
-  bbWatch?(chatId: string | null): Promise<void>;
+  bbWatch?(chatId: string | null, seen?: number): Promise<void>;
   onBbChanged?(receive: (chatId: string, text?: BbLiveAssistantText) => void): () => void;
   bbExportItems?(request: KbExportItemsRequest): Promise<KbExportItemsResult>;
   bbStatus?(): Promise<BbStatus>;

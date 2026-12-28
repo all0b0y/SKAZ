@@ -38,8 +38,9 @@ export function Attach({ anchor, close, refs, choose }: Props) {
   }
   const take = (files: Array<File>) => {
     if (!files.length) {return}
+    const draftKey = anchor.closest<HTMLElement>('.cmp[data-draft-key]')?.dataset.draftKey
     close()
-    window.dispatchEvent(new CustomEvent('paper:attach-files', { detail:{ files } }))
+    window.dispatchEvent(new CustomEvent('paper:attach-files', { detail:{ files, draftKey } }))
   }
   return <Popover anchor={anchor} side="top" className="a9w" label="Add to the message" onClose={close}>
     <div ref={pop} className="a9" data-tab={tab}>

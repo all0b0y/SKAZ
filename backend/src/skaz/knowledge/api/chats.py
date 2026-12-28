@@ -243,6 +243,11 @@ class Presenter:
         if isinstance(part, TextOnlyPart):
             return KbMessagePart(KbTextOnlyPart(type="text_only", label=part.label))
         if isinstance(part, CitePart):
+            if part.quote_status == "out_of_focus":
+                ref = KbCitation(material_id=part.material_id, seg=part.seg, available=False,
+                                 material_title=None, start_ms=None, end_ms=None, page=None,
+                                 quote_status="out_of_focus", claim_status="unverified")
+                return KbMessagePart(KbCitePart(type="cite", citation=ref))
             ref = self.citation(part.material_id, part.seg, part.quote)
             if part.quote_status:
                 ref.quote_status = part.quote_status if ref.available else "unavailable"

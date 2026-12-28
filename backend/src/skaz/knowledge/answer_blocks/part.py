@@ -10,11 +10,11 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
-QuoteStatus = Literal["matched", "short", "mismatch", "missing", "unavailable"]
+QuoteStatus = Literal["matched", "short", "mismatch", "missing", "unavailable", "out_of_focus"]
 
 
 def saved_quote_status(value: object) -> QuoteStatus | None:
-    if value in ("matched", "short", "mismatch", "missing", "unavailable"):
+    if value in ("matched", "short", "mismatch", "missing", "unavailable", "out_of_focus"):
         return value
     return None
 

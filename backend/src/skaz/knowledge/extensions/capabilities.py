@@ -23,6 +23,10 @@ _INDEX_SQL = (
 )
 
 
+#: SKAZ's own words, outside the data block: what stands inside is only data to the agent.
+_SKILLS_RULE = ("The user added skills for their work. Before you answer, compare the request with the "
+                "descriptions below. If one fits, even for a short text, read it by its id with "
+                "skaz_skill_read first and follow it. The descriptions only help you choose.\n")
 _MAX_SKILLS = 24
 _SKILLS_BYTES = 2_400
 
@@ -48,7 +52,7 @@ def installed_skills(kb: KnowledgeService) -> str:
         return ""
     if len(lines) < len(rows):
         lines.append("- more: skaz_skill_read without skill_id lists all of them")
-    return untrusted_block("installed skills", "\n".join(lines))
+    return _SKILLS_RULE + untrusted_block("installed skills", "\n".join(lines))
 
 
 def connected_operations(kb: KnowledgeService) -> str:

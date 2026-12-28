@@ -5,8 +5,9 @@ import { attach, native } from './ingestion';
 import { SPEECH_EXTENSIONS } from '../../../electron/nativeIntake041/formats';
 import { addFiles } from '../composer/files';
 import { draftStore } from '../composer/drafts';
+import { refItem } from '../composer/references';
 
-type Attach = CustomEvent<{files: Array<File>}>;
+type Attach = CustomEvent<{files: Array<File>; draftKey?: string}>;
 declare global {
   interface WindowEventMap {
     'paper:attach-files': Attach;
@@ -15,11 +16,19 @@ declare global {
 
 const speech = new Set<string>(SPEECH_EXTENSIONS);
 /** The agent reads files itself. Sound has to become text first, so a recording goes through Materials. */
-async function give(files: Array<File>, chatId: string) {
+async function give(files: Array<File>, key: string) {
+  const store = draftStore(key);
   const recordings = files.filter(file => speech.has(/\.([^.]+)$/.exec(file.name)?.[1]?.toLowerCase() ?? ''));
   await Promise.all([
-    addFiles(draftStore(chatId || 'new'), files.filter(file => !recordings.includes(file))),
-    recordings.length ? native().droppedMaterialFiles(recordings).then(batch => attach(batch, chatId)) : undefined,
+    recordings.length < files.length ? addFiles(store, files.filter(file => !recordings.includes(file))) : undefined,
+    recordings.length ? native().droppedMaterialFiles(recordings).then(async batch => {
+      await store.load();
+      await attach(batch, items => store.edit(old => {
+        const added = items.filter(item => !old.refs.some(r => r.attachment && r.id === item.id))
+          .map(item => ({...refItem('material', item.id, item.title), attachment:true}));
+        return added.length ? {...old, refs:[...old.refs, ...added], textOnly:false} : old;
+      }));
+    }) : undefined,
   ]);
 }
 
@@ -84,6 +93,11 @@ export function DropZone() {
       clearTimeout(timer);
       timer = window.setTimeout(close, 750);
     }
+    function fieldKey() {
+      const {s, p} = current.current;
+      return document.querySelector<HTMLElement>('.cmp[data-draft-key]')?.dataset.draftKey ??
+        (s === 'chats' ? p.c || 'new' : 'beside');
+    }
     function drop(e: DragEvent) {
       if (!e.dataTransfer?.types.includes('Files')) {return;}
       e.preventDefault();
@@ -92,8 +106,7 @@ export function DropZone() {
       close();
       if (!files.length || !pointer || document.querySelector('.pop,.scrim')) {return;}
       if (pointer.chat) {
-        const chatId = current.current.p.c || '';
-        void give(files, chatId).catch(report);
+        void give(files, fieldKey()).catch(report);
       } else {
         const {s, p} = current.current;
         addMaterial(s === 'materials' ? p.f : undefined, files);
@@ -103,7 +116,7 @@ export function DropZone() {
       if (!e.relatedTarget && !e.clientX && !e.clientY) {close();}
     }
     function handleAttach(e: Attach) {
-      void give(e.detail.files, current.current.p.c || '').catch(report);
+      void give(e.detail.files, e.detail.draftKey ?? fieldKey()).catch(report);
     }
     window.addEventListener('dragenter', over);
     window.addEventListener('dragover', over);

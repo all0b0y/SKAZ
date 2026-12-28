@@ -1,14 +1,16 @@
 import type { BbChatMessage } from '../../frontend/src/api/bbChat';
+import { planChangeNote, planQuestion } from '../../frontend/src/api/bbPlan';
 import type { KbFailure, KbMessage } from '../../frontend/src/api/kb/types.gen';
 import { shareableMessageText } from './chatContinuation';
 import { count, record, text } from './capabilityValues';
 import type { BbChatBinding, BbChatBindings } from './chatBindings';
 import type { BbChatSdk, ChatSdkPrompt, ChatSdkTimeline } from './chatSdk';
-import { assistantMessageId, chatFailure, timelineMessageIdentities } from './chatTimeline';
+import { assistantMessageId, chatFailure, flattened, timelineMessageIdentities } from './chatTimeline';
 import { aggregateLinks, filterEvidence, suppress } from './chatEvidence';
 import { localEvidence } from './materialActivity';
 
 interface Question {
+  planEdit?: boolean;
   /** The user or SKAZ asked the agent to compact its context. Not a message. */
   compaction?: boolean;
   receipt?: string;
@@ -89,6 +91,13 @@ export function isCompaction(input: unknown): boolean {
 
 type Lifecycle = Awaited<ReturnType<BbChatSdk['threads']['events']['list']>>;
 
+function planInput(input: unknown) {
+  if (!Array.isArray(input)) {return false;}
+  const visible = input.map(record).filter(part => part?.type === 'text' && part.visibility !== 'agent-only');
+  const body = visible[0]?.text;
+  return visible.length === 1 && typeof body === 'string' && !!planChangeNote(body);
+}
+
 // The SDK paginates rows independently from event sequences. Thousands of
 // token deltas may separate the first visible row from its original request.
 function needsPriorEvents(events:Lifecycle, threadId:string, turns:Set<string>, first:number) {
@@ -150,6 +159,11 @@ export async function readChatReceipts(threads: BbChatSdk['threads'], threadId: 
     beforeSeq = edge;
     if (i===11) {throw new Error('Incomplete chat event history');}
   }
+  // Some SDK versions keep the visible request only on the timeline, indexed
+  // by either the request or its acceptance. Never infer edits from agent text.
+  const edits = new Set(flattened(timeline.rows, 1500, undefined, threadId).flatMap(row =>
+    row.kind === 'conversation' && row.role === 'user' && row.initiator === 'user' && typeof row.text === 'string'
+      && planChangeNote(row.text) && typeof row.sourceSeqStart === 'number' ? [row.sourceSeqStart] : []));
   let current: Question | undefined;
   for (const event of events.sort((a,b) => (a.seq ?? 0) - (b.seq ?? 0))) {
     const seq = count(event.seq);
@@ -159,7 +173,8 @@ export async function readChatReceipts(threads: BbChatSdk['threads'], threadId: 
     if (event.type === 'client/turn/requested') {
       const nativeId = text(data?.requestId);
       current = { receipt: readReceipt(data?.input), evidence:readEvidence(data?.input), local:localEvidence(data?.input),
-        compaction: isCompaction(data?.input), seq, createdAt: stamp, model: text(record(data?.execution)?.model, 192) ?? undefined };
+        planEdit: edits.has(seq) || planInput(data?.input),
+        compaction: isCompaction(data?.input), seq, createdAt: stamp, model: text(record(data?.execution)?.model, 200) ?? undefined };
       questions.set(seq, current);
       if (nativeId) { byId.set(nativeId, current); }
       continue;
@@ -186,15 +201,18 @@ export async function readChatReceipts(threads: BbChatSdk['threads'], threadId: 
         question.turn = turn;
         question.accepted = seq;
         question.acceptedAt = stamp;
+        question.planEdit ||= edits.has(seq);
         accepted.set(seq, question);
-        turn.question ??= question;
-        if (turn.question !== question) {(turn.inputs ??= []).push(question);}
+        if (!turn.question || (turn.question.planEdit && !question.planEdit)) {turn.question = question;}
       }
     } else if (event.type === 'turn/started') {
       turn.started = stamp;
       const nativeId = text(data?.clientRequestId) ?? text(data?.requestId);
       const question = nativeId ? byId.get(nativeId) : undefined;
-      if (question) { question.turn = turn; turn.question = question; }
+      if (question) {
+        question.turn = turn;
+        if (!question.planEdit || !turn.question) {turn.question = question;}
+      }
     } else if (event.type === 'turn/completed') {
       turn.ended ??= stamp;
       const state = data?.status;
@@ -204,12 +222,18 @@ export async function readChatReceipts(threads: BbChatSdk['threads'], threadId: 
           outcomes.set(id, turn.terminal);
           if (state === 'failed') {
             const reason = record(data?.error)?.message;
-            failures.set(id, chatFailure(reason));
-            if (typeof reason === 'string') { turn.error = reason; }
+            // OpenCode can end a turn without a reason: the error row of the timeline names it then.
+            if (typeof reason === 'string') { failures.set(id, chatFailure(reason)); turn.error = reason; }
           }
         }
       }
     }
+  }
+  // Resolve the original input before placing boundaries. BB may record
+  // a steer before the turn's start. A plan edit has no /compose input.
+  for (const question of accepted.values()) {
+    const turn = question.turn;
+    if (turn && !question.planEdit && question !== turn.question) {(turn.inputs ??= []).push(question);}
   }
   for (const question of questions.values()) {
     if (question.stopped && question.turn?.question === question) {
@@ -229,12 +253,22 @@ export async function readChatReceipts(threads: BbChatSdk['threads'], threadId: 
 
 export type ChatReceipts = Awaited<ReturnType<typeof readChatReceipts>>;
 
+export class ReceiptReadError extends Error {}
+
+function refused(error: unknown) {
+  const code = record(error)?.code;
+  return record(error)?.status === 403 || code === 'BB_SCOPE_CHANGED' || code === 'BB_SOURCES_CHANGED'
+    || code === 'BB_RECEIPT_CANCELLED' || code === 'BB_RECEIPT_ALREADY_USED';
+}
+
 export async function applyChatReceipts(page: ChatReceipts | undefined, messages: Array<BbChatMessage>, binding: BbChatBinding,
   api: BbChatBindings, current: () => void, notifyCompleted: boolean, raw = false) {
   const requested = new Set<string>();
   const evidence = new Map<string,string>();
   const originalQuestions = new Map<string,string>();
   const withheld = new Set<string>();
+  const unreadable = new Set<string>();
+  let retry = !page && !!api.inputs;
   const changed = new Set<string>();
   const studyByTurn = new Map<string, Array<string>>();
   const prompts = new Map<Question, BbChatMessage>();
@@ -251,7 +285,7 @@ export async function applyChatReceipts(page: ChatReceipts | undefined, messages
       if (question.receipt) { message.bbRequestId = question.receipt; requested.add(question.receipt); }
     }
     if (message.bbAssistant) {
-      if (api.inputs && !page) {suppress(message);continue;}
+      if (api.inputs && !page) {suppress(message, false);continue;}
       const { turnId, inputSeq } = message.bbAssistant;
       const turn = page?.turns.get(turnId);
       if (!turn) { continue; }
@@ -285,23 +319,30 @@ export async function applyChatReceipts(page: ChatReceipts | undefined, messages
     for (let off = 0; off < ids.length; off += 50) {
       current();
       const batch = ids.slice(off, off + 50);
-      const found = await api.inputs(binding, batch).catch(() => null);
-      for (const id of found?.withheld ?? (found ? [] : batch)) {withheld.add(id);}
-      for (const id of batch) {if (!found?.inputs[id]) {withheld.add(id);}}
+      const found = await api.inputs(binding, batch).catch((error: unknown) => {
+        if (refused(error)) {for (const id of batch) {withheld.add(id);}}
+        return null;
+      });
+      for (const id of found?.withheld ?? []) {withheld.add(id);}
+      for (const id of batch) {if (!found?.inputs?.[id]) {unreadable.add(id);}}
+      if (!found?.inputs && batch.some(id => !withheld.has(id))) {retry = true;}
       for (const id of found?.changed ?? []) {changed.add(id);}
       current();
       for (const [question, message] of prompts) {
         if (!question.receipt || !batch.includes(question.receipt)) { continue; }
         const id = question.receipt;
-        const input = found?.inputs[id];
+        const input = found?.inputs?.[id];
         if (question.turn && found?.study_ids && Object.hasOwn(found.study_ids, id)) {
           const key = question.turn.inputs ? replies.get(question)?.id : question.turn.id;
           if (key) {studyByTurn.set(key, found.study_ids[id] ?? []);}
         }
         if (input && typeof input.text === 'string') {
           if (evidence.has(id)) {originalQuestions.set(id,input.text);}
-          message.input = input;
-          message.parts = input.text ? [{ type: 'text', text: input.text }] : [];
+          const display = planQuestion(input.text);
+          message.input = { ...input, text: display.text };
+          if (display.note) {message.bbPlanNote = display.note;}
+          else {delete message.bbPlanNote;}
+          message.parts = display.text ? [{ type: 'text', text: display.text }] : [];
           const files = found?.files?.[id]?.filter(file => input.attachments.includes(file.id));
           if (files?.length) { message.bbFiles = files; }
         } else {
@@ -327,9 +368,12 @@ export async function applyChatReceipts(page: ChatReceipts | undefined, messages
 
   for (const message of messages) {
     const requestId = message.bbAssistant?.requestId;
-    if (requestId && (withheld.has(requestId) || changed.has(requestId))) {
+    if (requestId && (withheld.has(requestId) || unreadable.has(requestId) || changed.has(requestId))) {
       if (message.bbAssistant) {delete message.bbAssistant.bbLocalEvidence;}
-      if (withheld.has(requestId)) {evidence.delete(requestId);suppress(message);}
+      if (withheld.has(requestId) || unreadable.has(requestId)) {
+        evidence.delete(requestId);
+        suppress(message, withheld.has(requestId));
+      }
     }
   }
   if (links) {
@@ -366,13 +410,16 @@ export async function applyChatReceipts(page: ChatReceipts | undefined, messages
         current();
         try {
           await api.completed(binding, question.receipt, reply.id, content);
-        } catch {
+        } catch (error) {
           // A source may have been revoked after the snapshot was read. Never publish that final.
-          suppress(reply);
+          const denied = refused(error);
+          suppress(reply, denied);
+          if (!denied) {retry = true;}
         }
         current();
       }
     }
   }
+  if (retry) {throw new ReceiptReadError('Could not verify chat access. Try again.');}
   return studyByTurn;
 }

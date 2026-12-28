@@ -48,12 +48,13 @@ export const knowledgeLabel = (ru:boolean) => ru ? 'Из общих знаний
 /** A stopped or recovered answer can contain the raw declaration instead of a typed knowledge part. */
 export function finalAnswerText(text:string, own:()=>string) {
   // Only verified web_cite parts may become links. Strip untrusted marks before inserting our own.
-  const clean = withoutMarks(text
-    .replaceAll(/⟦w:([^⟦⟧\n]*)⟧/gu, (_match, id:string) => /^wp-[0-9a-f]{12}$/u.test(id.trim()) ? unavailableWeb : '')
-    .replaceAll(/\bciteturn\d+(?:search|view|news|open)\d+\b/gu, unavailableWeb));
-  if (!clean.includes('⟦')) {return clean;}
+  const clean = withoutMarks(text)
+  if (!clean.includes('⟦') && !clean.includes('citeturn')) {return clean;}
   return outsideCode(clean, (prose,last) => {
-    const shown = prose.replaceAll('⟦knowledge⟧',own);
+    const shown = prose
+      .replaceAll(/⟦w:([^⟦⟧\n]*)⟧/gu, (_match, id:string) => /^wp-[0-9a-f]{12}$/u.test(id.trim()) ? unavailableWeb : '')
+      .replaceAll(/\bciteturn\d+(?:search|view|news|open)\d+\b/gu, unavailableWeb)
+      .replaceAll('⟦knowledge⟧',own);
     const start = last ? shown.lastIndexOf('⟦') : -1;
     return start >= 0 && '⟦knowledge⟧'.startsWith(shown.slice(start)) ? shown.slice(0,start) : shown;
   });

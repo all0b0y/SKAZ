@@ -5,7 +5,7 @@ import { useScience } from '../shared/science';
 import type { KbTopic, KbTopicWatch } from '../types';
 import type { Allow } from './consent';
 import { KeyOffer } from './KeyOffer';
-import { Options } from './Options';
+import { Options } from '../shared/Options';
 import { changeTopic, refreshTopics } from './topics';
 
 type Every = KbTopicWatch['every'];

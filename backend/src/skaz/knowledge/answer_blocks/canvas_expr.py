@@ -433,7 +433,7 @@ def _eval_node(node: Any, env: Mapping[str, Any], steps: list[int]) -> Any:
         elif node.op == "%":
             if rn == 0:
                 raise ZeroDivisionError("modulo by zero")
-            res = ln % rn
+            res = _mod(ln, rn)
         elif node.op == "^":
             res = math.pow(ln, rn)
         else:
@@ -549,7 +549,7 @@ def eval_dynamic(value: Any, data_model: Mapping[str, Any], depth: int = 0) -> A
         cond = args.get("cond")
         if isinstance(cond, str):
             evaluated = eval_expr(cond, env)
-            passed = _truthy(evaluated) if evaluated is not None else _truthy(cond)
+            passed = _truthy(evaluated)
         else:
             passed = _truthy(cond)
         return args.get("then") if passed else args.get("else")

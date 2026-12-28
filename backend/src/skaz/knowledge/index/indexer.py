@@ -6,11 +6,11 @@ import sqlite3
 from collections.abc import Sequence
 
 from ..ids import utc_now
-from ..markdown.page import plain_text
 from ..markdown.source import Fragment
 from ..markdown.text import name_key
 from ..store.database import KnowledgeDatabase
 from ..store.schema import lookup
+from ..store.wiki_choices import named_again, returned
 from ..store.wiki_history import record_version
 from .scanner import KnownPaths, ScannedMaterial, ScannedPage, ScanResult, ScanStopped, StopCheck
 
@@ -18,6 +18,8 @@ from .scanner import KnownPaths, ScannedMaterial, ScannedPage, ScanResult, ScanS
 #: triggers find nothing left to drop). Corrections and edges belong to their areas, which rebuild
 #: them from their own files after a scan.
 _REBUILT = (
+    "chat_materials_versions",  # new rows get new tokens from the insert triggers
+    "chat_pages_versions",
     "search_labels",  # label_delete maintains the external-content FTS index
     "material_keys",
     "publication_pending",
@@ -26,7 +28,6 @@ _REBUILT = (
     "card_heads",
     "material_access",
     "folder_access",
-    "blocks_fts",
     "citations",
     "blocks",
     "aliases",
@@ -88,6 +89,8 @@ def _prune_checkpoints(connection: sqlite3.Connection) -> None:
     """
     connection.execute("DELETE FROM wiki_history WHERE page_id NOT IN (SELECT id FROM pages)")
     connection.execute("DELETE FROM wiki_checkpoints WHERE material_id NOT IN (SELECT id FROM materials)")
+    connection.execute("DELETE FROM recognition_answers WHERE material_id NOT IN (SELECT id FROM materials)")
+    connection.execute("DELETE FROM decision_answers WHERE material_id NOT IN (SELECT id FROM materials)")
     connection.execute("DELETE FROM wiki_partial_results WHERE material_id NOT IN (SELECT id FROM materials)")
     connection.execute("DELETE FROM publication_local_review WHERE id NOT IN (SELECT id FROM materials)")
 
@@ -260,18 +263,19 @@ def _put_material(connection: sqlite3.Connection, material: ScannedMaterial) -> 
 
 def _insert_fragment(connection: sqlite3.Connection, material_id: str, ordinal: int,
                      fragment: Fragment) -> None:
-    cursor = connection.execute(
+    connection.execute(
         "INSERT INTO fragments(material_id, seg, ordinal, text, start_ms, end_ms, speaker, page, idx, role, "
         "level) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (material_id, fragment.seg, ordinal, fragment.text, fragment.start_ms, fragment.end_ms,
          fragment.speaker, fragment.page, fragment.index, fragment.role, fragment.level),
     )
-    connection.execute("INSERT INTO fragments_fts(rowid, text, material_id, seg) VALUES (?, ?, ?, ?)",
-                       (cursor.lastrowid, fragment.text, material_id, fragment.seg))
 
 
 def _put_page(connection: sqlite3.Connection, page: ScannedPage) -> None:
     meta = page.meta
+    returned(connection, meta.skaz_id)
+    if meta.kind == "concept":
+        named_again(connection, (page.title, meta.original))
     record_version(connection, page)
     # Blocks go by cascade, their FTS rows with them (trigger ``blocks_fts_forget``, by rowid).
     connection.execute("DELETE FROM pages WHERE rel_path = ? AND id != ?", (page.rel_path, meta.skaz_id))
@@ -301,15 +305,13 @@ def _put_page(connection: sqlite3.Connection, page: ScannedPage) -> None:
         if block.block_id in seen_blocks:
             continue  # a duplicated block id (copy-paste in an editor): the first one is indexed
         seen_blocks.add(block.block_id)
-        cursor = connection.execute(
+        connection.execute(
             "INSERT INTO blocks(page_id, block_id, ordinal, section, kind, owner, hash, text, "
             "marked, retired) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (meta.skaz_id, block.block_id, block.ordinal, block.section, block.kind, block.owner, block.hash,
              block.text, int(block.marked), int(block.retired)),
         )
-        connection.execute("INSERT INTO blocks_fts(rowid, text, page_id, block_id) VALUES (?, ?, ?, ?)",
-                           (cursor.lastrowid, plain_text(block.text), meta.skaz_id, block.block_id))
         for ordinal, (material_id, seg, quote) in enumerate(block.cites, start=1):
             connection.execute(
                 "INSERT INTO citations(page_id, block_id, ordinal, material_id, seg, quote) "

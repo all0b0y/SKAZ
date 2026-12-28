@@ -113,12 +113,12 @@ export function mergeBbChatMessages(older: ReadonlyArray<KbMessage>, current: Re
   return [...messages.values()].sort((a, b) => a.seq - b.seq);
 }
 
-/** Keep previously loaded history while replacing the latest native snapshot window. */
-export function refreshBbChatMessages(previous: ReadonlyArray<KbMessage>, latest: ReadonlyArray<KbMessage>): Array<BbChatMessage> {
+/** Rows and fragments that slid past the beginning of a newer snapshot. */
+export function bbChatHistoryPrefix(previous: ReadonlyArray<KbMessage>, latest: ReadonlyArray<KbMessage>): Array<BbChatMessage> {
   if (!latest.length) { return [...previous]; }
   const currentById = new Map(latest.map((message) => [message.id, message]));
   const floor = latest.reduce((min, message) => Math.min(min, message.seq), Number.POSITIVE_INFINITY);
-  const prefix = previous.flatMap((message) => {
+  return previous.flatMap((message) => {
     const current = currentById.get(message.id);
     if (!current) { return message.seq < floor ? [message] : []; }
     const oldTurn = assistantTurn(message);
@@ -131,5 +131,10 @@ export function refreshBbChatMessages(previous: ReadonlyArray<KbMessage>, latest
       || (source.callId !== undefined && currentCalls.has(source.callId) && source.sourceSeqStart < currentStart));
     return earlier.length ? [withParts(message, oldTurn, earlier)] : [];
   });
-  return mergeBbChatMessages(prefix, latest);
+}
+
+/** Keep previously loaded history while replacing the latest native snapshot window. */
+export function refreshBbChatMessages(previous: ReadonlyArray<KbMessage>, latest: ReadonlyArray<KbMessage>): Array<BbChatMessage> {
+  if (!latest.length) { return [...previous]; }
+  return mergeBbChatMessages(bbChatHistoryPrefix(previous, latest), latest);
 }

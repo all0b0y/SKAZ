@@ -60,18 +60,22 @@ it('reveals the result and source on choice, and adds the correct answer only to
   expect(screen.getByText('Card added')).toBeTruthy()
 })
 
-it('allows a new deck from an empty shelf and keeps the answer until a destination is selected', async () => {
+it('makes a deck with this card from an empty shelf and keeps the answer when it fails', async () => {
   shelf.mockReturnValue({ ready: true, rows: [] })
+  const problem = new Error('Try again')
+  vi.mocked(send).mockRejectedValueOnce(problem).mockResolvedValueOnce({ page_id: 'pg-new', title: 'Cards from chats' })
   render(<SelfCheck part={part} block={check} refs={() => null} />)
   fireEvent.click(screen.getByRole('button', { name: /Recall/ }))
   expect(screen.queryByText('Your answer')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Add to a deck' }))
   fireEvent.click(screen.getByRole('button', { name: 'New deck' }))
-  shelf.mockReturnValue({ ready: true, rows })
-  fireEvent.click(await screen.findByText('Finish deck'))
-  expect(screen.getByText('Chapter one')).toBeTruthy()
+  await waitFor(() => expect(report).toHaveBeenCalledWith(problem))
   expect(screen.getByText('Right')).toBeTruthy()
-  expect(send).not.toHaveBeenCalled()
+  expect(screen.queryByText('Card added')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'New deck' }))
+  await waitFor(() => expect(screen.getByText('Card added')).toBeTruthy())
+  expect(send).toHaveBeenLastCalledWith('POST', '/kb/paper/study/decks', { title: 'Cards from chats',
+    question: check.question, answer: 'Recall — Retrieve the ideas from memory.' })
 })
 
 it('offers the precise Explore query for each gap only after Find sources', () => {

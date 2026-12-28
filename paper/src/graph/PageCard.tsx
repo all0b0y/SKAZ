@@ -1,35 +1,32 @@
 import { useState } from 'react'
 import { Aside, get, go, Icon, useData } from '../core'
-import type { KbPage } from '../types'
+import type { KbGraph, KbGraphNode, KbPage } from '../types'
 import { pagePath } from '../wiki/data'
-import type { Sim, SimNode } from './layout'
 
-type Page = Pick<SimNode, 'node' | 'links'>
-export type Selection = Page & { near: Array<Page> }
+type Selection = { node: KbGraphNode; near: Array<KbGraphNode> }
 type Choose = (id: string | null) => void
 
-// Project only the selected page and its neighbours. Coordinates stay in graphView.
-export function selection(sim: Sim, id: string | null): Selection | null {
-  const current = id ? sim.byId.get(id) : undefined
+export function selection(graph: KbGraph, id: string): Selection | null {
+  const current = graph.nodes.find(node => node.id === id)
   if (!current) {return null}
-  const near: Array<Page> = []
-  for (const key of sim.adj.get(current.id) ?? []) {
-    const neighbour = sim.byId.get(key)
-    if (neighbour) {near.push({ node: neighbour.node, links: neighbour.links })}
+  const neighbours = new Set<string>()
+  for (const { source, target } of graph.edges) {
+    if (id === source) {neighbours.add(target)}
+    if (id === target) {neighbours.add(source)}
   }
-  near.sort((a, b) => b.links - a.links)
-  return { node: current.node, links: current.links, near }
+  const near = graph.nodes.filter(node => neighbours.has(node.id))
+  return { node: current, near: near.sort((a, b) => b.degree - a.degree) }
 }
 
-function Links({ pages, notes, choose }: { pages: Array<Page>; notes?: boolean; choose: Choose }) {
+function Links({ pages, notes, choose }: { pages: Array<KbGraphNode>; notes?: boolean; choose: Choose }) {
   const [count, show] = useState(8)
-  const rows = pages.filter(page => (page.node.kind !== 'concept') === !!notes)
+  const rows = pages.filter(page => (page.kind !== 'concept') === !!notes)
   if (!rows.length) {return null}
   return <>
     <h3>{notes ? 'Notes' : 'Concepts'}</h3>
-    {rows.slice(0, count).map(({ node, links }) =>
+    {rows.slice(0, count).map(node =>
       <button type="button" className="g54-ln" data-g={node.id} key={node.id} onClick={() => choose(node.id)}>
-        <i className={notes ? 'm' : undefined} /><span className="t">{node.title}</span><small>{links}</small>
+        <i className={notes ? 'm' : undefined} /><span className="t">{node.title}</span><small>{node.degree}</small>
       </button>)}
     {rows.length > count && <button type="button" className="b54-more" onClick={() => show(count + 8)}>
       {rows.length - count} more
@@ -45,14 +42,14 @@ function summary(page: KbPage) {
 }
 
 export function PageCard({ libraryId, page, choose }: { libraryId: string; page: Selection; choose: Choose }) {
-  const { node, links, near } = page
+  const { node, near } = page
   const { data, error, reload } = useData('wiki:graph:page:' + libraryId + ':' + node.id, () =>
     get<KbPage>(pagePath(node.id)))
   const description = data && summary(data)
   const close = () => choose(null)
   return <Aside onClose={close}>
     <div className="as-head">
-      <span className="where">{node.kind === 'concept' ? 'Concept' : 'Note'} · {links} {links === 1 ? 'link' : 'links'}</span>
+      <span className="where">{node.kind === 'concept' ? 'Concept' : 'Note'} · {node.degree} {node.degree === 1 ? 'link' : 'links'}</span>
       <button type="button" className="ib sm" data-tip="Close" data-tip-pos="below" aria-label="Close" onClick={close}>
         <Icon name="x" />
       </button>

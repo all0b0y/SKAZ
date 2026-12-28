@@ -41,3 +41,8 @@ def format_timestamp(ms: int) -> str:
 def name_key(name: str) -> str:
     """Collision key for names on the default macOS volume: NFC/NFD- and case-insensitive."""
     return unicodedata.normalize("NFC", name).casefold()
+
+
+def match_key(text: str) -> str:
+    """Concept matching key: NFC, whitespace-collapsed, case-folded, ё = е."""
+    return name_key(normalize_text(text)).replace("ё", "е")

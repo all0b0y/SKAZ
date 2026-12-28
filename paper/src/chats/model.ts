@@ -1,15 +1,16 @@
 import { api, get, send, toast } from '../core'
+import { planQuestion } from '../../../frontend/src/api/bbPlan'
 import { finalMessage } from '../../../frontend/src/api/bbPresentation'
 import { canvasTurnId } from '../../../frontend/src/api/bbCanvas'
 import { mergeBbChatMessages } from '../../../frontend/src/kb/api/bbChatClient'
-import { splitCanvas } from './canvas/messages'
+import { joinedParts, splitCanvas } from './canvas/messages'
 import { compactWebNotices, finalAnswerText, knowledgeLabel } from '../shared/liveMarkdown'
 import { ru } from './workLabels'
 import { canvasIdentity, exportedCanvasText, forgetCanvas, visibleCanvasText } from './canvas/state'
-import { CanvasSyncError, preferenceKey, savedCanvasChanges } from './canvas/preferences'
+import { CanvasPreferences, checkIdentity, CanvasSyncError, preferenceKey, savedCanvasChanges } from './canvas/preferences'
 import type {
   BbChatCursor, BbChatMessage, BbChatRequest, BbChatResponse, BbChatSend, BbChatSnapshot,
-  BbCapabilityRequest, KbChatExport, KbChatSummary, KbCitation, KbMessageInput, KbMessagePart, KbQuote,
+  BbCapabilityRequest, KbAnswerBlockPart, KbChatExport, KbChatSummary, KbCitation, KbMessageInput, KbMessagePart, KbQuote,
 } from '../types'
 
 export type Snapshot = Extract<BbChatResponse, { kind: 'snapshot' }>
@@ -24,6 +25,14 @@ export const chatPath = (id: string) => '/kb/chats/' + encodeURIComponent(id)
 // Only the creator knows if a title was generated. A prefix can be literal.
 export const chatTitle = (title: string) => title || 'Chat'
 
+export class ChatReadError extends Error {}
+
+function checkSnapshot(reply?: BbChatResponse) {
+  if (reply?.kind === 'snapshot' && reply.readError) {
+    throw new ChatReadError('Could not verify chat access. Retrying…')
+  }
+}
+
 function displayChat(chat: BbChatSnapshot): BbChatSnapshot {
   const title = chatTitle(chat.title)
   return title === chat.title ? chat : { ...chat, title }
@@ -31,6 +40,7 @@ function displayChat(chat: BbChatSnapshot): BbChatSnapshot {
 
 export async function chatRequest(request: BbChatRequest) {
   const reply = await api.bbChat?.(request)
+  checkSnapshot(reply)
   if (!reply) {throw new Error('The chat service is unavailable.')}
   if (reply.kind === 'error') {throw Object.assign(new Error(reply.message), { retain: reply.retainRequestId, code: reply.code })}
   if (reply.kind === 'legacy' && request.op !== 'snapshot') {throw new Error('This conversation is read-only.')}
@@ -45,6 +55,7 @@ export async function capability(request: BbCapabilityRequest) {
 
 export async function readConversation(chatId: string): Promise<Conversation | Extract<BbChatResponse, {kind:'redirect'}>> {
   const reply = api.bbChat ? await api.bbChat({ op: 'snapshot', chatId }) : undefined
+  checkSnapshot(reply)
   if (reply?.kind === 'redirect') {
     if (!reply.chatId || reply.chatId === chatId) {throw new Error('Could not verify the continuation.')}
     return reply
@@ -74,12 +85,27 @@ export function mergePages(older: Array<BbChatMessage>, current: Array<BbChatMes
   return older.length ? mergeBbChatMessages(older, current) : current
 }
 
-function textOfPart(part: KbMessagePart) {
+export function blockText(part: KbAnswerBlockPart, chatId?: string, turnId?: string) {
+  const block = part.block
+  if (block?.kind === 'self_check') {
+    const identity = checkIdentity(turnId, part.id, block)
+    const choice = chatId ? new CanvasPreferences(chatId, identity, 'check').read('selected')?.[0] : undefined
+    if (choice === undefined || block.options[choice] === undefined) {
+      return [block.question, ...block.options].join('\n')
+    }
+  }
+  return part.markdown ?? ''
+}
+
+function textOfPart(part: KbMessagePart): string {
   switch (part.type) {
     case 'text': return part.text
-    case 'answer_block': return part.markdown ?? ''
+    case 'answer_block': return blockText(part)
     case 'cite': return '[' + (part.citation.material_title ?? 'Source') + ' · ' + position(part.citation) + ']' +
       (part.citation.quote_status === 'mismatch' ? ' [quote mismatch]' : part.citation.quote_status === 'short' ? ' [quote too short]' : '')
+    case 'connection': return '\n\n' + [...part.folders.map(side =>
+      side.folder_name + ': ' + side.text + ' ' + textOfPart({type:'cite',citation:side.citation})),
+      ...(part.inference ? ['Agent inference: ' + part.inference] : [])].join('\n') + '\n\n'
     case 'web_cite': return part.url
     case 'file': return part.name
     case 'page': return part.page.title
@@ -87,11 +113,23 @@ function textOfPart(part: KbMessagePart) {
   }
 }
 
+// Archived and pending questions can predate the projected bbPlanNote.
+export function questionPresentation(message: BbChatMessage) {
+  const text = message.input?.text ?? message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('')
+  return message.bbPlanNote ? {text,note:message.bbPlanNote} : planQuestion(text)
+}
+
 export function textOf(raw: BbChatMessage) {
+  if (raw.role === 'user' && (raw.input || raw.parts.every(part => part.type === 'text'))) {
+    return questionPresentation(raw).text
+  }
   const message = finalMessage(raw)
   const starts = new Set(message.bbAssistant?.fragments.map(fragment => fragment.partStart))
-  return message.input?.text ?? message.parts.reduce((text, part, index) => {
-    const next = textOfPart(part)
+  return message.input?.text ?? joinedParts(message.parts,starts).reduce((text, part, index) => {
+    const next = message.role === 'assistant' && part.type === 'text'
+      ? splitCanvas(part.text, message.state === 'streaming' ? 'writing' : message.state === 'done' ? 'done' : 'stopped')
+        .map(piece => piece.kind === 'text' ? piece.text : '[Canvas]').join('\n')
+      : textOfPart(part)
     return next && text && starts.has(index) ? text.trimEnd() + '\n\n' + next : text + next
   }, '')
 }
@@ -106,7 +144,7 @@ export function quotesOf(input: KbMessageInput | null | undefined, chatId = ''):
 
 export function copyTextOfQuestion(message: BbChatMessage) {
   if (message.bbInputUnavailable) {return ''}
-  const text = message.input?.text ?? message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('')
+  const {text} = questionPresentation(message)
   if (text.trim()) {return text}
   const files = message.parts.filter(part => part.type === 'file')
   const names = new Map([...files,...message.bbFiles ?? []].map(file => [file.id, file.name.trim()]))
@@ -130,14 +168,16 @@ export function copyTextOfAnswers(messages: ReadonlyArray<BbChatMessage>, chatId
       indexes.set(key, index + 1)
       return visibleCanvasText(message.bbOriginChatId ?? chatId, message, index, fallback)
     }
-    const content = message.parts.reduce((text, part, index) => {
+    const content = joinedParts(message.parts,starts).reduce((text, part, index) => {
       let next = textOfPart(part)
       if (part.type === 'answer_block' && (part.kind === 'canvas' || part.block?.kind === 'canvas')) {
         next = canvas(part.markdown ?? '')
+      } else if (part.type === 'answer_block') {
+        next = blockText(part, message.bbOriginChatId ?? chatId, canvasTurnId(message))
       } else if (part.type === 'knowledge') {
         next = knowledgeCopy()
       } else if (part.type === 'text') {
-        next = splitCanvas(part.text).map(piece => piece.kind === 'canvas' ? canvas('[Canvas]') : finalAnswerText(piece.text,knowledgeCopy)).join('\n')
+        next = splitCanvas(part.text, message.state === 'done' ? 'done' : 'stopped').map(piece => piece.kind === 'canvas' ? canvas('[Canvas]') : finalAnswerText(piece.text,knowledgeCopy)).join('\n')
       }
       return text && next && starts.has(index) ? text.trimEnd() + '\n\n' + next : text + next
     }, '').trim()

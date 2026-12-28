@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Icon, report } from '../core'
 import { AnimalLoader } from '../shared/AnimalLoader'
-import { filePicture, isChatFile, saveFile } from './files'
+import { filePicture, isChatFile, PICTURE, saveFile } from './files'
 
 const size = (n: number) => n >= 1024 ** 2 ? (n / 1024 ** 2).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'
 const extension = (name: string) => /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toUpperCase() ?? 'Attached'
@@ -35,7 +35,7 @@ export function FileChip({id, name, icon, bytes, picture, loading, note, bad, pe
   const line = note ?? (loading ? 'Reading…' : [extension(name), bytes !== undefined && size(bytes)].filter(Boolean).join(' · '))
   return <span className="cf" data-state={loading ? 'loading' : bad ? 'bad' : undefined} aria-busy={loading || undefined}>
     <span className="cf__i" aria-hidden="true">{loading ? <AnimalLoader size="icon"/> : bad ? <Icon name="triangle-alert"/> :
-      picture ? <Picture id={id} icon={icon}/> : <Icon name={icon}/>}</span>
+      picture && PICTURE.test(name) ? <Picture id={id} icon={icon}/> : <Icon name={icon}/>}</span>
     <span className="cf__t" role={bad ? 'alert' : undefined}><b title={name}>{name}</b><small title={note}>{line}{loading && typeof percent === 'number' && ' ' + percent + '%'}</small></span>
     {!loading && !bad && isChatFile(id) && <SaveFile id={id} name={name}/>}
     {remove && <button type="button" className="cf__b" data-act="mention-del" aria-label={'Remove ' + name} onClick={remove}><Icon name="x"/></button>}

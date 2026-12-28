@@ -1,0 +1,81 @@
+{
+  "fragments": 6000,
+  "text_chars": 2848890,
+  "source_file_bytes": 2919832,
+  "same_revision": true,
+  "prepared_chars": 59986,
+  "calls": [
+    {
+      "path": "/preview",
+      "ms_with_trace": 255.69,
+      "sql": {
+        "WITH": 1,
+        "SELECT": 18
+      },
+      "hash_full_text_reads": 0,
+      "file_loads": [],
+      "http_response_bytes": 313
+    },
+    {
+      "path": "/preview",
+      "ms_with_trace": 3.04,
+      "sql": {
+        "WITH": 1,
+        "SELECT": 17
+      },
+      "hash_full_text_reads": 0,
+      "file_loads": [],
+      "http_response_bytes": 313
+    },
+    {
+      "path": "/preview",
+      "ms_with_trace": 2.15,
+      "sql": {
+        "WITH": 1,
+        "SELECT": 17
+      },
+      "hash_full_text_reads": 0,
+      "file_loads": [],
+      "http_response_bytes": 313
+    },
+    {
+      "path": "/compose",
+      "ms_with_trace": 16.95,
+      "sql": {
+        "WITH": 5,
+        "SELECT": 56,
+        "BEGIN": 1,
+        "INSERT": 1,
+        "COMMIT": 1
+      },
+      "hash_full_text_reads": 0,
+      "file_loads": [],
+      "http_response_bytes": 60138
+    },
+    {
+      "path": "/check-dispatch",
+      "ms_with_trace": 5.27,
+      "sql": {
+        "WITH": 1,
+        "SELECT": 5,
+        "BEGIN": 1,
+        "UPDATE": 1,
+        "COMMIT": 1
+      },
+      "hash_full_text_reads": 0,
+      "file_loads": [],
+      "http_response_bytes": 624
+    },
+    {
+      "path": "/check-dispatch",
+      "ms_with_trace": 1.29,
+      "sql": {
+        "WITH": 1,
+        "SELECT": 4
+      },
+      "hash_full_text_reads": 0,
+      "file_loads": [],
+      "http_response_bytes": 0
+    }
+  ]
+}

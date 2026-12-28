@@ -29,7 +29,12 @@ READABLE = ("coalesce(json_extract(f.details_json, '$.no_text'), 0) = 0"
 # what the user kept, then its weight (``order``) and its place in the answers of the catalogues. A search
 # that kept no fit counts as "related". Order *before* taking the page, keeping the existing chronological
 # tie-breakers.
-_FOR_YOU = """
+# Check the local catalogue too. A saved finding may predate the retraction. This must be
+# ordered in SQL, before LIMIT, in all the views that use the same portion order.
+_RETRACTED = "json_extract(metadata_json, '$.is_retracted') = 1"
+_FOR_YOU = f"""
+    (coalesce(json_extract(details_json, '$.work.is_retracted'), 0) OR
+     EXISTS (SELECT 1 FROM science_works WHERE id = work_id AND {_RETRACTED})) ASC,
     coalesce(json_extract(details_json, '$.relevance'), 0.5) DESC,
     CASE label WHEN 'new' THEN 0 WHEN 'contradicts' THEN 1 WHEN 'branch' THEN 1
                WHEN 'extends' THEN 2 ELSE 3 END,
@@ -170,6 +175,13 @@ class ExploreStore:
     def has_topic(self, topic_id: str) -> bool:
         with self.db.read() as connection:
             return live_topic(connection, topic_id) is not None
+
+    def topic_title(self, topic_id: str) -> str:
+        with self.db.read() as connection:
+            row = connection.execute(
+                "SELECT title FROM explore_topics WHERE id = ?", (live_topic(connection, topic_id),)
+            ).fetchone()
+        return str(row[0]) if row else ""
 
     def delete_run(self, run_id: str) -> None:
         """The search, its findings, and its topic when nothing else is left in it."""
@@ -369,6 +381,15 @@ class ExploreStore:
             row = connection.execute("SELECT * FROM explore_findings WHERE id = ?", (finding_id,)).fetchone()
         return None if row is None else _finding(row)
 
+    def retracted(self, work_ids: Sequence[str]) -> set[str]:
+        if not work_ids:
+            return set()
+        with self.db.read() as connection:
+            return {row[0] for row in connection.execute(
+                f"SELECT id FROM science_works WHERE id IN ({_marks(work_ids)}) AND {_RETRACTED}",
+                tuple(work_ids),
+            )}
+
     def known_papers(self, *, task_id: str | None, topic_id: str | None = None) -> set[str]:
         """``work_keys`` of the papers a run must not offer: found earlier in the same scope (this task, or
         Explore itself), or dismissed anywhere. With ``topic_id`` a paper that waits in another topic, where
@@ -376,7 +397,8 @@ class ExploreStore:
         with self.db.read() as connection:
             found = connection.execute(
                 "SELECT f.work_id, json_extract(f.details_json, '$.work') FROM explore_findings f"
-                " LEFT JOIN explore_runs r ON r.id = f.run_id WHERE f.task_id IS ? AND (? IS NULL"
+                " LEFT JOIN explore_runs r ON r.id = f.run_id WHERE f.task_id IS ?"
+                " AND coalesce(json_extract(f.details_json, '$.no_text'), 0) = 0 AND (? IS NULL"
                 " OR r.topic_id IS ? OR coalesce(json_extract(f.details_json, '$.waits'), 0) = 0)",
                 (task_id, topic_id, topic_id),
             ).fetchall()
@@ -391,6 +413,7 @@ class ExploreStore:
                 "SELECT r.topic_id, f.work_id, json_extract(f.details_json, '$.work') AS work,"
                 f" f.label != 'covered' AND {READABLE} AS shown"
                 " FROM explore_findings f JOIN explore_runs r ON r.id = f.run_id WHERE r.topic_id IS NOT NULL"
+                " AND coalesce(json_extract(f.details_json, '$.no_text'), 0) = 0"
                 " ORDER BY f.rowid").fetchall()
             gone = self._traces(connection, "dismissed_at IS NOT NULL")
         skip = set().union(*(work_keys(paper) for paper in gone.values()))

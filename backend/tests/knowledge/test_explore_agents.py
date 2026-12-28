@@ -408,7 +408,7 @@ async def test_the_specialist_keeps_the_dossier_and_the_user_has_the_last_word(
     await talk.data("skaz_topic_note", action="add", kind="known", text="We try it in May", from_user=True)
     changed = await talk.data("skaz_topic_note", action="change", note_id=line["note_id"],
                               text="Routing helps on long tasks")
-    assert await dossier() == [("specialist", "We try it in May"),
+    assert await dossier() == [("user", "We try it in May"),
                                ("specialist", "Routing helps on long tasks")]
     assert (await talk.call("skaz_topic_note", action="change", note_id=line["note_id"], text="x"))[1]
 

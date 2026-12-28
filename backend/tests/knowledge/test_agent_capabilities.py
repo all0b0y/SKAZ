@@ -25,9 +25,10 @@ def test_connected_data_stays_fenced_without_becoming_web_evidence() -> None:
 
 
 def test_shared_guidance_distinguishes_public_sources_private_apps_and_code() -> None:
-    for prompt in (bb_instructions(None), INSTRUCTIONS):
-        for name in ("skaz_mcp_list", "skaz_mcp_call", "Python"):
-            assert name in prompt
+    for name in ("skaz_mcp_list", "skaz_mcp_call", "Python"):
+        assert name in bb_instructions(None)
+        # Codex repeats the server's line for every tool, see chat_audit/test_live_context_cost.py.
+        assert name not in INSTRUCTIONS
     assert "skaz_calculate" not in bb_instructions(None)
     assert "6841" not in bb_instructions(None)
 

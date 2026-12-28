@@ -24,6 +24,7 @@ export interface KbAccount {
   base_url: string | null;
   key_last4: string | null;
   state: "ok" | "refused" | "unchecked";
+  agent_states?: Record<string, "ok" | "refused" | "unchecked">;
   checked_at: string | null;
   external_agent?: "codex" | "hermes" | "opencode" | null;
 }
@@ -547,6 +548,7 @@ export interface KbCallAnswer {
 export interface KbCallRead {
   paper: KbTopicPaperRef;
   full_text: boolean;
+  part?: boolean;
 }
 
 /** What became of the papers the user went through. */
@@ -1135,7 +1137,7 @@ export interface KbCitation {
   end_ms: number | null;
   page: number | null;
   quote?: string | null;
-  quote_status?: "matched" | "short" | "mismatch" | "missing" | "unavailable" | null;
+  quote_status?: "matched" | "short" | "mismatch" | "missing" | "unavailable" | "out_of_focus" | null;
   claim_status?: "unverified" | "supported" | "contradicted" | null;
   lookup_index?: number | null;
   index?: number | null;
@@ -1242,6 +1244,11 @@ export interface KbCompactGraph {
   folders: Array<Array<string>>;
   hubs: Array<boolean>;
   edges: Array<Array<number>>;
+  lines: string;
+  sources: Array<Array<number>>;
+  materials: Array<KbGraphMaterial>;
+  topics: Array<KbGraphName>;
+  folder_names: Array<KbGraphName>;
 }
 
 export interface KbCompareBlock {
@@ -1465,6 +1472,15 @@ export interface KbDeletePreview {
   user_notes_kept: number;
 }
 
+export interface KbDeletedPage {
+  undo_id: string;
+  title: string;
+}
+
+export interface KbDeletedPages {
+  pages: Array<KbDeletedPage>;
+}
+
 /** ``POST /kb/dictation``: the recognised text; nothing was stored. */
 export interface KbDictation {
   text: string;
@@ -1647,7 +1663,6 @@ export interface KbExternalItem {
 export interface KbExternalTool {
   name: string;
   description?: string;
-  inputSchema?: Record<string, KbJsonValue>;
 }
 
 export interface KbFactualSignal {
@@ -2017,6 +2032,12 @@ export interface KbGraphLearning {
   personal?: boolean | null;
 }
 
+export interface KbGraphMaterial {
+  id: string;
+  title: string;
+  topic: number | null;
+}
+
 export interface KbGraphMe {
   schema_version: 2;
   status: "ready" | "migrating" | "recovery_required";
@@ -2025,6 +2046,11 @@ export interface KbGraphMe {
   personal: boolean;
   study: boolean;
   chat: boolean;
+}
+
+export interface KbGraphName {
+  id: string;
+  name: string;
 }
 
 export interface KbGraphNode {
@@ -2664,6 +2690,7 @@ export interface KbMemory {
   episodes: number;
   waiting: number;
   problem: string | null;
+  next_try_at?: string | null;
   nights: Array<KbMemoryNight>;
   agent: KbStudyAgent | null;
 }
@@ -2713,6 +2740,10 @@ export interface KbMentions {
   pages: Array<KbPageRef>;
   materials: Array<KbRef>;
   chats: Array<KbRef>;
+}
+
+export interface KbMergedPage {
+  undo_id: string;
 }
 
 export interface KbMessage {
@@ -2880,9 +2911,19 @@ export interface KbPage {
   is_analysis_source_forbidden: boolean;
 }
 
+export interface KbPageChoice {
+  choice: "keep" | "delete";
+  revision: string;
+}
+
+export interface KbPageDecision {
+  undo_id: string | null;
+}
+
 /** What deleting a page does (B20); the same shape answers the deletion itself. */
 export interface KbPageDeletePreview {
   page: KbPageRef;
+  undo_id?: string | null;
   linking_pages: Array<KbPageLinking>;
   links_unlinked: number;
   user_notes: number;
@@ -2917,6 +2958,10 @@ export interface KbPageLinking {
   in_your_notes: number;
 }
 
+export interface KbPageMerge {
+  into_id: string;
+}
+
 export interface KbPagePart {
   type: "page";
   page: KbPageRef;
@@ -2928,6 +2973,10 @@ export interface KbPageReading {
   page: number;
   text: string;
   poorly_read: boolean;
+}
+
+export interface KbPageRecovery {
+  warnings: Array<string>;
 }
 
 export interface KbPageRef {
@@ -3042,6 +3091,8 @@ export interface KbPermissionChange {
   label: string;
   before: string | null;
   after: string | null;
+  citations_before?: number;
+  citations_after?: number;
   block_kind: string | null;
 }
 
@@ -3316,6 +3367,18 @@ export interface KbRetainedAnswerFrame {
   size: number;
 }
 
+export interface KbReviewPage {
+  id: string;
+  title: string;
+  material: string;
+  statement: string;
+  revision: string;
+}
+
+export interface KbReviewPages {
+  pages: Array<KbReviewPage>;
+}
+
 /** The web rules applied to a search (also on its card). */
 export interface KbRulesInForce {
   never: Array<string>;
@@ -3387,6 +3450,7 @@ export interface KbScienceLocation {
   url: string;
   kind: "tei" | "arxiv_html" | "open_page" | "publisher";
   open_access: boolean;
+  is_pdf?: boolean;
 }
 
 export interface KbSciencePayload {
@@ -7206,6 +7270,20 @@ export interface KbEndpoints {
     response: Record<string, number>;
     status: 200;
   };
+  "GET /kb/wiki/check": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: KbReviewPages;
+    status: 200;
+  };
+  "POST /kb/wiki/check/{page_id}": {
+    path: { page_id: string };
+    query: Record<string, never>;
+    body: KbPageChoice;
+    response: KbPageDecision;
+    status: 200;
+  };
   "POST /kb/wiki/connections/find": {
     path: Record<string, never>;
     query: Record<string, never>;
@@ -7218,6 +7296,13 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbWikiFile;
+    status: 200;
+  };
+  "POST /kb/wiki/merges/{undo_id}/undo": {
+    path: { undo_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbPageRecovery;
     status: 200;
   };
   "POST /kb/wiki/notes": {
@@ -7316,6 +7401,27 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbPage;
+    status: 200;
+  };
+  "POST /kb/wiki/pages/{page_id}/merge": {
+    path: { page_id: string };
+    query: Record<string, never>;
+    body: KbPageMerge;
+    response: KbMergedPage;
+    status: 200;
+  };
+  "GET /kb/wiki/recently-deleted": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: KbDeletedPages;
+    status: 200;
+  };
+  "POST /kb/wiki/recently-deleted/{undo_id}/restore": {
+    path: { undo_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbPageRecovery;
     status: 200;
   };
 }

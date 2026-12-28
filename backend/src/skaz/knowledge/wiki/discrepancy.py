@@ -304,8 +304,9 @@ class Discrepancies:
             explanation = without_numbers(clean_text(conflict.explanation), (conflict.new, conflict.existing))
             if explanation and self.ctx.flagged(explanation):
                 explanation = ""
-            await disk_call(self._report, page_id, side_old, side_new, explanation, check.language)
-            found += 1
+            if await disk_call(self._locked, self._report, page_id, side_old, side_new,
+                               explanation, check.language):
+                found += 1
         # A statement named in a disagreement is never also merged away as a repeat.
         await self.repeats.apply(page_id, check.title, new, existing, answer.repeats, number, log, skip=named)
         await disk_call(self._mark_checked, page_id, [item.block_id for item in new])
@@ -313,7 +314,11 @@ class Discrepancies:
             await log(f"“{check.title}”: {found} disagreement(s) between sources were marked.")
         return found
 
-    def _report(self, page_id: str, old: Statement, new: Statement, explanation: str, language: str) -> None:
+    def _report(self, page_id: str, old: Statement, new: Statement, explanation: str, language: str) -> bool:
+        # Another check may have published the pair during confirmation. Hold the page lock
+        # through the notice too, so a correction can't withdraw a side between the two.
+        if self._known(page_id, old.block_id, new.block_id):
+            return False
         explanation_id = f"c-disc-{uuid4().hex[:12]}"
         labels = _labels(language)
         body = (
@@ -323,20 +328,19 @@ class Discrepancies:
         if explanation:
             body += f" {explanation}"
         block = Block.create(explanation_id, "explanation", body)
-        with self.ctx.write_lock:
-            library, path = page_path(self.ctx.kb, page_id)
+        library, path = page_path(self.ctx.kb, page_id)
 
-            def build(document: PageDocument) -> PageDocument | None:
-                ids = {part.id for part in document.blocks()}
-                if old.block_id not in ids or new.block_id not in ids:
-                    return None
-                parts = list(document.parts)
-                insert_into_section(parts, "explanation", document.meta.language or language, [block])
-                return replace(document, parts=spaced(parts))
+        def build(document: PageDocument) -> PageDocument | None:
+            ids = {part.id for part in document.blocks()}
+            if old.block_id not in ids or new.block_id not in ids:
+                return None
+            parts = list(document.parts)
+            insert_into_section(parts, "explanation", document.meta.language or language, [block])
+            return replace(document, parts=spaced(parts))
 
-            if not rewrite(library, path, build):
-                return
-            reindex(self.ctx.kb, library, path)
+        if not rewrite(library, path, build):
+            return False
+        reindex(self.ctx.kb, library, path)
         page = self.ctx.kb.page(page_id)
         entries = {entry.id: entry for entry in page.entries}
 
@@ -378,6 +382,7 @@ class Discrepancies:
                     notification.created_at,
                 ),
             )
+        return True
 
     # -- the notification -------------------------------------------------------
 

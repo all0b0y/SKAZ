@@ -156,3 +156,43 @@ def test_distinct_formulae_keep_their_own_statements_and_citations(first: str, s
     assert detector.take(["criterion"], [first])
     assert detector.take(["criterion"], [second])
     assert not detector.take(["criterion"], [second])
+
+
+@pytest.mark.parametrize(("first", "second"), [
+    ("30%", "70%"), ("50 кг", "50 г"), ("5 мВт", "5 МВт"), ("составляет 5 км", "составляет 5 м"),
+    ("допускается", "не допускается"), ("allowed", "not allowed"), ("C", "C#"), ("C#", "C++"),
+    ("C++ и C", "C и C++"), ("5 m/s", "5 m/h"),
+])
+def test_nearby_facts_keep_separate_evidence(first: str, second: str) -> None:
+    lead = ("При обсуждении решения студенты сравнили результаты лабораторной работы с данными "
+            "предыдущего исследования и записали в итоговую таблицу следующее значение для второй группы "
+            "после повторной проверки условий эксперимента и всех приложенных исходных данных: ")
+    a, b = lead + first, lead + second
+    draft = ConceptDraft("Результаты", None)
+    assert draft.add(_block(a, 1))
+    assert draft.add(_block(b, 2))
+    assert not draft.add(_block(a + "!", 3))
+    assert [(item.text, item.segs, item.quotes) for item in draft.blocks] == [
+        (a, (1, 3), ((1, "quote 1"), (3, "quote 3"))), (b, (2,), ((2, "quote 2"),))]
+    run = _run(LoopDetector())
+    for text in (a, b, a, b):
+        run.add(text, "A", ["a"], [text])
+    with pytest.raises(Looping):
+        run.add(a, "A", ["a"], [a])
+
+
+def test_programming_languages_are_distinct_in_short_labels() -> None:
+    draft = ConceptDraft("Язык", None)
+    for seg, name in enumerate(("C", "C#", "C++"), 1):
+        assert draft.add(_block(name, seg))
+
+
+@pytest.mark.parametrize(("a", "b"), [("миллиметрах", "сантиметрах"), ("one", "two"),
+                                      ("верно", "неверно"), ("present", "absent")])
+def test_a_substituted_term_is_not_a_filler_word(a: str, b: str) -> None:
+    lead = ("При обсуждении решения студенты сравнили результаты лабораторной работы с данными "
+            "предыдущего исследования и записали в итоговую таблицу следующее значение для второй группы: ")
+    draft = ConceptDraft("Величина", None)
+    assert draft.add(_block(lead + a, 1))
+    assert draft.add(_block(lead + b, 2))
+    assert not draft.add(_block("Итак, " + lead.lower() + a, 3))

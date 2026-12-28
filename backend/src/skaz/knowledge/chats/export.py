@@ -6,7 +6,7 @@ title); ids, tool steps and SKAZ markup are left out.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import quote
@@ -95,6 +95,8 @@ class _Labels:
         return self.sources.add(title, quote(url, safe="/:#?@!$&'*+,;=%~"))
 
     def cite(self, material_id: str, seg: int, status: str | None = None) -> str:
+        if status == "out_of_focus":
+            return "[Source outside Focus]"
         record = self.kb.material_repo.get(material_id)
         if record is None:
             from ..api.citation_details import Details, citation_details
@@ -182,7 +184,7 @@ def _render_parts(parts: Sequence[Part], labels: _Labels) -> str:
     return "".join(out).strip()
 
 
-def plain_markdown(markdown: str) -> str:
+def plain_markdown(markdown: str, *, selection: bool = False) -> str:
     """Keep link text and code contents while removing the surrounding Markdown syntax."""
     lines: list[str] = []
     fence = ""
@@ -196,7 +198,9 @@ def plain_markdown(markdown: str) -> str:
         if line.strip().startswith(("```", "~~~")):
             fence = line.strip()[:3]
             continue
-        line = re.sub(r"^\s*(?:#{1,6}|>+|[-+*]|\d+[.)])\s+", "", line)
+        line = re.sub(r"^\s*(?:#{1,6}|>+|[-+*])\s+", "", line)
+        if selection:
+            line = re.sub(r"^\s*\d+[.)]\s+", "", line)
         line = re.sub(r"!?\[([^]\n]*)\]\([^)\n]*\)", r"\1", line)
         line = re.sub(r"(?<!\w)(\*{1,2}|_{1,2}|~~|`)(?=\S)(.+?)\1(?!\w)", r"\2", line)
         if re.fullmatch(r"\s*[-=|: ]{3,}", line):
@@ -206,7 +210,7 @@ def plain_markdown(markdown: str) -> str:
     return "\n".join(lines).strip()
 
 
-def _conversation(messages: Sequence[Message]) -> str:
+def _conversation(messages: Sequence[Message], files: Mapping[str, list[str]] | None) -> str:
     turns: list[str] = []
     for message in messages:
         if message.role == "system":
@@ -219,13 +223,22 @@ def _conversation(messages: Sequence[Message]) -> str:
         )
         if text.strip():
             turns.append(f"{name}: {plain_markdown(text)}")
+        if files is not None:
+            if message.input:
+                turns.extend("> " + " ".join(q.text.split()) for q in message.input.quotes)
+                turns.extend(files.get(message.id, []))
+            if message.state == "cancelled":
+                turns.append("Answer stopped.")
+            elif message.state in ("failed", "interrupted"):
+                turns.append("Answer interrupted…")
     return "\n\n".join(turns) + ("\n" if turns else "")
 
 
 def export_chat(kb: KnowledgeService, chat: Chat, messages: Sequence[Message],
-                now: Callable[[], str], format: ExportFormat = "markdown") -> ChatExport:
+                now: Callable[[], str], format: ExportFormat = "markdown", *,
+                files: Mapping[str, list[str]] | None = None) -> ChatExport:
     if format == "text":
-        return ChatExport(file_name(chat.title)[:-3] + ".txt", format, _conversation(messages))
+        return ChatExport(file_name(chat.title)[:-3] + ".txt", format, _conversation(messages, files))
     sources = _Sources()
     labels = _Labels(kb, sources)
     lines = [f"# {chat.title}", "", f"*Exported from SKAZ on {now()[:10]}.*", ""]
@@ -248,6 +261,9 @@ def export_chat(kb: KnowledgeService, chat: Chat, messages: Sequence[Message],
             for quote in given.quotes if given is not None else ():
                 origin = "AI answer" if quote.source == "chat" else quote.source
                 lines += ["", f"> *Quoted ({origin}):* " + " ".join(quote.text.split())]
+            if files:
+                for filename in files.get(message.id, []):
+                    lines += ["", "- " + md.label(filename)]
             lines.append("")
             continue
         name = ENGINE_NAMES.get(message.engine, "Assistant") if message.engine else "Assistant"
@@ -257,6 +273,8 @@ def export_chat(kb: KnowledgeService, chat: Chat, messages: Sequence[Message],
             lines.append(body)
         if message.state in ("interrupted", "failed") and message.failure is not None:
             lines += ["", f"*Answer interrupted: {message.failure.message}*"]
+        elif message.state in ("interrupted", "failed") and files is not None:
+            lines += ["", "*Answer interrupted…*"]
         elif message.state == "cancelled":
             lines += ["", "*Answer stopped.*"]
         lines.append("")

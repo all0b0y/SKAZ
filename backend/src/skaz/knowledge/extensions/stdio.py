@@ -18,7 +18,7 @@ from typing import Any
 import httpx
 
 from ..errors import NameRejected
-from .transport import MAX_PACKET, BeforeSend, Packet, Transport
+from .transport import MAX_PACKET, BeforeSend, Packet, Submission, Transport
 
 _NAME = r"[a-zA-Z0-9][a-zA-Z0-9_-]*(?:\.[a-zA-Z0-9_-]+)*"
 #: A package that is already on this computer, and one that has to be downloaded first.
@@ -101,7 +101,7 @@ class Stdio(Transport):
     async def request(
         self, url: str, *, payload: dict[str, Any] | None = None, headers: dict[str, str] | None = None,
         discover: bool = False, end_session: bool = False, limit: int = MAX_PACKET,
-        before_send: BeforeSend | None = None,
+        before_send: BeforeSend | None = None, submission: Submission | None = None,
     ) -> Packet:
         reader, writer = self.process.stdout, self.process.stdin
         if not reader or not writer or not payload:
@@ -109,6 +109,8 @@ class Stdio(Transport):
         if before_send:
             before_send()
         writer.write(json.dumps(payload, separators=(",", ":")).encode() + b"\n")
+        if submission:
+            submission.sent = True
         await writer.drain()
         if "id" not in payload:
             return Packet(url, httpx.Headers(), b"")

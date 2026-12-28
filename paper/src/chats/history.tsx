@@ -4,7 +4,8 @@ import { Icon, useLook } from '../core'
 import { isElement } from '../shared/dom'
 import { AnimalLoader } from '../shared/AnimalLoader'
 import type { BbChatCursor, BbChatMessage } from '../types'
-import { chatRequest, mergePages } from './model';
+import { bbChatHistoryPrefix } from '../../../frontend/src/kb/api/bbChatClient'
+import { ChatReadError, chatRequest, mergePages } from './model';
 import type { Conversation } from './model';
 
 type Previous = { messages: Array<BbChatMessage>; cursor: BbChatCursor | null }
@@ -16,6 +17,7 @@ export function useHistory(conversation: Conversation, scan: boolean) {
   const [previous, setPrevious] = useState<Previous>()
   const [localLimit, setLocalLimit] = useState(40)
   const [failure, setFailure] = useState<string>()
+  const [unverified, setUnverified] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const pending = useRef(false)
   const alive = useRef(true)
@@ -38,6 +40,7 @@ export function useHistory(conversation: Conversation, scan: boolean) {
       anchor.current = undefined
       setLoadingOlder(false)
       setFailure(undefined)
+      setUnverified(false)
       setPrevious(undefined)
       retire(new WeakSet([chat.messages]))
     }
@@ -55,11 +58,19 @@ export function useHistory(conversation: Conversation, scan: boolean) {
     const leading = chat.messages[0]?.id
     const shift = prior.chat.messages.findIndex(row => row.id === leading)
     if (shift < 0) {setPrevious(undefined)}
+    else if (older?.native !== undefined && older.anchorId !== prior.older?.anchorId) {
+      // A repeated question keeps the same leading id while work fragments
+      // move off the page. Preserve their link to history already loaded.
+      setPrevious(old => old && {
+        messages: mergePages(old.messages, bbChatHistoryPrefix(prior.chat.messages, chat.messages)),
+        cursor: old.cursor,
+      })
+    }
     else if (shift > 0) {setPrevious(old => ({
       messages: mergePages(old?.messages ?? [], prior.chat.messages.slice(0, shift)),
       cursor: old ? old.cursor : prior.older,
     }))}
-  }, [conversation, chat.messages, local, retired])
+  }, [conversation, chat.messages, local, retired, older])
   const sticky = useRef(true)
   const setFollowing = useCallback((value: boolean) => { sticky.current = value }, [])
   const rail = useRef<HTMLDivElement>(null)
@@ -69,7 +80,7 @@ export function useHistory(conversation: Conversation, scan: boolean) {
   const behavior = motion === 'calm' ? 'auto' : 'smooth'
   const loadMore = useCallback(async (retry = false) => {
     if (!hasOlder || pending.current || (failure && !retry)) {return}
-    if (retry) {setFailure(undefined)}
+    if (retry) {setFailure(undefined); setUnverified(false)}
     pending.current = true
     const revision = scopeRevision.current
     try {
@@ -95,11 +106,19 @@ export function useHistory(conversation: Conversation, scan: boolean) {
     } catch (error) {
       if (revision !== scopeRevision.current) {return}
       pending.current = false
-      if (alive.current) {setFailure(error instanceof Error ? error.message : 'Can’t load older messages.')}
+      if (alive.current) {
+        setUnverified(error instanceof ChatReadError)
+        setFailure(error instanceof Error ? error.message : 'Can’t load older messages.')
+      }
     } finally {
       if (alive.current && !local && revision === scopeRevision.current) {setLoadingOlder(false)}
     }
   }, [hasOlder, failure, cursor, local, chat.id])
+  useEffect(() => {
+    if (!unverified) {return}
+    const timer = window.setTimeout(() => void loadMore(true), 1000)
+    return () => window.clearTimeout(timer)
+  }, [unverified, loadMore])
 
   useLayoutEffect(() => {
     pending.current = false

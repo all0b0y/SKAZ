@@ -3,6 +3,8 @@ import type { KbChartBar } from '../../types'
 import { sourceTitle } from './sourceTitle'
 import type { BlockProps } from './types'
 
+const smallNumber = new Intl.NumberFormat('en', {maximumSignificantDigits: 4, useGrouping: false})
+
 export default function Chart({ block, part, refs }: BlockProps<'chart'>) {
   // BB also sends ranked, unpaired bars. Preserve its order and only share
   // a category label for consecutive variants of the same measurement.
@@ -24,7 +26,7 @@ export default function Chart({ block, part, refs }: BlockProps<'chart'>) {
   const source = shared && firstBar.src.length === 1 ? part.sources[firstBar.src[0] ?? -1] : undefined
   const suffix = block.unit && block.unit !== '%' ? '\u00a0' + block.unit : block.unit ?? ''
   function bar(item: KbChartBar, second = false) {
-    const value = item.display + suffix
+    const value = (item.value > 0 && item.value < 1 ? smallNumber.format(item.value) : item.display) + suffix
     const label = item.alt && block.alt_label ? item.label + ', ' + block.alt_label : item.label
     const width = maximum ? item.value / maximum * 86 : 0
     return <div className="b54-bar" data-alt={item.alt ? '' : undefined} title={label + ': ' + value}

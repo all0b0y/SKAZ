@@ -29,13 +29,13 @@ from typing import Any, Literal, cast
 from urllib.parse import quote_plus
 from weakref import WeakValueDictionary
 
-from ...native_io import disk_call
+from ...native_io import disk_call, drain_on_cancel
 from ..agents.web import WebLink, WebQuery, WebVerdict, clean_links
 from ..errors import NotFound
 from ..ids import new_id
 from ..ids import utc_now as _now
 from ..store.database import KnowledgeDatabase
-from .broker import ALREADY, NOT_WAITING, RESTARTED, STOPPED, PermissionConflict
+from .broker import ALREADY, EXPIRED, NOT_WAITING, RESTARTED, STOPPED, PermissionConflict
 from .browser_tunnel import BrowserFailure
 from .search_rules import (
     ActiveRules,
@@ -76,9 +76,9 @@ def _browser_terms(text: str, host: str, rules: ActiveRules | None,
         return text, NO_SITES
     if covered(host, rules.never):
         return text, OUTSIDE_RULES
-    text = rules.date_terms(text)
     if host != GENERAL_SEARCH:
         return text, None  # A direct site form receives plain terms and has its own host check.
+    text = rules.date_terms(text)
     if rules.hard:
         for token in _SITE_OPERATOR.findall(text):
             site = normalize_site(token)
@@ -207,6 +207,14 @@ class WebSearchStore:
                                      (search_id,)).fetchone()
         return _record(row) if row else None
 
+    def get_many(self, ids: Sequence[str]) -> dict[str, WebSearchRecord]:
+        if not ids:
+            return {}
+        marks = ",".join("?" for _ in ids)
+        with self.db.read() as connection:
+            rows = connection.execute(f"SELECT * FROM web_search_requests WHERE id IN ({marks})", ids)
+            return {row["id"]: _record(row) for row in rows}
+
     def approved_result(self, chat_id: str, url: str) -> WebSearchRecord | None:
         """The newest successful (or legacy captured) exact result, scoped to this chat."""
         with self.db.read() as connection:
@@ -220,7 +228,7 @@ class WebSearchStore:
 
     def update(self, search_id: str, *, expect: Sequence[str] | None = None,
                **fields: Any) -> WebSearchRecord | None:
-        if not set(fields) <= {"status", "reason", "decided_at", "links", "hidden", "execution",
+        if not set(fields) <= {"status", "reason", "auto", "decided_at", "links", "hidden", "execution",
                               "started_at", "duration_ms", "execution_error"}:
             raise ValueError("Unknown web search fields")
         values = dict(fields)
@@ -317,6 +325,8 @@ class WebSearchBroker:
         self._execution_lock = asyncio.Lock()
         self._once_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._futures: dict[str, asyncio.Future[WebSearchRecord]] = {}
+        self._grantable: dict[str, WebSearchRecord] = {}
+        self._decisions = asyncio.Lock()
         self.listeners: list[Listener] = []
 
     def _notify(self, record: WebSearchRecord) -> None:
@@ -337,9 +347,15 @@ class WebSearchBroker:
             log.info("Marked %d unfinished web searches unknown after restart", unknown)
         return count + unknown
 
-    async def _spent(self, record: WebSearchRecord) -> None:
+    def _spend(self, record: WebSearchRecord) -> None:
+        """Use a one-off exception in the same transaction as its approval."""
         if self.spend is not None and record.rules is not None and record.rules.everywhere_once:
-            await disk_call(self.spend, record.chat_id)
+            self.spend(record.chat_id)
+
+    def _add_allowed(self, record: WebSearchRecord) -> None:
+        with self.store.db.transaction():
+            self.store.add(record)
+            self._spend(record)
 
     async def native_held(self, chat_id: str) -> bool:
         """The user's hard rules keep the asking agent's own search off in this chat (Q1 n78 H-2)."""
@@ -354,17 +370,19 @@ class WebSearchBroker:
         return record
 
     async def request(self, run: RunRef, query: WebQuery, *,
-                      browser_host: str | None = None, science_host: str | None = None) -> WebSearchRecord:
+                      browser_host: str | None = None, science_host: str | None = None,
+                      deadline: asyncio.Timeout | None = None) -> WebSearchRecord:
         rules = await disk_call(self.rules, run.chat_id) if self.rules is not None else None
         if rules and rules.everywhere_once and self.rules is not None:
             # A concurrent call must see whether the first one was allowed before showing its card.
             async with self._once_locks.setdefault(run.chat_id, asyncio.Lock()):
                 current = await disk_call(self.rules, run.chat_id)
-                return await self._request(run, query, current, browser_host, science_host)
-        return await self._request(run, query, rules, browser_host, science_host)
+                return await self._request(run, query, current, browser_host, science_host, deadline)
+        return await self._request(run, query, rules, browser_host, science_host, deadline)
 
     async def _request(self, run: RunRef, query: WebQuery, rules: ActiveRules | None,
-                       browser_host: str | None, science_host: str | None) -> WebSearchRecord:
+                       browser_host: str | None, science_host: str | None,
+                       deadline: asyncio.Timeout | None) -> WebSearchRecord:
         now = self._clock()
         allowed, blocked = query.allowed_domains, query.blocked_domains
         refusal = NO_SITES if rules and rules.only_empty else None
@@ -403,33 +421,37 @@ class WebSearchBroker:
             self._notify(record)
             return record
         asks = self.always_ask is not None and await disk_call(self.always_ask, run.run_id)
-        if not asks and await disk_call(self.store.granted_at, run.chat_id) is not None:
-            record = replace(base, status="allowed", auto=True, decided_at=now)
-            await disk_call(self.store.add, record)
-            await self._spent(record)
-            log.info("Web search %s (%s) allowed by the chat's grant", record.id, record.engine)
-            self._notify(record)
-            return record
         future: asyncio.Future[WebSearchRecord] = asyncio.get_running_loop().create_future()
         self._futures[base.id] = future
-        await disk_call(self.store.add, base)
-        log.info("Web search %s (%s) waits for the user", base.id, base.engine)
         self.waits.begin(run.run_id)
         try:
-            self._notify(base)
+            async with self._decisions:
+                if not asks and await disk_call(self.store.granted_at, run.chat_id) is not None:
+                    base = replace(base, status="allowed", auto=True, decided_at=now)
+                elif not asks:
+                    self._grantable[base.id] = base
+                await disk_call(self._add_allowed if base.auto else self.store.add, base)
+                self._notify(base)
+                if base.auto:
+                    return base
             return await future
         except asyncio.CancelledError:
-            stopped = await asyncio.shield(disk_call(self.store.update, base.id, expect=("pending",),
-                                                     status="cancelled", reason=STOPPED,
-                                                     decided_at=self._clock()))
+            reason = EXPIRED if deadline and deadline.expired() else STOPPED
+            stopped = await disk_call(self.store.update, base.id, expect=("pending", "allowed"),
+                                      status="cancelled", reason=reason, decided_at=self._clock())
             if stopped is not None:
                 self._notify(stopped)
             raise
         finally:
             self.waits.end(run.run_id)
             self._futures.pop(base.id, None)
+            self._grantable.pop(base.id, None)
 
     async def decide(self, search_id: str, decision: WebDecision) -> WebSearchRecord:
+        async with self._decisions:
+            return await drain_on_cancel(self._decide(search_id, decision))
+
+    async def _decide(self, search_id: str, decision: WebDecision) -> WebSearchRecord:
         record = await disk_call(self.get, search_id)
         if record.status != "pending":
             raise PermissionConflict(ALREADY, "ALREADY_DECIDED")
@@ -444,20 +466,38 @@ class WebSearchBroker:
             live = await disk_call(self.current, record.chat_id)
             if live.web_off or live.time_window != (record.rules or ActiveRules()).time_window:
                 decision = "deny"
-        status = "denied" if decision == "deny" else "allowed"
-        updated = await disk_call(self.store.update, search_id, expect=("pending",), status=status,
-                                  decided_at=self._clock())
-        if updated is None:
-            raise PermissionConflict(ALREADY, "ALREADY_DECIDED")
-        if decision == "allow_chat":
-            await disk_call(self.store.grant, record.chat_id, self._clock())
-        if status == "allowed":
-            await self._spent(updated)
-        log.info("Web search %s %s by the user (%s)", search_id, status, decision)
-        if not future.done():
-            future.set_result(updated)
-        self._notify(updated)
-        return updated
+        peers = [peer for peer in self._grantable.values()
+                 if decision == "allow_chat" and peer.id != record.id and peer.chat_id == record.chat_id
+                 and not self._futures[peer.id].done()
+                 and (peer.rules or ActiveRules()).time_window == (record.rules or ActiveRules()).time_window]
+        now = self._clock()
+
+        def save() -> list[WebSearchRecord]:
+            with self.store.db.transaction():
+                status = "denied" if decision == "deny" else "allowed"
+                updated = self.store.update(search_id, expect=("pending",), status=status, decided_at=now)
+                if updated is None:
+                    raise PermissionConflict(ALREADY, "ALREADY_DECIDED")
+                records = [updated]
+                if decision == "allow_chat":
+                    self.store.grant(record.chat_id, now)
+                    for peer in peers:
+                        auto = self.store.update(peer.id, expect=("pending",), status="allowed",
+                                                 decided_at=now, auto=True)
+                        if auto is not None:
+                            records.append(auto)
+                if status == "allowed":
+                    for item in records:
+                        self._spend(item)
+                return records
+
+        decided = await disk_call(save)
+        for item in decided:
+            waiting = self._futures.get(item.id)
+            if waiting is not None and not waiting.done():
+                waiting.set_result(item)
+            self._notify(item)
+        return decided[0]
 
     async def cancel_run(self, run_id: str, reason: str = STOPPED, *,
                          execution: Literal["stopped", "unknown"] = "stopped") -> int:
@@ -533,11 +573,11 @@ class ChatWebGate:
     broker: WebSearchBroker
     run: RunRef
 
-    async def approve(self, query: WebQuery) -> WebVerdict:
+    async def approve(self, query: WebQuery, *, deadline: asyncio.Timeout | None = None) -> WebVerdict:
         if query.searcher is None and await self.broker.native_held(self.run.chat_id):
             # Refused before any card: the chat searches through ``skaz_web_search`` (it says so).
             return WebVerdict(False, NATIVE_HELD)
-        record = await self.broker.request(self.run, query)
+        record = await self.broker.request(self.run, query, deadline=deadline)
         if record.status == "allowed":
             if record.rules is None:
                 return WebVerdict(True, search_id=record.id)

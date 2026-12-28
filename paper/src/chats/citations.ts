@@ -21,6 +21,7 @@ export function citationRows(messages: ReadonlyArray<BbChatMessage>) {
   for (const message of messages) {
     for (const part of message.parts) {
       if (part.type === 'cite') { rows.push(part.citation) }
+      if (part.type === 'connection') {for (const side of part.folders) {rows.push(side.citation)}}
       if (part.type === 'answer_block') {
         for (const source of part.sources) {
           if (source.type === 'cite') { rows.push(source.citation) }

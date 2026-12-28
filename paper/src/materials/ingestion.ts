@@ -41,7 +41,7 @@ export type Track = {
   info?: string;
   progress?: number | null;
 };
-type Options = {folderId: string; folder: string; toWiki: boolean | null; language: string | null; chatId?: string};
+type Options = {folderId: string; folder: string; toWiki: boolean | null; language: string | null; attached?: (items: Array<Named>) => void};
 const key = () => crypto.randomUUID();
 let libraryGeneration=0;
 window.addEventListener('paper:library-changed',()=>{libraryGeneration++;});
@@ -237,13 +237,11 @@ export async function importItems(items: Array<Input>, options: Options) {
     }
   }
   changed();
-  if (options.chatId !== undefined && refs.size) {
-    window.dispatchEvent(new CustomEvent('paper:attach', {detail: {chatId: options.chatId, items: [...refs.values()]}}));
-  }
+  if (refs.size) {options.attached?.([...refs.values()]);}
 }
 
-export async function attach(batch: MaterialIntakeBatch, chatId: string) {
-  await importItems(inputs(batch), {folderId: INBOX, folder: 'Inbox', language: null, toWiki: null, chatId});
+export async function attach(batch: MaterialIntakeBatch, attached: (items: Array<Named>) => void) {
+  await importItems(inputs(batch), {folderId: INBOX, folder: 'Inbox', language: null, toWiki: null, attached});
 }
 
 // Follow only active imports. Never fetch a full transcript for progress.

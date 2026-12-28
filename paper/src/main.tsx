@@ -2,6 +2,7 @@ import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, use
 import type { PropsWithChildren } from 'react';
 import {createPortal} from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { setOpenLibrary } from './shared/library';
 import type { BackendStatus, KbLibrary, KbNotificationFeed } from './types';
 import {
   api, addMaterial, Aside, closeIntake, closeReader, get, go, Icon, invalidate, mark,
@@ -175,6 +176,10 @@ function App() {
   const {data:library,error,reload,loading} = useData(status.phase==='ready'?'library':null, () => get<KbLibrary>('/kb/library'));
   const ready = status.phase==='ready' && library?.state==='ready';
   const libraryId = ready ? library.library_id ?? null : null;
+  useLayoutEffect(() => {
+    setOpenLibrary(libraryId);
+    return () => setOpenLibrary(null);
+  }, [libraryId]);
   useEffect(() => {
     if (!libraryId) {return;}
     let catalogTimer: number | undefined;

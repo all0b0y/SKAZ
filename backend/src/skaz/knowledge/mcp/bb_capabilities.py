@@ -6,6 +6,7 @@ import re
 from base64 import b64encode
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal, cast
+from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, model_validator
@@ -29,17 +30,20 @@ from ..permissions.questions import LATE, STUDY_CONSENT, STUDY_PLAN
 from ..permissions.store import GRANTABLE, PermissionRecord, QuestionRecord
 from ..permissions.web_search import WebSearchRecord
 from ..skills.settings import is_enabled, set_enabled
+from .bb_answer_stamps import AnswerVersions
 from .bb_artifacts import BbArtifactRead, read_artifact
 from .bb_bindings import BbBindingConflict
 from .bb_chat_actions import saved_answer_page
 from .bb_me import PREVIEW_KIND, BbMeEdits
 from .bb_models import BbThread, Identifier, MessageId, MessageText
-from .bb_projection import project_answer
+from .bb_projection import AnswerReferences, project_answer
 from .bb_study_access import visible_block
 from .bb_wiki_fix import FIX_PREVIEW_KIND
 
 if TYPE_CHECKING:
     from ...runtime import Runtime
+    from .bb_me import MeEffect
+    from .bb_runtime import ProductAccess
 
 router = APIRouter(include_in_schema=False, route_class=ChatRoute)
 Decision = Literal["allow", "allow_chat", "deny"]
@@ -92,7 +96,7 @@ def _wiki_detail(record: PermissionRecord) -> str | None:
     if not isinstance(changes, list):
         return None
     lines: list[str] = []
-    for change in changes[:20]:
+    for change in changes:
         if not isinstance(change, dict):
             continue
         label = change.get("label") or change.get("block_kind")
@@ -101,8 +105,10 @@ def _wiki_detail(record: PermissionRecord) -> str | None:
         for field in ("before", "after"):
             value = change.get(field)
             if isinstance(value, str) and value:
-                lines.append(f"{field.title()}\n{value[:2048]}")
-    return "\n".join(lines)[:16_384] or None
+                lines.append(f"{field.title()}\n{value}")
+        if "citations_before" in change and "citations_after" in change:
+            lines.append(f"Citations: {change['citations_before']} → {change['citations_after']}")
+    return "\n".join(lines) or None
 
 
 def _wiki_card(record: PermissionRecord) -> dict[str, object] | None:
@@ -113,15 +119,17 @@ def _wiki_card(record: PermissionRecord) -> dict[str, object] | None:
     raw = preview.get("changes")
     found = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
     changes: list[dict[str, object]] = []
-    for item in found[:20]:
-        before, after = (value[:2048] if isinstance(value, str) else None
+    for item in found:
+        before, after = (value if isinstance(value, str) else None
                          for value in (item.get("before"), item.get("after")))
-        changes.append({"op": item.get("op"), "before": before, "after": after})
+        changes.append({"op": item.get("op"), "before": before, "after": after,
+                        "citations_before": item.get("citations_before", 0),
+                        "citations_after": item.get("citations_after", 0)})
     new_title = preview.get("new_title")
     linking = preview.get("linking_pages")
     return {"action": record.kind, "newTitle": new_title if isinstance(new_title, str) else None,
             "linkingPages": linking if isinstance(linking, int) else 0,
-            "changes": changes, "more": max(0, len(found) - 20)}
+            "changes": changes, "more": 0}
 
 
 def _wiki(record: PermissionRecord, live: bool) -> dict[str, object]:
@@ -142,10 +150,11 @@ def _wiki(record: PermissionRecord, live: bool) -> dict[str, object]:
     return {
         "id": record.id, "kind": "wiki_edit", "title": record.title,
         "detail": _wiki_detail(record), "effect": effect,
+        **({"reason": record.reason} if record.reason else {}),
         "status": "cancelled" if not live and record.status == "pending" else record.status,
         "decisions": decisions, "auto": record.auto,
         "wikiFix": _fix_fields(fix), "wiki": _wiki_card(record),
-        "undoable": bool(record.undo and record.applied and record.status == "allowed"),
+        "undoable": bool((record.has_undo or record.undo) and record.applied and record.status == "allowed"),
     }
 
 
@@ -154,7 +163,9 @@ def _fix_fields(preview: object) -> dict[str, object] | None:
         return None
     keys = ("before", "after", "reason")
     if all(isinstance(preview.get(key), str) for key in keys):
-        return {key: preview[key] for key in keys}
+        return {**{key: preview[key] for key in keys},
+                "citations_before": preview.get("citations_before", 0),
+                "citations_after": preview.get("citations_after", 0)}
     return None
 
 
@@ -170,6 +181,13 @@ def _web(record: WebSearchRecord, live: bool) -> dict[str, object]:
     detail = f"Send directly to the index {record.query}" if record.science else record.query
     if record.browser and record.execution == "error" and record.execution_error:
         detail = record.execution_error
+    filters: dict[str, object] = {}
+    if record.rules and not record.rules.empty:
+        rules = record.rules.to_json()
+        filters["rules"] = {k: rules[k] for k in (
+            "never", "only", "prefer", "origin", "everywhere_once", "only_empty")}
+    if record.hidden:
+        filters["hidden"] = [{"site": site, "count": count} for site, count in record.hidden]
     # The browser and science transports put an internal marker in call_id.
     # It must never look like the ID of an invocation in the provider timeline.
     call = record.call_id if not record.browser and not record.science else None
@@ -178,7 +196,8 @@ def _web(record: WebSearchRecord, live: bool) -> dict[str, object]:
         "id": record.id, "kind": "web_search",
         "title": "Search a research index" if record.science else "Search the web",
         "detail": detail,
-        "webSearch": {"query": record.query, "engine": record.engine, "searcher": record.searcher,
+        **({"reason": record.reason} if record.reason else {}),
+        "webSearch": {**filters, "query": record.query, "engine": record.engine, "searcher": record.searcher,
                       "science": record.science, "browser": record.browser,
                       "requestedAt": record.created_at, "decidedAt": record.decided_at,
                       **({"callId": native_id} if native_id else {}),
@@ -191,18 +210,22 @@ def _web(record: WebSearchRecord, live: bool) -> dict[str, object]:
     }
 
 
-def _me(me: BbMeEdits, record: PermissionRecord, live: bool) -> dict[str, object]:
+def _me(me: BbMeEdits, record: PermissionRecord, live: bool,
+        applied: MeEffect | None) -> dict[str, object]:
     proposal = me.preview(record) if live and record.status == "pending" else None
     status = "cancelled" if record.status == "pending" and proposal is None else record.status
     effect: Effect = None
-    applied = me.effect(record)
     if applied is not None:
         status = "undone" if applied[1].undone else "allowed"
+        effect = "applied"
+    elif record.applied:
+        # Forgetting the entry removes the vault edit and Undo, not the fact it was saved.
         effect = "applied"
     elif record.status == "allowed":
         effect = "failed" if record.reason else "pending" if live else None
     return {
         "id": record.id, "kind": "me_edit", "title": record.title,
+        **({"reason": record.reason} if record.reason else {}),
         "detail": proposal, "status": status, "effect": effect, "memory": me.consent(record),
         "decisions": ["allow", "deny"] if proposal is not None else [],
         "undoable": applied is not None and not applied[1].undone,
@@ -217,7 +240,8 @@ def _is_mcp_call(record: PermissionRecord) -> bool:
     return record.kind == "mcp_call" and isinstance(record.preview.get("recipient"), str)
 
 
-def _mcp_call(record: PermissionRecord, live: bool) -> dict[str, object]:
+def _mcp_call(record: PermissionRecord, live: bool,
+              arguments: Mapping[str, Any] | None = None) -> dict[str, object]:
     pending = live and record.status == "pending"
     preview = record.preview
     status = "cancelled" if not live and record.status == "pending" else record.status
@@ -231,7 +255,7 @@ def _mcp_call(record: PermissionRecord, live: bool) -> dict[str, object]:
     }
     detail = None
     if pending:
-        safe = public_value(preview.get("arguments", {}))
+        safe = public_value(arguments if arguments is not None else preview.get("arguments", {}))
         detail = json.dumps(safe, ensure_ascii=False, indent=2)
         if len(detail) > 256_000:
             detail = json.dumps(safe, ensure_ascii=False, separators=(",", ":"))
@@ -305,16 +329,18 @@ def _setup(record: PermissionRecord, live: bool) -> dict[str, object]:
     }
 
 
-def _question(runtime: Runtime, record: QuestionRecord) -> dict[str, object]:
+def _question(record: QuestionRecord, access: ProductAccess | None) -> dict[str, object]:
     consent = record.id.startswith(STUDY_CONSENT)
-    plan = record.detail if record.id.startswith(STUDY_PLAN) else None
+    plan = ({k: v for k, v in record.detail.items() if k not in ("accepted", "used")}
+            if record.id.startswith(STUDY_PLAN) and record.detail else None)
     late = record.status == "superseded" and not consent
     status = "pending" if late else record.status
-    if consent and status in ("pending", "superseded"):
-        active = runtime.kb_bb_mcp.turn_ref(record.run_id)
-        if status == "superseded" or active is None or active.message_id != record.message_id:
-            status = "cancelled"
-    if status == "pending" and not late and runtime.kb_bb_mcp.product_ref(record.run_id) is None:
+    live = access is not None and access.run_id == record.run_id
+    if consent and status in ("pending", "superseded") and (
+        status == "superseded" or access is None or access.message_id != record.message_id
+    ):
+        status = "cancelled"
+    if status == "pending" and not late and not live:
         status = "cancelled"
     options = [{"value": str(i), "label": option.label, "description": option.description}
                for i, option in enumerate(record.options)]
@@ -330,69 +356,97 @@ def _question(runtime: Runtime, record: QuestionRecord) -> dict[str, object]:
 
 
 def _product_records(
-    runtime: Runtime, chat_id: str, offset: int,
+    runtime: Runtime, chat_id: str, offset: int, changed: set[str] | None = None,
+    ended: set[str] | None = None,
 ) -> tuple[list[dict[str, object]], bool]:
+    # Filter before paging and loading previews. A grant can span several dispatches.
+    # Legacy records without owners are identified by their activation instead.
+    delta = """
+        WHERE status IN ('pending','superseded') OR entry_id IN (SELECT value FROM json_each(:changed))
+           OR COALESCE(owner.request_id,run_id) IN (SELECT value FROM json_each(:ended))
+           OR owner.request_id IN (
+               SELECT lower(request_id) FROM bb_chat_turn_inputs
+               WHERE chat_id=:chat AND dispatched_at IS NOT NULL ORDER BY dispatched_at DESC,id DESC LIMIT 2)
+           OR (owner.request_id IS NULL AND run_id IN (
+               SELECT id FROM bb_chat_activations WHERE chat_id=:chat ORDER BY rowid DESC LIMIT 2))
+           OR owner.request_id IN (
+               SELECT lower(read_message_id) FROM bb_chat_activations WHERE chat_id=:chat AND revoked=0)
+    """ if changed is not None else ""
     with runtime.kb.db.read() as connection:
         rows = connection.execute(
-            """
+            f"""
             WITH chat_records AS (
-            SELECT p.id AS entry_id, 'permission' AS source, p.status, p.created_at FROM permission_requests p
+            SELECT p.id AS entry_id, 'permission' AS source, p.status, p.created_at, p.run_id
+            FROM permission_requests p
             JOIN bb_chat_activations a ON a.id = p.run_id AND a.chat_id = p.chat_id
-            WHERE p.chat_id = ? AND (p.kind IN ('create', 'edit', 'rename', 'delete',
+            WHERE p.chat_id = :chat AND (p.kind IN ('create', 'edit', 'rename', 'delete',
                                                 'mcp_connect', 'skill_install')
                          OR (p.kind = 'mcp_call' AND (
                              json_extract(p.preview, '$.bb_me_source') IS NOT NULL
                              OR json_extract(p.preview, '$.recipient') IS NOT NULL
                          )))
             UNION ALL
-            SELECT w.id, 'web' AS source, w.status, w.created_at FROM web_search_requests w
+            SELECT w.id, 'web' AS source, w.status, w.created_at, w.run_id FROM web_search_requests w
             JOIN bb_chat_activations a ON a.id = w.run_id AND a.chat_id = w.chat_id
-            WHERE w.chat_id = ?
+            WHERE w.chat_id = :chat
             UNION ALL
-            SELECT q.id, 'question' AS source, q.status, q.created_at FROM agent_questions q
+            SELECT q.id, 'question' AS source, q.status, q.created_at, q.run_id FROM agent_questions q
             JOIN bb_chat_activations a ON a.id = q.run_id AND a.chat_id = q.chat_id
-            WHERE q.chat_id = ?
+            WHERE q.chat_id = :chat
             )
             SELECT entry_id, source, owner.request_id FROM chat_records
-            LEFT JOIN bb_record_owners owner ON owner.id=entry_id
+            LEFT JOIN bb_record_owners owner ON owner.id=entry_id AND owner.chat_id=:chat
+            {delta}
             ORDER BY (status IN ('pending', 'superseded')) DESC, created_at DESC, entry_id DESC
-            LIMIT 101 OFFSET ?
+            LIMIT 101 OFFSET :offset
             """,
-            (chat_id, chat_id, chat_id, offset),
+            {"chat": chat_id, "offset": offset, "changed": json.dumps(list(changed or ())),
+             "ended": json.dumps(list(ended or ()))},
         ).fetchall()
     more = len(rows) > 100
+    if more and changed is not None:
+        return [], True
     rows = rows[:100]
+
+    def ids(source: str) -> list[str]:
+        return [row["entry_id"] for row in rows if row["source"] == source]
+
+    store = runtime.kb_permissions.store
+    permissions = store.permissions(ids("permission"), include_undo=False)
+    questions = runtime.kb_questions.store.questions(ids("question"))
+    searches = runtime.kb_web.store.get_many(ids("web"))
+    access = runtime.kb_bb_mcp.product_access(chat_id) if rows else None
+    me = runtime.kb_bb_me
+    effects = me.effects(record for record in permissions.values()
+                         if record.chat_id == chat_id and _is_me(record)) if me is not None else {}
     result = []
     for row in rows:
         if row["source"] == "question":
-            question = runtime.kb_questions.store.question(row["entry_id"])
+            question = questions.get(row["entry_id"])
             if question is not None and question.chat_id == chat_id:
-                result.append(_question(runtime, question))
+                result.append(_question(question, access))
         elif row["source"] == "permission":
-            permission = runtime.kb_permissions.store.permission(row["entry_id"])
+            permission = permissions.get(row["entry_id"])
             if permission is None or permission.chat_id != chat_id:
                 continue
+            live = access is not None and access.run_id == permission.run_id
             if _is_me(permission):
-                me = runtime.kb_bb_me
                 if me is not None:
-                    live = runtime.kb_bb_mcp.product_ref(permission.run_id) is not None
-                    result.append(_me(me, permission, live))
+                    result.append(_me(me, permission, live, effects.get(permission.id)))
             elif _is_mcp_call(permission):
-                live = runtime.kb_bb_mcp.product_ref(permission.run_id) is not None
-                result.append(_mcp_call(permission, live))
+                arguments = runtime.kb_permissions.mcp_arguments.get(permission.id)
+                result.append(_mcp_call(permission, live, arguments))
             elif permission.kind in SETUP_KINDS:
-                live = runtime.kb_bb_mcp.product_ref(permission.run_id) is not None
                 result.append(_setup(permission, live))
             elif permission.kind in WIKI_KINDS:
-                if FIX_PREVIEW_KIND in permission.preview and permission.page_id:
-                    live = runtime.kb_bb_mcp.wiki_fix_ref(permission.run_id, permission.page_id) is not None
-                else:
-                    live = runtime.kb_bb_mcp.wiki_ref(permission.run_id) is not None
+                if access is not None and access.sources is not None:
+                    live = bool(live and FIX_PREVIEW_KIND in permission.preview and permission.page_id
+                                and access.sources.allows(permission.page_id))
                 result.append(_wiki(permission, live))
         else:
-            search = runtime.kb_web.store.get(row["entry_id"])
+            search = searches.get(row["entry_id"])
             if search is not None and search.chat_id == chat_id:
-                result.append(_web(search, runtime.kb_bb_mcp.product_ref(search.run_id) is not None))
+                result.append(_web(search, access is not None and access.run_id == search.run_id))
     owners = {row["entry_id"]: row["request_id"] for row in rows if row["request_id"]}
     for item in result:
         if item["id"] in owners:
@@ -424,10 +478,19 @@ async def connected_file(chat_id: Identifier, record_id: Identifier, file_id: Id
 
 
 @router.get("/product/{chat_id}")
-async def list_product(chat_id: Identifier, request: Request, offset: After = 0) -> dict[str, object]:
+async def list_product(chat_id: Identifier, request: Request, offset: After = 0,
+                       since: After = 0) -> dict[str, object]:
     runtime = _runtime(request)
     archived = await _bound(runtime, chat_id, history=True)
-    rows, more = await disk_call(_product_records, runtime, chat_id, offset)
+    if "offset" in request.query_params and "since" in request.query_params:
+        raise HTTPException(status_code=422, detail="Choose either since or offset.")
+    cursor, changed, ended = runtime.kb_chats.product_delta(
+        chat_id, since if since and not archived else None)
+    rows, more = await disk_call(_product_records, runtime, chat_id, offset, changed, ended)
+    if changed is not None:
+        if not more:
+            return {"cursor": cursor, "interactions": rows, "partial": True}
+        rows, more = await disk_call(_product_records, runtime, chat_id, 0)
     if archived:
         rows = [{**row, "decisions": [], "undoable": False} for row in rows if row["status"] != "pending"]
         for row in rows:
@@ -435,7 +498,8 @@ async def list_product(chat_id: Identifier, request: Request, offset: After = 0)
             if isinstance(mcp, dict):
                 for file in mcp.get("files", []):
                     file["unavailable"] = True
-    return {"interactions": rows, **({"nextOffset": offset + 100} if more else {})}
+    return {"interactions": rows, **({"cursor": cursor} if offset == 0 else {}),
+            **({"nextOffset": offset + 100} if more else {})}
 
 
 @router.get("/product/{chat_id}/changes")
@@ -446,9 +510,15 @@ async def product_changes(chat_id: Identifier, request: Request, after: After = 
     return {"cursor": cursor, "changed": changed}
 
 
-@router.post("/product/{chat_id}/{record_id}/answer")
+class ProductAnswer(BaseModel):
+    kind: Literal["ok", "message"]
+    text: str | None = None
+    request_id: str | None = None
+
+
+@router.post("/product/{chat_id}/{record_id}/answer", response_model_exclude_none=True)
 async def answer_product(chat_id: Identifier, record_id: Identifier, body: KbQuestionAnswer,
-                         request: Request) -> dict[str, str]:
+                         request: Request) -> ProductAnswer:
     runtime = _runtime(request)
     await _bound(runtime, chat_id)
     mcp = runtime.kb_bb_mcp
@@ -470,16 +540,21 @@ async def answer_product(chat_id: Identifier, record_id: Identifier, body: KbQue
         chosen = runtime.kb_questions.choice(question, body.option_index, body.text)
         if question.id.startswith(STUDY_PLAN):
             # The approval outlives the call that asked for it: the next message makes the test by it.
-            await disk_call(runtime.kb_questions.store.update_question, question.id, expect=("superseded",),
-                            status="answered", answer=chosen, answered_at=utc_now())
-        return {"kind": "message", "text": LATE.format(answer=chosen)}
+            updated = await disk_call(
+                runtime.kb_questions.store.update_question, question.id, expect=("superseded",),
+                accepted_plan=body.option_index == 0 and body.text is None,
+                status="answered", answer=chosen, answered_at=utc_now())
+            if updated is not None:
+                runtime.kb_questions._notify(updated)
+        request_id = uuid5(NAMESPACE_URL, f"skaz:question:{question.id}:{chosen}")
+        return ProductAnswer(kind="message", text=LATE.format(answer=chosen), request_id=str(request_id))
     ref = await disk_call(mcp.product_ref, question.run_id)
     if question.status != "pending" or ref is None or ref.chat_id != chat_id:
         raise HTTPException(status_code=409, detail="This question has expired.")
     await runtime.kb_questions.answer(
         record_id, option_index=body.option_index, text=body.text, live_only=True,
     )
-    return {"kind": "ok"}
+    return ProductAnswer(kind="ok")
 
 
 @router.post("/product/{chat_id}/{record_id}/decide", status_code=204)
@@ -516,11 +591,14 @@ async def decide_product(chat_id: Identifier, record_id: Identifier, body: Produ
         if me is not None and body.decision == "allow" and not me.choose(permission, body.memoryScope):
             raise HTTPException(status_code=409, detail="Choose where to save this memory.")
         if typed:
+            if record_id in runtime.kb_extensions.typed:
+                raise HTTPException(status_code=409, detail="This decision is already being saved.")
             runtime.kb_extensions.typed[record_id] = typed
         try:
             await runtime.kb_permissions.decide(record_id, body.decision)
         except BaseException:
-            runtime.kb_extensions.typed.pop(record_id, None)
+            if typed and runtime.kb_extensions.typed.get(record_id) is typed:
+                runtime.kb_extensions.typed.pop(record_id, None)
             raise
         return Response(status_code=204)
     search = await disk_call(runtime.kb_web.store.get, record_id)
@@ -557,11 +635,20 @@ class DisplayAnswerInput(BaseModel):
     aliases: list[MessageId] = Field(default_factory=list, max_length=1000)
 
 
+class KnownAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: MessageId
+    stamp: str = Field(max_length=256)
+
+
 class AnswerPresentationRequest(BbThread):
-    answers: list[DisplayAnswerInput] = Field(min_length=1, max_length=64)
+    answers: list[DisplayAnswerInput] = Field(default_factory=list, max_length=64)
+    known: list[KnownAnswer] = Field(default_factory=list, max_length=1000)
 
     @model_validator(mode="after")
     def bounded(self) -> AnswerPresentationRequest:
+        if not self.answers and not self.known:
+            raise ValueError("Provide completed answers or stamps.")
         if sum(len(answer.text) for answer in self.answers) > 1_000_000:
             raise ValueError("The completed answer batch is too large.")
         if sum(len(answer.aliases) for answer in self.answers) > 2000:
@@ -575,35 +662,48 @@ class DisplayAnswer(BaseModel):
     id: str
     parts: list[KbMessagePart]
     savedPageId: str | None
+    stamp: str
 
 
-def _answer_parts(runtime: Runtime, request: AnswerPresentationRequest) -> list[DisplayAnswer]:
+class AnswerPresentation(BaseModel):
+    answers: list[DisplayAnswer]
+    stale: list[str]
+
+
+def _answer_parts(runtime: Runtime, request: AnswerPresentationRequest) -> AnswerPresentation:
     kb = runtime.kb
     bindings = runtime.kb_bb_mcp.bindings
     with kb.db.read() as connection:
         binding = bindings.resolve(connection, request, allow_archived=True)
+        before = connection.total_changes
     presenter = Presenter(kb, runtime.kb_study)
     reader = MaterialReader(kb, runtime.kb_ingest.text_layer)
-    answers: list[DisplayAnswer] = []
+    projected = []
     for answer in request.answers:
-        parts = project_answer(reader, binding.sources, request.chat_id, answer.text)
-        saved = saved_answer_page(kb, request, (answer.id, *answer.aliases))
-        answers.append(DisplayAnswer(
-            id=answer.id, parts=[presenter.part(part) for part in parts],
-            savedPageId=saved.id if saved is not None else None,
-        ))
+        refs = AnswerReferences()
+        parts = project_answer(reader, binding.sources, request.chat_id, answer.text,
+                               references=refs, fragment_id=answer.id)
+        projected.append(((answer.id, *answer.aliases), refs, [presenter.part(part) for part in parts]))
     with kb.db.read() as connection:
         current = bindings.resolve(connection, request, allow_archived=True)
         if current.grant_revision != binding.grant_revision:
             raise BbBindingConflict("BB_SCOPE_CHANGED")
-    return answers
+        versions = AnswerVersions(kb, connection, current, bindings.answer_stamps)
+        stale = [item.id for item in request.known if not versions.current(item.id, item.stamp)]
+        answers: list[DisplayAnswer] = []
+        for ids, refs, shown in projected:
+            saved = saved_answer_page(kb, request, ids)
+            answers.append(DisplayAnswer(
+                id=ids[0], parts=shown, savedPageId=saved.id if saved else None,
+                stamp=versions.issue(ids, refs, saved, before == connection.total_changes),
+            ))
+    return AnswerPresentation(answers=answers, stale=stale)
 
 
 @router.post("/project-answer-parts")
-async def project_completed_answers(body: AnswerPresentationRequest,
-                                    request: Request) -> dict[str, list[DisplayAnswer]]:
+async def project_completed_answers(body: AnswerPresentationRequest, request: Request) -> AnswerPresentation:
     try:
-        return {"answers": await kb_call(_answer_parts, _runtime(request), body)}
+        return await kb_call(_answer_parts, _runtime(request), body)
     except BbBindingConflict as error:
         raise HTTPException(status_code=409, detail=error.code) from error
 

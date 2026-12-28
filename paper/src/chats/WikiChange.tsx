@@ -39,6 +39,8 @@ export function WikiChange({ card, title }: { card: BbWikiCard; title: string })
       {card.changes.map((change, i) => <div className="wk56__c" data-op={change.op} key={i}>
         {change.before && (card.action === 'delete' ? <Markdown text={change.before}/> : <del><Markdown text={change.before}/></del>)}
         {change.after && <ins><Markdown text={change.after}/></ins>}
+        {change.citationsBefore !== undefined && change.citationsAfter !== undefined && change.citationsBefore > change.citationsAfter &&
+          <p className="wk56__note">Removes {change.citationsBefore - change.citationsAfter} {change.citationsBefore - change.citationsAfter === 1 ? 'source' : 'sources'}</p>}
       </div>)}
     </div>}
     {long && <button type="button" className="wk56__more" aria-expanded={open} onClick={() => show(!open)}>{open ? 'Show less' : 'Show the whole text'}</button>}

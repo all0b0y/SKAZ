@@ -164,15 +164,17 @@ function action(value: unknown, routed = false): Array<Action> {
   };
   const incomplete = data.incomplete === true || data.partial === true || data.has_more === true ||
     data.truncated === true || Boolean(data.next_cursor);
-  if (data.status === 'error' || data.failed === true || data.timed_out === true) {
+  const timedGrep = name === 'skaz_grep' && data.timed_out === true;
+  if (data.status === 'error' || data.failed === true || (data.timed_out === true && !timedGrep)) {
     return [{name, label:data.timed_out === true ? 'Search timed out' : 'Library unavailable', error:true, refs}];
   }
-  if (Array.isArray(data.materials)) {
-    for (const row of data.materials) { add(record(row)?.id); }
+  if (Array.isArray(data.materials) || timedGrep) {
+    for (const row of Array.isArray(data.materials) ? data.materials : []) { add(record(row)?.id); }
     for (const row of Array.isArray(data.fragments) ? data.fragments : []) {
       const hit = record(row);
       if (typeof hit?.seg === 'number') { add(hit.material_id, hit.seg); }
     }
+    if (timedGrep) {return [{name, label:'Search timed out', error:true, refs, counter:'found_materials'}];}
     if (refs.length) {return [{ name, label, refs, counter: 'found_materials' }];}
     const wiki = [data.pages, data.blocks].some(rows => Array.isArray(rows) && rows.length);
     if (wiki) {return [{name,label:'Searched the library',refs}];}
@@ -371,7 +373,7 @@ export async function projectMaterialActivity(
         if (counter) {
           const available = countsAvailable ? item.refs.filter(ref => keys.has(JSON.stringify(ref))) : [];
           if (!available.length) {
-            item.label = countsAvailable ? 'Source unavailable' : 'Access check unavailable';
+            if (!item.error) {item.label = countsAvailable ? 'Source unavailable' : 'Access check unavailable';}
             if ('note' in part) {delete part.note;}
           }
           for (const ref of available) {counts[counter].add(ref.material_id);}

@@ -1,8 +1,15 @@
+import type { KbSelfCheckBlock } from '../../types'
+
+export function checkIdentity(turn: string | undefined, id: string, block: KbSelfCheckBlock) {
+  return JSON.stringify([turn, id, block.question, block.options, block.answer])
+}
+
 /**
  * Per-profile display preferences only. No model text, user text, choice
  * values, paths, component labels or snapshots go to renderer storage.
  * A compact key avoids writing schema contents to disk. It is not a secret.
  */
+const checkPrefix = 'paper.check.v1.'
 const prefix = 'paper.canvas.v1.'
 const lifetime = 30 * 86_400_000
 const limit = 128
@@ -17,7 +24,7 @@ function tag(value:string) {
   return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0')
 }
 
-const chatPrefix = (chat:string) => prefix+tag(chat)+'.'
+const chatPrefix = (chat:string, space=prefix) => space+tag(chat)+'.'
 export const preferenceKey = (chat:string, identity:string) => chatPrefix(chat)+tag(identity)
 function keys(start:string) {
   const result:Array<string>=[]
@@ -29,7 +36,7 @@ function keys(start:string) {
 }
 export function removePreferences(chat:string) {
   try {
-    for(const key of keys(chatPrefix(chat))) {localStorage.removeItem(key)}
+    for(const key of [...keys(chatPrefix(chat)), ...keys(chatPrefix(chat, checkPrefix))]) {localStorage.removeItem(key)}
   } catch { /* Storage may be unavailable in a temporary profile. */ }
 }
 
@@ -51,9 +58,9 @@ export class CanvasSyncError extends Error {
   }
 }
 
-function prune() {
+function prune(space: string) {
   const recent:Array<{key:string; time:number}>=[]
-  for(const key of keys(prefix)) {
+  for(const key of keys(space)) {
     const time=Number(localStorage.getItem(key)?.split('\n',1)[0])
     if(!Number.isFinite(time) || time < Date.now()-lifetime) {localStorage.removeItem(key)}
     else {recent.push({key,time})}
@@ -64,8 +71,10 @@ function prune() {
 export class CanvasPreferences {
   private readonly key: string
   private rows = new Map<string,Array<number>>()
-  constructor(chat:string, identity:string) {
-    this.key=preferenceKey(chat,identity)
+  private readonly space: string
+  constructor(chat:string, identity:string, kind: 'canvas' | 'check' = 'canvas') {
+    this.space = kind === 'check' ? checkPrefix : prefix
+    this.key=chatPrefix(chat,this.space)+tag(identity)
     try {
       const saved=localStorage.getItem(this.key)
       if(!saved || saved.length>65_536) {return}
@@ -91,7 +100,7 @@ export class CanvasPreferences {
     try {
       if(!this.rows.size) {localStorage.removeItem(this.key);return}
       localStorage.setItem(this.key,String(Date.now())+'\n'+JSON.stringify([...this.rows]))
-      if(empty) {prune()}
+      if(empty) {prune(this.space)}
     } catch { /* The in-memory session remains usable even at quota. */ }
   }
 }

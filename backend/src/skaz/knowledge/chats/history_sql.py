@@ -18,6 +18,7 @@ from typing import Any
 
 from ..memory.words import folded
 from ..store.schema.chats import WIKI_STUDY_CHAT_ID
+from .history import inherited_chats
 
 MAX_ROWS = 50
 #: Characters of text in one result. Long answers are cut and say how to read on.
@@ -34,8 +35,8 @@ _NAMES = ("exchanges", "chats", "episodes", "facts")
 
 TABLES = ("episodes(chat_id, day, about, outcome, wanted, rank, search)",
           "facts(fact, kind, said, until, was, chat_id, rank, search)",
-          "exchanges(chat_id, chat, asked, question, answer, snippet, rank, search)",
-          "chats(chat_id, title, exchanges, first_asked, last_asked)")
+          "exchanges(chat_id, chat, asked, question, answer, snippet, rank, search, same_talk)",
+          "chats(chat_id, title, exchanges, first_asked, last_asked, same_talk)")
 _TEXT_COLUMNS = ("question", "answer")
 
 #: Ready queries: what each is for, and the text to copy. A test runs every one of them.
@@ -78,7 +79,7 @@ def _text(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _views(names: Sequence[str], library_id: str, current_chat_id: str, memory: bool) -> str:
+def _views(names: Sequence[str], library_id: str, current: str, inherited: set[str], memory: bool) -> str:
     """Two layers: the agent's names on top, the only names allowed to read real tables below.
 
     SQLite reports a CTE by its own name, so a CTE called ``exchanges`` must not pass for the view.
@@ -86,8 +87,10 @@ def _views(names: Sequence[str], library_id: str, current_chat_id: str, memory: 
     """
     exchanges, chats, episodes, facts = names
     remembered = int(memory)
+    excluded = ", ".join(map(_text, inherited | {current}))
+    same = "t.id IN (" + ", ".join(map(_text, inherited)) + ")" if inherited else "0"
     visible = f"""
-        t.id NOT IN ({_text(WIKI_STUDY_CHAT_ID)}, {_text(current_chat_id)})
+        t.id NOT IN ({_text(WIKI_STUDY_CHAT_ID)}, {_text(current)})
         AND NOT EXISTS (SELECT 1 FROM chat_archive a WHERE a.chat_id = t.id)
         AND NOT EXISTS (SELECT 1 FROM bb_chat_bindings b WHERE b.chat_id = t.id
                         AND (b.archived_at_ms IS NOT NULL OR b.library_id <> {_text(library_id)}))"""
@@ -99,31 +102,38 @@ def _views(names: Sequence[str], library_id: str, current_chat_id: str, memory: 
     CREATE TEMP VIEW {exchanges} AS
       SELECT e.chat_id AS chat_id, t.title AS chat, {local('e.asked_at')} AS asked, e.question AS question,
              coalesce(e.answer, '') AS answer, snippet(chat_exchange_fts, -1, '«', '»', '…', 30) AS snippet,
-             f.rank AS rank, f.chat_exchange_fts AS search
+             f.rank AS rank, f.chat_exchange_fts AS search, {same} AS same_talk
         FROM chat_exchange_fts f JOIN chat_exchanges e ON e.id = f.rowid
              JOIN chat_threads t ON t.id = e.chat_id WHERE {visible};
     CREATE TEMP VIEW {chats} AS
       SELECT t.id AS chat_id, t.title AS title, count(e.id) AS exchanges,
-             {local('min(e.asked_at)')} AS first_asked, {local('max(e.asked_at)')} AS last_asked
+             {local('min(e.asked_at)')} AS first_asked, {local('max(e.asked_at)')} AS last_asked,
+             {same} AS same_talk
         FROM chat_threads t JOIN chat_exchanges e ON e.chat_id = t.id WHERE {visible} GROUP BY t.id;
     CREATE TEMP VIEW {episodes} AS
       SELECT e.chat_id AS chat_id, date(e.happened_at, 'localtime') AS day, e.about AS about,
              e.outcome AS outcome, e.manner AS wanted, f.rank AS rank, f.memory_episode_fts AS search
         FROM memory_episode_fts f JOIN memory_episodes e ON e.id = f.rowid
-             JOIN chat_threads t ON t.id = e.chat_id WHERE {remembered} AND {visible};
+             JOIN chat_threads t ON t.id = e.chat_id
+       WHERE {remembered} AND {visible} AND t.id NOT IN ({excluded});
     CREATE TEMP VIEW {facts} AS
       SELECT m.text AS fact, m.kind AS kind,
-             (SELECT date(max(s.said_at), 'localtime') FROM memory_sources s WHERE s.fact_id = m.id) AS said,
+             (SELECT date(max(s.said_at), 'localtime') FROM memory_sources s WHERE s.fact_id = m.id
+                 AND s.chat_id NOT IN ({excluded})) AS said,
              coalesce(date(m.closed_at, 'localtime'), m.ends_on, '') AS until,
              coalesce((SELECT p.text FROM memory_facts p JOIN memory_facts n ON n.id = p.replaced_by
                         WHERE (n.id = m.id OR n.merged_into = m.id) AND p.erased_at IS NULL
+                          AND EXISTS (SELECT 1 FROM memory_sources s WHERE s.fact_id = p.id
+                                      AND NOT s.against AND s.chat_id NOT IN ({excluded}))
                         ORDER BY p.since DESC LIMIT 1), '') AS was,
              (SELECT s.chat_id FROM memory_sources s WHERE s.fact_id = m.id AND NOT s.against
+                AND s.chat_id NOT IN ({excluded})
               ORDER BY s.said_at DESC LIMIT 1) AS chat_id,
              f.rank AS rank, f.memory_fact_fts AS search
         FROM memory_fact_fts f JOIN memory_facts m ON m.id = f.rowid
        WHERE {remembered} AND m.merged_into IS NULL AND m.erased_at IS NULL
-         AND EXISTS (SELECT 1 FROM memory_sources s WHERE s.fact_id = m.id AND NOT EXISTS (
+         AND EXISTS (SELECT 1 FROM memory_sources s WHERE s.fact_id = m.id AND NOT s.against
+                 AND s.chat_id NOT IN ({excluded}) AND NOT EXISTS (
                SELECT 1 FROM bb_chat_bindings b
                 WHERE b.chat_id = s.chat_id AND b.library_id <> {_text(library_id)}));
     """ + "".join(f"CREATE TEMP VIEW {name} AS SELECT * FROM {inner};\n"
@@ -215,7 +225,8 @@ def query_history(database: Path, sql: str, *, library_id: str, current_chat_id:
     names = [f"v{secrets.token_hex(12)}" for _ in _NAMES]
     connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=seconds)
     try:
-        connection.executescript(_views(names, library_id, current_chat_id, memory))
+        inherited = inherited_chats(connection, current_chat_id)
+        connection.executescript(_views(names, library_id, current_chat_id, inherited, memory))
         # FTS5 prepares statements over its own tables on first use. Do it before access is limited.
         for table in ("chat_exchange_fts", "memory_episode_fts", "memory_fact_fts"):
             connection.execute(f"SELECT rowid FROM {table} LIMIT 1").fetchall()

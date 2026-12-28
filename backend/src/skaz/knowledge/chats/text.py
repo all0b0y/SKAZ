@@ -67,7 +67,8 @@ def agent_text(parts: Sequence[Part]) -> str:
         if isinstance(part, TextPart):
             pieces.append(part.text)
         elif isinstance(part, CitePart):
-            pieces.append(f"⟦m:{part.material_id}:{part.seg}⟧")
+            pieces.append("[Source outside Focus]" if part.quote_status == "out_of_focus"
+                          else f"⟦m:{part.material_id}:{part.seg}⟧")
         elif isinstance(part, WebCitePart):
             pieces.append(f"⟦w:{part.id}⟧")
         elif isinstance(part, PagePart):

@@ -188,3 +188,33 @@ async def test_a_batch_imported_into_one_folder_gets_one_overview_written_after_
     assert len(asked) == 1  # not one per material
     assert "Лекция 8" in asked[0].messages[0].content and "Лекция 9" in asked[0].messages[0].content
     await ingest.close()
+
+
+async def test_unreadable_twelve_way_match_has_bounded_smaller_retries(ready: KnowledgeService) -> None:
+    first = add_material(ready, "Курс", "Лекция 1")
+    second = add_material(ready, "Курс", "Лекция 2")
+    pages = concepts(*(concept(f"Предмет {n}", None, [
+        block("from_source", f"Утверждение {n}.", cite(1, "мера беспорядка системы"))]) for n in range(12)))
+    wiki = ScriptedWiki(notes=[NOTES_OK] * 2, concepts=[pages] * 2,
+                        answers={prompts.MATCH_SCHEMA_TITLE: ["broken"] * 13})
+    ingest = service_for(ready, wiki)
+    await run_ingest(ingest, first)
+    await run_ingest(ingest, second)
+    sizes = [len(_items(turn)) for turn in wiki.turns(prompts.MATCH_SCHEMA_TITLE)]
+    assert sizes == [12, 6, 6]
+
+
+async def test_a_malformed_match_item_does_not_repeat_good_choices(ready: KnowledgeService) -> None:
+    partial = '{"choices":[{"item":1,"choice":1},{"item":2,"choice":"?"}]}'
+    wiki, updated = await _two_materials(ready, [partial, _match_every_item])
+    asked = wiki.turns(prompts.MATCH_SCHEMA_TITLE)
+    assert [_items(turn) for turn in asked] == [[1, 2], [1]]
+    assert "Средняя кинетическая энергия" in asked[1].messages[0].content
+    assert updated == "2"
+
+
+async def test_a_readable_number_is_not_retried_with_an_unreadable_item(ready: KnowledgeService) -> None:
+    partial = '{"choices":[{"item":"1","choice":"1"},{"item":2,"choice":"?"}]}'
+    wiki, updated = await _two_materials(ready, [partial, _match_every_item, _match_every_item])
+    assert [_items(turn) for turn in wiki.turns(prompts.MATCH_SCHEMA_TITLE)] == [[1, 2], [1]]
+    assert updated == "2"

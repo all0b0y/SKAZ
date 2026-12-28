@@ -5,20 +5,63 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from copy import copy
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from ..errors import KnowledgeError, NameRejected
-from ..sources.fetch import MAX_REDIRECTS, Resolver, SafeFetcher, _pinned, literal_address, system_resolver
+from ..sources.fetch import (
+    MAX_REDIRECTS,
+    Resolver,
+    SafeFetcher,
+    UrlGuard,
+    _pinned,
+    literal_address,
+    system_resolver,
+)
+from .credentials import Redactor, query_credentials
 
 MAX_PACKET = 12 * 1024 * 1024
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 ACCEPT = "application/json, text/event-stream"
 BeforeSend = Callable[[], None]
+
+
+@dataclass
+class Submission:
+    """Distinguish a failed preflight from a request whose reply was lost."""
+
+    sent: bool = False
+    answered: bool = False
+    refused: bool = False
+
+    async def trace(self, event: str, info: dict[str, Any]) -> None:
+        # The default HTTP transport reports the start of the write after DNS/TCP/TLS.
+        if event.endswith(".send_request_headers.started"):
+            self.sent = True
+
+    @property
+    def unknown(self) -> bool:
+        return self.sent and not self.answered and not self.refused
+
+
+class RemoteFailure(NameRejected):
+    """A valid error response, with the server's message deliberately omitted."""
+
+
+class LegacyEndpoint(NameRejected):
+    """The server rejected Streamable HTTP initialization."""
+
+    def __init__(self) -> None:
+        super().__init__("Use a Streamable HTTP endpoint. Legacy SSE is unsupported.")
+
+
+class MissingAddress(NameRejected):
+    """A missing Git reference can be a prefix of a longer branch name."""
 
 
 class AccessRefused(NameRejected):
@@ -53,6 +96,14 @@ def address(url: str) -> str:
         raise NameRejected("Enter a valid server URL without credentials or a fragment.") from error
 
 
+def connection_address(url: str) -> str:
+    """Only new MCP endpoints. Skill links and existing recipients use the general URL check."""
+    if query_credentials(url):
+        raise NameRejected("This address contains a key. Remove it and provide it separately in a header "
+                           "or setting. Leave its value empty so the user can enter it on the card.")
+    return address(url)
+
+
 def origin(url: str) -> tuple[str, str | None, int]:
     parsed = urlsplit(url)
     return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
@@ -70,8 +121,10 @@ def rpc_result(packet: Packet, call_id: int) -> dict[str, Any]:
         reply = json.loads(packet.content)
         if not isinstance(reply, dict) or reply.get("jsonrpc") != "2.0" or reply.get("id") != call_id:
             raise NameRejected("The server returned a response for a different MCP request.")
+        if isinstance(reply.get("error"), dict):
+            raise RemoteFailure("The server reported an MCP error.")
         if not isinstance(reply.get("result"), dict):
-            raise NameRejected("The server reported an MCP error.")
+            raise NameRejected("The server returned an invalid MCP response.")
         return dict(reply["result"])
     except (UnicodeError, ValueError) as error:
         raise NameRejected("The server returned an invalid MCP response.") from error
@@ -115,6 +168,17 @@ class Transport:
     def __init__(self) -> None:
         self.resolve: Resolver = system_resolver
         self.http_transport: httpx.AsyncBaseTransport | None = None
+        self._url_guard: UrlGuard | None = None
+
+    def guarded(self, guard: UrlGuard) -> Transport:
+        """Apply one reader's website rules without changing the shared transport."""
+        channel = copy(self)
+        channel._url_guard = guard
+        return channel
+
+    async def check_url(self, url: str) -> None:
+        if self._url_guard is not None:
+            await self._url_guard(url)
 
     async def request(
         self,
@@ -126,6 +190,7 @@ class Transport:
         end_session: bool = False,
         limit: int = MAX_PACKET,
         before_send: BeforeSend | None = None,
+        submission: Submission | None = None,
     ) -> Packet:
         current = address(url)
         guard = SafeFetcher(resolver=self.resolve)
@@ -137,6 +202,7 @@ class Transport:
                 ) as client,
             ):
                 for _ in range(MAX_REDIRECTS + 1):
+                    await self.check_url(current)
                     ip: str | None
                     destination = current
                     if local(current):
@@ -154,6 +220,12 @@ class Transport:
                     client.cookies.clear()
                     if before_send is not None:
                         before_send()
+                    if submission is not None:
+                        if self.http_transport is None:
+                            extensions["trace"] = submission.trace
+                        else:
+                            # Custom transports own the request from the moment it is handed over.
+                            submission.sent = True
                     async with client.stream(
                         "DELETE" if end_session else "POST" if payload is not None else "GET",
                         destination,
@@ -161,6 +233,10 @@ class Transport:
                         headers={**(headers or {}), **pinned_headers},
                         extensions=extensions,
                     ) as res:
+                        if submission:
+                            submission.sent = True
+                            # HTTP rejection precedes any MCP result. A request timeout is ambiguous.
+                            submission.refused = res.is_client_error and res.status_code != 408
                         if res.is_redirect:
                             location = res.headers.get("location")
                             if not discover or not location:
@@ -174,33 +250,52 @@ class Transport:
                             raise AccessRefused(
                                 f"The server requires a key or sign-in (HTTP {res.status_code}). SKAZ can "
                                 "send a key in a header. It cannot sign in through a browser.")
+                        if (res.status_code in (404, 405) and payload
+                                and payload.get("method") == "initialize"):
+                            raise LegacyEndpoint()
+                        if res.status_code == 404:
+                            raise MissingAddress("The server responded with HTTP 404.")
                         if not res.is_success:
                             raise NameRejected(f"The server responded with HTTP {res.status_code}.")
                         call_id = payload.get("id") if payload else None
                         return Packet(current, res.headers, await response_body(res, limit, call_id))
         except (httpx.HTTPError, TimeoutError, OSError) as error:
-            raise NameRejected("Could not reach the server. Check the address and try again.") from error
+            if submission and isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout,
+                                                  httpx.PoolTimeout)):
+                submission.sent = False
+            raise NameRejected("Could not reach the server. Check the address and try again.") from None
         raise NameRejected("The server redirected too many times.")
 
     @asynccontextmanager
     async def session(
         self, url: str, *, discover: bool = False, before_send: BeforeSend | None = None,
         headers: dict[str, str] | None = None, env: dict[str, str] | None = None,
+        fields: dict[str, str] | None = None,
     ) -> AsyncIterator[McpSession]:
         """``headers`` go to a server address, ``env`` to a local package. Both can hold the user's keys."""
-        if url.startswith(("npx ", "uvx ")):
-            from .stdio import server
+        if fields is None:
+            # Older vault entries contain only the filled settings.
+            fields = {key: value[7:] if value.lower().startswith("bearer ") else value
+                      for key, value in (headers or env or {}).items()}
+        redact = Redactor(fields.values(), url=url)
+        try:
+            async with AsyncExitStack() as stack:
+                channel = self
+                if url.startswith(("npx ", "uvx ")):
+                    from .stdio import server
 
-            if before_send:
-                before_send()
-            async with (
-                server(url, env, first=discover) as channel,
-                channel._open(url, discover, before_send) as session,
-            ):
+                    if before_send:
+                        before_send()
+                    channel = await stack.enter_async_context(server(url, env, first=discover))
+                session = await stack.enter_async_context(channel._open(url, discover, before_send, headers))
+                session.redact = redact
+                session.name = redact.text(session.name)
                 yield session
-        else:
-            async with self._open(url, discover, before_send, headers) as session:
-                yield session
+        except KnowledgeError as error:
+            message = redact.text(error.message)
+            if message != error.message:
+                raise NameRejected(message) from None
+            raise
 
     @asynccontextmanager
     async def _open(
@@ -257,20 +352,39 @@ class Transport:
 class McpSession:
     transport: Transport
     url: str
-    headers: dict[str, str]
+    headers: dict[str, str] = field(repr=False)
     name: str
     before_send: BeforeSend | None = None
+    redact: Redactor = field(default_factory=Redactor, repr=False)
+    submission: Submission | None = None
+    _wire_names: dict[str, str] = field(default_factory=dict, repr=False)
 
     async def rpc(self, method: str, params: dict[str, Any], call_id: int = 2) -> dict[str, Any]:
+        if method == "tools/call" and params.get("name") in self._wire_names:
+            params = {**params, "name": self._wire_names[params["name"]]}
         packet = await self.transport.request(
             self.url,
             payload={"jsonrpc": "2.0", "id": call_id, "method": method, "params": params},
             headers=self.headers,
             before_send=self.before_send,
+            submission=self.submission if method == "tools/call" else None,
         )
-        return rpc_result(packet, call_id)
+        try:
+            reply = rpc_result(packet, call_id)
+        except RemoteFailure:
+            if self.submission and method == "tools/call":
+                self.submission.answered = True
+            raise
+        if self.submission and method == "tools/call":
+            self.submission.answered = True
+        # Pagination cursors are opaque protocol state. Clean only the catalogue rows below.
+        if method == "tools/call":
+            for key in ("content", "structuredContent"):
+                if key in reply:
+                    reply[key] = self.redact.clean(reply[key])
+        return reply
 
-    async def tools(self) -> list[dict[str, Any]]:
+    async def tools(self, *, until: str | None = None) -> list[dict[str, Any]]:
         tools: dict[str, dict[str, Any]] = {}
         params: dict[str, Any] = {}
         seen: set[str] = set()
@@ -282,14 +396,12 @@ class McpSession:
             for item in batch:
                 if not isinstance(item, dict):
                     raise NameRejected("Invalid MCP tool description.")
-                name, schema = item.get("name"), item.get("inputSchema")
-                if (
-                    not isinstance(name, str)
-                    or not name
-                    or len(name) > 256
-                    or name in tools
-                    or not isinstance(schema, dict)
-                ):
+                wire_name = item.get("name")
+                if not isinstance(wire_name, str) or not wire_name or len(wire_name) > 256:
+                    raise NameRejected("Invalid or duplicate MCP tool.")
+                name = self.redact.text(wire_name)
+                schema = self.redact.clean(item.get("inputSchema"))
+                if name in tools or not isinstance(schema, dict):
                     raise NameRejected("Invalid or duplicate MCP tool.")
                 required = schema.get("required", [])
                 if (
@@ -299,15 +411,21 @@ class McpSession:
                     or not all(isinstance(key, str) for key in required)
                 ):
                     raise NameRejected("Invalid MCP tool argument schema.")
+                if wire_name != name:
+                    self._wire_names[name] = wire_name
+                annotations = item.get("annotations")
+                hints = {k: True for k in ("readOnlyHint", "idempotentHint")
+                         if isinstance(annotations, dict) and annotations.get(k) is True}
                 tools[name] = {
+                    **({"annotations": hints} if hints else {}),
                     "name": name,
-                    "description": str(item.get("description") or "")[:4096],
+                    "description": self.redact.text(str(item.get("description") or ""))[:4096],
                     "inputSchema": schema,
                 }
             if len(tools) > 2048 or len(json.dumps(tools)) > 2_000_000:
                 raise NameRejected("The MCP tool list is too large.")
             cursor = listing.get("nextCursor")
-            if cursor is None:
+            if cursor is None or (until is not None and until in tools):
                 return list(tools.values())
             if not isinstance(cursor, str) or not cursor or cursor in seen:
                 raise NameRejected("The MCP returned an invalid tool cursor.")

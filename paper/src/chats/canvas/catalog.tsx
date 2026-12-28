@@ -6,6 +6,7 @@ import { Catalog, computed, getValue } from '@a2ui/web_core'
 import type { ComponentContext, ResolveA2uiProps } from '@a2ui/web_core'
 import { Formatted } from '../../shared/markdown'
 import { Icon } from '../../shared/SpriteIcon'
+import { quantities } from '../numbers'
 import { gfm } from '../../shared/liveMarkdown'
 import type { ExprVal } from './expr'
 import { isMsgRecord } from './messages'
@@ -253,11 +254,11 @@ export function sortRows(rows: ReadonlyArray<ReadonlyArray<Cell>>, sort: Sort | 
   const ordered = rows.map((cells, index) => ({ cells, index }))
   if (!sort) {return ordered}
   const at = (row: ReadonlyArray<Cell>) => row[sort.index] ?? null
-  const numeric = rows.every(row => typeof at(row) !== 'string')
+  const numeric = quantities(rows.map(at))
   return ordered.sort((a, b) => {
     const x = at(a.cells), y = at(b.cells)
     if (x === null || y === null) {return x === y ? a.index - b.index : x === null ? 1 : -1}
-    const order = numeric ? Number(x) - Number(y) : collator.compare(String(x), String(y))
+    const order = numeric ? Number(numeric[a.index]) - Number(numeric[b.index]) : collator.compare(String(x), String(y))
     return (sort.ascending ? order : -order) || a.index - b.index
   })
 }
@@ -341,7 +342,9 @@ function Choice({ props, context }: Parameters<View<'Choice'>>[0]) {
   const local = useContext(LocalCanvas)
   const options = props.options
   const raw = typeof props.value === 'string' ? props.value : ''
-  const current = options.some(o => o.value === raw) ? raw : (options[0]?.value ?? '')
+  const current = raw || options[0]?.value
+  const unknown = !options.some(o => o.value === current)
+  const caption = oneLine(props.label) || 'Choice'
   const setValue = isSetter(props.setValue) ? props.setValue : undefined
   function select(value:string) {
     if (!setValue) {return}
@@ -360,11 +363,11 @@ function Choice({ props, context }: Parameters<View<'Choice'>>[0]) {
     if (opt) {select(opt.value)}
     e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=radio]')[index]?.focus()
   }
-  return <div className="cv-choice" data-control={controlId(context)}>
-    {props.label !== null && props.label !== undefined && oneLine(props.label) && <span className="cv-ctl-lbl"><Formatted inline text={oneLine(props.label)} /></span>}
+  return <div className="cv-choice" data-control={controlId(context)} data-snapshot={unknown ? caption + ' · ' + raw : undefined}>
+    {(unknown || oneLine(props.label)) && <span className="cv-ctl-lbl"><Formatted inline text={caption}/>{unknown && ' · ' + raw}</span>}
     <div role="radiogroup" className="cv-choice-grp" aria-label={oneLine(props.label) || 'Choice'} onKeyDown={move}>
       {options.map(opt => <button key={opt.value} type="button" role="radio"
-        aria-checked={current === opt.value} tabIndex={current === opt.value ? 0 : -1} onClick={() => select(opt.value)}>
+        aria-checked={current === opt.value} tabIndex={(unknown ? options[0]?.value : current) === opt.value ? 0 : -1} onClick={() => select(opt.value)}>
         <Formatted inline text={oneLine(opt.label)} />
       </button>)}
     </div>

@@ -17,9 +17,10 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from ..agents.tools import _Args
 from ..chats.resolve import MaterialReader
@@ -46,6 +47,13 @@ class CitationIn(_Args):
         max_length=2_000,
         description="The exact words of that fragment the answer rests on, copied verbatim.",
     )
+
+    @field_validator("seg", mode="before")
+    @classmethod
+    def _segment(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().removeprefix("seg-")
+        return value
 
 
 class CardIn(_Args):
@@ -240,7 +248,7 @@ _STUDY_WORK_CONTEXT = re.compile(
     r"|test|quiz|exam|study|review|practice)\s+questions?"
     r"|questions?\s+(?:from|out\s+of|using|based\s+on)\b"
     r"|(?:сдела\w*|состав\w*|созда\w*|сгенерир\w*|придума\w*|напиш\w*"
-    r"|подготов\w*|добав\w*|включ\w*|дай\w*|давай|дополн\w*)\b"
+    r"|(?:под|при)готов\w*|добав\w*|включ\w*|дай\w*|давай|дополн\w*)\b"
     r"[^.!?;:\n]{0,45}\b(?:вопрос\w*|задани\w*|пункт\w*)"
     r"|(?:тестов\w+|открыт\w+|закрыт\w+|коротк\w+|учебн\w+"
     r"|экзаменационн\w+|проверочн\w+)\s+(?:вопрос\w*|задани\w*)"
@@ -262,6 +270,7 @@ _EN_AGENT_KNOWLEDGE = (
     + _EN_KNOWLEDGE_NOUN
     + r"|(?:own|(?:the\s+)?(?:agent|assistant|ai|model|llm))\s+"
     + _EN_KNOWLEDGE_NOUN
+    + r"|(?=general\s+)" + _EN_KNOWLEDGE_NOUN
     + r")"
 )
 
@@ -280,6 +289,7 @@ _RU_AGENT_KNOWLEDGE = (
     r"(?:" + _RU_GENERAL + r"\s+)?знани\w*(?:\s+" + _RU_AGENT_OWNER + r")?"
     r"|(?:" + _RU_POSSESSIVE + r"|" + _RU_OWN + r"|" + _RU_GENERAL + r")?\s*знани\w+\s+"
     + _RU_AGENT_OWNER
+    + r"|" + _RU_GENERAL + r"\s+знани\w*"
     + r")"
     + _RU_KNOWLEDGE_TAIL
 )
@@ -408,7 +418,7 @@ _ADDITION_VERB = re.compile(r"(?:add(?:ing)?|includ(?:e|ing)|добав\w*|вк�
 _CREATION_VERB = (
     r"(?:mak(?:e|ing)|creat(?:e|ing)|generat(?:e|ing)|build(?:ing)?|writ(?:e|ing)|prepar(?:e|ing)"
     r"|draft(?:ing)?|compos(?:e|ing)|design(?:ing)?|produc(?:e|ing)|give\s+me"
-    r"|сдела\w*|состав\w*|созда\w*|сгенерир\w*|придума\w*|подготов\w*|напиш\w*|писать|написать"
+    r"|сдела\w*|состав\w*|созда\w*|сгенерир\w*|придума\w*|(?:под|при)готов\w*|напиш\w*|писать|написать"
     rf"|дай\w*|{_ADDITION_VERB.pattern})"
 )
 _OTHER_TASK_VERB = (
@@ -523,7 +533,7 @@ _SENTENCE_AFFIRMATIVE_DIRECTIVE = re.compile(
     r"|give\s+me|plus\s+(?:a\s+few|some|\d+|extra|more)|also\s+(?:cards?|flash\s*cards?|questions?)"
     r"|сдела(?:й|йте|ть)|состав(?:ь|ьте|ить|ляй|ляйте)|созда(?:й|йте|ть)"
     r"|сгенериру(?:й|йте)|сгенерировать|придума(?:й|йте|ть)|напиш(?:и|ите)|написать"
-    r"|подготов(?:ь|ьте|ить)|добав(?:ь|ьте|ляй|ляйте|ить|лять|ив|ляя)"
+    r"|(?:под|при)готов(?:ь|ьте|ить)|добав(?:ь|ьте|ляй|ляйте|ить|лять|ив|ляя)"
     r"|включ(?:и|ите|ай|айте|ить|ать|ив|ая)|используй(?:те)?|использовать|используя"
     r"|воспользуй(?:ся|тесь)|воспользоваться|привлек(?:и|ите|ай|айте|ая)|привлечь"
     r"|примен(?:и|ите|яй|яйте|ить|яя)|задействуй(?:те)?|задействовать"
@@ -630,6 +640,18 @@ def _study_action(task: str, context: bool | None = None) -> bool | None:
 def _clause_is_affirmative_opt_in(sentence: str, match: re.Match[str], study_context: bool | None) -> bool:
     if _SENTENCE_DISQUALIFIER.search(sentence) is not None:
         return False
+    # A nominal request can name the basis directly, or grant it after a topic and a comma.
+    if not _ATTRIBUTION.search(sentence) and not sentence.endswith("?"):
+        head = re.sub(r"^(?:(?:мне\s+)?нужн[аы]|хочу|i (?:want|need))\s+", "",
+                      sentence[:match.start()].strip(), flags=re.I)
+        if (_STUDY_TARGET.fullmatch(head.rstrip(", ")) and not match["ru_directive"]
+                and not match["en_directive"] and not sentence[match.end():].strip(" .!,\n")):
+            return True
+        target, separator, permission = head.rpartition(",")
+        if (separator and re.fullmatch(r"\s*можно(?:\s+и)?", permission, re.I)
+                and _STUDY_TARGET.fullmatch(_task_target(target))
+                and not _TOPIC_CLAUSE_PREFIX.search(target)):
+            return True
     if _SENTENCE_AFFIRMATIVE_DIRECTIVE.search(sentence) is None:
         return False
 
@@ -689,6 +711,8 @@ def _clause_is_affirmative_opt_in(sentence: str, match: re.Match[str], study_con
         return True
 
     # A preposed basis can govern the action that follows it in the same sentence.
+    if directive and tail.startswith(":") and _study_action(tail[1:].strip()) is True:
+        return True
     following = _TASK_SEPARATOR.search(tail)
     if following is not None and not tail[:following.start()].strip():
         return _study_action(tail[following.end():], study_context) is True
@@ -761,13 +785,16 @@ def _asked(text: str) -> str:
     return question
 
 
+def written_card_text(value: str) -> str:
+    return _inert(value, "Card text").replace(SEPARATOR, ":")
+
+
 def card_text(card: CardIn, *, written: bool = False) -> tuple[str, str, str | None]:
     """The same inert wording for cards backed by material quotes or a user's page blocks.
 
     ``written``: the question is already the user's (a missed test question), its words stay."""
-    question = (_inert(card.question, "The question").replace(SEPARATOR, ":") if written
-                else _asked(card.question))
-    answer = _inert(card.answer, "The answer").replace(SEPARATOR, ":")
+    question = written_card_text(card.question) if written else _asked(card.question)
+    answer = written_card_text(card.answer)
     explanation = (
         _inert(card.explanation, "The explanation") if card.explanation and card.explanation.strip() else None
     )
@@ -838,9 +865,17 @@ def check_all(items: Sequence[Any], check: Any) -> tuple[list[Any], list[Dropped
     """Every item checked; refused ones are dropped with their 1-based number and reason."""
     kept: list[Any] = []
     dropped: list[Dropped] = []
+    seen: set[str] = set()
     for number, item in enumerate(items, start=1):
         try:
-            kept.append(check(item))
+            if isinstance(item, Dropped):
+                raise Refused(item.reason)
+            checked = check(item)
+            key = normalize_answer(checked.question)
+            if key in seen:
+                raise Refused("duplicate question")
+            seen.add(key)
+            kept.append(checked)
         except Refused as error:
             dropped.append(Dropped(number, str(error)))
     return kept, dropped
@@ -849,7 +884,10 @@ def check_all(items: Sequence[Any], check: Any) -> tuple[list[Any], list[Dropped
 # -- short answers -----------------------------------------------------------------------------
 
 _DASHES = dict.fromkeys(map(ord, "−‒–—‐‑"), "-")
-_NUMBER = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
+_NUMBER = re.compile(
+    r"[-+]?(?:[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?(?!\d)|"
+    r"\d{1,3}(?: \d{3})+(?:[.,]\d+)?(?!\d)|\d+(?:[.,]\d+)?)"
+)
 
 
 def normalize_answer(text: str) -> str:
@@ -859,8 +897,12 @@ def normalize_answer(text: str) -> str:
     return folded.strip(" .,;:!?\"'«»“”()[]")
 
 
-def _numbers(text: str) -> list[float]:
-    return [float(match.replace(",", ".")) for match in _NUMBER.findall(text)]
+def _numbers(text: str) -> list[Decimal]:
+    values: list[Decimal] = []
+    for match in _NUMBER.findall(text):
+        grouped = re.fullmatch(r"[-+]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?", match)
+        values.append(Decimal(match.replace(" ", "").replace(",", "" if grouped else ".")))
+    return values
 
 
 def short_matches(given: str, answers: Sequence[str]) -> bool:

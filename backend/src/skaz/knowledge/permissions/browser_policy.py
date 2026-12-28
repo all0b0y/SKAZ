@@ -112,8 +112,8 @@ class BrowserPolicy:
         domains = () if host == GENERAL_SEARCH else (host,)
         request = WebQuery("skaz_web_search", terms, allowed_domains=domains)
         try:
-            async with asyncio.timeout(self.approval_timeout_s):
-                record = await self.broker.request(ref, request, browser_host=host)
+            async with asyncio.timeout(self.approval_timeout_s) as deadline:
+                record = await self.broker.request(ref, request, browser_host=host, deadline=deadline)
         except TimeoutError:
             return {"status": "cancelled", "message": "Search approval expired. Nothing was sent."}
         if record.status == "denied":
@@ -142,8 +142,14 @@ class BrowserPolicy:
             raise
         if saved is None or await disk_call(self.runs, ref.run_id) != ref:
             raise ToolInputError(ENDED)
+        note: dict[str, str] = {}
+        if links and not saved.links:
+            from .web_tool import NOTHING_ON_ALLOWED
+
+            only = next((rule.only for rule in rules if rule and rule.only), ())
+            note["note"] = NOTHING_ON_ALLOWED.format(sites=", ".join(only) or "site filters")
         return {
-            "status": "ok", "query": terms, "searched_with": host,
+            "status": "ok", "query": terms, "searched_with": host, **note,
             "links": [{"title": link.title, "url": link.url, **discussion_hint(link.url, link.title)}
                       for link in saved.links],
             "hidden_by_rules": len(links) - len(saved.links),

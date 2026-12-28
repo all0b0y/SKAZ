@@ -71,9 +71,14 @@ export async function readBbSkills(sdk: BbSkillSdk, binding: SkillBinding, polic
   return entries.map(({ id, name, description, scope, providers, own }) => ({
     id, name, description, scope, providers, enabled: own ? enabled : null,
     ...(own && { skazSetting: 'humanizer' as const }),
-    command: available.has(name) && (!providers.length || providers.includes(binding.providerId))
-      && !(own && enabled === false) ? '/' + name : null,
+    command: (!providers.length || providers.includes(binding.providerId))
+      && !(own && enabled === false) && available.delete(name) ? '/' + name : null,
   }));
+}
+
+function markdownName(name: string) {
+  return Array.from(name).length <= 255 && !name.trimStart().startsWith('.') && !name.includes('..')
+    && !/\p{Default_Ignorable_Code_Point}/u.test(name) && /^(?:\p{L}\p{M}*|[\p{Nd} ._()-])+\.md$/iu.test(name);
 }
 
 export async function readBbSkill(sdk: BbSkillSdk, binding: SkillBinding, skillId: string): Promise<string> {
@@ -82,7 +87,7 @@ export async function readBbSkill(sdk: BbSkillSdk, binding: SkillBinding, skillI
   const target = { ...workspace(binding), skillId };
   const files = record(await sdk.skills.listFiles(target))?.files;
   const preferred = skill.markdown;
-  const path = Array.isArray(files) && preferred && /^[A-Za-z0-9_.-]+\.md$/iu.test(preferred) && files.includes(preferred)
+  const path = Array.isArray(files) && preferred && markdownName(preferred) && files.includes(preferred)
     ? preferred : Array.isArray(files) && files.includes('SKILL.md') ? 'SKILL.md' : null;
   if (!path) {throw new Error('This skill has no readable instructions.');}
   const result = record(await sdk.skills.getContent({ ...target, path }));

@@ -182,6 +182,9 @@ export class BbBootstrap {
   private timer?: ReturnType<typeof setInterval>;
   private revision = 0;
   private checked = false;
+  private unavailable = false;
+  private readonly libraryWaiters = new Set<() => void>();
+  private restarting?: Promise<void>;
   private started = false;
   private readonly sessionListeners = new Set<() => void>();
 
@@ -218,6 +221,7 @@ export class BbBootstrap {
     if (this.lifetime.signal.aborted) { return; }
     this.activity.touch('ensureStarted');
     await this.stopping;
+    if (this.lifetime.signal.aborted) {return;}
     if (this.suspended) {
       this.suspended = false;
       this.activity.markResumed();
@@ -225,7 +229,7 @@ export class BbBootstrap {
     }
     this.syncTimer();
     this.armIdle();
-    if (this.getSession()) { return; }
+    if (this.getSession() || (this.unavailable && this.currentState())) { return; }
     await this.refresh();
   }
 
@@ -251,8 +255,18 @@ export class BbBootstrap {
           watchdog.unref();
         })]);
       } finally { clearTimeout(watchdog); }
-      if (!this.getSession() && deadline - now() > 0) {
-        await new Promise<void>(resolve => { setTimeout(resolve, Math.min(POLL_MS, deadline - now())).unref(); });
+      if (!this.getSession() && !this.lifetime.signal.aborted && deadline - now() > 0) {
+        const pause = this.unavailable ? deadline - now() : Math.min(POLL_MS, deadline - now());
+        await new Promise<void>(resolve => {
+          const wake = () => {
+            clearTimeout(timer);
+            this.libraryWaiters.delete(wake);
+            resolve();
+          };
+          const timer = setTimeout(wake, pause);
+          timer.unref();
+          this.libraryWaiters.add(wake);
+        });
       }
     }
   }
@@ -276,6 +290,8 @@ export class BbBootstrap {
    * immediately. Never issue a library request on each idle retry tick. */
   libraryChanged(): void {
     const revision = ++this.revision;
+    this.unavailable = false;
+    for (const wake of this.libraryWaiters) {wake();}
     this.checked = false;
     this.dropSession();
     this.setPhase('waiting');
@@ -335,9 +351,36 @@ export class BbBootstrap {
   }
 
   /** Restart the bb runtime cleanly (e.g. after CODEX_HOME switches). */
-  async restartRuntime(): Promise<void> {
+  restartRuntime(): Promise<void> {
+    this.restarting ??= this.restartWhenIdle().finally(() => {this.restarting = undefined;});
+    return this.restarting;
+  }
+
+  private async restartWhenIdle(): Promise<void> {
+    const {signal} = this.lifetime;
+    if (signal.aborted) {return;}
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancel!: () => void;
+    const closed = new Promise<void>(resolve => {cancel = resolve;});
+    signal.addEventListener('abort', cancel, {once:true});
+    const idle = async () => {
+      while (!signal.aborted) {
+        const observed = this.activity.lastAt();
+        const busy = await this.activity.isBusy();
+        if (signal.aborted || (!busy && observed === this.activity.lastAt())) {return;}
+        await new Promise<void>(resolve => {timer = setTimeout(resolve, 500);});
+      }
+    };
+    try {
+      await Promise.race([idle(), closed]);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+    }
+    if (signal.aborted) {return;}
     await this.suspend();
     await this.pending;
+    if (signal.aborted) {return;}
     if (!this.started) { this.start(); }
     await this.ensureStarted();
   }
@@ -362,6 +405,7 @@ export class BbBootstrap {
 
   async stop(): Promise<void> {
     this.lifetime.abort();
+    for (const wake of this.libraryWaiters) {wake();}
     if (this.timer) { clearInterval(this.timer); }
     this.timer = undefined;
     clearTimeout(this.idleTimer);
@@ -427,6 +471,7 @@ export class BbBootstrap {
     const reply = await this.options.readLibrary(signal);
     if (revision!==this.revision) {return;}
     const library = libraryView(reply);
+    this.unavailable = reply?.state === 'unavailable';
     this.checked = !!reply;
     if (!library) {
       this.dropSession();
@@ -447,10 +492,12 @@ export class BbBootstrap {
     }
     const workspace = await workspaceFor(library, this.options.documentsPath, handle.dataDir);
     const projectId = await workspaceProject(client, handle.hostId, workspace);
-    const current = libraryView(await this.options.readLibrary(signal));
+    const confirmed = await this.options.readLibrary(signal);
     if (revision!==this.revision) {return;}
+    const current = libraryView(confirmed);
+    this.unavailable = confirmed?.state === 'unavailable';
     if (current?.id !== library.id || await realpath(current.root) !== library.root) {
-      this.checked = false;
+      this.checked = this.unavailable;
       this.setPhase('waiting');
       return;
     }

@@ -11,6 +11,7 @@ from ..service import KnowledgeService
 from ..store.records import PageRecord
 from ..store.wiki_history import manual_change
 from ..wiki.connections import after_user_edit, linked_pages
+from ..wiki.nav import folders_of
 from ..wiki.pages_io import page_path, reindex, rewrite
 
 
@@ -44,7 +45,8 @@ def append_answer(kb: KnowledgeService, destination: str, save_id: str,
             if isinstance(part, Block):
                 extra[i] = replace(part, id=marker, raw=None)
                 break
-        meta = replace(document.meta, sources=tuple(dict.fromkeys((*document.meta.sources, *sources))))
+        combined = tuple(dict.fromkeys((*document.meta.sources, *sources)))
+        meta = replace(document.meta, sources=combined, folders=folders_of(kb, combined))
         return replace(document, meta=meta, parts=[*document.parts, *extra])
 
     with manual_change("Save to wiki"):

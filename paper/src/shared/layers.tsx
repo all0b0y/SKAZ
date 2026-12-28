@@ -17,6 +17,13 @@ export function Titlebar({children}: PropsWithChildren) { return portal('#tb-mid
 type Closing = PropsWithChildren<{onClose: () => void; className?: string}>;
 const focusable = 'button:not(:disabled),[href],input:not(:disabled),textarea:not(:disabled),[tabindex="0"],[contenteditable=true]';
 const layers: Array<HTMLElement> = [];
+function controls(root: HTMLElement) {
+  return Array.from(root.querySelectorAll<HTMLElement>(focusable + ',select:not(:disabled),[role="menuitem"]'))
+    .filter(item => !item.matches(':disabled,[aria-disabled="true"],input[type="hidden"]') &&
+      !item.closest('[hidden],[inert],[aria-hidden="true"]') &&
+      (item.tabIndex >= 0 || item.matches('[role="menuitem"]')) &&
+      (typeof item.checkVisibility !== 'function' || item.checkVisibility({visibilityProperty:true})));
+}
 function useLayer(close: () => void, modal: boolean, anchor?: HTMLElement) {
   const node = useRef<HTMLDivElement>(null);
   const closeRef = useRef(close);
@@ -32,11 +39,26 @@ function useLayer(close: () => void, modal: boolean, anchor?: HTMLElement) {
     if (modal && !el.contains(document.activeElement)) {
       (el.querySelector<HTMLElement>('[autofocus]') ?? el).focus({preventScroll:true});
     }
+    const fromButton = anchor?.matches('button,[role="button"]');
+    if (fromButton && !el.contains(document.activeElement) && !el.matches('[role="tooltip"]')) {
+      controls(el)[0]?.focus({preventScroll:true});
+    }
     function onKey(e: KeyboardEvent) {
       if (!el || e.defaultPrevented || e.isComposing || el !== layers.at(-1)) {return;}
       if (e.key === 'Escape') {
         e.preventDefault();
         closeRef.current();
+        if (fromButton && anchor?.isConnected) {anchor.focus({preventScroll:true});}
+      } else if (['ArrowDown','ArrowUp','Home','End'].includes(e.key) && isElement(e.target)) {
+        const menu = e.target.closest<HTMLElement>('[role="menu"]');
+        if (!menu || !el.contains(menu) || e.target.matches('input,textarea,select,[contenteditable]')) {return;}
+        const items = controls(menu);
+        const index = canFocus(document.activeElement) ? items.indexOf(document.activeElement) : -1;
+        if (!items.length) {return;}
+        e.preventDefault();
+        const at = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 :
+          (index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items[at]?.focus();
       } else if (e.key === 'Tab' && modal) {
         const items = Array.from(el.querySelectorAll<HTMLElement>(focusable)).filter(x => x.getClientRects().length);
         const first = items.at(0), last = items.at(-1);

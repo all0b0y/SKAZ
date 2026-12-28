@@ -6,6 +6,9 @@ import { Dialog, get, go, Icon, invalidate, openReader, Popover, RenameBar, repo
 import type { KbPage } from '../types';
 import { copy, dateLabel, kinds, pagePath, sections, useCatalog, useWindowRows, WIKI } from './data';
 import type { Kind, PageName, Stats } from './data';
+import { CheckPages } from './CheckPages';
+import { RecentlyDeleted } from './Deleted';
+import { MergePage } from './MergePage';
 import { DeletePages } from './PageActions';
 import { NewTopic, Topics } from './Topics';
 import { Figure, Strip } from '../shell/Strip';
@@ -46,6 +49,7 @@ function usePageActions({rows, all}: ReturnType<typeof useCatalog>) {
   const { p } = useRoute();
   const [remove, setRemove] = useState<Array<string>>([]);
   const [edit, setEdit] = useState<PageName>();
+  const [merge, setMerge] = useState<PageName>();
   const [menu, setMenu] = useState<{ anchor: HTMLElement; ids: Array<string> }>();
   const ids = useMemo(() => rows.map(row => row.id), [rows]);
   const rename = (id: string) => setEdit(finder.records?.get(id) ?? rows.find(row => row.id === id));
@@ -68,8 +72,10 @@ function usePageActions({rows, all}: ReturnType<typeof useCatalog>) {
     const item = (name: string, label: string, action: () => void) =>
       <button type="button" className={context ? 'mi' : 'btn ghost sm'} onClick={() => { setMenu(undefined); action(); }}><Icon name={name} />{label}</button>;
     const id = selection.length === 1 ? selection[0] : undefined;
+    const page = id && rows.find(row=>row.id === id);
     return <>{context && id && item('book-open', 'Open', () => open(id))}
       {id && item('pencil', 'Rename', () => rename(id))}
+      {page && page.kind === 'concept' && item('square-stack', 'Merge', () => setMerge(page))}
       {item('copy', 'Copy', () => copyNames(selection))}
       {item('trash-2', 'Delete', () => setRemove(selection))}</>;
   };
@@ -84,7 +90,11 @@ function usePageActions({rows, all}: ReturnType<typeof useCatalog>) {
       finder.clear(); setRemove([]);
       if (p.p && removed.includes(p.p)) {go('wiki');}
     }} />}
-    {!!finder.selected.size && !edit && !remove.length && <SelectionBar count={finder.selected.size} onClose={finder.clear}>{actions([...finder.selected], false)}</SelectionBar>}
+    {merge && <MergePage page={merge} close={()=>setMerge(undefined)} done={target=>{
+      finder.clear();
+      if (p.p === merge.id) {go('wiki',{p:target});}
+    }}/>}
+    {!!finder.selected.size && !merge && !edit && !remove.length && <SelectionBar count={finder.selected.size} onClose={finder.clear}>{actions([...finder.selected], false)}</SelectionBar>}
   </>;
   return { row: finder.row, overlays };
 }
@@ -151,6 +161,7 @@ function Index(props: IndexProps) {
   const pending = useMemo(() => new Set(props.stats?.pending), [props.stats]);
   return <div className="pg" onScroll={win.scroll}><div className="pg-in">
     <Header {...props}/>
+    {!props.kind && <CheckPages/>}
     <div className="tbl-wrap"><table className="tbl wk-index"><thead><tr>
       <th>Page</th><th>Kind</th><th>Sources</th><th className="num">Links</th><th>Updated</th><th>By</th>
     </tr></thead><tbody>
@@ -163,7 +174,8 @@ function Index(props: IndexProps) {
       </tr>)}
       {spacer(win.after)}
     </tbody></table></div>
-    <Tail feed={feed} />{finder.overlays}
+    <Tail feed={feed} />
+    {!props.kind && <RecentlyDeleted/>}{finder.overlays}
   </div></div>;
 }
 

@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Any, TypeVar
+
+from pydantic import Field
 
 from ...native_io import disk_call
 from ..api.schemas_chats import KbMessageInput, KbSend
@@ -18,7 +21,7 @@ from ..extensions.setup_links import SetupTurn, link_key
 from ..extensions.setup_reader import SetupReader
 from ..permissions.ask_tool import ASK_TOOL
 from ..permissions.store import RunRef
-from ..permissions.web_read import WEB_READ_TOOL
+from ..permissions.web_read import WEB_READ_TOOL, WebReadArgs
 from ..permissions.web_tool import WEB_TOOL
 from ..service import KnowledgeService
 from ..skills import SKILL_READER
@@ -35,37 +38,46 @@ CLOSED = ("SETUP_MODE: this answer installs or connects something, so the user's
           "message. Do not try another tool for it. Finish the setup, then ask the user to send that request "
           "as a new message.")
 OTHER_FILE = "SETUP_MODE: only a file attached to the current message can be read in this answer."
+_GUIDE = 'Read the skill "setup" with skaz_skill_read first, then do the work. '
 _NOTE = (
-    "SETUP MODE is on for this answer: the message asks to install a skill or to connect an app. Read "
-    "the skill \"setup\" with skaz_skill_read first, then do the work. SKAZ gave you nothing from the user's "
+    "SETUP MODE is on for this answer: the message asks to install a skill or to connect an app. "
+    "{guide}SKAZ gave you nothing from the user's "
     "library, memory or Me, and those tools refuse until the next message. Write to the user in the "
     "language of their own words in this message.")
 _LEFT_OUT = (" {count} library item(s) or passages the user added to this message were left out for the same "
              "reason. Say so if the request needs them.")
 
 
+class SetupReadArgs(WebReadArgs):
+    find: str | None = Field(default=None, min_length=1, max_length=160,
+                             description="During setup, search the text and links on this page.")
+    follow: int | None = Field(default=None, ge=1, le=24, strict=True,
+                               description="During setup, open a displayed link by number.")
+
+
 def is_setup(given: KbMessageInput | KbSend) -> bool:
     return setup_request(given.text, has_file=any(is_chat_file(item) for item in given.attachments))
 
 
-def without_library(given: T) -> tuple[T, str]:
+def without_library(given: T, *, guide_read: bool = False) -> tuple[T, str]:
     """The message as a setup answer gets it: the words and the files of this message, plus what to know."""
     files = [item for item in given.attachments if is_chat_file(item)]
     left_out = (len(given.attachments) - len(files) + len(given.mentions) + len(given.quotes)
                 + (given.selection is not None))
     kept = given.model_copy(update={"attachments": files, "mentions": [], "quotes": [], "selection": None})
-    return kept, _NOTE + (_LEFT_OUT.format(count=left_out) if left_out else "")
+    notice = _NOTE.format(guide="" if guide_read else _GUIDE)
+    return kept, notice + (_LEFT_OUT.format(count=left_out) if left_out else "")
 
 
 class SetupMode:
     """The state of the current setup answer of each running chat."""
 
-    def __init__(self, kb: KnowledgeService, *, turn: Callable[[str], RunRef | None],
-                 given: Callable[[RunRef], KbMessageInput | None],
+    def __init__(self, kb: KnowledgeService, *,
+                 question: Callable[[str], tuple[RunRef, KbMessageInput] | None],
                  earlier: Callable[[RunRef], Sequence[str]]) -> None:
         self.kb = kb
-        self._turn = turn
-        self._given = given
+        self._question = question
+        self._ordinary: dict[str, str] = {}
         self._earlier = earlier
         self._lock = threading.Lock()
         self._turns: dict[str, SetupTurn] = {}
@@ -77,20 +89,24 @@ class SetupMode:
     def forget(self, run_id: str) -> None:
         with self._lock:
             self._turns.pop(run_id, None)
+            self._ordinary.pop(run_id, None)
 
     def turn(self, run_id: str, *, start: bool = False) -> tuple[RunRef, SetupTurn] | None:
         """The setup answer this run is in. ``start`` turns the mode on in an answer that began without it."""
-        ref = self._turn(run_id)
-        given = self._given(ref) if ref else None
-        if ref is None or given is None:
+        question = self._question(run_id)
+        if question is None:
             return None
+        ref, given = question
         with self._lock:
             known = self._turns.get(run_id)
             if known is not None and known.message_id == ref.message_id:
                 return ref, known
-        if not start and not is_setup(given):
-            return None
+            if not start and (self._ordinary.get(run_id) == ref.message_id or not is_setup(given)):
+                self._ordinary[run_id] = ref.message_id
+                return None
         fresh = SetupTurn(ref.message_id)
+        if self.reader:
+            fresh.blocked = partial(self.reader.blocked, ref.chat_id)
         for text in (given.text, *self._earlier(ref)):
             fresh.learn(text)
         store = file_store(self.kb)
@@ -104,6 +120,12 @@ class SetupMode:
                 self._turns[run_id] = known = fresh
         return ref, known
 
+    def install_turn(self, ref: RunRef) -> SetupTurn:
+        active = self.turn(ref.run_id, start=True)
+        if not active or active[0] != ref:
+            raise NameRejected("This chat turn has ended.")
+        return active[1]
+
     def on(self, run_id: str) -> bool:
         return self.turn(run_id) is not None
 
@@ -115,8 +137,8 @@ class SetupMode:
         if name not in OPEN_TOOLS:
             return CLOSED
         if name == READ_FILE:
-            given = self._given(active[0])
-            if given is None or args.file_id not in given.attachments:
+            current = self._question(run_id)
+            if not current or current[0] != active[0] or args.file_id not in current[1].attachments:
                 return OTHER_FILE
         return None
 
@@ -142,10 +164,10 @@ class SetupMode:
         ref, turn = active
         url = str(args.url)
         if (number := getattr(args, "follow", None)) is not None:
-            page = turn.pages.get(link_key(url))
-            if page is None or number > len(page.links):
-                raise NameRejected("Pass the link itself as url.")
-            url = page.links[number - 1][1]
+            menu = turn.menus.get(link_key(url), {})
+            if number not in menu:
+                raise NameRejected("Pass a displayed link number or the link itself as url.")
+            url = menu[number]
         if not turn.allows(url) and await disk_call(self._searched, ref.chat_id, url):
             turn.learn("", (url,))
         return await self.reader.read(ref.chat_id, turn, url, offset=args.offset,

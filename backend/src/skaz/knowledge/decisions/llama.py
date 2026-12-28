@@ -31,6 +31,7 @@ from .protocol import (
     Answer,
     ChoiceAnswer,
     ChoiceQuestion,
+    KeepBatch,
     Question,
     ScoreAnswer,
     ScoreQuestion,
@@ -55,14 +56,19 @@ class LlamaClient:
         self.timeout_s = timeout_s
 
     async def answer(self, base_url: str, questions: Sequence[Question], *, mode: LocalMode,
-                     api_key: str | None = None) -> list[Answer]:
+                     api_key: str | None = None, keep: KeepBatch | None = None) -> list[Answer]:
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         if mode == "native":
             answers: list[Answer] = [Undecided(UNREADABLE)] * len(questions)
             hung: Undecided | None = None
             for group in group_by_state(questions):
-                batch = ([hung] * len(group) if hung is not None
-                         else await self._native(base_url, [questions[i] for i in group], headers))
+                items = [questions[i] for i in group]
+                if hung is None:
+                    batch = await self._native(base_url, items, headers)
+                    if keep is not None:
+                        await keep(items, batch)
+                else:
+                    batch = [hung] * len(group)
                 for index, answer in zip(group, batch, strict=True):
                     answers[index] = answer
                 hung = hung or _hung(batch[0])
@@ -71,6 +77,8 @@ class LlamaClient:
         for question in questions:
             stuck = _hung(given[-1]) if given else None
             given.append(stuck or await self._labels(base_url, question, headers))
+            if keep is not None and stuck is None:
+                await keep([question], [given[-1]])
         return given
 
     async def _post(self, url: str, body: dict[str, Any], headers: dict[str, str]) -> Any:

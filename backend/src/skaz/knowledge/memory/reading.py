@@ -17,6 +17,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, BeforeValidator
 
 from ..agents.prompting import untrusted_block
+from ..chats.history import redacted
 from ..store.schema.chats import WIKI_STUDY_CHAT_ID
 from .store import Fact, Source, add_fact, add_source, bare, current_facts, keep_always, latest, replace
 from .words import closes, covers, related
@@ -139,7 +140,50 @@ class Exchange:
     answer: str
 
 
-def unread(connection: sqlite3.Connection, library: str, before: str) -> list[Exchange]:
+# Discourse particles can modify an acknowledgement but cannot make one on their own.
+_PARTICLE = re.compile(r"(?:ну|все|теперь|уже|совсем|очень|и|а|что ж|так|just|well|and|now|oh|really) ")
+_SOCIAL = re.compile(
+    r"(?:привет(?:ствую)?|здравствуй(?:те)?|добрый (?:день|вечер)|доброе утро|пока|до свидания|"
+    r"(?:(?:большое|огромное|большущее) )?спасибо(?: вам| тебе)?(?: большое| огромное| большущее)?|"
+    r"(?:очень |искренне )?благодар(?:ю|ен|на|им)(?: вас| тебе| вам)?|"
+    r"ок|окей|хорошо|ладно|ага|угу|да|ясно|понятно|договорились|соглас(?:ен|на|ны)|"
+    r"(?:я )?понял[аи]?(?: вас| тебя)?|приня(?:л[аи]?|то)|разобрал(?:ся|ась)|"
+    r"пожалуйста|продолж(?:ай|и)(?:те)?|дальше|(?:давай )?продолжим|"
+    r"отлично|здорово|чудесно|великолепно|замечательно|прекрасно|класс(?:но)?|супер|круто|молодец|"
+    r"неплохо|превосходно|потрясающе|молодцы|умница|браво|извини(?:те)?|прости(?:те)?|"
+    r"не за что|рад[аы]? (?:был[аи]? )?помочь|всегда пожалуйста|чем могу помочь|"
+    r"hi|hello|hey|good (?:morning|evening|afternoon)|bye|goodbye|"
+    r"(?:many )?(?:thanks|thank ?you)(?: (?:very |so )?much| a lot| a ton)?|"
+    r"great|excellent|awesome|nice|perfect|wonderful|amazing|fantastic|cool|well done|brilliant|"
+    r"superb|terrific|lovely|impressive|incredible|no worries|cheers|much appreciated|sorry|"
+    r"(?:i )?(?:got it|understood)|i (?:see|understand)|all right|alright|fine|sure|yes|yep|"
+    r"(?:that )?(?:sounds good|makes sense)|(?:that s |it s )?(?:good|great)|"
+    r"you (?:re|are) welcome|no problem|glad to help|happy to help|"
+    r"okay|ok|continue|please|proceed|go (?:on|ahead)|next)(?: |$)"
+)
+
+
+def social_only(question: str) -> bool:
+    """Consume complete acknowledgements. Any unrecognised word keeps the exchange."""
+    words = bare(question)
+    pos = 0
+    while pos < len(words):
+        match = _SOCIAL.match(words, pos)
+        while not match and (particle := _PARTICLE.match(words, pos)):
+            pos = particle.end()
+            match = _SOCIAL.match(words, pos)
+        if not match:
+            return False
+        pos = match.end()
+    return pos > 0
+
+
+def social_exchange(question: str, answer: str | None) -> bool:
+    return social_only(question) and (not answer or social_only(answer))
+
+
+def unread(connection: sqlite3.Connection, library: str, before: str, *,
+           now_ms: int | None = None) -> list[Exchange]:
     """The next batch, oldest first: whole pauses only, so a running conversation is left alone."""
     rows = connection.execute(
         "WITH paused AS ("
@@ -148,21 +192,24 @@ def unread(connection: sqlite3.Connection, library: str, before: str) -> list[Ex
         "   WHERE e.chat_id <> ? AND NOT EXISTS (SELECT 1 FROM bb_chat_bindings b "
         "                                         WHERE b.chat_id = e.chat_id AND b.library_id <> ?) "
         "   GROUP BY e.chat_id HAVING first IS NOT NULL AND max(datetime(e.asked_at)) <= datetime(?) "
-        # An answer that is still missing after a day will not come.
-        "      AND count(CASE WHEN e.answer IS NULL AND datetime(e.asked_at) > datetime(?, '-1 day') "
-        "                THEN 1 END) = 0) "
+        # A missing answer alone does not mean that this chat still has a writer.
+        "      AND NOT EXISTS (SELECT 1 FROM bb_chat_activations a JOIN bb_chat_turn_inputs t "
+        "          ON t.chat_id=a.chat_id AND t.request_id=a.read_message_id "
+        "          WHERE a.chat_id=e.chat_id AND a.revoked=0 AND a.expires_at_ms > "
+        "          coalesce(?,unixepoch()*1000) AND t.dispatched_at IS NOT NULL AND t.answer_id IS NULL)) "
         "SELECT e.id, e.chat_id, t.title, e.asked_at, e.question, coalesce(e.answer, '') AS answer "
         "  FROM paused p JOIN chat_exchanges e ON e.chat_id = p.chat_id "
         "  JOIN chat_threads t ON t.id = e.chat_id "
         " WHERE NOT EXISTS (SELECT 1 FROM memory_read r WHERE r.exchange_id = e.id) "
         " ORDER BY p.first, e.chat_id, datetime(e.asked_at), e.id LIMIT 400",
-        (WIKI_STUDY_CHAT_ID, library, before, before)).fetchall()
+        (WIKI_STUDY_CHAT_ID, library, before, now_ms)).fetchall()
     batch: list[Exchange] = []
     size = 0
     chats: set[str] = set()
     for row in rows:
-        one = Exchange(row["id"], row["chat_id"], row["title"], row["asked_at"], row["question"],
-                       row["answer"])
+        # Titles and exchanges from before history filtering can still contain private lines.
+        one = Exchange(row["id"], row["chat_id"], redacted(row["title"]), row["asked_at"],
+                       redacted(row["question"]), redacted(row["answer"]))
         size += min(len(one.question), QUESTION_CHARS) + min(len(one.answer), ANSWER_CHARS)
         chats.add(one.chat_id)
         if batch and (size > BATCH_CHARS or len(chats) > BATCH_CHATS):
@@ -251,7 +298,7 @@ def _day(text: str) -> str | None:
 def _said(fact: _Fact, batch: Sequence[Exchange]) -> Exchange | None:
     """The message with these very words: they are the proof, the number beside them is only a hint."""
     quote = bare(fact.quote)
-    if len(quote) < 3:
+    if len(quote) < 3 or social_only(quote):
         return None
     holds = [one for one in batch if f" {quote} " in f" {bare(one.question)} "
              # One word is in many messages: this one has to be about the fact.
@@ -317,7 +364,8 @@ def apply(connection: sqlite3.Connection, batch: Sequence[Exchange], given: Read
         episode = told.get(chat_id)
         about = _line(episode.about) if episode and not secret(episode.about) else ""
         if not about:  # never without a trace: what the user asked will do
-            asked = [text for text in (*(one.question for one in own), own[0].title) if text.strip()]
+            asked = [text for text in (*(one.question for one in own), own[0].title)
+                     if text.replace("…", "").strip()]
             about = _line(next((text for text in asked if not secret(text[:2 * _LINE_CHARS])), UNTOLD))
         extra = [_line(value) if not secret(value) else ""
                  for value in (episode.outcome, episode.manner, episode.words)] if episode else [""] * 3

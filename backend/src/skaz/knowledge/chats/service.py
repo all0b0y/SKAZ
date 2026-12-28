@@ -353,6 +353,7 @@ class ChatService:
             web.recover()
             web.listeners.append(self._on_web)
         self._feeds: dict[str, ChatFeed] = {}
+        self._product_loop: asyncio.AbstractEventLoop | None = None
         self._list = ListFeed()
         self._runs: dict[str, _Run] = {}
         self._frame_pins = FramePinCache()
@@ -607,15 +608,54 @@ class ChatService:
         chat = await self._chat(chat_id)
         return self._view(chat, await disk_call(self._waiting_chats))
 
+    def product_ended(self, chat_id: str, receipt: str | None, cancelled: tuple[str, ...]) -> None:
+        """Dispatch and revocation run off-loop. Preserve transitions even across several new turns."""
+        loop = self._product_loop
+        if loop is None or loop.is_closed():
+            return
+
+        def publish() -> None:
+            feed = self._feeds.get(chat_id)
+            if feed is not None:
+                if receipt:
+                    feed.emit("state", receipt)
+                for key in cancelled:
+                    feed.emit("part_update", receipt, part=QuestionPart(key))
+
+        with contextlib.suppress(RuntimeError):  # shutdown can close the loop concurrently
+            loop.call_soon_threadsafe(publish)
+
+    def product_delta(self, chat_id: str, since: int | None) -> tuple[int, set[str] | None, set[str]]:
+        """Take the feed position and changed card ids together on the event loop, before disk I/O."""
+        self._product_loop = asyncio.get_running_loop()
+        feed = self._feed(chat_id)
+        events = feed.after(since) if since is not None else None
+        if events is None:
+            return feed.cursor, None, set()
+        changed: set[str] = set()
+        ended: set[str] = set()
+        for event in events:
+            if isinstance(event.part, PermissionPart):
+                changed.add(event.part.permission_id)
+            elif isinstance(event.part, WebSearchPart):
+                changed.add(event.part.search_id)
+            elif isinstance(event.part, QuestionPart):
+                changed.add(event.part.question_id)
+            elif event.type == "state" and event.message_id:
+                ended.add(event.message_id.lower())
+        return feed.cursor, changed, ended
+
     async def product_changes(self, chat_id: str, after: int) -> tuple[int, bool]:
         """Watch only SKAZ decisions on an authorized BB chat, without loading messages."""
+        self._product_loop = asyncio.get_running_loop()
         feed = self._feed(chat_id)
         await feed.wait(after, 25)
         updates = feed.after(after)
         # Reconcile once on attachment or cursor loss, including a decision
         # opened between the initial read and the start of this watch.
         return feed.cursor, updates is None or any(
-            isinstance(event.part, (PermissionPart, WebSearchPart, QuestionPart)) for event in updates
+            event.type == "state" or isinstance(event.part, (PermissionPart, WebSearchPart, QuestionPart))
+            for event in updates
         )
 
     async def events(self, chat_id: str, after: int, wait: float) -> tuple[list[ChatEvent], int]:

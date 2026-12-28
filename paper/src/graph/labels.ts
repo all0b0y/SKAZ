@@ -1,5 +1,6 @@
 import { CROWD, toScreen } from './layout';
 import type { Sim, SimNode, View } from './layout';
+import type { Point } from './geometry';
 
 /** Left and baseline of the text, in screen pixels. */
 export interface PlacedLabel { node: SimNode; text: string; x: number; y: number }
@@ -13,9 +14,31 @@ const NEIGHBOURS = 24;
 
 export const labelText = (title: string) => (title.length > LABEL_MAX ? `${title.slice(0, LABEL_MAX - 1)}…` : title);
 
-type Box = [left: number, top: number, right: number, bottom: number];
+export type Box = [left: number, top: number, right: number, bottom: number];
+const FONT = '"SKAZ Inter", -apple-system, system-ui, sans-serif';
+
+export function textPen(ctx: CanvasRenderingContext2D, widths: Map<string, number>) {
+  function measure(text: string, weight: number, size: number) {
+    const key = weight + '/' + size + '/' + text;
+    const cached = widths.get(key);
+    if (cached !== undefined) { return cached; }
+    ctx.font = `${weight} ${size}px ${FONT}`;
+    const width = ctx.measureText(text).width;
+    widths.set(key, width);
+    return width;
+  }
+  function write(text: string, x: number, y: number, color: string, weight: number, size: number) {
+    ctx.font = `${weight} ${size}px ${FONT}`;
+    ctx.fillStyle = color;
+    ctx.strokeText(text, x, y);
+    ctx.fillText(text, x, y);
+  }
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round';
+  return { measure, write };
+}
+
 /** Boxes by 96 × 32 px squares of the screen: a new one is compared with its neighbours only. */
-class Taken {
+export class Taken {
   private squares = new Map<number, Array<Box>>();
   private each(b: Box, f: (key: number) => boolean): boolean {
     for (let y = Math.floor(b[1] / 32); y <= Math.floor(b[3] / 32); y += 1) {
@@ -28,6 +51,22 @@ class Taken {
   }
   add(b: Box) {
     this.each(b, (key) => { const list = this.squares.get(key); if (list) { list.push(b); } else { this.squares.set(key, [b]); } return false; });
+  }
+}
+
+export function labelSpot(taken: Taken, p: Point, r: number, w: number, width: number, height: number,
+  away?: Point | null, dots?: Taken) {
+  const below = { x: p.x - w / 2, y: p.y + r + 14 }, above = { x: p.x - w / 2, y: p.y - r - 6 };
+  const right = { x: p.x + r + 6, y: p.y + 4 }, left = { x: p.x - r - 6 - w, y: p.y + 4 };
+  const dx = away ? p.x - away.x : 0, dy = away ? p.y - away.y : 1;
+  const spots = !away ? (dots ? [right, left, below, above] : [below, above, right, left])
+    : Math.abs(dx) > Math.abs(dy) * 1.3 ? [dx > 0 ? right : left, dy > 0 ? below : above, below, above]
+      : [dy > 0 ? below : above, dx > 0 ? right : left, left, right];
+  for (const { x, y } of spots) {
+    const box: Box = [x - 3, y - 12, x + w + 3, y - 12 + HEIGHT];
+    if (x < 2 || x + w > width - 2 || box[1] < 0 || box[3] > height || taken.has(box) || dots?.has(box)) { continue; }
+    taken.add(box);
+    return { x, y, box };
   }
 }
 
@@ -54,17 +93,8 @@ export function placeLabels(sim: Sim, view: View, focus: SimNode | null, measure
   for (const n of inView) {
     if (out.length >= most) { break; }
     const text = labelText(n.node.title); const w = measure(text, n.node.kind === 'concept'); const p = toScreen(view, n); const r = n.r * scale;
-    const below: [number, number] = [p.x - w / 2, p.y + r + 14]; const above: [number, number] = [p.x - w / 2, p.y - r - 6];
-    const right: [number, number] = [p.x + r + 6, p.y + 4]; const left: [number, number] = [p.x - r - 6 - w, p.y + 4];
-    const dx = middle ? p.x - middle.x : 0; const dy = middle ? p.y - middle.y : 1;
-    const spots = !middle || n === focus ? [below, above, right, left]
-      : Math.abs(dx) > Math.abs(dy) * 1.3 ? [dx > 0 ? right : left, dy > 0 ? below : above, below, above]
-        : [dy > 0 ? below : above, dx > 0 ? right : left, left, right];
-    for (const [x, y] of spots) {
-      const box: Box = [x - 3, y - 12, x + w + 3, y - 12 + HEIGHT];
-      if (x < 2 || x + w > width - 2 || taken.has(box)) { continue; }
-      taken.add(box); out.push({ node: n, text, x, y }); break;
-    }
+    const spot = labelSpot(taken, p, r, w, width, height, n === focus ? null : middle);
+    if (spot) { out.push({ node: n, text, x: spot.x, y: spot.y }); }
   }
   return out;
 }

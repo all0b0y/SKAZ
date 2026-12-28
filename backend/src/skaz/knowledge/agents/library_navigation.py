@@ -28,12 +28,16 @@ from .tools import (
     _allowed,
     _folder,
     _Hidden,
+    _marker,
     _page,
+    _page_key,
+    _position,
     render,
     size,
 )
 
-# A scan can stop between matches. Do not expose SQLite row numbers (they include hidden sources).
+# Resume by indexed, stable passage keys. Reindexing a source can move all its SQLite rowids.
+# Never expose the keys of skipped sources (including hidden ones).
 _CURSORS = Fernet(Fernet.generate_key())
 _SCAN_SECONDS = 7.0
 _BATCH = 512
@@ -102,7 +106,8 @@ def _hit(row: sqlite3.Row, wiki: bool, span: tuple[int, int]) -> dict[str, Any]:
     text = row["text"]
     left = max(0, start - 90)
     right = min(len(text), max(start + 130, min(end + 90, start + 320)))
-    hit: dict[str, Any] = {"snippet": text[left:right], "match_start": start, "match_end": end}
+    hit: dict[str, Any] = {"snippet": text[left:right], "snippet_start": left,
+                           "match_start": start, "match_end": end}
     if wiki:
         hit.update(page_id=row["page_id"], block_id=row["block_id"], page_title=row["title"][:300])
     else:
@@ -115,19 +120,18 @@ def _hit(row: sqlite3.Row, wiki: bool, span: tuple[int, int]) -> dict[str, Any]:
     return hit
 
 
-def _queries(args: GrepArgs, folder: str | None) -> tuple[str, list[tuple[str, list[str]]]]:
+def _queries(args: GrepArgs, folder: str | None, hidden: _Hidden) -> list[tuple[str, list[str]]]:
     scope = SOURCE_FILTER.get()
     only = scope.only if scope else None
     excluded = scope.excluded if scope else frozenset()
-    key = json.dumps([args.model_dump(exclude={"cursor", "limit", "topic"}), folder,
-                      sorted(only) if only is not None else None, sorted(excluded)])
-    digest = hashlib.sha256(key.encode()).hexdigest()[:24]
     where, values = material_scope(only, excluded.union(args.exclude_material_ids),
                                    folder, args.kinds, args.material_id)
+    if not args.cursor:
+        hidden.check_lists(where, values)
     queries = [(
-        "SELECT f.rowid AS rid,f.material_id,f.seg,f.text,f.page,f.start_ms,m.title "
+        "SELECT f.material_id,f.seg,f.text,f.page,f.start_ms,m.title "
         "FROM fragments f JOIN materials m ON m.id=f.material_id "
-        f"WHERE f.rowid>?{where} ORDER BY f.rowid LIMIT ?", values,
+        f"WHERE (f.material_id,f.seg)>(?,?){where} ORDER BY f.material_id,f.seg LIMIT ?", values,
     )]
     if args.material_id is None:
         where, values = id_clause("p.id", only, excluded)
@@ -139,11 +143,11 @@ def _queries(args: GrepArgs, folder: str | None) -> tuple[str, list[tuple[str, l
             where += sql
             values.extend(kinds)
         queries.append((
-            "SELECT b.rowid AS rid,b.page_id,b.block_id,b.text,p.title FROM blocks b "
-            f"JOIN pages p ON p.id=b.page_id WHERE b.rowid>? AND {WIKI_PAGES_ONLY}{where} "
-            "ORDER BY b.rowid LIMIT ?", values,
+            "SELECT b.page_id,b.block_id,b.text,p.title FROM blocks b JOIN pages p ON p.id=b.page_id "
+            f"WHERE (b.page_id,b.block_id)>(?,?) AND {WIKI_PAGES_ONLY}{where} "
+            "ORDER BY b.page_id,b.block_id LIMIT ?", values,
         ))
-    return digest, queries
+    return queries
 
 
 def grep(kb: KnowledgeService, args: GrepArgs) -> dict[str, Any]:
@@ -153,31 +157,35 @@ def grep(kb: KnowledgeService, args: GrepArgs) -> dict[str, Any]:
     same place. Nothing is lost: the cursor carries both the scan and the waiting sources."""
     started = time.monotonic()
     find = _matcher(args)
-    folder = _folder(kb, args.folder)
-    key, queries = _queries(args, folder.id if folder else None)
-    section = last = 0
+    key = hashlib.sha256(_page_key(kb, args).encode()).hexdigest()[:24]
+    hidden = _Hidden(kb)
+    section = 0
+    last: list[Any] = ['', 0]
     waiting: list[list[Any]] = []  # [section, owner id, last row returned]
     if args.cursor:
         try:
-            previous, section, last, waiting = json.loads(_CURSORS.decrypt(args.cursor.encode()))
+            state = json.loads(_CURSORS.decrypt(args.cursor.encode()))
+            previous, section, last, waiting, hidden.unreadable = state
         except (InvalidToken, ValueError) as error:
             raise ToolInputError("Invalid or expired grep cursor. Restart without cursor.") from error
         if previous != key:
             raise ToolInputError("Grep query or source selection changed. Restart without cursor.")
     payload: dict[str, Any] = {"fragments": [], "blocks": [], "materials": [], "pages": [],
                                "has_more": False, "timed_out": False, "next_cursor": None}
-    hidden = _Hidden(kb)
+    folder = _folder(kb, args.folder)
+    queries = _queries(args, folder.id if folder else None, hidden)
     share = args.limit if args.material_id is not None else max(2, args.limit * 2 // 5)
     taken: Counter[str] = Counter()
 
     def partial(*, timeout: bool) -> dict[str, Any]:
-        state = json.dumps([key, section, last, waiting], separators=(",", ":"))
+        state = json.dumps([key, section, last, waiting, hidden.unreadable], separators=(",", ":"))
+        payload["incomplete"] = hidden.unreadable
         cursor = _CURSORS.encrypt(state.encode()).decode()
         payload.update(has_more=True, timed_out=timeout, next_cursor=cursor)
         return payload
 
     def scan(
-        index: int, after: int, owner: str | None,
+        index: int, after: list[Any], owner: str | None,
     ) -> Iterator[tuple[sqlite3.Row, tuple[int, int] | None]]:
         """Rows of one section in order, with the match if there is one the agent may see."""
         sql, column = queries[index][0], "b.page_id" if index else "f.material_id"
@@ -187,11 +195,11 @@ def grep(kb: KnowledgeService, args: GrepArgs) -> dict[str, Any]:
         while True:
             # Release the shared DB lock before matching, visibility checks and response formatting.
             with kb.db.read() as db:
-                batch = db.execute(sql, (after, *queries[index][1], *values, _BATCH)).fetchall()
+                batch = db.execute(sql, (*after, *queries[index][1], *values, _BATCH)).fetchall()
             for row in batch:
-                match = find(row["text"])
-                yield row, match if match and (index or not hidden(row["material_id"], row["seg"])) else None
-                after = row["rid"]
+                visible = index or not hidden(row["material_id"], row["seg"])
+                yield row, find(row["text"]) if visible else None
+                after = [row[0], row[1]]
             if len(batch) < _BATCH:
                 return
 
@@ -200,7 +208,7 @@ def grep(kb: KnowledgeService, args: GrepArgs) -> dict[str, Any]:
         if len(payload["fragments"]) + len(payload["blocks"]) >= args.limit:
             return False
         items.append(_hit(row, bool(index), match))
-        if size(render("skaz_grep", payload)) > DEFAULT_MAX_OUTPUT_BYTES - 512:
+        if size(render("skaz_grep", payload)) > DEFAULT_MAX_OUTPUT_BYTES - 1280:
             items.pop()
             return False
         return True
@@ -218,32 +226,41 @@ def grep(kb: KnowledgeService, args: GrepArgs) -> dict[str, Any]:
                 taken[owner] += 1
                 if taken[owner] >= share < args.limit and len(waiting) < _MAX_WAITING:
                     # Continue past this source. The query itself then skips the rest of its rows.
-                    waiting.append([section, owner, row["rid"]])
+                    waiting.append([section, owner, row[1]])
                     restart = True
-            last = row["rid"]
-            if restart or (waiting and spent >= _OTHERS_SECONDS):
+            last = [row[0], row[1]]
+            if restart or (any(w[2] is not None for w in waiting) and spent >= _OTHERS_SECONDS):
                 break
         if restart:
             continue
-        if waiting and time.monotonic() - started >= _OTHERS_SECONDS:
+        if any(w[2] is not None for w in waiting) and time.monotonic() - started >= _OTHERS_SECONDS:
             break
         section += 1
-        last = 0
-    while waiting:
-        index, owner, after = waiting[0]
-        for row, match in scan(index, after, owner):
+        last = ["", 0]
+        waiting = [w for w in waiting if w[2] is not None]
+    for entry in waiting:
+        index, owner, after = entry
+        if after is None:
+            continue
+        for row, match in scan(index, [owner, after], owner):
             if time.monotonic() - started >= _SCAN_SECONDS:
                 return partial(timeout=True)
             if match and not add(row, index, match):
                 return partial(timeout=False)
-            waiting[0][2] = row["rid"]
-        waiting.pop(0)
+            entry[2] = row[1]
+        # The main scan may still be behind this owner. Keep excluding it until the
+        # whole section has been visited, including across further timeouts.
+        entry[2] = None
+    payload["incomplete"] = hidden.unreadable
     return partial(timeout=False) if section < len(queries) else payload
 
 
 def neighbors(kb: KnowledgeService, args: NeighborsArgs) -> dict[str, Any]:
     if not _allowed(args.page_id):
         raise ToolInputError("Page unavailable.")
+    page = kb.page_repo.get(args.page_id)
+    if page is None and isinstance(args.offset, str):
+        raise ToolInputError("Page removed. Restart without the marker.")
     page = _page(kb, ReadPageArgs(page_id=args.page_id))
     graph = GraphIndex(kb.db)
     edges = (e for e in graph.read_incident(page.id)
@@ -251,7 +268,9 @@ def neighbors(kb: KnowledgeService, args: NeighborsArgs) -> dict[str, Any]:
     related, incoming = graph.classify(edges, page.id)
     items: list[dict[str, str]] = []
     payload: dict[str, Any] = {"page_id": page.id, "pages": items, "has_more": False, "next_offset": None}
-    skip = args.offset
+    key = _page_key(kb, args, (related, incoming))
+    offset, _ = _position(key, args.offset)
+    skip = offset
     for relation, peers in (("related", related), ("mentioned_in", incoming)):
         for peer in peers:
             record = kb.page_repo.get(peer)
@@ -264,6 +283,6 @@ def neighbors(kb: KnowledgeService, args: NeighborsArgs) -> dict[str, Any]:
             if (len(items) > args.limit
                     or size(render("skaz_neighbors", payload)) > DEFAULT_MAX_OUTPUT_BYTES - 256):
                 items.pop()
-                payload.update(has_more=True, next_offset=args.offset + len(items))
+                payload.update(has_more=True, next_offset=_marker(key, offset + len(items)))
                 return payload
     return payload

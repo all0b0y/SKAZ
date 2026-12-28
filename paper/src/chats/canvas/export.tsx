@@ -55,7 +55,7 @@ export function restoreCanvasViews(
         collect(()=>{
           const draft=new Draft()
           draft.add(block.components)
-          return {components:draft.tree(),data:block.data_model ?? {},issues:draft.issues}
+          return {components:draft.tree(block.data_model ?? {}),data:block.data_model ?? {},issues:draft.issues}
         })
       } else if (part.type==='text') {
         for (const piece of splitCanvas(part.text)) {

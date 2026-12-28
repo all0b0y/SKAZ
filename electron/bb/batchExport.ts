@@ -1,17 +1,16 @@
 import { isAbsolute } from 'node:path';
-import type { BbChatRequest, BbChatResponse } from '../../frontend/src/api/bbChat';
 import type { KbExportItem, KbExportItemsRequest, KbExportItemsResult } from '../../frontend/src/api/kb/types.gen';
 import type { BbBackend } from './backend';
 import { BbBackendError } from './backend';
 import { record } from './capabilityValues';
 import type { BbChatBinding } from './chatBindings';
 import { bbChatContent } from './content';
-import type { BbContentRuntime, BbExportProjection } from './content';
+import type { BbContentRuntime, BbExportProjection, ContentDispatch } from './content';
 
 interface BatchExportOptions {
   backend: BbBackend;
   bootstrap: BbContentRuntime;
-  dispatch: (request: BbChatRequest) => Promise<BbChatResponse>;
+  dispatch: ContentDispatch;
   consumeTarget: (path: string) => Promise<boolean>;
 }
 
@@ -68,7 +67,7 @@ export function createBbBatchExport({ backend, bootstrap, dispatch, consumeTarge
           || file.provider_id !== binding.provider_id) { return; }
         bytes += size;
         chats.push(file);
-      });
+      }, binding);
     }
     if (!await consumeTarget(body.path)) { throw new Error('Choose the export folder again.'); }
     return backend.request<KbExportItemsResult>('POST', '/kb/internal/bb/export-items', { ...body, chats });

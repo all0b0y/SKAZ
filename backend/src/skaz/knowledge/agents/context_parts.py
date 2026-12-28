@@ -24,7 +24,7 @@ def tool_kind(name: str) -> ContextKind | None:
         return "materials"
     if name in {"skaz_web_search", "skaz_web_read", "skaz_science_search"}:
         return "web"
-    if name == SKILL_READER:
+    if name in {SKILL_READER, "skaz_answer_blocks"}:
         return "skills"
     return None
 

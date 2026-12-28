@@ -66,6 +66,8 @@ class SourceScope:
     only: frozenset[str] | None
     excluded: frozenset[str]
     folders: frozenset[str] | None = None
+    # A BB turn may show a Study page by its citations even outside "only". New pages wait.
+    study_pages: frozenset[str] | None = None
 
     def allows(self, item_id: str) -> bool:
         if item_id in self.excluded:
@@ -154,7 +156,8 @@ def unclear_item_allowed(item: Mapping[str, Any], scope: SourceScope) -> bool:
     """An «Unclear» item stays when its deck/test page isn't excluded and it rests on an allowed source
     (an item without citations: when its page is allowed, or it is in an unsaved block)."""
     page_id = item.get("page_id")
-    if isinstance(page_id, str) and page_id in scope.excluded:
+    if isinstance(page_id, str) and (page_id in scope.excluded or
+                                     (scope.study_pages is not None and page_id not in scope.study_pages)):
         return False
     sources = [source for source in item.get("source") or [] if isinstance(source, Mapping)]
     if sources:

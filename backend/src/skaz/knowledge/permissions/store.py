@@ -58,6 +58,8 @@ class PermissionRecord:
     created_at: str
     decided_at: str | None
     undo: Mapping[str, Any] | None = field(default=None, repr=False)
+    # List projections need only the presence of a snapshot.
+    has_undo: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -98,14 +100,15 @@ def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def _permission(row: sqlite3.Row) -> PermissionRecord:
+def _permission(row: sqlite3.Row, *, include_undo: bool = True) -> PermissionRecord:
     return PermissionRecord(
         id=row["id"], chat_id=row["chat_id"], message_id=row["message_id"], run_id=row["run_id"],
         engine=cast(EngineId, row["engine"]), kind=cast(PermissionKind, row["kind"]), page_id=row["page_id"],
         title=row["title"], preview=json.loads(row["preview"] or "{}"),
         status=cast(PermissionStatus, row["status"]), reason=row["reason"], auto=bool(row["auto"]),
         applied=bool(row["applied"]), created_at=row["created_at"], decided_at=row["decided_at"],
-        undo=json.loads(row["undo"]) if row["undo"] else None,
+        undo=json.loads(row["undo"]) if include_undo and row["undo"] else None,
+        has_undo=bool(row["undo"]) if include_undo else bool(row["has_undo"]),
     )
 
 
@@ -148,14 +151,18 @@ class ControlStore:
                                      (permission_id,)).fetchone()
         return _permission(row) if row else None
 
-    def permissions(self, ids: Sequence[str]) -> dict[str, PermissionRecord]:
+    def permissions(self, ids: Sequence[str], *, include_undo: bool = True) -> dict[str, PermissionRecord]:
         if not ids:
             return {}
         marks = ",".join("?" for _ in ids)
+        columns = "*" if include_undo else (
+            "id, chat_id, message_id, run_id, engine, kind, page_id, title, preview, status, reason, "
+            "auto, applied, created_at, decided_at, undo IS NOT NULL AS has_undo"
+        )
         with self.db.read() as connection:
-            rows = connection.execute(f"SELECT * FROM permission_requests WHERE id IN ({marks})",
+            rows = connection.execute(f"SELECT {columns} FROM permission_requests WHERE id IN ({marks})",
                                       tuple(ids)).fetchall()
-        return {row["id"]: _permission(row) for row in rows}
+        return {row["id"]: _permission(row, include_undo=include_undo) for row in rows}
 
     def update_permission(self, permission_id: str, *, expect: Sequence[str] | None = None,
                           **fields: Any) -> PermissionRecord | None:
@@ -189,6 +196,16 @@ class ControlStore:
             params = (run_id,)
         with self.db.read() as connection:
             return [_permission(row) for row in connection.execute(query, params).fetchall()]
+
+    def mcp_uncertain(self, chat_id: str, digest: str) -> bool:
+        """A lost reply survives restart. Only a later confirmed retry clears this marker."""
+        with self.db.read() as db:
+            row = db.execute(
+                "SELECT applied FROM permission_requests WHERE chat_id=? AND kind='mcp_call' "
+                "AND json_valid(preview) AND json_extract(preview, '$.retry_digest')=? "
+                "ORDER BY rowid DESC LIMIT 1", (chat_id, digest),
+            ).fetchone()
+        return row is not None and not row["applied"]
 
     def mcp_granted(self, record: PermissionRecord) -> bool:
         source, key = record.preview.get("connection_id"), record.preview.get("action_key")
@@ -262,10 +279,13 @@ class ControlStore:
         return {row["id"]: _question(row) for row in rows}
 
     def update_question(self, question_id: str, *, expect: Sequence[str] | None = None,
+                        accepted_plan: bool = False,
                         **fields: Any) -> QuestionRecord | None:
         if not set(fields) <= {"status", "answer", "answered_at"}:
             raise ValueError("Unknown question fields")
         assignments = ", ".join(f"{name} = ?" for name in fields)
+        if accepted_plan:
+            assignments += ", detail = json_set(detail, '$.accepted', json('true'))"
         query = f"UPDATE agent_questions SET {assignments} WHERE id = ?"
         params: list[Any] = [*fields.values(), question_id]
         if expect:

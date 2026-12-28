@@ -89,7 +89,7 @@ from .items import StudyItems
 from .overview import Deck, overview
 from .passes import Pass, PassAction, read_pass
 from .passes import apply as apply_pass
-from .plan import TestPlan
+from .plan import ApprovedPlan, TestPlan, planned
 from .review import (
     NO_AGENT_IDEAS,
     NO_IDEAS,
@@ -379,13 +379,15 @@ class StudyService:
         self,
         ref: RunRef,
         title: str,
-        cards: Sequence[CardIn],
+        cards: Sequence[CardIn | Dropped],
         *,
         allow_agent: bool | None = None,
+        bb_consent: bool = False,
+        call_key: str | None = None,
     ) -> Made:
         clean = clean_study_title(title)
         reader = self._reader()
-        permitted = self._agent_allowed(ref, allow_agent, "deck")
+        permitted = bb_consent or self._agent_allowed(ref, allow_agent, "deck")
         kept, dropped = check_all(cards, lambda card: check_card(reader, card, allow_agent=permitted))
         if not kept:
             raise StudyError(NOTHING_LEFT + " " + "; ".join(f"card {d.index}: {d.reason}" for d in dropped))
@@ -407,7 +409,10 @@ class StudyService:
             ref,
             "deck",
             clean,
-            {"cards": items, "order": [i["id"] for i in items]},
+            {"cards": items, "order": [i["id"] for i in items],
+             "dropped": [{"card": d.index, "reason": d.reason} for d in dropped]},
+            call_key=call_key,
+            consent=bb_consent and any(c.basis == "agent" for c in checked),
             folder=self._majority_folder(cites),
             mode="new",
             save="pending",
@@ -419,21 +424,16 @@ class StudyService:
         self,
         ref: RunRef,
         title: str,
-        questions: Sequence[QuestionIn],
+        questions: Sequence[QuestionIn | Dropped],
         *,
         allow_agent: bool | None = None,
         bb_consent: bool = False,
+        call_key: str | None = None,
+        plan: ApprovedPlan | None = None,
     ) -> Made:
         clean = clean_study_title(title)
         reader = self._reader()
-        if bb_consent:
-            from .bb_consent import consume
-
-            if not consume(self.kb.db, ref):
-                raise StudyError("Test not created. This approval has expired or was already used.")
-            permitted = True
-        else:
-            permitted = self._agent_allowed(ref, allow_agent, "test")
+        permitted = bb_consent or self._agent_allowed(ref, allow_agent, "test")
         kept, dropped = check_all(questions, lambda q: check_question(reader, q, allow_agent=permitted))
         if not kept:
             raise StudyError(
@@ -483,7 +483,11 @@ class StudyService:
             ref,
             "test",
             clean,
-            {"questions": items, "order": [i["id"] for i in items]},
+            {"questions": items, "order": [i["id"] for i in items],
+             "dropped": [{"question": d.index, "reason": d.reason} for d in dropped]},
+            call_key=call_key,
+            plan=plan,
+            consent=bb_consent and any(q.basis == "agent" for q in checked),
             folder=self._majority_folder(cites),
             mode="all",
             save="pending",
@@ -618,8 +622,15 @@ class StudyService:
         page_id: str | None = None,
         origin: Literal["agent", "show"] = "agent",
         notify: bool = True,
+        call_key: str | None = None,
+        consent: bool = False,
+        plan: ApprovedPlan | None = None,
     ) -> StudyBlock:
         now = _now()
+        if call_key:
+            payload["call_key"] = call_key
+        if plan:
+            payload["planned"] = plan.count
         block = StudyBlock(
             id=new_id("st"),
             chat_id=ref.chat_id,
@@ -641,7 +652,22 @@ class StudyService:
             created_at=now,
             updated_at=now,
         )
-        self.store.add_block(block)
+        if consent or plan:
+            from .bb_consent import consume
+
+            # Both decisions are spent with the first durable block, never on rejected input.
+            with self.kb.db.transaction() as connection:
+                if consent and not consume(self.kb.db, ref, deck=kind == "deck"):
+                    raise StudyError("This approval has expired or was already used.")
+                if plan and (planned(self.kb.db, ref) != plan or not connection.execute(
+                    "UPDATE agent_questions SET detail=json_set(detail, '$.used', 1) "
+                    "WHERE id=? AND chat_id=? AND COALESCE(json_extract(detail, '$.used'), 0)=0",
+                    (plan.id, ref.chat_id),
+                ).rowcount):
+                    raise StudyError("This plan was already used.")
+                self.store.add_block(block)
+        else:
+            self.store.add_block(block)
         if notify:
             self._notify(block)
         return block

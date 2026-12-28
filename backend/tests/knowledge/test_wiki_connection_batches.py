@@ -656,3 +656,86 @@ def test_a_v1_database_keeps_its_checks_and_gains_attempts_and_removed_pairs(tmp
     assert version is not None and version[0] == 2
     assert [tuple(row) for row in kept] == [("p-a", "p-b", "k1", "none", 0)]
     assert [row[0] for row in pending] == ["p-a"]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_connection_refusals_follow_the_local_model_and_keep_legacy_checks(
+    ready: KnowledgeService, legacy: bool,
+) -> None:
+    from skaz.knowledge.decisions.local import LOCAL_MODELS, LocalDecider
+    from skaz.knowledge.wiring import CurrentDecisions
+
+    wiki, ingest, service, _ = await lecture(ready)
+    calls: list[str] = []
+
+    class Refusing(LocalDecider):
+        def __init__(self) -> None:
+            self.manager = cast(Any, SimpleNamespace(model=LOCAL_MODELS[0]))
+
+        async def ask(self, question: Question) -> Answer:
+            calls.append(self.manager.model.id)
+            return YesNoAnswer(0.01)
+
+    layer = Refusing()
+    chosen: Refusing | None = layer
+    ingest.decisions = CurrentDecisions(lambda: chosen)
+    if legacy:
+        profile = ingest.profile()
+        old = service.connections.plan(None, profile={"engine": profile.engine, "model": profile.model,
+                                                      "effort": profile.effort}, decider="local")
+        assert len(old.todo) == 3
+        service.connections._remember(old.todo, "declined")
+    first = await run(service, ingest, None)
+    assert first.counters["connection_pairs_reused"] == (3 if legacy else 0)
+    assert len(calls) == (0 if legacy else 3)
+    layer.manager.model = LOCAL_MODELS[1]
+    again = await run(service, ingest, None)
+    assert again.counters["connection_pairs_declined"] == 3
+    assert calls.count(LOCAL_MODELS[1].id) == 3
+    assert (await run(service, ingest, None)).counters["connection_pairs_reused"] == 3
+    assert len(wiki.batches()) == 1
+    chosen = None
+    assert (await run(service, ingest, None)).counters["connection_pairs_checked"] == 3
+    assert len(wiki.batches()) == 2
+    assert (await run(service, ingest, None)).counters["connection_pairs_reused"] == 3
+
+
+async def test_deleted_connections_stay_deleted_when_decisions_change(ready: KnowledgeService) -> None:
+    from skaz.knowledge.wiring import CurrentDecisions
+
+    wiki, ingest, service, _ = await lecture(ready, entropy_temperature)
+    holder, block_id = holder_of_link(ready)
+    service.delete_note(ids(ready)[holder], block_id)
+    ingest.decisions = CurrentDecisions(lambda: None)
+    record = await run(service, ingest, None)
+    assert record.counters["connection_pairs_removed"] == 1
+    assert pair(ENTROPY, TEMPERATURE) not in asked(wiki, since=1)
+    assert not links(ready, holder)
+
+
+async def test_a_model_switch_during_screening_keeps_each_refusal_with_its_model(
+    ready: KnowledgeService,
+) -> None:
+    from skaz.knowledge.decisions.local import LOCAL_MODELS, LocalDecider
+    from skaz.knowledge.wiring import CurrentDecisions
+
+    _, ingest, service, _ = await lecture(ready)
+    calls: list[str] = []
+
+    class Switching(LocalDecider):
+        def __init__(self) -> None:
+            self.manager = cast(Any, SimpleNamespace(model=LOCAL_MODELS[0]))
+
+        async def ask(self, question: Question) -> Answer:
+            calls.append(self.manager.model.id)
+            if len(calls) == 1:
+                self.manager.model = LOCAL_MODELS[1]
+            return YesNoAnswer(0.01)
+
+    layer = Switching()
+    ingest.decisions = CurrentDecisions(lambda: layer)
+    await run(service, ingest, None)
+    assert calls == [LOCAL_MODELS[0].id, LOCAL_MODELS[1].id, LOCAL_MODELS[1].id]
+    again = await run(service, ingest, None)
+    assert again.counters["connection_pairs_reused"] == 2
+    assert len(calls) == 4

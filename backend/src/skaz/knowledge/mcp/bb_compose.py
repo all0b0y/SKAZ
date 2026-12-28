@@ -17,10 +17,11 @@ from ..chats.answer_language import answer_language_note
 from ..chats.context import ChatLookup, ContextBuilder
 from ..chats.explicit import Window
 from ..chats.files import ChatFile, ChatFiles, is_chat_file
-from ..chats.model import Chat, Message, MessageInput, Quote, Ref, Selection, TextPart
+from ..chats.model import Chat, Message, MessageInput, Quote, Ref, Selection
 from ..chats.resolve import MaterialReader
-from ..chats.selection import check_selection
+from ..chats.selection import block_part, check_selection, diagrams, visible_answer
 from ..chats.store import ChatRepository
+from ..chats.turn_context import Addition, check_hint, cost
 from ..errors import NotFound
 from ..extensions.capabilities import connected_operations, installed_skills
 from ..ids import utc_now
@@ -28,17 +29,55 @@ from ..ingest.protocols import TextLayer
 from ..markdown.text import quote_in_fragment
 from ..permissions.search_rules import rules_instructions
 from ..permissions.source_scope import SourceScope, sources_note
+from ..service import KnowledgeService
+from ..skills import SKILL_READER
 from ..sources.service import SourceService
+from ..sources.visual import select_pdf_pages_by_text
 from ..study.service import StudyService
-from .bb_bindings import BbBindingConflict, BbChatBindings
+from .bb_bindings import BbBindingConflict, BbChatBindings, ResolvedBinding
+from .bb_delivery import Delivery
 from .bb_explore import explore_scope
 from .bb_files import MAX_PICTURES, deliverable, file_sections, file_store, library_pictures
 from .bb_models import BbCompose, BbPreview, BindingScope
 from .bb_projection import project_answer
-from .bb_setup_mode import is_setup, without_library
-from .bb_sources import ReaderAnchor, parse_anchor, prepare_windows, source_revision
+from .bb_setup_mode import CONNECTIONS, is_setup, without_library
+from .bb_sources import (
+    ReaderAnchor,
+    explicit_ids,
+    parse_anchor,
+    prepare_windows,
+    source_revision,
+    source_stamps,
+)
 
 _WORDLESS = frozenset({"BB_SOURCE_NO_TEXT", "BB_PAGE_NO_TEXT", "BB_REGION_NO_TEXT"})
+
+
+_READ = (r"(?:проч(?:итай|ти|тите|итайте)|перескажи(?:те)?|проверь(?:те)?|изучи(?:те)?|"
+         r"разбери(?:те)?|проанализируй(?:те)?|просмотри(?:те)?|суммируй(?:те)?|"
+         r"(?:можешь|можете|прошу|нужно)\s+(?:прочитать|проверить|пересказать|изучить)|"
+         r"read|summari[sz]e|retell|check|review|verify|analy[sz]e)")
+_DOCUMENT = (r"(?:(?:этот|эту|это|эти|все|оба|весь|всю|всё|вложенный|прикрепл[её]нный|the|this|that|"
+             r"these|both|attached|my|прилагаемый|прикрепл[её]нную)\s+){0,3}"
+             r"(?:документ[ыа]?|файл[ыа]?|материал[ыа]?|текст[ыа]?|книгу|"
+             r"таблицу|статью|отч[её]т|запись|презентацию|его|е[её]|это|documents?|files?|materials?|"
+             r"texts?|books?|articles?|reports?|tables?|spreadsheets?|papers?|transcripts?|it)")
+_ALL = (r"(?:целиком|полностью|без пропусков|от начала до конца|in full|completely|"
+        r"from (?:start|beginning) to end)")
+_FULL_REQUEST = re.compile(
+    rf"\b(?:{_ALL}\s+{_READ}\s+{_DOCUMENT}|"
+    rf"{_READ}\s+(?:пожалуйста\s+)?(?:{_ALL}\s+{_DOCUMENT}|{_DOCUMENT}\s+{_ALL}|"
+    rf"(?:(?:the|this|these|этот|эту)\s+)?(?:entire|whole|full|all(?: of)?|весь|всю|все|всё)\s+{_DOCUMENT}|"
+    r"(?:все|кажд(?:ую|ый))\s+(?:строк[иу]|запис[ьи]|страниц[ыу]|фрагменты?|слайды?)|"
+    r"(?:all|every)\s+(?:the\s+)?(?:rows?|records?|pages?|lines?|slides?|fragments?)))\b", re.I)
+
+
+def _requires_full_text(text: str) -> bool:
+    words = re.sub(r",?\s+пожалуйста,?\s+", " ", " ".join(text.split()), flags=re.I)
+    indirect = (r"\b(?:не|не нужно|я|I|we|she|he|they|I have|already|don't|do not|did you|"
+                r"have you|you already|no need to)\s+$")
+    return any(not re.search(indirect, words[:match.start()], re.I)
+               for match in _FULL_REQUEST.finditer(words))
 
 
 def _allowed(scope: SourceScope | None, item_id: str) -> bool:
@@ -46,10 +85,13 @@ def _allowed(scope: SourceScope | None, item_id: str) -> bool:
 
 
 def _checked_quote(reader: MaterialReader, scope: SourceScope | None, quote: Quote,
-                   chat_id: str, answer_id: str | None, answer_text: str) -> bool:
+                   chat_id: str, answer: Message | None) -> bool:
     if quote.source == "chat":
-        return (quote.id == chat_id and quote.message_id == answer_id and answer_id is not None
-                and (quote.block_id is not None or quote_in_fragment(quote.text, answer_text)))
+        if answer is None or quote.id != chat_id or quote.message_id != answer.id:
+            return False
+        if quote.block_id:
+            return block_part(answer, quote.block_id) is not None or quote.block_id in diagrams(answer)
+        return quote_in_fragment(quote.text, visible_answer(answer))
     if not _allowed(scope, quote.id):
         return False
     if quote.source == "material":
@@ -86,6 +128,7 @@ class Preview:
     revision: str | None = None
     requires_visual: bool = False
     can_text_only: bool = False
+    pictures_over_limit: int = 0
 
 
 @dataclass(frozen=True)
@@ -94,6 +137,9 @@ class Composed:
     counts: Counter[ContextKind]
     #: Pictures the agent receives with the message, in the order the text refers to them.
     pictures: tuple[Path, ...] = ()
+    additions: tuple[Addition, ...] = ()
+    opened: dict[str, str] = field(default_factory=dict)
+    revision: str | None = None
 
 
 class _Report:
@@ -162,11 +208,7 @@ def _checked_input(given: MessageInput, reader: MaterialReader, scope: SourceSco
             file = store.get(item)
             state, reason = ("included", None) if file else ("unavailable", "BB_FILE_MISSING")
             if file and file not in report.files:
-                count = len(file.pictures) + sum(len(other.pictures) for other in report.files)
-                if count > MAX_PICTURES:
-                    state, reason = "omitted", "BB_PICTURE_LIMIT"
-                else:
-                    report.files.append(file)
+                report.files.append(file)
             report.result.sources.append(SourceStatus("attachment", i, state, reason))
             continue
         permitted = _allowed(scope, item)
@@ -175,10 +217,8 @@ def _checked_input(given: MessageInput, reader: MaterialReader, scope: SourceSco
         elif not permitted and reader.kb.material_repo.get(item) is not None:
             report.result.sources[-1].reason = "BB_ATTACHMENT_FOCUS"
     attachments = tuple(materials)
-    answer = request.answer
     quotes = tuple(quote for i, quote in enumerate(given.quotes) if report.check(
-        "quote", i, _checked_quote(reader, scope, quote, chat_id, answer.message_id if answer else None,
-                                    answer.text if answer else ""),
+        "quote", i, _checked_quote(reader, scope, quote, chat_id, own[0] if own else None),
     ))
     context = given.context
     if context.study_id and not usable_study(context.study_id):
@@ -197,8 +237,9 @@ def _checked_input(given: MessageInput, reader: MaterialReader, scope: SourceSco
                    context=context, selection=selection)
 
 
-def _target(bindings: BbChatBindings, request: BbCompose | BbPreview, chats: ChatRepository,
-            ) -> tuple[Chat, SourceScope | None, BindingScope, str | None, str | None, str | None]:
+def _target(
+    bindings: BbChatBindings, request: BbCompose | BbPreview, chats: ChatRepository,
+) -> tuple[Chat, SourceScope | None, BindingScope, str | None, str | None, ResolvedBinding | None]:
     if isinstance(request, BbPreview) and not request.chat_id:
         rules = (request.search_rules.initial(bindings.rules.global_rules()) if request.search_rules
                  else bindings.rules.defaults())
@@ -229,7 +270,7 @@ def _target(bindings: BbChatBindings, request: BbCompose | BbPreview, chats: Cha
     chat = chats.get(bound.chat_id)
     if chat is None:
         raise BbBindingConflict("BB_BINDING_MISMATCH")
-    return chat, resolved.sources, bound.scope, bound.project_id, bound.host_id, resolved.grant_revision
+    return chat, resolved.sources, bound.scope, bound.project_id, bound.host_id, resolved
 
 
 def _shown(plan: VisualRequestPlan, anchor: ReaderAnchor | None, given: MessageInput,
@@ -284,7 +325,9 @@ def _pictures(store: ChatFiles, files: Sequence[ChatFile], sources: SourceServic
     """The pictures of this message in order, and what the agent must know about the missing ones."""
     if given.text_only:
         return (), ""
-    paths = [(path, file.name) for file in files for path in store.pictures(file)]
+    paths = [(path, file.name + (f", page {page}" if page else ""))
+             for file in files
+             for path, page in zip(store.pictures(file), file.scans or [0], strict=False)]
     made, failed = library_pictures(sources, store, shown, given.text)
     paths.extend(made)
     titles = {item.material_id: item.title for item in shown}
@@ -293,8 +336,12 @@ def _pictures(store: ChatFiles, files: Sequence[ChatFile], sources: SourceServic
             raise BbBindingConflict("BB_VISUAL_TEXT_UNAVAILABLE")
     notes: list[str] = []
     if len(paths) > 1:
+        labels = (f"{index}. {name}" for index, (_, name) in enumerate(paths[:MAX_PICTURES], 1))
         notes.append("Pictures attached to this message, in order:\n" + untrusted_block(
-            "pictures", "\n".join(f"{index}. {name}" for index, (_, name) in enumerate(paths, 1))))
+            "pictures", "\n".join(labels)))
+    if len(paths) > MAX_PICTURES:
+        notes.append("Pictures not attached (message limit):\n" + untrusted_block(
+            "omitted pictures", "\n".join(name for _, name in paths[MAX_PICTURES:])))
     if failed:
         notes.append("SKAZ could not make a picture of these sources, only their text is here. Say so if "
                      "the answer depends on how they look:\n" + untrusted_block(
@@ -302,26 +349,46 @@ def _pictures(store: ChatFiles, files: Sequence[ChatFile], sources: SourceServic
     return tuple(path for path, _ in paths[:MAX_PICTURES]), "\n\n".join(notes)
 
 
+def _catalog(bindings: BbChatBindings, name: str, read: Callable[[KnowledgeService], str]) -> str:
+    with bindings.kb.db.read() as conn:
+        version = conn.execute("SELECT catalog FROM chat_context_revision").fetchone()[0]
+        cached = bindings.catalogs.get(name)
+        if cached is None or cached[0] != version:
+            cached = bindings.catalogs[name] = version, read(bindings.kb)
+        return cached[1]
+
+
+def _shown_fragment(request: BbCompose | BbPreview) -> str:
+    """Paper numbers the blocks of each saved fragment apart, so a selected block names its fragment."""
+    selection = request.input.selection
+    if selection is None or selection.kind != "block":
+        return ""
+    shown = re.fullmatch(r"blk-bb-(.+)-[1-9][0-9]*", selection.block_id)
+    return shown[1] if shown else ""
+
+
 def _assemble(
     bindings: BbChatBindings, study: StudyService, text_layer: TextLayer, request: BbCompose | BbPreview,
     review: Callable[[BbCompose, tuple[Message, ...], Selection], str | None] | None = None,
     *, sources: SourceService | None = None,
+    granted: Callable[[ResolvedBinding], frozenset[str]] | None = None, delivery: Delivery | None = None,
 ) -> tuple[Composed, Preview]:
     kb = bindings.kb
     setup = ""
     if (isinstance(request, BbCompose) and not request.plan_change and is_setup(request.input)
             and explore_scope(kb, request.chat_id) is None):
-        kept, setup = without_library(request.input)
+        guide_read = bindings.deliveries.setup_read(request.chat_id)
+        kept, setup = without_library(request.input, guide_read=guide_read)
         # The stored message keeps what the user attached. Only this copy, for the agent, goes without it.
         request = request.model_copy(update={"answer": None, "input": kept.model_copy(update={
             "context": KbOpenContext(), "sources_revision": None, "reader_anchor": None})})
     chats = ChatRepository(kb.db)
-    chat, scope, target, project, host, revision = _target(bindings, request, chats)
-    reader = MaterialReader(kb, text_layer)
+    chat, scope, target, project, host, resolved = _target(bindings, request, chats)
+    reader = MaterialReader(kb, text_layer, cache=bindings.materials)
     answer = request.answer
     own = () if answer is None else (Message(
         answer.message_id, chat.id, 0, "assistant", "done", utc_now(),
-        project_answer(reader, scope, chat.id, answer.text),
+        project_answer(reader, scope, chat.id, answer.text, fragment_id=_shown_fragment(request)),
     ),)
     supplied = {item.chat_id: item for item in request.chat_context}
     histories: dict[str, tuple[str, Sequence[Message]]] = {}
@@ -337,7 +404,8 @@ def _assemble(
         if other is None or other.archived:
             return None
         try:
-            foreign = bindings.resolve_chat(chat_id).binding
+            source_chat = bindings.resolve_chat(chat_id)
+            foreign = source_chat.binding
         except NotFound:
             past = chats.messages(chat_id)[-8:]
             return (other.title, past) if past else None
@@ -349,7 +417,8 @@ def _assemble(
             return None
         messages = [
             Message(item.message_id, chat_id, i, item.role, "done", utc_now(),
-                    (TextPart(item.text),) if item.role == "assistant" else (),
+                    project_answer(reader, source_chat.sources, chat_id, item.text)
+                    if item.role == "assistant" else (),
                     input=MessageInput(item.text) if item.role == "user" else None)
             for i, item in enumerate(context.messages)
         ]
@@ -363,23 +432,32 @@ def _assemble(
         return record.title if record else None
 
     report = _Report()
-    given = _checked_input(to_input(request.input), reader, scope, study, chat.id, request,
+    original = to_input(request.input)
+    explicit = explicit_ids(request.input)
+    opened_ids = {key for key in (original.context.page_id, original.context.material_id)
+                  if key and key not in explicit and _allowed(scope, key)}
+    with kb.db.read() as conn:
+        opened = source_stamps(conn, kb, opened_ids)
+        initial = (source_revision(conn, request.input, kb=kb)
+                   if all(is_chat_file(key) or _allowed(scope, key) for key in explicit) else None)
+    given = _checked_input(original, reader, scope, study, chat.id, request,
                            own, lookup, report)
     sources = sources or SourceService(kb)
     visual = derive_visual_intent(kb, sources, given, scope)
     report.result.can_text_only = visual.has_text_for_all_sources
     counts: Counter[ContextKind] = Counter()
     builder = ContextBuilder(kb, reader, study)
-    # One token per UTF-8 byte is a conservative bound for the explicit text.
-    # Reserve space for the reply, tools and the other context before fitting windows.
-    free = request.available_tokens if request.available_tokens is not None else 128_000
-    byte_limit = max(0, free - 16_384 - len(given.text.encode()))
+    room = max(0, request.context_room(given.text) - cost(setup))
+    if isinstance(request, BbCompose) and request.holds_profile:
+        room = max(0, room - cost(check_hint(0)))
     store = file_store(kb)
     try:
-        file_notes, byte_limit = file_sections(store, report.files, byte_limit)
+        file_notes, byte_limit = file_sections(store, report.files, room, text_only=given.text_only)
     except OSError as error:
         raise BbBindingConflict("BB_FILE_MISSING") from error
-    windows = prepare_windows(builder, given, visual, request.input.reader_anchor, byte_limit, sources)
+    limit = request.available_tokens
+    windows = prepare_windows(builder, given, visual, request.input.reader_anchor, byte_limit, sources,
+                              selection_limit=None if limit is None else limit - request.input.pinned_bytes())
     anchor = parse_anchor(request.input.reader_anchor, set(windows))
     if anchor and anchor.kind in ("area", "figure"):
         report.result.can_text_only = bool(windows[anchor.material_id].section) and all(
@@ -391,11 +469,14 @@ def _assemble(
     report.result.requires_visual = any(not deliverable(item) for item in shown)
     if not given.text_only:
         _with_pictures(windows, [item.material_id for item in shown if deliverable(item)], builder)
-    mandatory = re.search(
-        r"\b(?:целиком|полностью|без пропусков|все (?:строки|записи|страницы|фрагменты)|"
-        r"кажд(?:ую|ый) (?:строку|запись|фрагмент)|in full|entire|every (?:row|record|page)|"
-        r"all (?:rows|records|pages)|read all)\b", given.text, re.IGNORECASE,
-    )
+    mandatory = _requires_full_text(given.text)
+    # A quoted fragment may be much bigger than the quote. Keep the quote on its own
+    # when even the first fragment and its continuation marker would not fit.
+    selected = {anchor.material_id: windows[anchor.material_id]} if anchor else {}
+    compact = {key for key, window in windows.items() if key not in selected
+               and window.error in ("BB_CONTEXT_LIMIT", "BB_SELECTION_LIMIT")}
+    for key in compact:
+        windows[key] = Window("partial")
     for kind, ids in (
         ("mention", [r.id if r.type == "material" else "" for r in given.mentions]),
         ("attachment", list(given.attachments)),
@@ -407,7 +488,7 @@ def _assemble(
             window = windows[key]
             item = report.valid[kind][index]
             item.state, item.reason = window.state, window.error
-            if kind == "quote" and window.section:
+            if kind == "quote" and (window.section or key in compact):
                 item.state = "included"
                 continue
             if item.state == "partial":
@@ -419,16 +500,65 @@ def _assemble(
             item.packet_chars = len(window.section)
             if item.state == "unavailable":
                 report.result.can_text_only = False
+    additions: list[Addition] = []
     text = builder.request(
         chat, given, lookup, scope, include_user_text=False, counts=counts, report=report.sent,
-        windows=windows, finding_owner=bindings.finding_owner(chat.id) if target.kind == "finding" else None,
+        windows=windows, include_implicit=not setup, additions=additions,
+        finding_owner=bindings.finding_owner(chat.id) if not setup and target.kind == "finding" else None,
     )
+    file_heading = "The user attached these files to the message:" if file_notes else ""
+    # Count file envelopes and the addresses of open sources before keeping excerpts.
+    needed = cost(text) + cost(file_heading) + sum(map(cost, file_notes))
+    needed += sum(cost(part.short) for part in additions)
+    if compact or (needed > room and (windows or report.files or given.mentions)):
+        counts.clear()
+        pinned = MessageInput(given.text, quotes=given.quotes, selection=given.selection,
+                              text_only=given.text_only)
+        text = builder.request(chat, pinned, lookup, scope, include_user_text=False, counts=counts,
+                               report=report.sent, include_implicit=False, windows=selected)
+        addresses = [f"Attached file {file.id}: use skaz_read_file." for file in report.files]
+        for key in sorted(windows.keys() - selected.keys()):
+            role = "Attached" if key in given.attachments else "Mentioned"
+            if key == given.context.material_id:
+                role += " open"
+            addresses.append(f"{role} material {key}: use skaz_read_material.")
+        addresses.extend(f"Mentioned {r.type} {r.id}." for r in given.mentions if r.type != "material")
+        file_notes = []
+        text = "\n\n".join(filter(None, (text, "\n".join(addresses))))
+        counts["materials"] += sum(map(len, addresses))
+        for item in report.result.sources:
+            if item.kind == "quote" or item.state not in ("included", "partial"):
+                continue
+            key = (request.input.mentions[item.index].id if item.kind == "mention"
+                   else request.input.attachments[item.index])
+            if key in selected:
+                continue
+            item.state, item.reason = "partial", "BB_CONTEXT_LIMIT"
+            if mandatory and key in windows:
+                item.state, item.reason = "omitted", "BB_FULL_TEXT_REQUIRED"
+            item.useful_chars = item.packet_chars = 0
+            item.from_seg = item.start_char = None
     blocked = next((item for item in report.result.sources
                     if item.state in ("unavailable", "omitted")), None)
     if not blocked:
         with kb.db.read() as connection:
-            report.result.revision = source_revision(connection, request.input)
+            report.result.revision = source_revision(connection, request.input, kb=kb)
+            if initial != report.result.revision:
+                raise BbBindingConflict("BB_SOURCES_CHANGED")
     if isinstance(request, BbPreview):
+        if not given.text_only:
+            picture_count = sum(len(file.pictures) for file in report.files)
+            for candidate in shown:
+                if not deliverable(candidate):
+                    continue
+                if candidate.source_kind == "image":
+                    picture_count += 1
+                elif candidate.explicit_pages:
+                    picture_count += len(set(candidate.explicit_pages))
+                elif source := reader.source(candidate.material_id):
+                    picture_count += len(select_pdf_pages_by_text(
+                        source.files.fragments, source.excluded, given.text))
+            report.result.pictures_over_limit = max(0, picture_count - MAX_PICTURES)
         return Composed("", counts), report.result
     if blocked:
         raise BbBindingConflict(blocked.reason or "BB_SOURCE_UNAVAILABLE")
@@ -448,33 +578,46 @@ def _assemble(
         raise BbBindingConflict(code)
     pictures, unseen = _pictures(store, report.files, sources, shown, given, windows)
     if file_notes:
-        parts = (text, "The user attached these files to the message:", *file_notes)
+        parts = (text, file_heading, *file_notes)
         text = "\n\n".join(part for part in parts if part)
         counts["materials"] += sum(map(len, file_notes))
     rules = bindings.rules
     group = ""
-    if target.kind == "group":
+    if not setup and target.kind == "group":
         folder = kb.folder_repo.get(target.folder_id)
         if not folder:
             raise BbBindingConflict("BB_SCOPE_REFERENCE_MISSING")
         group = ("The active source group is " + untrusted_block(
             "group name and identifier", f"{folder.name} (id {folder.id})",
         ) + ". Access is limited to the permitted items in this group.")
-    notes = (
-        answer_language_note(kb),
-        "The user chose text-only. No images were supplied." if given.text_only else "",
-        rules_instructions(rules.active(chat.id)),
-        *(() if setup or request.plan_change else (connected_operations(kb), installed_skills(kb))),
-        *((setup, text, unseen) if setup else (
-            sources_note(rules.chat(chat.id), title), group, text, unseen)),
-    )
+    assert resolved is not None and granted is not None
+    tools = frozenset() if setup or request.plan_change else granted(resolved)
+    notes = (setup, text, unseen)
+    if given.text_only:
+        additions.insert(0, Addition("The user chose text-only. No images were supplied."))
+    additions.append(Addition(answer_language_note(kb)))
+    additions.append(Addition(rules_instructions(rules.active(chat.id))))
+    if not setup:
+        additions.extend((Addition(sources_note(rules.chat(chat.id), title)), Addition(group)))
+    delivery = delivery or Delivery()
+    for tool, name, read, empty in (
+        (CONNECTIONS, "apps", connected_operations, "No apps are connected now."),
+        (SKILL_READER, "skills", installed_skills, "No skills are installed now."),
+    ):
+        if tool in tools:
+            catalog = _catalog(bindings, name, read)
+            listing = delivery.block(name, catalog, empty=empty)
+            if listing:
+                hint = f"List {name} with {tool}." if catalog else empty
+                additions.append(Addition(listing, hint, name=name))
     with kb.db.read() as connection:
-        if bindings.resolve(connection, request).grant_revision != revision:
+        if bindings.resolve(connection, request).grant_revision != resolved.grant_revision:
             raise BbBindingConflict("BB_SCOPE_CHANGED")
     verified_review = review(request, own, given.selection) if review and given.selection else None
     prepared = "\n\n".join(note for note in (*notes, verified_review) if note)
     counts["skills"] += len(prepared) - len(text)
-    return Composed(prepared, counts, pictures), report.result
+    prepared_turn = Composed(prepared, counts, pictures, tuple(additions), opened, resolved.grant_revision)
+    return prepared_turn, report.result
 
 
 def preview(bindings: BbChatBindings, study: StudyService, text_layer: TextLayer,
@@ -485,6 +628,8 @@ def preview(bindings: BbChatBindings, study: StudyService, text_layer: TextLayer
 def compose(
     bindings: BbChatBindings, study: StudyService, text_layer: TextLayer, request: BbCompose,
     review: Callable[[BbCompose, tuple[Message, ...], Selection], str | None] | None = None,
-    *, sources: SourceService | None = None,
+    *, sources: SourceService | None = None, granted: Callable[[ResolvedBinding], frozenset[str]],
+    delivery: Delivery | None = None,
 ) -> Composed:
-    return _assemble(bindings, study, text_layer, request, review, sources=sources)[0]
+    return _assemble(bindings, study, text_layer, request, review, sources=sources,
+                     granted=granted, delivery=delivery)[0]

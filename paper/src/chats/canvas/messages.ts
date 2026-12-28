@@ -4,9 +4,11 @@
  * waits for more text.
  */
 
-import type { KbCanvasBlock } from '../../types'
+import { answerFence } from '../../../../frontend/src/api/bbFences'
+import { diagramFence } from '../../shared/diagramHeader'
+import type { KbAnswerBlockPart, KbCanvasBlock, KbJsonValue, KbMessagePart } from '../../types'
 
-export type DataUpdate = { path: string; value: unknown }
+export type DataUpdate = { path: string; value: KbJsonValue }
 
 /** The end of the JSON object or array that starts at `start`, or -1 when it isn't complete yet. */
 function valueEnd(text: string, start: number) {
@@ -178,6 +180,7 @@ const NEXT_RECORD = /\s*\{\s*"(?:version|createSurface|updateDataModel|updateCom
 export function readValues(text: string, from = 0, closed = false) {
   const values: Array<unknown> = []
   let skipped = 0
+  let prose = false
   let at = from
   while (at < text.length) {
     const char = text[at] ?? ''
@@ -185,6 +188,7 @@ export function readValues(text: string, from = 0, closed = false) {
     if (char !== '{' && char !== '[') {
       const newline = text.indexOf('\n', at)
       if (newline < 0) {break}
+      if (!text.slice(text.lastIndexOf('\n',at - 1) + 1, at).trim()) {prose = true}
       skipped++
       at = newline + 1
       continue
@@ -227,7 +231,7 @@ export function readValues(text: string, from = 0, closed = false) {
       break
     }
   }
-  return { values, next: at, skipped }
+  return { values, next: at, skipped, prose }
 }
 
 /** Index immediately after `[` for `"<key>": [` outside string literals, or -1 if not found. */
@@ -298,71 +302,107 @@ export function dataUpdatesOf(values: ReadonlyArray<unknown>): Array<DataUpdate>
   const updates: Array<DataUpdate> = []
   for (const message of values) {
     if (!message || typeof message !== 'object') {continue}
-    const msg = message as {
-      createSurface?: { dataModel?: unknown }
-      updateDataModel?: { path?: unknown; value?: unknown }
+    if (!isMsgRecord(message)) {continue}
+    const {createSurface, updateDataModel} = message
+    if (isMsgRecord(createSurface) && isMsgRecord(createSurface.dataModel)) {
+      updates.push({path:'/', value:createSurface.dataModel})
     }
-    if (msg.createSurface && typeof msg.createSurface === 'object' && msg.createSurface.dataModel &&
-      typeof msg.createSurface.dataModel === 'object' && !Array.isArray(msg.createSurface.dataModel)) {
-      updates.push({ path: '/', value: msg.createSurface.dataModel })
-    }
-    if (msg.updateDataModel && typeof msg.updateDataModel === 'object' && 'value' in msg.updateDataModel) {
-      const path = typeof msg.updateDataModel.path === 'string' && msg.updateDataModel.path ? msg.updateDataModel.path : '/'
-      if (path.startsWith('/') && !path.includes('__proto__') && !path.includes('constructor') && !path.includes('prototype')) {
-        updates.push({ path, value: msg.updateDataModel.value })
+    if (isMsgRecord(updateDataModel) && updateDataModel.value !== undefined) {
+      const {path = '/', value} = updateDataModel
+      if (typeof path === 'string' && path.startsWith('/') && !path.split('/').some(key => ['__proto__','constructor','prototype','..'].includes(key))) {
+        updates.push({path, value})
       }
     }
   }
   return updates
 }
 
-const FENCE = /^[ \t]{0,12}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})?(`{3,}|~{3,})([^`]*)$/u
-const KNOWLEDGE_PREFIX = /^[ \t]{0,12}⟦knowledge⟧(?=[ \t]*(?:`{3,}|~{3,}))/u
 export type Piece = { kind: 'text'; text: string } | { kind: 'canvas'; body: string; closed: boolean }
+type Stage = 'writing' | 'stopped' | 'done'
 
-/**
- * Text with its canvas fences cut out, in order. An unclosed fence runs to the end; the start of a
- * fence label that could still become `skaz-canvas` is held back so it never shows as code.
- */
-export function splitCanvas(text: string): Array<Piece> {
-  if (!text.includes('```') && !text.includes('~~~')) {return [{ kind: 'text', text }]}
+// Only a tentative JSON object of a known block type is masked once its
+// fence closes. Ordinary examples (including JSON Schema) remain code.
+const blockKinds = new Set<string>([
+  'compare','pros_cons','verdict','timeline','steps','cause_chain','definition','concept_cards',
+  'hierarchy','glossary','key_numbers','chart','quote','disagreement','action_items','line_chart',
+  'formula','data_table','page_region','moment','self_check','gaps','canvas',
+] satisfies Array<NonNullable<KbAnswerBlockPart['block']>['kind']>)
+
+function pendingBlock(body:string, closed:boolean, stage:Stage) {
+  if (!closed && stage !== 'done') {return true}
+  try {
+    const data:unknown = JSON.parse(body)
+    const type = isMsgRecord(data) ? data.type : undefined
+    return type === 'self_check' || (stage !== 'done' && typeof type === 'string' && blockKinds.has(type))
+  } catch {
+    // A cut-off answer may contain the solution before the JSON is complete.
+    return /"type"\s*:\s*"self_check"/u.test(body) || (stage !== 'done' &&
+      [...body.matchAll(/"type"\s*:\s*"([^"]+)"/gu)].some(match => blockKinds.has(match[1] ?? '')))
+  }
+}
+
+/** Match StreamParser in chats/parsing.py. An ordinary fence shields its entire
+ * example, even if it contains shorter fences, quotes or SKAZ source syntax. */
+function scan(text: string, stage: Stage) {
   const lines = text.split('\n')
   const pieces: Array<Piece> = []
+  let unfinished = false
   let prose: Array<string> = []
-  const flush = () => {
-    if (prose.length) {pieces.push({ kind: 'text', text: prose.join('\n') })}
+  function flush() {
+    if (prose.length) {pieces.push({ kind:'text', text:prose.join('\n') })}
     prose = []
   }
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? ''
-    const prefix = KNOWLEDGE_PREFIX.exec(line)?.[0]
-    const open = FENCE.exec(prefix ? line.slice(prefix.length) : line)
-    const label = open?.[2]?.trim().toLowerCase() ?? ''
-    const partial = i === lines.length - 1 && label && 'skaz-canvas'.startsWith(label) && label !== 'skaz-canvas'
-    if (prefix && (partial || label === 'skaz-canvas')) {prose.push(prefix)}
-    if (partial) {
+    const fence = answerFence(lines,i)
+    if (!fence) {prose.push(lines[i] ?? '');continue}
+    const {prefix,label,closed,canvas,explicit,possible,end,suffix,body} = fence
+    const first = body.trimStart().split('\n',1)[0] ?? ''
+    const tentative = possible && first.startsWith('{') && pendingBlock(body,closed,stage)
+    unfinished = !closed
+    if (prefix && (canvas || explicit)) {prose.push(prefix)}
+    if (canvas) {
       flush()
-      pieces.push({ kind: 'canvas', body: '', closed: false })
-      break
-    }
-    if (!open) {prose.push(line); continue}
-    const ticks = open[1] ?? '```'
-    let end = i + 1
-    while (end < lines.length) {
-      const body = lines[end]?.trim() ?? ''
-      if (body.startsWith(ticks) && /^(`+|~+)$/u.test(body)) {break}
-      end++
-    }
-    if (label !== 'skaz-canvas') {
+      pieces.push({ kind:'canvas', body, closed })
+    } else if (explicit || tentative) {
+      prose.push('',stage === 'writing' ? 'Preparing block…' : 'Block unavailable','')
+    } else if (stage === 'writing' && diagramFence(label,first)) {
+      prose.push('','Preparing diagram…','')
+    } else {
       for (; i <= end && i < lines.length; i++) {prose.push(lines[i] ?? '')}
       i--
       continue
     }
-    flush()
-    const closed = end < lines.length
-    pieces.push({ kind: 'canvas', body: lines.slice(i + 1, end).join('\n'), closed })
+    if (suffix) {prose.push(suffix)}
     i = end
   }
   flush()
-  return pieces
+  return {pieces,unfinished}
+}
+
+export function splitCanvas(text: string, stage: Stage = 'done'): Array<Piece> {
+  return text.includes('```') || text.includes('~~~') ? scan(text,stage).pieces : [{kind:'text',text}]
+}
+
+/** Projection may split one Markdown fence across text parts. Keep part
+ * offsets intact for tool and fragment boundaries. */
+export function joinedParts(parts:Array<KbMessagePart>, starts:Set<number>) {
+  const joined = [...parts]
+  let first = -1
+  for (const [index,part] of parts.entries()) {
+    if (part.type !== 'text') {first = -1;continue}
+    const prior = joined[first]
+    if (prior?.type === 'text' && (!starts.has(index) || continuesFence(prior.text,part.text))) {
+      joined[first] = {...prior,text:prior.text + part.text}
+      joined[index] = {...part,text:''}
+    } else {first = index}
+  }
+  return joined
+}
+
+export function continuesFence(text:string, next:string) {
+  // A delta may end in the quote or list prefix, before even the first tick.
+  const tail = text.slice(text.lastIndexOf('\n') + 1)
+  const prefix = tail.length > 0 && /^(?:[ \t]{0,12}>)*[ \t]{0,12}(?:(?:[-+*]|\d{1,9}[.)]?)[ \t]{0,4})?(?:`{1,2}|~{1,2})?$/u.test(tail)
+  return (prefix && /^[ \t>]*(?:[`~+*\d-]|$)/u.test(next)) ||
+    ((text.includes('```') || text.includes('~~~')) && scan(text,'done').unfinished)
 }

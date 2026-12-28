@@ -117,21 +117,6 @@ export function createSim(graph: KbGraph, seed = 7, prior?: ReadonlyMap<string, 
 
 const radius = (n: SimNode) => 3 + Math.sqrt(Math.max(n.links, n.node.degree)) * 1.9 + (n.node.hub ? 1.5 : 0);
 
-/** The API orders links by endpoint IDs. Retitling a node may reorder nodes, not the force topology. */
-export function refreshMetadata(sim: Sim, graph: KbGraph): boolean {
-  if (sim.nodes.length !== graph.nodes.length || sim.edges.length !== graph.edges.length ||
-      !graph.nodes.every((n) => sim.byId.has(n.id)) || !graph.edges.every((e, i) => {
-        const old = sim.edges[i]; return old?.a.id === e.source && old.b.id === e.target;
-      })) { return false; }
-  for (const node of graph.nodes) { const n = sim.byId.get(node.id); if (n) { n.node = node; n.r = radius(n); } }
-  graph.edges.forEach((e, i) => {
-    const link = sim.edges[i]; if (!link) { return; }
-    if (link.edge.cross_folder !== e.cross_folder) { sim.geometryVersion += 1; }
-    link.edge = e;
-  });
-  return true;
-}
-
 /**
  * One step of the simulation at strength `alpha`.
  *
@@ -233,13 +218,13 @@ export function fit(sim: Sim, width: number, height: number, margin = 36, bottom
   return { k, x: width / 2 - ((b.minX + b.maxX) / 2) * k, y: free / 2 - ((b.minY + b.maxY) / 2) * k };
 }
 
-export function clampZoom(k: number): number {
-  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, k));
+export function clampZoom(k: number, min = ZOOM_MIN): number {
+  return Math.min(ZOOM_MAX, Math.max(min, k));
 }
 
 /** Zoom by `factor` keeping the graph point under (mx, my) in place. */
-export function zoomAt(view: View, mx: number, my: number, factor: number): View {
-  const k = clampZoom(view.k * factor);
+export function zoomAt(view: View, mx: number, my: number, factor: number, min = ZOOM_MIN): View {
+  const k = clampZoom(view.k * factor, Math.min(min, view.k));
   return { k, x: mx - ((mx - view.x) * k) / view.k, y: my - ((my - view.y) * k) / view.k };
 }
 

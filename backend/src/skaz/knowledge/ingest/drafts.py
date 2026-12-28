@@ -91,12 +91,20 @@ class ConceptDraft:
     def keys(self) -> set[str]:
         return self.primary_keys() | {match_key(alias) for alias in self.aliases if alias.strip()}
 
+    @property
+    def sourced(self) -> bool:
+        return any(block.kind == "from_source" for block in self.blocks)
+
     def repeated_draft(self, drafts: Sequence[ConceptDraft]) -> ConceptDraft | None:
         """A shared alias alone cannot identify a concept, e.g. two meanings of 'ML'."""
+        if not self.sourced:
+            return None
         primary = self.primary_keys()
         keys = self.keys()
         alternatives = []
         for draft in drafts:
+            if not draft.sourced:
+                continue
             if self.original and draft.original and match_key(self.original) != match_key(draft.original):
                 continue
             other = draft.primary_keys()
@@ -136,6 +144,8 @@ class ConceptDraft:
     def absorb(self, other: ConceptDraft) -> int:
         """The same concept listed again (a later part, or a repeat): union of names, new statements
         in order. Returns how many of ``other``'s statements were repeats merged into kept ones."""
+        if not other.sourced:
+            return 0
         if not self.original and other.original:
             self.original = other.original
         known = self.keys()

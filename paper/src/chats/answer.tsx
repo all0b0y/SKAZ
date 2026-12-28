@@ -3,7 +3,7 @@ import { useAnswerTiming } from './turnTiming'
 import { AnimalLoader } from '../shared/AnimalLoader'
 import type { ReactNode } from 'react';
 import { Formatted, go, Icon, invalidate, openReader, report, send } from '../core'
-import { compactWebNotices, finalAnswerText, knowledgeLabel, markAt, unavailableWeb, withoutMarks } from '../shared/liveMarkdown'
+import { compactWebNotices, finalAnswerText, knowledgeLabel, markAt, unavailableWeb } from '../shared/liveMarkdown'
 import type { BbChatMessage, KbAnswerBlockPart, KbCitation, KbMessagePart, KbPagePart, KbWebLink, KbWikiFixPart } from '../types'
 import { useBeside } from './beside'
 import { chatPath, engineNames } from './model'
@@ -11,13 +11,15 @@ import { citationRows, citedLocations, groupCitations, locationLabel, sameLocati
 import type { CitationGroup } from './citations'
 import { AnswerBlock } from './blocks'
 import { RecoveredCanvas } from './canvas'
-import { splitCanvas } from './canvas/messages'
+import { joinedParts, splitCanvas } from './canvas/messages'
 import { CanvasMessage, useCanvasLanguage } from './canvas/state'
 import { canvasTurnId } from '../../../frontend/src/api/bbCanvas'
 import { withPapers } from '../explore/names'
 import { studyRoute, studyStart } from '../study/route'
 import type { Evidence } from './blocks/types'
 import { ClosedQuestion } from './question'
+import { EverywhereOnce, HiddenSites } from './WebRules'
+import type { BbProductInteraction } from '../types'
 import type { FollowUp } from './question'
 
 const ResultFile = lazy(() => import('./files'))
@@ -32,16 +34,21 @@ function External({ url, children }: { url: string; children: ReactNode }) {
   return <>{children}</>
 }
 
-export function WebLinks({ links, title }: { links: Array<KbWebLink>; title: string }) {
+export function WebLinks({ links, title, searches, chatId }: {
+  links: Array<KbWebLink>; title: string; searches: ReadonlyArray<BbProductInteraction>; chatId?: string
+}) {
   const [open, setOpen] = useState(false)
+  const latest = searches[0]
   return <div className="x-note">
-    <div className="x-note__l"><span className="x-note__k">Web</span>
+    <div className="x-note__l" style={{flexWrap:'wrap',overflowWrap:'anywhere'}}><span className="x-note__k">Web</span>
       <span>{title} · {links.length} {links.length === 1 ? 'link' : 'links'}</span>
+      <HiddenSites searches={searches}/>
       {links.length > 0 && <button type="button" className="x-note__a" aria-expanded={open} onClick={() => setOpen(!open)}>Links</button>}
     </div>
     {open && <ul className="x-note__list">{links.map((link, index) => <li key={index}>
       <External url={link.url}>{link.title}</External> <span>{link.site}</span>
     </li>)}</ul>}
+    {chatId && latest && !links.length && <EverywhereOnce key={latest.id} item={latest} chatId={chatId}/>}
   </div>
 }
 
@@ -102,6 +109,23 @@ function evidenceFor(part: KbAnswerBlockPart, cite: Cite) {
   </>
 }
 
+export type ReferencePart = Extract<KbMessagePart,{type:'connection'|'page'|'web_cite'|'cite'}>
+export function AnswerReference({part}: {part:ReferencePart}) {
+  const cite = useContext(Citation)
+  if (part.type === 'page') {return <WikiCitation source={part}/>}
+  if (part.type === 'web_cite') {return <External url={part.url}>{part.title}</External>}
+  if (part.type === 'cite') {return <>{cite(part.citation)}</>}
+  return <blockquote>
+    {part.folders.map((side,i) => <p key={i}><b>{side.folder_name}</b> · {side.text} {cite(side.citation)}</p>)}
+    {part.inference && <p><i>Agent inference</i> · {part.inference}</p>}
+  </blockquote>
+}
+
+export function CheckedBlock({part,chatId,canvasIndex,stopped}: {part:KbAnswerBlockPart;chatId?:string;canvasIndex?:number;stopped:boolean}) {
+  const cite = useContext(Citation)
+  return <AnswerBlock part={part} refs={evidenceFor(part,cite)} chatId={chatId} canvasIndex={canvasIndex} stopped={stopped}/>
+}
+
 // Chat overview still offers each distinct passage in the conversation.
 export function citationList(messages:Array<BbChatMessage>) {
   return new Map(citationRows(messages).map(c => [JSON.stringify([c.material_id, c.seg, c.quote]), c]))
@@ -114,6 +138,9 @@ function dateLabel(value: string | null | undefined) {
   const time = Date.parse(value)
   return Number.isFinite(time) ? dayMonth.format(time) : ''
 }
+
+const outsideFocus = (c: {quote_status?:unknown}) => c.quote_status === 'out_of_focus'
+const outsideLabel = 'Outside this chat’s focus'
 
 function sourceInfo(c: KbCitation) {
   if (!c.available) {
@@ -133,6 +160,7 @@ function evidence(c: KbCitation) {
     mismatch:'Quote does not match the cited passage.',
     short:'The quote is too short to verify.',
     unavailable:'Source unavailable.',
+    out_of_focus: outsideLabel + '.',
   }[c.quote_status]
   const claim = c.claim_status === 'contradicted' ? 'The source contradicts the claim.' :
     c.claim_status === 'supported' ? 'The cited text states this directly.' : 'The claim has not been verified.'
@@ -143,6 +171,9 @@ function SourceRow({ group, open }: { group: CitationGroup; open: (c: KbCitation
   const [all, setAll] = useState(false)
   const first = group.rows.find(c => c.available) ?? group.rows[0]
   if (!first) { return null }
+  if (group.rows.some(outsideFocus)) {
+    return <li className="s54-i is-gone"><b>{group.number}</b><div className="s54-t">{outsideLabel}</div></li>
+  }
   const title = first.material_title ?? 'Source unavailable'
   const info = sourceInfo(first)
   const locations = citedLocations(group)
@@ -167,8 +198,10 @@ export function AnswerSources({ messages, chatId, actions, children }: {
 }) {
   const [expanded, setExpanded] = useState(false)
   const { documents, open, cite } = useMemo(() => {
-    const rows = citationRows(messages)
-    const documents = groupCitations(rows)
+    const citations = citationRows(messages)
+    const outside = new Set(citations.filter(outsideFocus).map(c => c.material_id))
+    const rows = citations.filter(c => !outside.has(c.material_id))
+    const documents = groupCitations(citations)
     const numbers = new Map(documents.map(doc => [doc.materialId, doc.number]))
     const answerId = messages.at(-1)?.id
     function open(c: KbCitation) {
@@ -177,6 +210,7 @@ export function AnswerSources({ messages, chatId, actions, children }: {
     }
     function cite(c: KbCitation, captioned = false) {
       const number = numbers.get(c.material_id)
+      if (outsideFocus(c) || outside.has(c.material_id)) {return <span className="kb-cite is-gone" title={outsideLabel}>{number}</span>}
       const at = locationLabel(c)
       const data = { 'data-src': number, 'data-material': c.material_id, 'data-answer-id': answerId, 'data-seg': c.seg }
       if (!c.available) {return <span className="kb-cite is-gone" {...data} title={sourceInfo(c)}>{number}</span>}
@@ -246,7 +280,8 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
       case 'text_only': // No additional reference controls.
         break
       case 'text':
-        for (const piece of splitCanvas(part.text)) {
+        for (const piece of splitCanvas(part.text,streaming || message.state === 'streaming' ? 'writing' :
+          message.state === 'done' ? 'done' : 'stopped')) {
           if (piece.kind === 'text') {text += finalAnswerText(piece.text, () => markAt(marks.push(<Own />) - 1)); continue}
           flush()
           body.push(<RecoveredCanvas key={'canvas-' + index + '-' + body.length} body={piece.body} closed={piece.closed}
@@ -258,19 +293,16 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
         previous = part.citation
         break
       case 'web_cite':
-        put(<External url={part.url}>{part.title}</External>)
-        break
       case 'page':
-        put(<WikiCitation source={part} />)
+        put(<AnswerReference part={part}/>)
         break
       case 'connection':
         flush()
-        text = withoutMarks(part.inference)
-        flush()
+        body.push(<AnswerReference key={'connection-' + index} part={part}/>)
         break
       case 'answer_block':
         flush()
-        body.push(<AnswerBlock key={part.id} part={part} refs={evidenceFor(part, cite)} chatId={writable ? chatId : undefined}
+        body.push(<AnswerBlock key={part.id + ':' + index} part={part} stopped={!streaming && message.state !== 'streaming'} refs={evidenceFor(part, cite)} chatId={writable ? chatId : undefined}
           canvasIndex={part.kind === 'canvas' || part.block?.kind === 'canvas' ? canvasIndex++ : undefined}/>)
         break
       case 'study':
@@ -291,7 +323,7 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
         break
     }
   }
-  parts.forEach(render)
+  joinedParts(parts,starts).forEach(render)
   flush()
   // A completed receipt can precede the first actual text in a snapshot.
   // Start observing when the committed result has an element to measure.

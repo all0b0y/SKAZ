@@ -1,4 +1,5 @@
 import { isPageHidden } from '../shared/visibility';
+import { openLibrary } from '../shared/library'
 import { AnimalLoader } from '../shared/AnimalLoader'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Composer from '../composer'
@@ -7,9 +8,10 @@ import type { PaperChatChange } from '../../../electron/paperContract'
 import { useTurnHandoff } from './activity'
 import { useBeside, useOpenChat } from './beside'
 import Catalog from './catalog'
-import { chatPath, chatRequest, chatTitle, engineNames, isDeleted, readConversation } from './model';
+import { ChatReadError, chatPath, chatRequest, chatTitle, engineNames, isDeleted, readConversation } from './model';
 import type { Conversation, Draft, Entry } from './model';
 import { OnlyCards } from './OnlyCards';
+import { sameChatData } from './snapshot'
 import { LiveText } from './stream'
 import { beginTurnTiming } from './turnTiming'
 import Thread from './thread'
@@ -35,7 +37,10 @@ function showSending() {
   })
 }
 
-function useUpdates(id: string | undefined, live: LiveText) {
+function useUpdates(id: string | undefined, live: LiveText, cursor?: number) {
+  // Install once per open conversation. Advancing the cursor must not restart the stream.
+  const seen = useRef(cursor)
+  useLayoutEffect(() => { seen.current = cursor }, [cursor])
   useEffect(() => {
     if (!id) {return}
     let disposed = false
@@ -56,6 +61,7 @@ function useUpdates(id: string | undefined, live: LiveText) {
       if (!changes || changes.some(change => change !== 'interactions' && change !== 'product')) {
         invalidate('chats:thread:' + id, source)
       }
+      if (!changes || changes.includes('state')) {invalidate('chats:queue:' + id, source)}
       if (!changes || changes.includes('interactions')) {
         invalidate('chats:interactions:' + id, source)
       }
@@ -63,7 +69,7 @@ function useUpdates(id: string | undefined, live: LiveText) {
         invalidate('chats:product:' + id, source)
       }
     })
-    void api.bbWatch?.(id).catch(report)
+    void api.bbWatch?.(id, seen.current).catch(report)
     return () => {
       disposed = true
       release?.()
@@ -110,7 +116,7 @@ function Session({ id, conversation, entry, error, reload }: {
     if (resume.current) { resume.current = false; reload() }
   }, [reload])
   useLayoutEffect(() => { if (pending) {live.begin(pending)} }, [pending, live])
-  useUpdates(writable ? id : undefined, live)
+  useUpdates(writable ? id : undefined, live, chat?.cursor)
   useLayoutEffect(() => {
     mounted.current = true
     if (handoff?.id === id) {handoff = undefined}
@@ -165,7 +171,8 @@ function Session({ id, conversation, entry, error, reload }: {
     }
     stopping.current = true
     try {
-      const stopped = await chatRequest({ op: 'stop', chatId: id, ...(pending && {requestId:pending.requestId}) })
+      const requestId = chat?.compacting ? undefined : pending?.requestId ?? answeringRequest(chat?.messages)
+      const stopped = await chatRequest({ op: 'stop', chatId: id, ...(requestId && {requestId}) })
       if (stopped.kind === 'sendCancelled') {
         live.reset()
         setFrozen(false)
@@ -176,14 +183,14 @@ function Session({ id, conversation, entry, error, reload }: {
       invalidate('chats')
     } catch (error_) { live.reset(); setFrozen(false); report(error_) }
     finally {stopping.current = false}
-  }, [id, frozen, busy, live, pending, chat?.compacting])
+  }, [id, frozen, busy, live, pending, chat])
   const handleStop = useCallback(() => { void stop() }, [stop])
   const submit = useCallback(async (draft: Draft) => {
     if (inflight.current) {throw new Error('Already sending a message.')}
     if (readOnly) {throw new Error('This chat is read-only.')}
     const agent = draft.providerId === 'acp-hermes-agent' ? engineNames.hermes :
       draft.providerId === 'acp-opencode' ? engineNames.opencode : engineNames[draft.providerId ?? chat?.engine ?? 'codex']
-    const { requestId: retryId, startedAt = Date.now(), ...payload } = draft
+    const { requestId: retryId, startedAt = Date.now(), libraryId = openLibrary(), ...payload } = draft
     const fingerprint = JSON.stringify(payload)
     const requestId = retryId ?? (retained.current?.fingerprint === fingerprint ? retained.current.requestId : crypto.randomUUID())
     const timing = beginTurnTiming(id, requestId, startedAt)
@@ -197,7 +204,7 @@ function Session({ id, conversation, entry, error, reload }: {
       if (!busy) {await showSending()}
       if (stopAfterSend.current) {throw cancelledSend()}
       sendingRequest.current = requestId
-      const result = await chatRequest({ ...payload, op: 'send', chatId: id, requestId, startedAt })
+      const result = await chatRequest({ ...payload, op: 'send', chatId: id, requestId, startedAt, ...(libraryId && {libraryId}) })
       sendingRequest.current = undefined
       if (result.kind === 'sendCancelled') {throw cancelledSend()}
       if (result.kind !== 'sent' || result.requestId !== requestId || !result.chatId || (id && id !== result.chatId) ||
@@ -265,17 +272,17 @@ function Session({ id, conversation, entry, error, reload }: {
   </>
 }
 
-function unchanged(previous: Conversation, next: Conversation) {
-  const a = previous.chat
-  const b = next.chat
-  // Server metadata and state can change independently of the timeline.
-  return previous.source === next.source && previous.archived === next.archived && previous.retryMessageId === next.retryMessageId &&
-    a.cursor === b.cursor && a.state === b.state && a.waiting_for_user === b.waiting_for_user && a.engine === b.engine &&
-    a.compacting === b.compacting && a.canCompact === b.canCompact &&
-    a.plan?.sourceSeq === b.plan?.sourceSeq && a.plan?.updated_at === b.plan?.updated_at &&
-    a.plan?.turnId === b.plan?.turnId && a.plan?.ended === b.plan?.ended &&
-    a.title === b.title && a.pinned === b.pinned && a.unread === b.unread && a.model === b.model && a.effort === b.effort &&
-    a.messages.length === b.messages.length && JSON.stringify(a.messages.at(-1)) === JSON.stringify(b.messages.at(-1))
+function answeringRequest(messages: Conversation['chat']['messages'] = []) {
+  let question: Conversation['chat']['messages'][number] | undefined
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const row = messages[i]
+    if (!row || row.bbOriginChatId || row.role === 'system') {continue}
+    if (row.role === 'assistant') {
+      return row.state === 'streaming' ? row.bbAssistant?.requestId ?? question?.bbRequestId : question?.bbRequestId
+    }
+    if (row.state === 'done') {question ??= row}
+  }
+  return question?.bbRequestId
 }
 
 function useConversation(id: string | undefined, moved: (nextId: string) => void) {
@@ -285,7 +292,7 @@ function useConversation(id: string | undefined, moved: (nextId: string) => void
     const result = await readConversation(id)
     if (result.kind === 'redirect') {return result}
     if (result.chat.id !== id) {throw new Error('The requested conversation could not be verified.')}
-    if (source === 'watch' && previous?.kind === 'snapshot' && unchanged(previous, result)) {return previous}
+    if (source === 'watch' && previous?.kind === 'snapshot' && sameChatData(previous, result)) {return previous}
     if (result.chat.messages.length >= 300) {mark('P05', performance.now() - start)}
     return result
   })
@@ -298,7 +305,13 @@ function useConversation(id: string | undefined, moved: (nextId: string) => void
   const current = useMemo<Entry | undefined>(() => data && {
     ...data.chat, archived: data.archived, legacy: data.source === 'archive',
   }, [data])
-  useEffect(() => { if (data && error) {toast(error.message, 'error')} }, [data, error])
+  useEffect(() => {
+    if (error instanceof ChatReadError) {
+      const timer = window.setTimeout(reload, 1000)
+      return () => window.clearTimeout(timer)
+    }
+    if (data && error) {toast(error.message, 'error')}
+  }, [data, error, reload])
   return { conversation: data, entry: current, error, reload }
 }
 

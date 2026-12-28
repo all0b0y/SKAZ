@@ -13,7 +13,16 @@ from fastapi import Response
 from ..errors import NotFound
 from ..wiki.graph import CompactGraph, Graph
 from ..wiki.service import WikiService
-from .schemas_wiki2 import KbCompactGraph, KbEdgeKind, KbGraph, KbGraphEdge, KbGraphNode, KbNodeKind
+from .schemas_wiki2 import (
+    KbCompactGraph,
+    KbEdgeKind,
+    KbGraph,
+    KbGraphEdge,
+    KbGraphMaterial,
+    KbGraphName,
+    KbGraphNode,
+    KbNodeKind,
+)
 
 
 def compact_graph(graph: CompactGraph) -> KbCompactGraph:
@@ -24,6 +33,12 @@ def compact_graph(graph: CompactGraph) -> KbCompactGraph:
         folders=[list(node.folder_ids) for node in graph.nodes],
         hubs=[node.hub for node in graph.nodes],
         edges=graph.edges,
+        lines=graph.lines,
+        sources=graph.sources,
+        materials=[KbGraphMaterial(id=key, title=title, topic=topic)
+                   for key, title, topic in graph.materials],
+        topics=[KbGraphName(id=key, name=name) for key, name in graph.topics],
+        folder_names=[KbGraphName(id=key, name=name) for key, name in graph.folder_names],
     )
 
 
@@ -79,6 +94,8 @@ def graph_response(
         digest = hashlib.sha256(json.dumps(scope).encode())
         if page_id is None:
             digest.update(wiki.graph.signature().encode())
+            if view == "compact":
+                digest.update(wiki.graph.sheet_signature())
             tag = f'"{digest.hexdigest()}"'
             if _matches(if_none_match, tag):
                 return Response(status_code=304, headers={"ETag": tag})

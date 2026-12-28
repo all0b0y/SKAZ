@@ -17,12 +17,12 @@ from ..agents.freshness import source_metadata
 from ..agents.library_reads import MAX_LIBRARY_READS
 from ..agents.prompting import untrusted_block
 from ..agents.tools import SearchArgs, ToolInputError, scoped_search
-from ..index.keys import identifiers
+from ..index.keys import identifiers, search_key
 from ..index.source_queries import id_clause
 from ..permissions.source_scope import SourceScope
 from ..service import KnowledgeService
 from ..sources.guard.visibility import ExclusionsUnreadable, excluded_segs
-from .intent import ResearchPlan
+from .intent import ResearchPlan, small_number
 from .stages import enabled
 
 MAX_SOURCES = 15
@@ -70,8 +70,8 @@ class Passage:
             data["also"] = copies[:MAX_SOURCES]
         if len(self.text) <= limit:
             data["text"] = self.text
-        elif self.focus > limit // 2:
-            offset = min(self.focus - limit // 3, len(self.text) - limit)
+        elif self.focus > 0:
+            offset = min(max(0, self.focus - limit // 3), len(self.text) - limit)
             data.update(text=self.text[offset : offset + limit], start_char=offset, length=len(self.text))
         else:
             # Keep the end separate: never splice distant words into a purported quotation.
@@ -198,11 +198,19 @@ class Evidence:
 
 
 def _anchor(text: str, terms: tuple[str, ...]) -> int:
-    if len(text) > 850:
-        for term in terms:
-            if match := re.search(re.escape(term), text, re.I):
-                return match.start()
+    for term in terms:
+        # Match the original characters. Case folding and Unicode normalization can
+        # change the length, so offsets into a normalized copy are not interchangeable.
+        pattern = re.escape(term).replace("ё", "е").replace("Ё", "е").replace("Е", "е")
+        if match := re.search(r"(?<!\w)" + pattern.replace("е", "[её]"), text, re.I):
+            return match.start()
     return 0
+
+
+def _hit_terms(snippet: str, query: str) -> tuple[str, ...]:
+    # The index may have matched a different ending, a spelling correction or a translation.
+    highlighted = re.findall(r"\*\*(.+?)\*\*", snippet)
+    return (search_key(query), *highlighted)
 
 
 def _read(
@@ -212,6 +220,7 @@ def _read(
     full: bool,
     room: int,
     terms: tuple[str, ...],
+    anchors: dict[tuple[str, int | str], tuple[str, ...]],
     dates: dict[str, str],
     *,
     focused: bool,
@@ -226,7 +235,7 @@ def _read(
     sparse = focused and len(matching) <= 2 and record.fragment_count > 60
     restrict = bool(neighbors and (record.fragment_count > MAX_ROWS or sparse) and not full)
     extra = " AND seg IN (SELECT value FROM json_each(?))" if restrict else ""
-    args: list[object] = [MAX_CHARS + 1, mid]
+    args: list[object] = [mid]
     if restrict:
         args.append(json.dumps(sorted(neighbors)))
     if hidden:
@@ -241,7 +250,7 @@ def _read(
     partial = restrict and record.fragment_count > MAX_ROWS
     with kb.db.read() as conn:
         rows = conn.execute(
-            "SELECT seg,substr(text,1,?),page,start_ms FROM fragments WHERE material_id=?"
+            "SELECT seg,text,page,start_ms FROM fragments WHERE material_id=?"
             + extra
             + f" ORDER BY {priority}ordinal LIMIT ?",
             (*args, MAX_ROWS + 1),
@@ -255,7 +264,7 @@ def _read(
                 info["page"] = page
             if start_ms is not None:
                 info["start_ms"] = start_ms
-            focus = _anchor(body, terms)
+            focus = _anchor(body, anchors.get((mid, seg), terms)) if len(body) > 280 else 0
             if len(body) > room:
                 partial = True
                 start = min(max(0, focus - room // 3), len(body) - room)
@@ -276,27 +285,30 @@ def _wiki(
     matching: set[str],
     room: int,
     terms: tuple[str, ...],
+    anchors: dict[tuple[str, int | str], tuple[str, ...]],
 ) -> tuple[list[Passage], bool]:
     # A search snippet is marked and abbreviated. Reopen blocks before quoting them.
     result: list[Passage] = []
     with kb.db.read() as conn:
         rows = conn.execute(
-            "SELECT b.block_id,substr(b.text,1,?),p.title FROM blocks b JOIN pages p ON p.id=b.page_id "
+            "SELECT b.block_id,b.text,p.title FROM blocks b JOIN pages p ON p.id=b.page_id "
             "WHERE b.page_id=? ORDER BY b.block_id IN (SELECT value FROM json_each(?)) DESC,b.ordinal "
             "LIMIT ?",
-            (room + 1, pid, json.dumps(sorted(matching)), MAX_ROWS + 1),
+            (pid, json.dumps(sorted(matching)), MAX_ROWS + 1),
         )
         for bid, body, title in rows:
             if len(result) >= MAX_ROWS or room <= 0:
                 return result, True
+            focus = _anchor(body, anchors.get((pid, bid), terms)) if len(body) > 280 else 0
+            start = min(max(0, focus - room // 3), max(0, len(body) - room))
             result.append(
                 Passage(
                     pid,
                     f"⟦p:{pid}#{bid}⟧",
-                    body[:room],
+                    body[start:start + room],
                     title,
                     0 if bid in matching else 2,
-                    _anchor(body[:room], terms),
+                    focus - start,
                 )
             )
             room -= len(body)
@@ -376,6 +388,7 @@ def collect(
     found: dict[str, set[int]] = {k: set() for k in selected if allowed(k)}
     seen = set(found)
     matches: dict[str, set[str]] = {}
+    anchors: dict[tuple[str, int | str], tuple[str, ...]] = {}
     wiki: dict[str, set[str]] = {}
     failed = False
     partial = (task.exhaustive or inventory) and not full
@@ -426,6 +439,9 @@ def collect(
                 failed = True
                 break
             failed |= bool(result.get("incomplete"))
+            if len(terms) > 1 and small_number(term) and result.get("has_more"):
+                # The number stands all over the library, so these lines share it by chance.
+                break
             for item in result.get("materials", []):
                 if allowed(item["id"]):
                     found.setdefault(item["id"], set())
@@ -434,13 +450,18 @@ def collect(
                 mid = hit["material_id"]
                 if allowed(mid):
                     found.setdefault(mid, set()).add(hit["seg"])
+                    query = hit.get("matched_query", term)
+                    anchors.setdefault((mid, hit["seg"]), _hit_terms(hit["snippet"], query))
                     if adjacent := hit.get("adjacent"):
                         found[mid].add(adjacent["seg"])
+                        anchors.setdefault((mid, adjacent["seg"]), _hit_terms(adjacent["snippet"], query))
                     ids.add(mid)
             for block in result.get("blocks", []):
                 pid = block["page_id"]
                 if allowed(pid):
                     wiki.setdefault(pid, set()).add(block["block_id"])
+                    anchors.setdefault((pid, block["block_id"]),
+                                       _hit_terms(block["snippet"], block.get("matched_query", term)))
                     ids.add(pid)
             for page in result.get("pages", []):
                 pid = page["id"]
@@ -497,7 +518,7 @@ def collect(
         room = remaining // (len(queue) - index)
         try:
             if mid in wiki:
-                rows, cut = _wiki(kb, mid, wiki[mid], room, task.queries)
+                rows, cut = _wiki(kb, mid, wiki[mid], room, task.queries, anchors)
             else:
                 dates = {
                     key: value
@@ -512,7 +533,8 @@ def collect(
                         "version",
                     }
                 }
-                rows, cut = _read(kb, mid, found[mid], full, room, task.queries, dates, focused=focused)
+                rows, cut = _read(kb, mid, found[mid], full, room, task.queries, anchors, dates,
+                                  focused=focused)
         except (ExclusionsUnreadable, OSError, sqlite3.Error):
             failed = True
             continue

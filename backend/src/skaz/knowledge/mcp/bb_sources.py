@@ -15,15 +15,89 @@ from ..chats.explicit import Document, Window, allocate
 from ..chats.model import MessageInput
 from ..chats.resolve import MaterialReader
 from ..errors import KnowledgeError
+from ..ingest.sources import read_exclusions
+from ..library.library import material_stamp
 from ..markdown.source import Fragment
 from ..markdown.text import quote_in_fragment
+from ..service import KnowledgeService
 from ..sources.reader import reader_version
 from ..sources.service import SourceService
 from .bb_bindings import BbBindingConflict
 from .bb_models import BbSavedInput, BbSourceInput, Revision
 
 
-def source_revision(conn: sqlite3.Connection, given: BbSourceInput | BbSavedInput) -> str | None:
+def explicit_ids(given: BbSourceInput | BbSavedInput) -> set[str]:
+    ids = set(given.attachments)
+    ids.update(ref.id for ref in given.mentions if ref.type != "chat")
+    ids.update(q.id for q in given.quotes if q.source != "chat")
+    return ids
+
+
+def source_stamps(conn: sqlite3.Connection, kb: KnowledgeService, ids: set[str]) -> dict[str, str]:
+    """Use the index token, plus live file and exclusion state outside SQLite."""
+    if not ids:
+        return {}
+    result = {}
+    keys = json.dumps(sorted(ids))
+    for key, version, directory, source in conn.execute(
+        "SELECT m.id,v.version,m.rel_dir,m.source_file FROM materials m "
+        "LEFT JOIN chat_materials_versions v ON v.id=m.id WHERE m.id IN (SELECT value FROM json_each(?))",
+        (keys,),
+    ):
+        state = hashlib.sha256()
+        if version:
+            state.update(version.encode())
+        else:
+            for query in ("SELECT m.*,f.name FROM materials m JOIN folders f ON f.id=m.folder_id "
+                          "WHERE m.id=?", "SELECT * FROM material_access WHERE id=?",
+                          "SELECT * FROM corrections WHERE material_id=? ORDER BY id",
+                          "SELECT * FROM material_publications WHERE material_id=?",
+                          "SELECT * FROM freshness_link_observations WHERE material_id=? ORDER BY rowid",
+                          "SELECT * FROM fragments WHERE material_id=? ORDER BY ordinal"):
+                for part in conn.execute(query, (key,)):
+                    state.update(json.dumps(tuple(part)).encode())
+        try:
+            root = kb.library_root
+            state.update(material_stamp(root / directory, root / source).encode())
+            state.update(json.dumps(sorted(read_exclusions(root / directory))).encode())
+        except (OSError, ValueError):
+            state.update(b"unreadable")
+        result[key] = state.hexdigest()
+    for key, version in conn.execute(
+        "SELECT p.id,v.version FROM pages p LEFT JOIN chat_pages_versions v ON v.id=p.id "
+        "WHERE p.id IN (SELECT value FROM json_each(?))", (keys,),
+    ):
+        if not version:
+            state = hashlib.sha256()
+            for query in ("SELECT * FROM pages WHERE id=?",
+                          "SELECT * FROM page_folders WHERE page_id=? ORDER BY folder_id",
+                          "SELECT * FROM page_sources WHERE page_id=? ORDER BY material_id",
+                          "SELECT * FROM citations WHERE page_id=? ORDER BY block_id, ordinal",
+                          "SELECT * FROM blocks WHERE page_id=? ORDER BY ordinal"):
+                for part in conn.execute(query, (key,)):
+                    state.update(json.dumps(tuple(part)).encode())
+            version = state.hexdigest()
+        result[key] = version
+    return result
+
+
+def source_revision(conn: sqlite3.Connection, given: BbSourceInput | BbSavedInput, *,
+                    kb: KnowledgeService, stamps: dict[str, str] | None = None,
+                    legacy: bool = False) -> str | None:
+    if legacy:
+        return _legacy_revision(conn, given, stamps=stamps)
+    ids = explicit_ids(given)
+    if not ids:
+        return None
+    current = source_stamps(conn, kb, ids)
+    if stamps is not None:
+        stamps.update(current)
+    data = json.dumps((sorted(ids), given.reader_anchor, current), sort_keys=True)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _legacy_revision(conn: sqlite3.Connection, given: BbSourceInput | BbSavedInput, *,
+                    stamps: dict[str, str] | None = None) -> str | None:
     """Caller already authorized every item. Do not expose any fingerprint of denied items."""
     ids = set(given.attachments)
     ids.update(ref.id for ref in given.mentions if ref.type != "chat")
@@ -31,6 +105,7 @@ def source_revision(conn: sqlite3.Connection, given: BbSourceInput | BbSavedInpu
     if not ids:
         return None
     digest = hashlib.sha256()
+    per_source = {}
     selected = json.dumps(sorted(ids))
     digest.update(selected.encode())
     digest.update((given.reader_anchor or "").encode())
@@ -47,7 +122,14 @@ def source_revision(conn: sqlite3.Connection, given: BbSourceInput | BbSavedInpu
         "WHERE page_id IN (SELECT value FROM json_each(?)) ORDER BY page_id,ordinal",
     ):
         for row in conn.execute(query, (selected,)):
-            digest.update(json.dumps(tuple(row), ensure_ascii=False).encode())
+            raw = json.dumps(tuple(row), ensure_ascii=False).encode()
+            digest.update(raw)
+            if stamps is not None:
+                if row[0] not in per_source:
+                    per_source[row[0]] = hashlib.sha256()
+                per_source[row[0]].update(raw)
+    if stamps is not None:
+        stamps.update((key, value.hexdigest()) for key, value in per_source.items())
     return digest.hexdigest()
 
 
@@ -182,7 +264,8 @@ def parse_anchor(raw: str | None, selected: set[str]) -> ReaderAnchor | None:
 
 
 def prepare_windows(builder: ContextBuilder, given: MessageInput, visual: VisualRequestPlan,
-                    raw_anchor: str | None, byte_limit: int, sources: SourceService) -> dict[str, Window]:
+                    raw_anchor: str | None, byte_limit: int, sources: SourceService, *,
+                    selection_limit: int | None = None) -> dict[str, Window]:
     selected = {ref.id for ref in given.mentions if ref.type == "material"}
     attached = set(given.attachments)
     keys = selected | attached
@@ -203,6 +286,8 @@ def prepare_windows(builder: ContextBuilder, given: MessageInput, visual: Visual
         pages: tuple[int, ...] = ()
         exact = anchor is not None and anchor.material_id == key
         header = builder.material_header(record)
+        if key == given.context.material_id and key in selected:
+            header.append("The user has this mentioned material open next to the chat.")
         region = ""
         if anchor and exact:
             parts, error = anchor.excerpt(builder.reader, parts)
@@ -262,4 +347,12 @@ def prepare_windows(builder: ContextBuilder, given: MessageInput, visual: Visual
     windows.update(allocate(mentions, available, text_bytes, ITEM_CHARS))
     used = sum(len(window.section.encode()) + 2 for window in windows.values())
     windows.update(allocate(files, ATTACHMENT_CHARS, max(0, byte_limit - used), ATTACHMENT_CHARS))
+    if anchor and (doc := prepared.get(anchor.material_id)):
+        # The reader selection is pinned like a quote. Keep the usual per-document bounds.
+        size = len(doc.region.encode()) + sum(len(f.text.encode()) for f in doc.fragments)
+        if selection_limit is not None and size > selection_limit:
+            windows[doc.key] = Window("omitted", error="BB_CONTEXT_LIMIT")
+        elif windows[doc.key].error == "BB_SELECTION_LIMIT":
+            chars = ATTACHMENT_CHARS if doc.key in attached else min(ITEM_CHARS, available)
+            windows[doc.key] = doc.fit(chars, 4 * chars)
     return windows

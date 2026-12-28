@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { ChildListSchema, ChildSchema, DynamicBooleanSchema, DynamicNumberSchema, DynamicStringSchema } from '@a2ui/web_core/v1_0'
 import type { JsonObj } from './messages'
-import { isSafeExpr, isSafeSvgPath } from './expr'
+import { extractVars, isSafeExpr, isSafeSvgPath } from './expr'
 
 /** The same catalog and limits as the backend check (`answer_blocks/canvas.py`). */
 export const CATALOG_ID = 'skaz:canvas/v1'
@@ -25,7 +25,26 @@ export function safePointer(path: string): boolean {
 const id = z.string().regex(/^[A-Za-z0-9_.:-]{1,64}$/u)
 const lengthAtMost = (max: number) => (s: string) => s.length <= max || Array.from(s).length <= max
 const line = (max: number) => z.string().refine(lengthAtMost(max)).transform(value=>value.trim()).refine(Boolean)
-const finite = z.number().finite()
+// Pydantic's non-strict scalar conversions apply only to typed fields. In
+// scalar unions keep strings and booleans that already match a member.
+function numeric(value: unknown) {
+  if (typeof value === 'boolean') {return Number(value)}
+  if (typeof value !== 'string') {return value}
+  const text = value.trim().replaceAll(/(?<=\d)_(?=\d)/gu, '')
+  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(text) ? Number(text) : value
+}
+const finite = z.preprocess(numeric, z.number().finite())
+// Pydantic accepts a zero fractional part for integers, but no exponent or rounding.
+const integer = (min: number, max: number) => z.preprocess(value => {
+  if (typeof value !== 'string') {return numeric(value)}
+  const digits = /^\p{White_Space}*([+-]?\d(?:_?\d)*)(?:\.0+)?\p{White_Space}*$/u.exec(value)?.[1]
+  return digits === undefined ? value : Number(digits.replaceAll('_', ''))
+}, z.number().finite().int().min(min).max(max))
+const flag = z.preprocess(value => {
+  if (value === 1 || (typeof value === 'string' && /^(?:1|on|true|t|yes|y)$/iu.test(value))) {return true}
+  if (value === 0 || (typeof value === 'string' && /^(?:0|off|false|f|no|n)$/iu.test(value))) {return false}
+  return value
+}, z.boolean())
 const cell = z.union([z.string().refine(lengthAtMost(200)), finite, z.null()])
 const variant = z.enum(['title', 'subtitle', 'body', 'caption'])
 
@@ -35,7 +54,7 @@ type CallArg = string | number | boolean | null | z.infer<typeof DataPathSchema>
 type CanvasCall = { '@call': 'calc' | 'format' | 'when'; args?: Record<string, CallArg> }
 const callArgSchema: z.ZodType<CallArg> = z.lazy(() => z.union([
   z.string().refine(lengthAtMost(400)),
-  finite,
+  z.number().finite(),
   z.boolean(),
   z.null(),
   DataPathSchema,
@@ -70,7 +89,7 @@ export const FuncCallSchema: z.ZodType<CanvasCall> = z.object({
 
 const dynNumber = z.union([finite, DataPathSchema, FuncCallSchema])
 const dynString = (max: number) => z.union([line(max), DataPathSchema, FuncCallSchema])
-const dynBool = z.union([z.boolean(), DataPathSchema, FuncCallSchema])
+const dynBool = z.union([flag, DataPathSchema, FuncCallSchema])
 
 export const TONE = z.enum(['ink', 'muted', 'accent', 'positive', 'negative', 'caution', 'info'])
 export const FILL = z.enum(['none', 'solid', 'soft', 'hatch', 'dots', 'grid', 'stripe'])
@@ -82,14 +101,14 @@ const dynStroke = z.union([STROKE, DataPathSchema, FuncCallSchema])
 
 const selectSchema = z.object({
   path: z.string().refine(safePointer),
-  value: z.union([z.string().refine(lengthAtMost(120)), finite, z.boolean()]),
+  value: z.union([z.string().refine(lengthAtMost(120)), z.number().finite(), z.boolean()]),
 }).strict()
 
 const styledFields = {
   tone: dynTone.nullish(),
   fill: dynFill.nullish(),
   stroke: dynStroke.nullish(),
-  strokeWidth: z.number().finite().min(0.5).max(12).nullish(),
+  strokeWidth: z.preprocess(numeric, z.number().finite().min(0.5).max(12)).nullish(),
   opacity: dynNumber.nullish(),
   visible: dynBool.nullish(),
   onSelect: selectSchema.nullish(),
@@ -108,7 +127,7 @@ const sceneLeafRaw = z.discriminatedUnion('shape', [
     arrow: z.enum(['none', 'end', 'start', 'both']).nullish(),
     label: dynString(500).nullish(),
     tone: dynTone.nullish(), stroke: dynStroke.nullish(),
-    strokeWidth: z.number().finite().min(0.5).max(12).nullish(),
+    strokeWidth: z.preprocess(numeric, z.number().finite().min(0.5).max(12)).nullish(),
     opacity: dynNumber.nullish(), visible: dynBool.nullish(),
   }).strict(),
   z.object({ shape: z.literal('polyline'), points: z.array(pair).min(2).max(120), ...styledFields }).strict(),
@@ -119,8 +138,8 @@ const sceneLeafRaw = z.discriminatedUnion('shape', [
     xExpr: z.string().min(1).max(300).refine(isSafeExpr),
     yExpr: z.string().min(1).max(300).refine(isSafeExpr),
     tMin: finite.nullish(), tMax: finite.nullish(),
-    samples: z.number().int().min(2).max(200).nullish(),
-    closed: z.boolean().nullish(),
+    samples: integer(2, 200).optional(),
+    closed: flag.nullish(),
     ...styledFields,
   }).strict(),
   z.object({
@@ -156,7 +175,7 @@ export type SceneGroup = {
 }
 export type SceneElement = SceneLeaf | SceneGroup
 
-const sceneGroup: z.ZodType<SceneGroup> = z.lazy(() => z.object({
+const sceneGroup: z.ZodType<SceneGroup, z.ZodTypeDef, unknown> = z.lazy(() => z.object({
   shape: z.literal('group'),
   tx: dynNumber.nullish(),
   ty: dynNumber.nullish(),
@@ -169,7 +188,7 @@ const sceneGroup: z.ZodType<SceneGroup> = z.lazy(() => z.object({
   elements: z.array(sceneElementSchema).min(1).max(60),
 }).strict())
 
-export const sceneElementSchema: z.ZodType<SceneElement> = z.lazy(() => z.union([sceneLeaf, sceneGroup]))
+export const sceneElementSchema: z.ZodType<SceneElement, z.ZodTypeDef, unknown> = z.lazy(() => z.union([sceneLeaf, sceneGroup]))
 
 function countScene(elements: ReadonlyArray<SceneElement>, depth: number): number {
   if (depth > MAX_SCENE_GROUP_DEPTH) {return MAX_SCENE_ELEMENTS + 1}
@@ -206,7 +225,7 @@ function fields<C extends z.ZodTypeAny, R extends z.ZodTypeAny, H extends z.ZodT
     Tabs: { tabs: z.array(tab(child)).min(1).max(6), visible: b.nullish() },
     Divider: { visible: b.nullish() },
     Text: { text: wired ? DynamicStringSchema : z.union([line(4000), DataPathSchema, FuncCallSchema]), variant: variant.nullish(), visible: b.nullish() },
-    List: { items: z.array(line(500)).min(1).max(50), ordered: z.boolean().nullish(), visible: b.nullish() },
+    List: { items: z.array(line(500)).min(1).max(50), ordered: flag.nullish(), visible: b.nullish() },
     Table: { columns: z.array(line(80)).min(1).max(8), rows: z.array(z.array(cell)).min(1).max(100), visible: b.nullish() },
     Chart: {
       variant: z.enum(['bar', 'line', 'plot']).optional(),
@@ -216,7 +235,7 @@ function fields<C extends z.ZodTypeAny, R extends z.ZodTypeAny, H extends z.ZodT
       xRange: z.tuple([finite, finite]).nullish(),
       yRange: z.tuple([finite, finite]).nullish(),
       xLabel: line(60).nullish(),
-      samples: z.number().int().min(10).max(200).nullish(),
+      samples: integer(10, 200).optional(),
       visible: b.nullish(),
     },
     Stat: {
@@ -230,7 +249,7 @@ function fields<C extends z.ZodTypeAny, R extends z.ZodTypeAny, H extends z.ZodT
       value: wired ? n : DataPathSchema,
       min: finite,
       max: finite,
-      step: finite.positive().nullish(),
+      step: z.preprocess(numeric, z.number().finite().positive()).nullish(),
       unit: line(16).nullish(),
       visible: b.nullish(),
     },
@@ -246,17 +265,18 @@ function fields<C extends z.ZodTypeAny, R extends z.ZodTypeAny, H extends z.ZodT
       visible: b.nullish(),
     },
     Scene: {
-      width: finite.min(100).max(1200).nullish(),
-      height: finite.min(80).max(900).nullish(),
+      width: z.preprocess(numeric, z.number().finite().min(100).max(1200)).nullish(),
+      height: z.preprocess(numeric, z.number().finite().min(80).max(900)).nullish(),
       title: (wired ? DynamicStringSchema : dynString(120)).nullish(),
-      grid: z.boolean().nullish(),
+      grid: flag.nullish(),
       elements: wired ? z.array(z.any()).min(1).max(80) : z.array(sceneElementSchema).min(1).max(80),
       visible: b.nullish(),
     },
   } satisfies Record<string, z.ZodRawShape>
 }
 
-const plain = fields(z.array(id).min(1).max(MAX_CHILDREN), z.array(id).min(1).max(MAX_ROW), id, false)
+const childId = z.string().trim().pipe(id)
+const plain = fields(z.array(childId).min(1).max(MAX_CHILDREN), z.array(childId).min(1).max(MAX_ROW), childId, false)
 export const api = fields(ChildListSchema, ChildListSchema, ChildSchema, true)
 export type Name = keyof typeof plain
 export const NAMES: Array<Name> = [
@@ -408,6 +428,44 @@ function keep(component: Component, drawn: (id: string) => boolean): Component |
   }
 }
 
+function unknownNames(component: Component, data: JsonObj) {
+  const missing = new Set<string>()
+  function checkNames(expr: unknown, local: Array<string>) {
+    if (typeof expr !== 'string') {return}
+    for (const name of extractVars(expr)) {
+      if (local.includes(name) || Object.hasOwn(data, name)) {continue}
+      let value: unknown = data
+      for (const key of name.split('.')) {
+        if (!isRecord(value) || !Object.hasOwn(value, key)) {missing.add(name); break}
+        value = value[key]
+      }
+    }
+  }
+  function visit(node: unknown) {
+    if (Array.isArray(node)) {node.forEach(visit); return}
+    if (!isRecord(node)) {return}
+    if (node.shape === 'curve') {
+      checkNames(node.xExpr, ['t'])
+      checkNames(node.yExpr, ['t'])
+    }
+    if (isRecord(node.args)) {
+      const args = node.args
+      if (node['@call'] === 'calc' || node['@call'] === 'when') {
+        const key = node['@call'] === 'calc' ? 'expr' : 'cond'
+        checkNames(args[key], Object.keys(args).filter(k => k !== key))
+      }
+      Object.values(args).forEach(visit)
+    } else {
+      Object.values(node).forEach(visit)
+    }
+  }
+  if (component.component === 'Chart') {
+    for (const series of component.series) {checkNames(series.expr, ['x'])}
+  }
+  visit(component)
+  return [...missing].sort()
+}
+
 // Match backend `_IGNORED` exactly so live preview never accepts invalid `@*` directives.
 const IGNORED = new Set(['@accessibility', '@metadata', '@catalogId', 'weight'])
 
@@ -420,15 +478,18 @@ export class Draft {
   private readonly raw = new Map<string, JsonObj>()
   private readonly checked = new WeakMap<object, { value?: Component; issues: Array<string> }>()
   readonly issues: Array<string> = []
+  private overflow = false
   clone(): Draft {
     const copy = new Draft()
+    copy.overflow = this.overflow
     for (const [key, value] of this.raw) {copy.raw.set(key, value)}
     return copy
   }
   add(components: ReadonlyArray<unknown>) {
     for (const item of components) {
       if (!isRecord(item)) {continue}
-      if (typeof item.id !== 'string' || (!this.raw.has(item.id) && this.raw.size >= MAX_COMPONENTS)) {continue}
+      if (typeof item.id !== 'string') {continue}
+      if (!this.raw.has(item.id) && this.raw.size >= MAX_COMPONENTS) {this.overflow = true; break}
       this.raw.set(item.id, Object.fromEntries(Object.entries(item).filter(([key]) => !IGNORED.has(key))))
     }
   }
@@ -454,7 +515,7 @@ export class Draft {
     const roots = candidates.filter(cid => !referenced.has(cid))
     if (roots.length !== 1) {return this.raw}
     const oldId = roots[0]
-    if (!oldId) {return this.raw}
+    if (oldId === undefined) {return this.raw}
     const promoted = new Map<string, JsonObj>()
     for (const [cid, data] of this.raw) {
       if (cid === oldId) {
@@ -471,8 +532,9 @@ export class Draft {
     }
     return promoted
   }
-  tree(): Array<Component> {
+  tree(data?: JsonObj): Array<Component> {
     this.issues.length = 0
+    if (this.overflow) {this.issues.push('Too many components'); return []}
     const source = this.resolveRaw()
     const kept = new Map<string, Component>()
     const placed = new Set<string>()
@@ -487,6 +549,10 @@ export class Draft {
       }
       if (!checked.value && !checked.issues.length) {this.issues.push(cid)}
       this.issues.push(...checked.issues)
+      if (data && checked.value) {
+        const missing = unknownNames(checked.value, data)
+        if (missing.length) {this.issues.push(cid + ': Unknown name ' + missing.join(', ')); return undefined}
+      }
       return checked.value
     }
     const draw = (cid: string, depth: number): boolean => {

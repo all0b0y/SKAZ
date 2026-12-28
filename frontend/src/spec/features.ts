@@ -133,7 +133,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
     acts: ['focus', 'focus-add', 'focus-default', 'focus-del', 'focus-mode', 'focus-reset', 'focus-time', 'focus-web', 'pin-q', 'pin-clear'],
     mockup: 's=chats&c=c-spacing',
     needs: [r('GET /kb/chats/{chat_id}/search-rules'), r('PUT /kb/chats/{chat_id}/search-rules'), legacy('DELETE /kb/chats/{chat_id}/search-rules'),
-      legacy('POST /kb/chats/{chat_id}/search-rules/everywhere-once'), r('GET /kb/chats/{chat_id}/web-search'),
+      r('POST /kb/chats/{chat_id}/search-rules/everywhere-once'), r('GET /kb/chats/{chat_id}/web-search'),
       r('DELETE /kb/chats/{chat_id}/web-search'), legacy('GET /kb/science/journal'), legacy('POST /kb/science/search'),
       legacy('GET /kb/science/works/{work_id}'), legacy('POST /kb/science/works/{work_id}/text'),
       legacy('POST /kb/settings/science/full-text-hint/dismiss')] },

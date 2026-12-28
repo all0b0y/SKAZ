@@ -101,14 +101,14 @@ class ScienceClient(Protocol):
 
     async def search(self, body: KbScienceSearch, *, run_id: str | None = None) -> KbScienceResults: ...
     async def citing(
-        self, work_ids: Sequence[str], *, since: date | None = None, cursor: str | None = None,
-        run_id: str | None = None, most_cited: bool = False,
+        self, work_ids: Sequence[str], *, since: date | None = None, until: date | None = None,
+        cursor: str | None = None, run_id: str | None = None, most_cited: bool = False,
     ) -> KbScienceResults:
         """Works citing these: the newest, or with ``most_cited`` those that are cited most themselves."""
         ...
     async def neighbours(
         self, work_ids: Sequence[str], topic_ids: Sequence[str], *, since: date | None = None,
-        cursor: str | None = None, run_id: str | None = None,
+        until: date | None = None, cursor: str | None = None, run_id: str | None = None,
     ) -> KbScienceResults:
         """Branches: works sharing references, or from a taxonomy-adjacent topic not in the wiki."""
         ...
@@ -117,7 +117,7 @@ class ScienceClient(Protocol):
         """TEI (with a key) → arXiv HTML / open page → abstract only. Never downloads a PDF."""
         ...
     async def open_text_url(self, work_id: str, *, run_id: str | None = None) -> str | None:
-        """EX3: a free copy that answered with text (the reader's page), or ``None`` — free to check."""
+        """A verified text page or a listed PDF address. This probe never downloads the PDF."""
         ...
 
     async def paid_access(
@@ -137,7 +137,7 @@ class SciencePdfReader(Protocol):
     """Optional FX-2 extension: existing text-only science clients remain usable."""
 
     async def read_pdf(self, work_id: str, *, run_id: str | None = None) -> Fetched | None:
-        """User-click import only: an open PDF, including a repository's attached article."""
+        """An open PDF for a question about this paper or an explicit import to Materials."""
         ...
 
 

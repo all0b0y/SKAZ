@@ -23,6 +23,9 @@ MIN_WORDS = 8
 #: Items in a row that add nothing new: a loop.
 LOOP_RUN = 3
 _WORD = re.compile(r"\w+(?:[.,]\d+)*", re.UNICODE)
+_TERM = re.compile(r"\w+(?:[.,]\d+)*[#♯+]*(?:/\w+)*")
+_NEGATIONS = frozenset({"не", "ни", "нет", "без", "нельзя", "никогда", "no", "not", "never",
+                        "neither", "nor", "without", "cannot"})
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,8 @@ class Mark:
     wording: frozenset[str]
     #: Mathematical punctuation must agree exactly, even when the prose is a near-duplicate.
     notation: tuple[str, ...] = ()
+    facts: tuple[str, ...] = ()
+    terms: frozenset[str] = frozenset()
 
     def __bool__(self) -> bool:
         return bool(self.wording)
@@ -51,6 +56,19 @@ def is_short(text: str) -> bool:
     return len(_words(text)) < MIN_WORDS
 
 
+def _facts(text: str) -> tuple[str, ...]:
+    """A few changed shingles can disappear in a long sentence. Keep quantities with their
+    units (including case), negations with what they qualify, and names with their suffixes."""
+    terms = _TERM.findall(re.sub(r"n['’]t\b", " not", text, flags=re.IGNORECASE))
+    facts = []
+    for i, term in enumerate(terms):
+        if any(char.isnumeric() for char in term) or term.casefold() in _NEGATIONS:
+            facts.extend(terms[i:i + 2])
+        elif term.endswith(("#", "♯", "+")) or term.isupper() or (i and term[0].isupper()):
+            facts.append(term)
+    return tuple(facts)
+
+
 def mark(text: str) -> Mark:
     """3-word shingles of a statement, or its whole wording when short; empty for no words."""
     words = _words(text)
@@ -59,17 +77,21 @@ def mark(text: str) -> Mark:
     # Ignore ordinary prose punctuation, but keep operators/signs and mathematical grouping.
     # Em/en dashes remain prose punctuation; ASCII '-' also denotes subtraction or a negative root.
     notation = tuple(char for char in text if unicodedata.category(char) == "Sm"
-                     or char in "+-*/^%=<>|~()[]{}")
+                     or char in "+-*/^%=<>|~()[]{}#♯°")
     if len(words) < MIN_WORDS:
-        return Mark(frozenset({"=" + " ".join(words)}), notation)
-    return Mark(frozenset(" ".join(words[i:i + 3]) for i in range(len(words) - 2)), notation)
+        return Mark(frozenset({"=" + " ".join(words)}), notation, _facts(text))
+    shingles = frozenset(" ".join(words[i:i + 3]) for i in range(len(words) - 2))
+    return Mark(shingles, notation, _facts(text), frozenset(words))
 
 
 def same(a: Mark, b: Mark) -> bool:
-    if a.notation != b.notation:
+    if a.notation != b.notation or a.facts != b.facts:
         return False
     small, large = sorted((len(a.wording), len(b.wording)))
     if not small or small < NEAR * large:  # Jaccard can't reach 0.9 with sizes this far apart
+        return False
+    # A preamble may add words. Substituting even one term can change the unit or the result.
+    if not (a.terms <= b.terms or b.terms <= a.terms):
         return False
     return len(a.wording & b.wording) / len(a.wording | b.wording) >= NEAR
 

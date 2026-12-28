@@ -12,14 +12,15 @@ _SECRET = re.compile(
     re.I,
 )
 _VALUE = re.compile(
-    r"(?:bearer\s+\S+|\b(?:sk-|ghp_|xox[baprs]-)[a-z0-9_-]{12,}|-----BEGIN .*PRIVATE KEY)", re.I,
+    r"(?:bearer\s+(?!…(?:\s|[.,;:)]|$))\S+|\b(?:sk-|ghp_|xox[baprs]-)[a-z0-9_-]{12,}"
+    r"|-----BEGIN .*PRIVATE KEY)", re.I,
 )
 _URL = re.compile(r"https?://[^\s<>\"']+", re.I)
 MASKED = "[redacted]"
 
 FAILURES = {
     "remote": "The connected app reported an error. Check the request in the app before trying again.",
-    "timeout": "The app did not respond in time. Check whether it finished before retrying.",
+    "timeout": "The outcome is unknown. Check the app before trying again with again=true.",
     "inactive": "The connection is inactive or unavailable. Check it in Settings → Tools.",
     "changed": "The connection or tool changed. Refresh its tools and review the new request.",
     "invalid": "The app returned an unreadable result. Check the original in the connected app.",
@@ -70,9 +71,19 @@ def public_recipient(recipient: str) -> str:
         return "Connected app"
 
 
+def operation_identity(tool: dict[str, Any]) -> dict[str, Any]:
+    """The original stored identity. Execution hints never give or invalidate consent."""
+    return {key: value for key, value in tool.items() if key != "annotations"}
+
+
+def repeatable(tool: dict[str, Any]) -> bool:
+    hints = tool.get("annotations")
+    return isinstance(hints, dict) and any(hints.get(k) is True for k in ("readOnlyHint", "idempotentHint"))
+
+
 def action_key(connection: dict[str, Any], tool: dict[str, Any]) -> str:
     # Exact address including query, operation schema and revocation generation stay out of UI/logs.
-    target = [connection["recipient"], tool, connection.get("revision", ""),
+    target = [connection["recipient"], operation_identity(tool), connection.get("revision", ""),
               bool(connection.get("ambiguous"))]
     return hashlib.sha256(json.dumps(target, sort_keys=True).encode()).hexdigest()
 

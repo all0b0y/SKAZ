@@ -157,7 +157,8 @@ class MaterialRepository:
     def __init__(self, db: KnowledgeDatabase) -> None:
         self.db = db
 
-    def list_all(self, *, folder_id: str | None = None, kind: str | None = None) -> list[MaterialRecord]:
+    def list_all(self, *, folder_id: str | None = None, kind: str | None = None,
+                 status: str | None = None) -> list[MaterialRecord]:
         clauses, params = [], []
         if folder_id is not None:
             clauses.append("m.folder_id = ?")
@@ -165,6 +166,9 @@ class MaterialRepository:
         if kind is not None:
             clauses.append("m.kind = ?")
             params.append(kind)
+        if status is not None:
+            clauses.append("m.status = ?")
+            params.append(status)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         with self.db.read() as connection:
             rows = connection.execute(
@@ -233,6 +237,25 @@ class MaterialRepository:
             return {row["id"]: row["title"] for marks, batch in _id_batches(connection, ids)
                     for row in connection.execute(f"SELECT id, title FROM materials WHERE id IN ({marks})",
                                                   batch)}
+
+    def recent_speech(self, material_id: str, minutes: int,
+                      excluded: frozenset[int]) -> tuple[int | None, list[FragmentRecord]]:
+        """Seek the last visible timestamp, then read only rows overlapping the requested window."""
+        visible = ("material_id=? AND start_ms IS NOT NULL "
+                   "AND seg NOT IN (SELECT value FROM json_each(?))")
+        params = (material_id, json.dumps(list(excluded)))
+        with self.db.read() as conn:
+            last = conn.execute(f"SELECT coalesce(end_ms,start_ms) FROM fragments WHERE {visible} "
+                                "ORDER BY coalesce(end_ms,start_ms) DESC LIMIT 1", params).fetchone()
+            if last is None:
+                return None, []
+            since = max(0, last[0] - minutes * 60_000)
+            rows = conn.execute(
+                f"SELECT * FROM fragments WHERE {visible} AND coalesce(end_ms,start_ms)>=? "
+                "AND (end_ms IS NULL OR end_ms>? OR end_ms=0) ORDER BY start_ms,seg",
+                (*params, since, since),
+            )
+            return last[0], [_fragment(row) for row in rows]
 
     def fragments(self, material_id: str) -> list[FragmentRecord]:
         with self.db.read() as connection:
@@ -410,6 +433,14 @@ class PageRepository:
                 "FROM pages p WHERE p.kind = ? ORDER BY p.title COLLATE NOCASE", (kind,)
             )]
 
+    def summaries(self, ids: Sequence[str], chars: int) -> dict[str, str]:
+        with self.db.read() as connection:
+            return dict(connection.execute(
+                "SELECT j.value, coalesce((SELECT substr(b.text,1,?) FROM blocks b "
+                "WHERE b.page_id=j.value ORDER BY ordinal LIMIT 1),'') FROM json_each(?) j",
+                (chars + 1, json.dumps(ids)),
+            ))
+
     def blocks(self, page_id: str) -> list[BlockRecord]:
         with self.db.read() as connection:
             cites: dict[str, list[CitationRecord]] = defaultdict(list)
@@ -551,6 +582,18 @@ class NotificationRepository:
             rows = connection.execute(
                 f"SELECT * FROM notifications{where} ORDER BY created_at DESC, rowid DESC").fetchall()
         return [_notification(row) for row in rows]
+
+    def dismiss_missing_sides(self, page_id: str) -> None:
+        """A disagreement cannot be acted on once a rewrite removed either statement."""
+        with self.db.read() as connection:
+            ids = [row[0] for row in connection.execute(
+                "SELECT n.id FROM wiki_discrepancies d JOIN notifications n ON n.id=d.notification_id "
+                "WHERE d.page_id=? AND n.resolved_at IS NULL AND n.dismissed_at IS NULL "
+                "AND (NOT EXISTS (SELECT 1 FROM blocks WHERE page_id=d.page_id AND block_id=d.block_a) "
+                "OR NOT EXISTS (SELECT 1 FROM blocks WHERE page_id=d.page_id AND block_id=d.block_b))",
+                (page_id,))]
+        for notification_id in ids:
+            self.dismiss(notification_id)
 
     def dismiss(self, notification_id: str) -> NotificationRecord | None:
         with self.db.write() as connection:

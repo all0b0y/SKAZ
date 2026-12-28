@@ -14,7 +14,7 @@ import re
 import sqlite3
 import unicodedata
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..logsafe import error_note
 from ..store.database import KnowledgeDatabase
@@ -110,11 +110,21 @@ def snippet_parts(marked: str) -> tuple[SnippetPart, ...]:
     return tuple(parts)
 
 
+@dataclass
+class SearchOrder:
+    """Ranked identities up to the end of the requested window. No earlier excerpts needed."""
+
+    fragments: list[tuple[str, int, int | None]] = field(default_factory=list)
+    blocks: list[tuple[str, str]] = field(default_factory=list)
+    pages: list[str] = field(default_factory=list)
+
+
 def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collection[str] | None = None,
            excluded: Collection[str] = (), folder: str | None = None, kinds: Collection[str] | None = None,
            material: str | None = None, hidden: Callable[[str, int], bool] | None = None,
            evidence: bool = False, fragment_offset: int = 0, block_offset: int = 0, page_offset: int = 0,
-           titles_only: bool = False, ranking: RankingVersion | None = None) -> SearchResults:
+           titles_only: bool = False, ranking: RankingVersion | None = None,
+           order: SearchOrder | None = None) -> SearchResults:
     """``only`` / ``excluded``: material and page ids a chat's sources allow (N7-4), applied before the
     ranking cut so a chosen source outside the library's top hits is still found (Q1 n78 M-1)."""
     terms = library_terms(query, evidence=evidence)
@@ -132,9 +142,6 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
         block_params.extend(vals)
     if material is not None:
         block_sql += " AND 0"
-    if identifiers(query):
-        fragment_sql += " AND skaz_identifiers(x.text,?)"
-        fragment_params.append(query)
     diversify = material is None and (only is None or len(only) != 1)
     ranking = ranking or ranking_version()
     with db.read() as connection:
@@ -150,13 +157,18 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
                 ranking=ranking,
                 offset=fragment_offset,
                 distinct=titles_only,
-                adjacent=terms if evidence and 2 <= len(terms) <= 4 and not identifiers(query) else None,
-                words=topical_words(query, evidence=evidence),
+                adjacent=terms if evidence and 2 <= len(terms) <= 5 else None,
+                identifier=query if identifiers(query) else None,
+                words=topical_words(query, evidence=evidence), order=order.fragments if order else None,
             )
             block_rows = _blocks(connection, expression, limit, block_sql, block_params,
-                                 offset=block_offset, titles_only=titles_only, query=query, ranking=ranking)
+                                 offset=block_offset, titles_only=titles_only, query=query, ranking=ranking,
+                                 order=order)
             # Resolve the literal/inflected fallback on the entire prefix before slicing.
-            pages = _pages(connection, query, limit + page_offset, block_sql, block_params)[page_offset:]
+            page_rows = _pages(connection, query, limit + page_offset, block_sql, block_params)
+            if order:
+                order.pages.extend(p.id for p in page_rows)
+            pages = page_rows[page_offset:]
         except sqlite3.OperationalError as error:
             # L1: a broken or busy index used to look exactly like "no matches", with no trace.
             logger.warning("Full-text search failed: %s", error_note(error))
@@ -175,16 +187,18 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
 
 def _blocks(connection: sqlite3.Connection, expression: str, limit: int, scope: str,
             params: list[str], *, offset: int, titles_only: bool, query: str,
-            ranking: RankingVersion) -> list[sqlite3.Row]:
+            ranking: RankingVersion, order: SearchOrder | None) -> list[sqlite3.Row]:
     if identifiers(query):
         scope += " AND skaz_identifiers(blocks_fts.text,?)"
         params = [*params, query]
     cursor = connection.execute(
-        "SELECT blocks_fts.rowid, p.id FROM blocks_fts JOIN pages p ON p.id=blocks_fts.page_id "
+        "SELECT blocks_fts.rowid, p.id, blocks_fts.block_id FROM blocks_fts "
+        "JOIN pages p ON p.id=blocks_fts.page_id "
         f"WHERE blocks_fts MATCH ? AND {WIKI_PAGES_ONLY}{scope} ORDER BY rank,blocks_fts.rowid",
         (expression, *params),
     )
-    ids = ranked_ids(cursor, limit + offset, diversify=True, distinct=titles_only, ranking=ranking)[offset:]
+    ids = ranked_ids(cursor, limit + offset, diversify=True, distinct=titles_only, ranking=ranking,
+                     order=order.blocks if order else None)[offset:]
     if not ids:
         return []
     if titles_only:

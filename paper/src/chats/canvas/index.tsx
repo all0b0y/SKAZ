@@ -6,6 +6,7 @@ import type { KbCanvasBlock } from '../../types'
 import { LocalMarkdown } from '../../shared/localMarkdown'
 import { AnimalLoader } from '../../shared/AnimalLoader'
 import { Icon } from '../../shared/SpriteIcon'
+import { repairText } from '../repair'
 import { catalog } from './catalog'
 import { CanvasReader, prepareView, snapshot } from './document'
 import type { Document } from './document'
@@ -124,8 +125,8 @@ export function Surface({ doc, session }: { doc: Document; session: Session }) {
 }
 
 type Address = {canvasIndex?: number; chatId?: string; blockId?: string}
-export function CanvasNotice({canvasIndex=0,chatId,blockId,issues=[],incomplete=false,empty=false,hidden=0}: Address & {
-  issues?: Array<string>; incomplete?: boolean; empty?: boolean; hidden?: number
+export function CanvasNotice({canvasIndex=0,chatId,blockId,data,issues=[],incomplete=false,empty=false,hidden=0}: Address & {
+  data?: () => string; issues?: Array<string>; incomplete?: boolean; empty?: boolean; hidden?: number
 }) {
   const ru = useCanvasLanguage() === 'ru'
   const turnId = useCanvasTurnId()
@@ -142,8 +143,9 @@ export function CanvasNotice({canvasIndex=0,chatId,blockId,issues=[],incomplete=
   function requestRepair() {
     const id = [turnId,blockId].filter(Boolean).join(' / ')
     const target = '#' + (canvasIndex + 1) + (id ? ' (' + id + ')' : '')
-    const quote = (ru ? 'Исправь только холст ' : 'Please fix only canvas ') + target + '. ' + title
-      + (description ? ' · ' + description : '') + '.\n'
+    const request = (ru ? 'Исправь только холст ' : 'Please fix only canvas ') + target + '. ' + title
+      + (description ? ' · ' + description : '') + '.'
+    const quote = repairText(request, data?.() ?? '', ru)
     const event = new CustomEvent('paper:attach',{cancelable:true,detail:{chatId,items:[],quote}})
     setMissing(window.dispatchEvent(event))
   }
@@ -155,19 +157,20 @@ export function CanvasNotice({canvasIndex=0,chatId,blockId,issues=[],incomplete=
   </div>
 }
 
-export function ReadyCanvas({block,canvasIndex=0,hidden,warning,session,...address}: Address & {
-  block: KbCanvasBlock; hidden?: number; warning?: string | null; session?: Session
+export function ReadyCanvas({block,raw,canvasIndex=0,hidden,warning,session,...address}: Address & {
+  block: KbCanvasBlock; raw?: string | null; hidden?: number; warning?: string | null; session?: Session
 }) {
   const local = useCanvasSession(session ? undefined : canvasIndex)
   const doc = useMemo(() => {
     const draft = new Draft()
     draft.add(block.components)
-    const components = draft.tree()
+    const components = draft.tree(block.data_model ?? {})
     return {components,data:block.data_model ?? {},issues:[...draft.issues,...(warning ? [warning] : [])]}
   }, [block,warning])
   return <div className="cv">
     {doc.components.length > 0 && <Surface doc={doc} session={session ?? local}/>}
-    <CanvasNotice {...address} canvasIndex={canvasIndex} hidden={hidden} issues={doc.issues} empty={!doc.components.length}/>
+    <CanvasNotice {...address} data={() => raw || JSON.stringify([{updateDataModel:{value:doc.data}},
+      {updateComponents:{components:block.components}}])} canvasIndex={canvasIndex} hidden={hidden} issues={doc.issues} empty={!doc.components.length}/>
   </div>
 }
 
@@ -183,13 +186,13 @@ export function LiveCanvas({body,closed,recovered,canvasIndex=0,...address}: Wri
   const [reader] = useState(() => new CanvasReader())
   const doc = useMemo(() => reader.read(body,closed), [body,closed,reader])
   const live = !closed && !recovered
-  const empty = !doc.components.length
+  const empty = !doc.components.length || doc.issues.includes('Invalid data')
   return <figure className={'b54 cv' + (live ? ' cv-live-stage' : '')} data-block="canvas" aria-busy={live}>
     {!empty && <Surface doc={doc} session={session}/>}
     {live ? <div className={empty ? 'b54-gh cv-veil' : 'cv-veil-tail'} role="status">
       <div className="cv-veil__head"><AnimalLoader size="inline"/>
         <span>{ru ? 'Рисую холст…' : empty ? 'Building visual canvas…' : 'Composing next block…'}</span></div>
       {!empty && <div className="cv-veil__lines"><i style={{width:'76%'}}/><i style={{width:'48%'}}/></div>}
-    </div> : <CanvasNotice {...address} canvasIndex={canvasIndex} issues={doc.issues} empty={empty} incomplete={!closed}/>}
+    </div> : <CanvasNotice {...address} data={() => body} canvasIndex={canvasIndex} issues={doc.issues} empty={empty} incomplete={!closed}/>}
   </figure>
 }

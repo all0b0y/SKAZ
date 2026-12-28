@@ -1,8 +1,52 @@
 """Bind a local chat to one BB thread and record activation attempts without credentials."""
+import hashlib
+import json
 import sqlite3
+from typing import Any
 
 NAME = "bb_chat_bindings"
-VERSION = 6
+VERSION = 9
+
+_SNAPSHOTS = """
+CREATE TABLE IF NOT EXISTS bb_source_snapshots (
+    digest TEXT PRIMARY KEY, data TEXT NOT NULL
+) WITHOUT ROWID;
+"""
+
+
+def save_snapshot(connection: sqlite3.Connection, fields: dict[str, Any]) -> str:
+    """A stable key across process restarts, regardless of set iteration order."""
+    # The generation belongs to the grant. Two chats may share the same restricted set.
+    generation = fields.pop("generation")
+    data = json.dumps({k: sorted(v) if isinstance(v, list) else v for k, v in fields.items()},
+                      sort_keys=True, separators=(",", ":"))
+    key = hashlib.sha256(data.encode()).hexdigest()
+    connection.execute("INSERT OR IGNORE INTO bb_source_snapshots VALUES (?, ?)", (key, data))
+    return f"{generation}:{key}"
+
+
+def _share_snapshots(connection: sqlite3.Connection) -> None:
+    _add_source_snapshots(connection)
+    connection.execute(_SNAPSHOTS)
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(bb_chat_turn_inputs)")}
+    if "source_stamps" not in columns:
+        connection.execute("ALTER TABLE bb_chat_turn_inputs ADD COLUMN source_stamps TEXT")
+    for table in ("bb_chat_turn_inputs", "bb_chat_activations"):
+        for row_id, raw in connection.execute(
+            f"SELECT rowid, source_snapshot FROM {table} WHERE source_snapshot IS NOT NULL"
+        ):
+            # v7 embedded the full JSON. Leave damaged grants inaccessible, keep their questions.
+            if not raw.startswith("{"):
+                continue
+            try:
+                fields = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(fields.get("generation"), str) or type(fields.get("full")) is not bool:
+                continue
+            key = None if fields.pop("full") else save_snapshot(connection, fields)
+            connection.execute(f"UPDATE {table} SET source_snapshot=? WHERE rowid=?", (key, row_id))
+
 
 _TOOL_GRANTS = """
 CREATE TABLE IF NOT EXISTS bb_chat_tool_grants (
@@ -32,6 +76,10 @@ CREATE TABLE IF NOT EXISTS bb_chat_turn_inputs (
     open_context TEXT NOT NULL,
     profile_hash TEXT NOT NULL,
     scope_revision TEXT NOT NULL,
+    source_snapshot TEXT,
+    source_stamps TEXT,
+    open_stamps TEXT,
+    release_bytes INTEGER,
     composed_at TEXT NOT NULL,
     dispatched_at TEXT,
     pending_study TEXT,
@@ -73,6 +121,7 @@ CREATE TABLE IF NOT EXISTS bb_chat_activations (
     chat_id TEXT NOT NULL REFERENCES bb_chat_bindings(chat_id) ON DELETE CASCADE,
     request_id TEXT NOT NULL,
     scope_revision TEXT NOT NULL,
+    source_snapshot TEXT,
     expires_at_ms INTEGER NOT NULL,
     revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
     read_message_id TEXT,
@@ -81,7 +130,7 @@ CREATE TABLE IF NOT EXISTS bb_chat_activations (
 
 CREATE UNIQUE INDEX IF NOT EXISTS bb_chat_activations_live
     ON bb_chat_activations(chat_id) WHERE revoked = 0;
-""" + _MESSAGE_READS + _TURNS + _TOOL_GRANTS
+""" + _MESSAGE_READS + _TURNS + _TOOL_GRANTS + _SNAPSHOTS
 
 
 def _add_library_reads(connection: sqlite3.Connection) -> None:
@@ -111,4 +160,22 @@ def _add_test_consent(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE bb_chat_turn_inputs ADD COLUMN used_test_consent TEXT")
 
 
-UPGRADES = {2: _add_library_reads, 3: _TURNS, 4: _add_study_choice, 5: _add_test_consent, 6: _TOOL_GRANTS}
+def _add_source_snapshots(connection: sqlite3.Connection) -> None:
+    for table in ("bb_chat_turn_inputs", "bb_chat_activations"):
+        columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+        if not columns:
+            # Some older profiles contain only bindings and permission grants.
+            connection.executescript(SQL)
+        elif "source_snapshot" not in columns:
+            connection.execute(f"ALTER TABLE {table} ADD COLUMN source_snapshot TEXT")
+
+
+def _add_open_context(connection: sqlite3.Connection) -> None:
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(bb_chat_turn_inputs)")}
+    for name, kind in (("open_stamps", "TEXT"), ("release_bytes", "INTEGER")):
+        if name not in columns:
+            connection.execute(f"ALTER TABLE bb_chat_turn_inputs ADD COLUMN {name} {kind}")
+
+
+UPGRADES = {2: _add_library_reads, 3: _TURNS, 4: _add_study_choice, 5: _add_test_consent, 6: _TOOL_GRANTS,
+            7: _add_source_snapshots, 8: _share_snapshots, 9: _add_open_context}

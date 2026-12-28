@@ -79,7 +79,7 @@ def diagram_sources(message: Message, diagram: str) -> list[BlockSource]:
             return []  # text follows the fence: nothing cited for the diagram
         found: list[BlockSource] = []
         for after in parts[index + 1:]:
-            if isinstance(after, CitePart):
+            if isinstance(after, CitePart) and after.quote_status != "out_of_focus":
                 source: BlockSource = MaterialSource(after.material_id, after.seg, after.quote)
             elif isinstance(after, PagePart):
                 source = PageSource(after.page_id, after.block_id, after.title, after.kind)
@@ -128,46 +128,65 @@ def _label(text: str) -> str:
 _PASSAGE_BREAK = re.compile(r"\n(?:[ \t]*\n|(?=[ \t]*(?:[-+*]|\d+[.)]|#{1,6}|>)\s|[ \t]*\|))")
 
 
-def _text_sources(message: Message, words: str) -> list[BlockSource]:
-    """Match rendered words, never renderer-provided citations. A citation closes
-    its passage; adjacent citations belong to it together. Paragraphs, list rows
-    and non-text parts keep a later passage's sources out of an earlier one."""
-    passages: list[tuple[str, list[BlockSource]]] = []
+def _passages(message: Message) -> tuple[str, list[tuple[int, int, list[BlockSource]]]]:
+    """Map visible words to the citations of their own passage. Inline chips take no space."""
+    ranges: list[tuple[int, int, list[BlockSource]]] = []
     current: list[BlockSource] | None = None
+    pieces: list[str] = []
+    pos = 0
+    space = False
+
+    def add(raw: str, sources: list[BlockSource], *, web: bool = False) -> None:
+        nonlocal pos, space
+        visible = normalize_text(raw if web else plain_markdown(raw, selection=True))
+        if not visible:
+            space |= bool(raw and raw.isspace())
+            return
+        if pos and (space or raw[:1].isspace()) and visible[0] not in ",.;:!?":
+            pieces.append(" ")
+            pos += 1
+        pieces.append(visible)
+        ranges.append((pos, pos + len(visible), sources))
+        pos += len(visible)
+        space = raw[-1:].isspace()
+
     for part in message.parts:
         if isinstance(part, TextPart):
             for index, paragraph in enumerate(_PASSAGE_BREAK.split(part.text)):
                 if index:
-                    current = None
-                visible = normalize_text(plain_markdown(paragraph))
-                if visible:
+                    current, space = None, True
+                if paragraph.strip():
                     current = []
-                    passages.append((visible, current))
-        elif current is not None:
-            if isinstance(part, CitePart):
+                add(paragraph, current if current is not None else [])
+        elif isinstance(part, WebCitePart):
+            web = WebSource(part.url, part.title, part)
+            if current is not None:
+                current.append(web)
+            add(part.title, [web], web=True)
+        elif isinstance(part, CitePart):
+            if current is not None and part.quote_status != "out_of_focus":
                 current.append(MaterialSource(part.material_id, part.seg, part.quote))
-            elif isinstance(part, PagePart):
+        elif isinstance(part, PagePart):
+            if current is not None:
                 current.append(PageSource(part.page_id, part.block_id, part.title, part.kind))
-            elif isinstance(part, WebCitePart):
-                current.append(WebSource(part.url, part.title, part))
-            else:
-                current = None
+        else:
+            current, space = None, True
+    return "".join(pieces), ranges
 
-    displayed = " ".join(text for text, _ in passages)
+
+def visible_answer(message: Message) -> str:
+    return _passages(message)[0]
+
+
+def _text_sources(message: Message, words: str) -> list[BlockSource]:
+    displayed, passages = _passages(message)
     start = displayed.find(words)
     if not words or start == -1:
         raise SelectionInvalid("The selected words are no longer in this answer.")
     if displayed.find(words, start + 1) != -1:
         raise SelectionInvalid("These words occur more than once. Select a longer passage.")
-    found: list[BlockSource] = []
-    pos = 0
-    for text, citations in passages:
-        if pos >= start + len(words):
-            break
-        if pos + len(text) > start:
-            found.extend(citations)
-        pos += len(text) + 1
-    return list(dict.fromkeys(found))
+    return list(dict.fromkeys(source for left, right, sources in passages
+                              if left < start + len(words) and right > start for source in sources))
 
 
 def check_selection(messages: Sequence[Message], selection: Selection) -> Selection:

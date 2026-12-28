@@ -90,6 +90,14 @@ class _TooLarge(Exception):
     pass
 
 
+def _connection_lost(error: BaseException | None) -> bool:
+    # SafeFetcher wraps transport errors. A rejected URL, oversized body or HTTP error
+    # response is final, even though it can also surface as a FetchFailed.
+    return isinstance(error, (
+        httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError, ConnectionError, TimeoutError,
+    ))
+
+
 def _openalex_stop(retry_at: datetime, now: datetime) -> ScienceStop:
     return ScienceUnavailable(retry_at) if retry_at - now < BUSY else ScienceDailyLimit(retry_at)
 
@@ -221,8 +229,10 @@ class ScienceTransport:
                             "Science request failed: %s %s %s", call.provider, call.operation, status
                         )
                         raise ScienceUnavailable()
-            except (httpx.HTTPError, _TooLarge) as error:
+            except (httpx.HTTPError, ConnectionError, TimeoutError, _TooLarge) as error:
                 await self._close(record_id, "failed", None)
+                if attempt == 0 and _connection_lost(error):
+                    continue
                 logger.warning(
                     "Science request failed: %s %s %s", call.provider, call.operation, type(error).__name__
                 )
@@ -294,23 +304,10 @@ class ScienceTransport:
 
         A page that can't be read is ``None`` (journalled ``failed``): the next text source is tried.
         """
-        record_id = await self._open(call, run_id)
-        try:
-            fetched = await self.fetcher.fetch(
-                call.url,
-                max_bytes=MAX_PAGE_BYTES,
-                accept=HTML_ACCEPT,
-                total_seconds=PAGE_SECONDS,
-                pin_address=True,
-                content_types=HTML_TYPES,
-                allow_vpn_fake_ip=allow_vpn_fake_ip,
-            )
-        except KnowledgeError as error:
-            await self._close(record_id, "failed", None)
-            logger.info("Science page unavailable: %s %s", call.provider, type(error).__name__)
-            return None
-        await self._close(record_id, "succeeded", fetched.status)
-        return fetched
+        return await self.download(
+            call, run_id=run_id, max_bytes=MAX_PAGE_BYTES, accept=HTML_ACCEPT, content_types=HTML_TYPES,
+            allow_vpn_fake_ip=allow_vpn_fake_ip,
+        )
 
     async def download(
         self,
@@ -322,25 +319,29 @@ class ScienceTransport:
         content_types: Collection[str] | None = None,
         allow_vpn_fake_ip: bool = True,
     ) -> Fetched | None:
-        """A bounded file download for Add to materials, through the same consent and URL guards."""
-        record_id = await self._open(call, run_id)
-        try:
-            fetched = await self.fetcher.fetch(
-                call.url,
-                max_bytes=max_bytes,
-                accept=accept,
-                content_types=content_types,
-                total_seconds=PAGE_SECONDS,
-                allow_vpn_fake_ip=allow_vpn_fake_ip,
-                pin_address=True,
-            )
-        except KnowledgeError as error:
-            await self._close(record_id, "failed", None)
-            logger.info("Science file unavailable: %s %s", call.provider, type(error).__name__)
-            return None
-        except BaseException:
-            # Cancellation is an outcome too: never leave a journal row in «sent».
-            await self._close(record_id, "failed", None)
-            raise
-        await self._close(record_id, "succeeded", fetched.status)
-        return fetched
+        """A bounded page or file download. Recheck consent and journal each attempt separately."""
+        for attempt in (0, 1):
+            record_id = await self._open(call, run_id)
+            try:
+                fetched = await self.fetcher.fetch(
+                    call.url,
+                    max_bytes=max_bytes,
+                    accept=accept,
+                    content_types=content_types,
+                    total_seconds=PAGE_SECONDS,
+                    allow_vpn_fake_ip=allow_vpn_fake_ip,
+                    pin_address=True,
+                )
+            except (KnowledgeError, httpx.HTTPError, ConnectionError, TimeoutError) as error:
+                await self._close(record_id, "failed", None)
+                if attempt == 0 and (_connection_lost(error) or _connection_lost(error.__cause__)):
+                    continue
+                logger.info("Science file unavailable: %s %s", call.provider, type(error).__name__)
+                return None
+            except BaseException:
+                # Cancellation is an outcome too: never leave a journal row in «sent».
+                await self._close(record_id, "failed", None)
+                raise
+            await self._close(record_id, "succeeded", fetched.status)
+            return fetched
+        return None

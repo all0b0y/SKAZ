@@ -145,7 +145,7 @@ def _lookups(db: sqlite3.Connection, query: str) -> set[str]:
     matches = {r[0] for r in db.execute(
         "SELECT page_id FROM search_labels WHERE page_id IS NOT NULL AND instr(folded,?)", (folded,)
     )}
-    if expression := fts_query(query):
+    if expression := fts_query(query.replace("ё", "е").replace("Ё", "Е")):
         matches.update(r[0] for r in db.execute(
             "SELECT DISTINCT b.page_id FROM blocks_fts JOIN blocks b ON b.rowid=blocks_fts.rowid "
             "WHERE blocks_fts MATCH ?", (expression,)

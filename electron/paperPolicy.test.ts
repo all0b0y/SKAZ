@@ -66,3 +66,32 @@ describe('Paper selection and tool removal', () => {
     expect(validateBridgeRequest({method:'DELETE', path:source + '/undo'})).not.toBeNull();
   });
 });
+
+it('only restores a recently deleted wiki page by its recovery id', () => {
+  const base = '/kb/wiki/recently-deleted';
+  const path = base + '/' + 'a'.repeat(32) + '/restore';
+  expect(validateBridgeRequest({ method:'GET', path:base })).toBeNull();
+  expect(validateBridgeRequest({ method:'POST', path })).toBeNull();
+  expect(validateBridgeRequest({ method:'POST', path, body:{} })).not.toBeNull();
+  expect(validateBridgeRequest({ method:'GET', path })).not.toBeNull();
+  expect(validateBridgeRequest({ method:'POST', path:base + '/abc/restore' })).not.toBeNull();
+});
+
+it('lets Wiki list pages to check and apply a choice to one page', () => {
+  const base = '/kb/wiki/check';
+  const path = base + '/pg-123';
+  expect(validateBridgeRequest({method:'GET',path:base})).toBeNull();
+  expect(validateBridgeRequest({method:'POST',path,body:{choice:'keep',revision:'d'.repeat(64)}})).toBeNull();
+  expect(validateBridgeRequest({method:'POST',path:path+'/other'})).not.toBeNull();
+  expect(validateBridgeRequest({method:'DELETE',path})).not.toBeNull();
+});
+
+it('restricts page merges and their undo to the intended POST routes', () => {
+  const path = '/kb/wiki/pages/pg-1/merge';
+  const undo = '/kb/wiki/merges/' + 'b'.repeat(32) + '/undo';
+  expect(validateBridgeRequest({method:'POST',path,body:{into_id:'pg-2'}})).toBeNull();
+  expect(validateBridgeRequest({method:'GET',path})).not.toBeNull();
+  expect(validateBridgeRequest({method:'POST',path:undo})).toBeNull();
+  expect(validateBridgeRequest({method:'POST',path:undo,body:{}})).not.toBeNull();
+  expect(validateBridgeRequest({method:'POST',path:undo.replace('b'.repeat(32),'id')})).not.toBeNull();
+});

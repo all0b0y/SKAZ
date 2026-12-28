@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from ..library.layout import LEGACY_STUDY_FOLDERS, STUDY_DIR, STUDY_KINDS
 from ..markdown.text import name_key
 from ..store.database import KnowledgeDatabase
+from ..store.wiki_choices import merged_names
 from .graph import GraphIndex
 
 #: ``Wiki/Decks/`` → ``Study/Decks/``: where a link written before 0.4.0 points now.
@@ -86,6 +87,9 @@ class LinkResolver:
                 GraphIndex(db).refresh()
                 pages = _page_links(connection, targets)
             materials = _materials(connection, targets)
+            keys = [name_key(t.rsplit("/", 1)[-1]) for t in targets] if targets is not None else None
+            merged = merged_names(connection, keys)
+        self._merged = {row["name"]: row for row in merged}
         self._by_path = {row["rel_path"].removesuffix(".md"): row for row in pages}
         titles: dict[str, list[sqlite3.Row]] = defaultdict(list)
         for row in pages:
@@ -104,7 +108,8 @@ class LinkResolver:
             material = self._materials.get(name_key(folder)) or self._materials.get(name_key(target))
             return LinkView(target, material_id=material)
         if page is None:
-            page = self._by_title.get(name_key(target.rsplit("/", 1)[-1]))
+            name = target.rsplit("/", 1)[-1]
+            page = self._by_title.get(name_key(name)) or self._merged.get(name_key(name))
         if page is None:
             return LinkView(target)
         return LinkView(target, page_id=page["id"], page_kind=page["kind"], page_title=page["title"])

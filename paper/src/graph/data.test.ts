@@ -10,6 +10,8 @@ const graphTag = '"' + 'ac'.repeat(32) + '"'
 const data = {
   ids: ['a', 'b', 'c'], titles: ['A', 'B', 'C'], kinds: ['concept', 'note', 'analysis'],
   folders: [['f'], ['x', 'f'], []], hubs: [false, true, false], edges: [[0, 1], [1, 0], [1, 2]],
+  lines: 'cat', sources: [[1], [0, 1], []], materials: [{ id: 'm', title: 'Book', topic: null }, { id: 'k', title: 'Lecture', topic: 0 }],
+  topics: [{ id: 't', name: 'Prices' }], folder_names: [{ id: 'f', name: 'Climate' }, { id: 'x', name: 'Cities' }],
 }
 const fresh = { ok: true, status: 200, graphTag, data } as const
 const unchanged = { ok: true, status: 304, graphTag, data: null } as const
@@ -27,15 +29,18 @@ it('rebuilds the compact graph with distinct neighbour counts, hubs and shared f
   const graph = await loadGraph('library', 'f')
   expect(request).toHaveBeenCalledWith({ method: 'GET', path: '/kb/graph', query: { view: 'compact', folder_id: 'f' } })
   expect(graph.nodes).toEqual([
-    { id: 'a', title: 'A', kind: 'concept', folder_ids: ['f'], hub: false, degree: 1 },
-    { id: 'b', title: 'B', kind: 'note', folder_ids: ['x', 'f'], hub: true, degree: 2 },
-    { id: 'c', title: 'C', kind: 'analysis', folder_ids: [], hub: false, degree: 1 },
+    { id: 'a', title: 'A', kind: 'concept', folder_ids: ['f'], hub: false, degree: 1, material_ids: ['k'] },
+    { id: 'b', title: 'B', kind: 'note', folder_ids: ['x', 'f'], hub: true, degree: 2, material_ids: ['m', 'k'] },
+    { id: 'c', title: 'C', kind: 'analysis', folder_ids: [], hub: false, degree: 1, material_ids: [] },
   ])
   expect(graph.edges).toMatchObject([
-    { source: 'a', target: 'b', cross_folder: false, page_id: null, block_id: null },
-    { source: 'b', target: 'a', cross_folder: false },
-    { source: 'b', target: 'c', cross_folder: true },
+    { source: 'a', target: 'b', line: 'connection', kind: 'connection', cross_folder: false, page_id: null, block_id: null },
+    { source: 'b', target: 'a', line: 'auto', kind: 'link', cross_folder: false },
+    { source: 'b', target: 'c', line: 'text', kind: 'link', cross_folder: true },
   ])
+  expect(graph.folders).toEqual([{ id: 'f', name: 'Climate' }, { id: 'x', name: 'Cities' }])
+  expect(graph.materials).toEqual([{ id: 'm', name: 'Book', topic: null }, { id: 'k', name: 'Lecture', topic: 't' }])
+  expect(graph.topics).toEqual([{ id: 't', name: 'Prices' }])
 })
 
 it('reuses only the matching 304 graph, sharing concurrent reads while keeping folder caches separate', async () => {
@@ -66,6 +71,7 @@ it('replaces a changed 10,000-page graph and revalidates only its new tag', asyn
   const large = {
     ids, titles: ids, kinds: ids.map(() => 'concept'), folders: ids.map(() => []), hubs: ids.map(() => false),
     edges: ids.flatMap((_, i) => [1, 2, 3].map(step => [i, (i + step) % ids.length])),
+    lines: 'cta'.repeat(ids.length), sources: ids.map(() => []), materials: [], topics: [], folder_names: [],
   }
   const next = graphTag.replace('a', 'b')
   request.mockResolvedValueOnce({ ...fresh, data: large }).mockResolvedValueOnce({ ...fresh, graphTag: next })
@@ -74,7 +80,7 @@ it('replaces a changed 10,000-page graph and revalidates only its new tag', asyn
   expect(first.nodes).toHaveLength(10_000)
   expect(first.edges).toHaveLength(30_000)
   expect(first.nodes.at(-1)?.degree).toBe(6)
-  expect(first.edges.at(-1)).toMatchObject({ source: '9999', target: '2', cross_folder: true })
+  expect(first.edges.at(-1)).toMatchObject({ source: '9999', target: '2', line: 'auto', cross_folder: true })
   const updated = await loadGraph('lib')
   expect(updated.nodes).toHaveLength(3)
   expect(await loadGraph('lib')).toBe(updated)
@@ -114,4 +120,14 @@ it('rejects a missing or mismatched validator and never treats malformed data as
   await expect(loadGraph('lib')).rejects.toThrow()
   await expect(loadGraph('lib')).rejects.toThrow()
   await expect(loadGraph('lib')).rejects.toThrow('Library unavailable')
+})
+
+it.each([
+  ['a line without a kind', { lines: 'ca' }], ['an unknown kind', { lines: 'caz' }], ['no kinds at all', { lines: undefined }],
+  ['a page without its materials', { sources: [[1], [0]] }], ['a material that was not sent', { sources: [[2], [], []] }],
+  ['a topic that was not sent', { materials: [{ id: 'm', title: 'Book', topic: 4 }, { id: 'k', title: 'Lecture', topic: null }] }],
+  ['no folder names', { folder_names: undefined }],
+])('does not draw a graph from an answer with %s', async (_, damage) => {
+  request.mockResolvedValueOnce({ ...fresh, data: { ...data, ...damage } })
+  await expect(loadGraph('lib')).rejects.toThrow()
 })

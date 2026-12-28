@@ -42,8 +42,6 @@ self.onmessage = ({ data }: MessageEvent<LayoutCommand>) => {
   switch (data.type) {
     case 'start':
       sim = decodeSeed(data); buffer = data.xy; quiet = data.quiet; every = data.every; schedule(); break;
-    case 'motion':
-      quiet = data.quiet; publish(); break;
     case 'recycle':
       buffer = data.xy; publish(); break;
     case 'drag': {

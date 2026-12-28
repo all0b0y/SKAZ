@@ -5,6 +5,22 @@ Every change to the chat rules (`chats/context.py`: `bb_instructions` and `instr
 starts with `<prompt_version>…</prompt_version>` from chat-v2 on. `test_chat_prompt_versions.py` fails
 when the text changes without a new version.
 
+## chat-v15 — 2026-12-27
+
+- Keep the last received app and skill lists until they change. Suggest history lookup only with access.
+
+## explore-v7 — 2026-12-27
+
+- Follow explicit language requests and the answer preference. Suggest history lookup only with access.
+
+## chat-v14 — 2026-12-27
+
+- Point people to Study → Unclear for “Clear now” and describe consent for Study items.
+
+## explore-v6 — 2026-12-27
+
+- Both roles keep remembered details out of web searches and wiki pages unless the user explicitly asks.
+
 ## explore-v5 — 2026-12-25
 
 - In a topic its papers come first. "This", "here", "the paper" mean the open paper, else the one that stands on
@@ -51,6 +67,10 @@ when the text changes without a new version.
   where a paper's text comes from and to say whether it was the full text or the abstract. Only the specialist
   keeps a dossier. What neither can do yet (search the catalogues, act on a topic) is said plainly, so that
   the agent does not promise it.
+
+## chat-v13 — 2026-12-27
+
+- Keep remembered details out of web searches and wiki pages unless the user explicitly asks.
 
 ## chat-v12 — 2026-12-24
 

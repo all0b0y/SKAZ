@@ -3,7 +3,8 @@ import { Icon, report, toast } from '../../core'
 import { AnimalLoader } from '../../shared/AnimalLoader'
 import type { KbAnswerBlockPart, KbCanvasBlock } from '../../types'
 import { useBeside } from '../beside'
-import { copy } from '../model'
+import { questionForRepair, repairText } from '../repair'
+import { copy, blockText } from '../model'
 import type { Block, Evidence } from './types'
 import Compare from './compare'
 import ProsCons from './pros_cons'
@@ -28,7 +29,7 @@ import Moment from './moment'
 import SelfCheck from './self_check'
 import Gaps from './gaps'
 import { ReadyCanvas, RecoveredCanvas } from '../canvas'
-import { useCanvasLanguage, useCanvasSession } from '../canvas/state'
+import { useCanvasLanguage, useCanvasSession, useCanvasTurnId } from '../canvas/state'
 import type { Session } from '../canvas/state'
 import './blocks.css'
 
@@ -37,6 +38,7 @@ type Props = {
   refs: (item: Evidence) => React.ReactNode
   chatId?: string
   canvasIndex?: number
+  stopped?: boolean
 }
 
 function Content({ block, part, refs, canvasIndex, chatId, session }: Props & { block: Block; session: Session }) {
@@ -62,11 +64,11 @@ function Content({ block, part, refs, canvasIndex, chatId, session }: Props & { 
     case 'data_table': return <DataTable block={block} {...shared} />
     case 'page_region': return <PageRegion block={block} {...shared} />
     case 'moment': return <Moment block={block} {...shared} />
-    case 'self_check': return <SelfCheck block={block} {...shared} />
+    case 'self_check': return <SelfCheck chatId={chatId} block={block} {...shared} />
     case 'gaps': return <Gaps block={block} {...shared} />
     case 'canvas': return <>
       <ReadyCanvas block={block} canvasIndex={canvasIndex} chatId={chatId} blockId={part.id} session={session}
-        warning={part.error} hidden={part.hidden}/>
+        raw={part.raw} warning={part.error} hidden={part.hidden}/>
       {part.sources.length > 0 && <div className="cv-sources">{refs({src:part.sources.map((_,i)=>i)})}</div>}
     </>
   }
@@ -81,13 +83,16 @@ function appendToDraft(chatId: string | undefined, quote: string) {
 function Broken({ part, chatId }: Pick<Props, 'part' | 'chatId'>) {
   const [shown, setShown] = useState(false)
   const error = part.error || 'This block could not be displayed.'
+  const kind = part.kind ?? part.block?.kind ?? 'answer block'
+  const raw = part.raw ?? ''
+  const sensitive = kind === 'self_check' || /"(?:type|kind)"\s*:\s*"self_check"/u.test(raw)
   return <div className="b54-br">
     <span>{error}</span>
     {chatId && <button type="button" className="btn sm" onClick={() => appendToDraft(chatId,
-      'Please fix this answer block. ' + error + '\n')}>Ask to fix</button>}
-    {part.raw && <button type="button" className="btn ghost sm" aria-expanded={shown}
+      repairText('Please fix this ' + kind + '. ' + error, sensitive ? questionForRepair(raw) : raw))}>Ask to fix</button>}
+    {!sensitive && part.raw && <button type="button" className="btn ghost sm" aria-expanded={shown}
       onClick={() => setShown(value => !value)}>Show data</button>}
-    {shown && <pre>{part.raw}</pre>}
+    {!sensitive && shown && <pre>{part.raw}</pre>}
   </div>
 }
 
@@ -106,7 +111,8 @@ function BlockActions({part,chatId,session}:Pick<Props,'part'|'chatId'> & {sessi
   const ru = useCanvasLanguage() === 'ru'
   const copyLabel = ru ? 'Копировать' : 'Copy'
   const askLabel = ru ? 'Спросить об этом' : 'Ask about this'
-  const text = () => session.snapshot?.() || part.markdown || ''
+  const turnId = useCanvasTurnId()
+  const text = () => session.snapshot?.() || blockText(part, chatId, turnId)
   return <div className="b54-acts">
     <button type="button" className="ib xs" aria-label={copyLabel} data-tip={copyLabel}
       onClick={() => void copy(text()).catch(report)}><Icon name="copy" /></button>
@@ -116,16 +122,17 @@ function BlockActions({part,chatId,session}:Pick<Props,'part'|'chatId'> & {sessi
   </div>
 }
 
-export function AnswerBlock({ part, chatId, refs, canvasIndex }: Props) {
+export function AnswerBlock({ part, chatId, refs, canvasIndex, stopped }: Props) {
   // A drawing part has no kind or rows yet. Keep the reserved space until
   // this answer leaves the screen, including for a short table or error.
   const [reserved] = useState(part.state === 'drawing')
   const { block, markdown } = part
   const session = useCanvasSession(block?.kind === 'canvas' ? canvasIndex ?? 0 : undefined)
   const drawing = part.state === 'drawing'
+  if (drawing && stopped) {return <Broken part={{...part, error:'Block unavailable', raw:null}}/>}
   const ready = part.state === 'ready' && block
   const heading = block && !['verdict', 'definition', 'quote', 'self_check'].includes(block.kind) && block.title
-  if (!drawing && !ready && part.kind === 'canvas') {
+  if (!drawing && !ready && !part.error && part.kind === 'canvas') {
     return <RecoveredCanvas body={part.raw ?? ''} closed={false} canvasIndex={canvasIndex} chatId={chatId} blockId={part.id}/>
   }
   return <figure className={drawing ? 'b54 b54-gh' : 'b54'} data-block={block?.kind} aria-busy={drawing}

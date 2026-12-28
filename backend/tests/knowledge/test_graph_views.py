@@ -44,13 +44,18 @@ async def test_graph_compact_is_indexed_like_full_and_etag_varies_by_filter(
     assert result.status_code == 200
     ids = [node["id"] for node in graph["nodes"]]
     assert ids == ["a", "b", "c", "d"]
-    assert result.json() == {
+    compact = result.json()
+    outside = graph["nodes"][3]["folder_ids"][0]
+    names = {item["id"]: item["name"] for item in compact.pop("folder_names")}
+    assert names == {folder: "Group", outside: "Outside"}
+    assert compact == {
         "ids": ids,
         "titles": [node["title"] for node in graph["nodes"]],
         "kinds": [node["kind"] for node in graph["nodes"]],
         "folders": [node["folder_ids"] for node in graph["nodes"]],
         "hubs": [True, False, False, False],
         "edges": [[ids.index(edge["source"]), ids.index(edge["target"])] for edge in graph["edges"]],
+        "lines": "tttt", "sources": [[], [], [], []], "materials": [], "topics": [],
     }
     tag = result.headers["etag"]
     assert re.fullmatch(r'"[a-f0-9]{64}"', tag)

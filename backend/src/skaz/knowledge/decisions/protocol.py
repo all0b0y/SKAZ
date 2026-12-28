@@ -12,7 +12,7 @@ No silent substitution of one decider for another.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
@@ -80,6 +80,9 @@ class Undecided:
 
 
 Answer = ChoiceAnswer | YesNoAnswer | ScoreAnswer | Undecided
+
+
+KeepBatch = Callable[[Sequence[Question], Sequence[Answer]], Awaitable[None]]
 
 
 class DecisionLayer(Protocol):

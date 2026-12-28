@@ -16,6 +16,20 @@ export interface BrowserDriver {
   close(): void;
 }
 
+/** Only fixed, locally classified outcomes may cross the authenticated channel. */
+type RefusalReason = 'redirect' | 'busy' | 'not_text' | 'empty' | 'human_check';
+
+export class BrowserRefusal extends Error {
+  readonly #code: RefusalReason;
+  constructor(code: RefusalReason, message: string = code) {
+    super(message);
+    this.#code = code;
+  }
+  static reason(error: unknown) {
+    return error !== null && typeof error === 'object' && #code in error ? error.#code : undefined;
+  }
+}
+
 export interface BrowserBridge {
   readonly env: Record<string, string>;
   close(): void;
@@ -50,7 +64,11 @@ function serve(socket: Socket, key: Buffer, driver: BrowserDriver): void {
     return mac.digest();
   };
   const respond = async (payload: unknown): Promise<void> => {
-    const value = await driver.request(payload, controller.signal);
+    const value = await driver.request(payload, controller.signal).catch((error: unknown) => {
+      const reason = BrowserRefusal.reason(error);
+      if (reason) {return {error: reason};}
+      throw error;
+    });
     if (socket.destroyed || controller.signal.aborted) { return; }
     const body = Buffer.from(JSON.stringify(value));
     if (body.length > MAX_RESPONSE) { socket.destroy(); return; }

@@ -140,7 +140,11 @@ async def test_study_card_choice_is_bound_to_one_active_receipt(client: httpx.As
     made = await call("skaz_study_make_test", exercise)
     assert not made["isError"], made
     assert json.loads(made["content"][0]["text"])["questions"] == 1
-    assert (await call("skaz_study_make_test", exercise))["isError"]
+    # The same call again returns what was made. It creates nothing and asks nothing.
+    again = await call("skaz_study_make_test", exercise)
+    assert not again["isError"], again
+    ids = [json.loads(reply["content"][0]["text"])["study_id"] for reply in (again, made)]
+    assert ids[0] == ids[1]
 
 
 @pytest.mark.parametrize("action", ["timeout", "cancel", "replace"])

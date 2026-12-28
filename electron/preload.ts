@@ -105,7 +105,7 @@ if (!hasFullIntake(nativeIntake)) { throw new Error('Missing native material int
 
 const api: BridgeApi = {
   bbExportItems: (request) => invoke(CHANNELS.bbExportItems, request),
-  bbWatch: (id) => invoke(CHANNELS.bbWatch, id),
+  bbWatch: (id, seen) => invoke(CHANNELS.bbWatch, id, seen),
   onBbChanged: (receive: PaperChatListener) => {
     const listener = (_event: unknown, ...args: Parameters<PaperChatListener>) => receive(...args);
     ipcRenderer.on(CHANNELS.bbChanged, listener);

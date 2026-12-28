@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, date, datetime
 from html.parser import HTMLParser
 from typing import Any, cast
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 import httpx
 
@@ -41,11 +42,20 @@ from ..api.schemas_science import (
 )
 from ..errors import NotFound
 from ..service import KnowledgeService
-from ..sources.fetch import Fetched, SafeFetcher
+from ..sources.fetch import Fetched, LinkRejected, SafeFetcher, check_url
 from ..sources.html import decode_html
 from ..sources.web_page import HTML_TYPES
 from . import arxiv, crossref, openalex
-from .fulltext import page_text, tei_text
+from .fulltext import (
+    PdfUrl,
+    arxiv_copy,
+    file_has_body,
+    is_pdf_url,
+    listed_pdf,
+    open_pages,
+    page_text,
+    tei_text,
+)
 from .ids import (
     arxiv_of_work_id,
     arxiv_work_id,
@@ -81,7 +91,11 @@ TAXONOMY_PAGES = 5
 OPEN_PAGE_TRIES = 3
 FILE_TRIES = 5
 TEXT_FILE_TYPES = frozenset({"text/plain", "text/markdown", "text/x-markdown"})
-ARTICLE_EXTENSIONS = frozenset({".pdf", ".md", ".txt", ".html", ".htm"})
+TEXT_EXTENSIONS = frozenset({".md", ".markdown", ".txt"})
+ARTICLE_EXTENSIONS = TEXT_EXTENSIONS | {".pdf", ".html", ".htm"}
+_CITATION_LINKS = {"citation_pdf_url", "citation_fulltext_html_url"}
+_ID_QUERY = re.compile(r"(?:article|record|item|paper|doc|work)(?:[_-]?id)?|id|pid|handle", re.I)
+_DOI_PATH = re.compile(r"/10\.\d{4,9}/")
 PAID_COPY = (
     "This article is paid. I think it's useful because {because}. You can check it yourself; if you get it, "
     "add it to your materials."
@@ -122,64 +136,127 @@ def _extension(url: str) -> str:
     return "." + path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
 
 
-class _ArticleLinks(HTMLParser):
-    """Only file links and alternate representations; article text never becomes an instruction."""
+def _record_id(url: str) -> str | None:
+    """Identify the entry at the final URL, never by its host, a route name or a page number."""
+    parts = urlsplit(url)
+    query = [value for name, value in parse_qsl(parts.query) if _ID_QUERY.fullmatch(name)]
+    path = unquote(parts.path).rstrip("/")
+    if not query and _DOI_PATH.search(path):
+        # A DOI suffix is only unique within its registrant's prefix.
+        return None
+    path = re.sub(r"\.(?:html?|php|aspx?)$", "", path, flags=re.I)
+    for value in [*query, *reversed(path.split("/"))]:
+        if value.lower() in ("", "view", "index", "article", "record", "show", "full", "fulltext"):
+            continue
+        if len(value) >= 4 and re.fullmatch(r"[\w.-]+", value) and any(c.isdigit() for c in value):
+            return value
+        break
+    return None
 
-    def __init__(self, base: str) -> None:
+
+def _same_record(url: str, record: str | None, doi: str | None) -> bool:
+    """Compare complete path components or identifier parameters, excluding fragments and referrers."""
+    parts = urlsplit(url)
+    path = unquote(parts.path)
+    extension = _extension(url)
+    if extension in ARTICLE_EXTENSIONS:
+        path = path[: -len(extension)]
+    segments = path.split("/")
+    if ".." in segments:
+        return False
+    ids = {value for name, value in parse_qsl(parts.query)
+           if _ID_QUERY.fullmatch(name) or name.lower() == "doi"}
+    dois = {found for value in ids if (found := normalize_doi(value))}
+    if dois:
+        return doi is not None and dois == {doi}
+    if _DOI_PATH.search(path):
+        return doi is not None and f"/{doi}/" in f"{path.lower()}/"
+    # An explicit identifier in the query takes precedence over the directory holding the file.
+    return record is not None and (ids == {record} if ids else record in segments)
+
+
+class _ArticleLinks(HTMLParser):
+    """In priority order: citation metadata, typed alternatives, files of this record."""
+
+    def __init__(self, base: str, doi: str | None) -> None:
         super().__init__(convert_charrefs=True)
-        self.base = base
-        self.urls: list[str] = []
-        self.pdf_urls: list[str] = []
+        self.base = base.partition("#")[0]
+        self.record = _record_id(base)
+        self.doi = normalize_doi(doi)
+        self.named: list[str] = []
+        self.alternates: list[str] = []
+        self.files: list[str] = []
+        self.pdfs: set[str] = set()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in ("meta", "a", "link"):
+            return
         values = dict(attrs)
-        href = values.get("href")
-        if tag not in ("a", "link") or not href:
+        name = (values.get("name") or "").strip().lower() if tag == "meta" else ""
+        if tag == "meta" and name not in _CITATION_LINKS:
+            return
+        href = values.get("content" if tag == "meta" else "href")
+        if not href:
             return
         try:
-            url = urljoin(self.base, href)
-        except ValueError:
+            url = check_url(urljoin(self.base, href.strip()).partition("#")[0])
+        except (ValueError, LinkRejected):
             return
-        alternate = tag == "link" and "alternate" in (values.get("rel") or "").lower().split()
-        if (
-            url.startswith(("https://", "http://")) and (_extension(url) in ARTICLE_EXTENSIONS or alternate)
-            and url not in self.urls
+        if url == self.base:
+            return
+        mime = (values.get("type") or "").partition(";")[0].strip().lower()
+        pdf = name == "citation_pdf_url" or is_pdf_url(url) or mime == "application/pdf"
+        typed = mime in TEXT_FILE_TYPES or mime == "application/pdf"
+        alternate = "alternate" in (values.get("rel") or "").lower().split()
+        if name:
+            self.named.append(url)
+        elif alternate and "hreflang" in values:
+            return
+        elif alternate and typed:
+            self.alternates.append(url)
+        elif alternate and mime:
+            return
+        elif (typed or pdf or _extension(url) in ARTICLE_EXTENSIONS) and _same_record(
+            url, self.record, self.doi
         ):
-            self.urls.append(url)
-            if _extension(url) == ".pdf" or values.get("type") == "application/pdf":
-                self.pdf_urls.append(url)
+            self.files.append(url)
+        else:
+            return
+        if pdf:
+            self.pdfs.add(url)
 
 
-def _article_links(fetched: Fetched, *, pdf_only: bool = False) -> list[str]:
+def _article_links(fetched: Fetched, doi: str | None) -> list[str]:
     if fetched.content_type not in HTML_TYPES:
         return []
-    parser = _ArticleLinks(fetched.url)
-    parser.feed(decode_html(fetched.body, fetched.charset))
-    return parser.pdf_urls if pdf_only else parser.urls
+    parser = _ArticleLinks(fetched.url, doi)
+    try:
+        parser.feed(decode_html(fetched.body, fetched.charset))
+        parser.close()
+    except (AssertionError, ValueError):
+        return []
+    urls = dict.fromkeys([*parser.named, *parser.alternates, *parser.files])
+    return [PdfUrl(url) if url in parser.pdfs else url for url in urls]
 
 
 def _is_pdf(fetched: Fetched) -> bool:
     return fetched.body.startswith(b"%PDF-") or fetched.content_type == "application/pdf"
 
 
-def _page_text(fetched: Fetched) -> str | None:
-    try:
-        return page_text(fetched)
-    except (AssertionError, ValueError):
-        # Some empty/broken repository pages make readability/lxml fail instead of returning no text.
-        return None
-
-
-def _file_text(fetched: Fetched) -> str | None:
+def _file_text(fetched: Fetched, abstract: str | None) -> str | None:
     if _is_pdf(fetched):
         return None
     if fetched.content_type in TEXT_FILE_TYPES or (
         fetched.content_type in ("", "application/octet-stream")
-        and _extension(fetched.url) in (".md", ".txt")
+        and _extension(fetched.url) in TEXT_EXTENSIONS
     ):
         body = decode_html(fetched.body, fetched.charset).strip()
-        return body[:400_000] if len(body) >= 80 else None
-    return _page_text(fetched)
+        return body if file_has_body(body, abstract) else None
+    try:
+        return page_text(fetched, abstract)
+    except (AssertionError, ValueError):
+        # Some empty/broken repository pages make readability/lxml fail instead of returning no text.
+        return None
 
 
 class ScienceGateway:
@@ -447,7 +524,7 @@ class ScienceGateway:
         return _results(await self._keep(works), cursor)
 
     async def read_pdf(self, work_id: str, *, run_id: str | None = None) -> Fetched | None:
-        """FX-2, user-click only: explicit open PDF → PDF on an open repository page."""
+        """For an explicit reading or import: open PDF → PDF on the article's own page."""
         await self._ready()
         work = await self._work(work_id, run_id)
         sent = KbSciencePayload(dois=[work.doi]) if work.doi else KbSciencePayload(ids=[work.provider_id])
@@ -458,20 +535,18 @@ class ScienceGateway:
             )
             return Call(provider, "full_text", url, sent)
 
-        urls = [loc.url for loc in work.locations if loc.open_access and _extension(loc.url) == ".pdf"]
-        if work.arxiv_id:
-            urls.insert(0, f"https://arxiv.org/pdf/{work.arxiv_id}.pdf")
+        pages = open_pages(work)
+        urls = [url for url in pages if is_pdf_url(url)]
+        if arxiv_id := arxiv_copy(work):
+            urls.insert(0, f"https://arxiv.org/pdf/{arxiv_id}.pdf")
         tried: set[str] = set()
         for url in dict.fromkeys(urls):
             tried.add(url)
             fetched = await self.transport.download(call(url), run_id=run_id)
             if fetched is not None and _is_pdf(fetched):
                 return fetched
-        pages = [
-            loc.url for loc in work.locations
-            if loc.open_access and loc.kind == "open_page" and _extension(loc.url) not in (".md", ".txt")
-        ]
-        for url in [url for url in dict.fromkeys(pages) if url not in tried][:OPEN_PAGE_TRIES]:
+        pages = [url for url in pages if url not in tried and _extension(url) not in TEXT_EXTENSIONS]
+        for url in pages[:OPEN_PAGE_TRIES]:
             tried.add(url)
             fetched = await self.transport.download(call(url), run_id=run_id)
             if fetched is None:
@@ -479,7 +554,7 @@ class ScienceGateway:
             if _is_pdf(fetched):
                 return fetched
             links = [
-                link for link in _article_links(fetched, pdf_only=True) if link not in tried
+                link for link in _article_links(fetched, work.doi) if is_pdf_url(link) and link not in tried
             ]
             for link in links[:FILE_TRIES]:
                 tried.add(link)
@@ -488,12 +563,59 @@ class ScienceGateway:
                     return pdf
         return None
 
+    async def _open_page_text(
+        self, work: KbScienceWork, pages: Sequence[str], run_id: str | None,
+    ) -> tuple[str, str] | PdfUrl | None:
+        """Prefer actual text across all copies. Retain a declared PDF address without fetching it."""
+        sent = KbSciencePayload(dois=[work.doi]) if work.doi else KbSciencePayload(ids=[work.provider_id])
+
+        async def file(url: str) -> Fetched | None:
+            # Reject PDF responses at the headers even when the address looked like a text copy.
+            types = HTML_TYPES | TEXT_FILE_TYPES
+            if _extension(url) in TEXT_EXTENSIONS:
+                types = types | {"", "application/octet-stream"}
+            return await self.transport.download(
+                Call(work.provider, "full_text", url, sent), run_id=run_id, content_types=types,
+            )
+
+        pdf = listed_pdf(work)
+        tried = {url for url in pages if is_pdf_url(url)}
+        for url in [url for url in pages if url not in tried][:OPEN_PAGE_TRIES]:
+            if url in tried:
+                continue
+            tried.add(url)
+            if _extension(url) in TEXT_EXTENSIONS:
+                fetched = await file(url)
+            else:
+                fetched = await self.transport.page(
+                    Call(work.provider, "full_text", url, sent), run_id=run_id, allow_vpn_fake_ip=True,
+                )
+            if fetched is None:
+                continue
+            tried.add(fetched.url)
+            if body := _file_text(fetched, work.abstract):
+                return body, fetched.url
+            attached_urls = _article_links(fetched, work.doi)
+            if pdf is None:
+                pdf = next((link for link in attached_urls if isinstance(link, PdfUrl)), None)
+            links = [link for link in attached_urls if link not in tried and not is_pdf_url(link)]
+            for link in links[:FILE_TRIES]:
+                if link in tried:
+                    continue
+                tried.add(link)
+                attached = await file(link)
+                if attached is None:
+                    continue
+                tried.add(attached.url)
+                if body := _file_text(attached, work.abstract):
+                    return body, attached.url
+        return pdf
+
     async def read_text(self, work_id: str, *, run_id: str | None = None) -> KbScienceText:
         await self._ready()
         work = await self._work(work_id, run_id)
         key = await disk_call(self._key)
-        check = await disk_call(self.store.paid_check, work.id)
-        alternatives = check.alternatives if check is not None else []
+        alternatives = work.access.free_alternative_ids
 
         def text(kind: Any, body: str, url: str | None) -> KbScienceText:
             return KbScienceText(work_id=work.id, kind=kind, text=body, source_url=url, access=work.access)
@@ -514,11 +636,11 @@ class ScienceGateway:
                 )
             except ScienceUnavailable:
                 raw = None
-            body = tei_text(raw) if raw is not None else None
+            body = tei_text(raw, work.abstract) if raw is not None else None
             if body:
                 return text("tei", body, tei.url)
 
-        arxiv_ids = [work.arxiv_id] if work.arxiv_id else []
+        arxiv_ids = [primary] if (primary := arxiv_copy(work)) else []
         arxiv_ids += [
             found[0] for alt in alternatives if alt.startswith("arxiv:") and (found := split_arxiv(alt))
         ]
@@ -528,70 +650,36 @@ class ScienceGateway:
                 Call("arxiv", "full_text", url, KbSciencePayload(ids=[arxiv_id])),
                 run_id=run_id, allow_vpn_fake_ip=True,
             )
-            body = _page_text(fetched) if fetched is not None else None
-            if body:
-                return text("arxiv_html", body, url)
+            if fetched is not None and (body := _file_text(fetched, work.abstract)):
+                return text("arxiv_html", body, fetched.url)
 
-        pages = [
-            loc.url for loc in work.locations
-            if loc.kind == "open_page" and loc.open_access and _extension(loc.url) != ".pdf"
-        ]
-        pages += [alt for alt in alternatives if alt.startswith(("https://", "http://"))]
-        sent = KbSciencePayload(dois=[work.doi]) if work.doi else KbSciencePayload(ids=[work.provider_id])
-        for url in list(dict.fromkeys(pages))[:OPEN_PAGE_TRIES]:
-            if _extension(url) in (".md", ".txt"):
-                fetched = await self.transport.download(
-                    Call(work.provider, "full_text", url, sent), run_id=run_id,
-                )
-                body = _file_text(fetched) if fetched is not None else None
-                if body:
-                    return text("open_page", body, fetched.url if fetched else url)
-                continue
-            fetched = await self.transport.page(
-                Call(work.provider, "full_text", url, sent), run_id=run_id, allow_vpn_fake_ip=True,
-            )
-            if fetched is not None:
-                links = [
-                    link for link in _article_links(fetched) if _extension(link) != ".pdf" and link != url
-                ]
-                for link in links[:FILE_TRIES]:
-                    attached = await self.transport.download(
-                        Call(work.provider, "full_text", link, sent), run_id=run_id,
-                    )
-                    body = _file_text(attached) if attached is not None else None
-                    if body:
-                        return text("open_page", body, attached.url if attached else link)
-            body = _page_text(fetched) if fetched is not None else None
-            if body:
-                return text("open_page", body, fetched.url if fetched else url)
-
-        return text("abstract_only", work.abstract or "", None)
+        copy = await self._open_page_text(work, open_pages(work), run_id)
+        if isinstance(copy, tuple):
+            return text("open_page", *copy)
+        abstract = text("abstract_only", work.abstract or "", None)
+        abstract.pdf_listed = isinstance(copy, PdfUrl)
+        return abstract
 
     async def open_text_url(self, work_id: str, *, run_id: str | None = None) -> str | None:
         """EX3 (UX-3): the free copy the reader opens, checked by fetching it — free (no paid OpenAlex
         content call). arXiv HTML first (an arXiv paper always has its PDF), then the open pages."""
         await self._ready()
         work = await self._work(work_id, run_id)
-        from_html = (split_arxiv(loc.url) for loc in work.locations if loc.kind == "arxiv_html")
-        arxiv_id = work.arxiv_id or next((found[0] for found in from_html if found), None)
+        arxiv_id = arxiv_copy(work)
+        pages = open_pages(work)
         if arxiv_id:
             url = f"https://arxiv.org/html/{arxiv_id}"
             fetched = await self.transport.page(
                 Call("arxiv", "full_text", url, KbSciencePayload(ids=[arxiv_id])),
                 run_id=run_id, allow_vpn_fake_ip=True,
             )
-            return url if fetched is not None and _page_text(fetched) else f"https://arxiv.org/pdf/{arxiv_id}"
-        sent = KbSciencePayload(dois=[work.doi]) if work.doi else KbSciencePayload(ids=[work.provider_id])
-        pages = [loc.url for loc in work.locations if loc.kind == "open_page" and loc.open_access]
-        pdfs = [url for url in pages if _extension(url) == ".pdf"]
-        for url in list(dict.fromkeys(url for url in pages if url not in pdfs))[:OPEN_PAGE_TRIES]:
-            fetched = await self.transport.page(
-                Call(work.provider, "full_text", url, sent), run_id=run_id, allow_vpn_fake_ip=True,
-            )
-            if fetched is not None and _page_text(fetched):
-                return url
-        # Keep PDF-only works visible without downloading their PDFs during automatic search checks.
-        return next(iter(pdfs), None)
+            if fetched is not None and _file_text(fetched, work.abstract):
+                return fetched.url
+            pages = [page for page in pages if page != url and (fetched is None or page != fetched.url)]
+        found = await self._open_page_text(work, pages, run_id)
+        if isinstance(found, tuple):
+            return found[1]
+        return found
 
     # -- ScienceClient --------------------------------------------------------------------------------
 
@@ -600,6 +688,7 @@ class ScienceGateway:
         work_ids: Sequence[str],
         *,
         since: date | None = None,
+        until: date | None = None,
         cursor: str | None = None,
         run_id: str | None = None,
         most_cited: bool = False,
@@ -610,6 +699,8 @@ class ScienceGateway:
         filters = ["cites:" + "|".join(ids)]
         if since is not None:
             filters.append(f"from_publication_date:{since.isoformat()}")
+        if until is not None:
+            filters.append(f"to_publication_date:{until.isoformat()}")
         data = await self._json(
             Call(
                 "openalex",
@@ -633,6 +724,7 @@ class ScienceGateway:
         topic_ids: Sequence[str],
         *,
         since: date | None = None,
+        until: date | None = None,
         cursor: str | None = None,
         run_id: str | None = None,
     ) -> KbScienceResults:
@@ -655,6 +747,8 @@ class ScienceGateway:
         for filters, payload, operation in requests:
             if since is not None:
                 filters.append(f"from_publication_date:{since.isoformat()}")
+            if until is not None:
+                filters.append(f"to_publication_date:{until.isoformat()}")
             data = await self._json(
                 Call(
                     "openalex",

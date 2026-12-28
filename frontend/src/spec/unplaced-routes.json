@@ -82,7 +82,6 @@
   "POST /kb/chats/{chat_id}/messages/{message_id}/resume": "unplaced: Paper reads old conversations without resuming interrupted legacy answers.",
   "POST /kb/chats/{chat_id}/messages/{message_id}/stop": "internal: Stopping an answer calls bbChat.stop.",
   "POST /kb/chats/{chat_id}/save": "unplaced: save a whole chat into the library (state/chats.ts)",
-  "POST /kb/chats/{chat_id}/search-rules/everywhere-once": "unplaced: Focus does not expose a one-question override for the search scope.",
   "POST /kb/corrections/{correction_id}/accept": "unplaced: The inbox can keep a correction but has no separate accept request.",
   "POST /kb/corrections/{correction_id}/reapply": "unplaced: No action reapplies a reverted transcript correction in Paper.",
   "POST /kb/corrections/{correction_id}/revert": "unplaced: No action reverts a transcript correction in Paper.",

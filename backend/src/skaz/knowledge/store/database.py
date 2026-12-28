@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ..index.keys import matches_identifiers, search_key
-from .schema import MODULES, SchemaModule, applied_versions, apply_schemas
+from .schema import MODULES, SchemaModule, applied_versions, apply_schemas, library_search
 
 
 def _fold(value: object) -> str | None:
@@ -25,6 +25,8 @@ MAX_DB_INT = 2**63 - 1
 class KnowledgeDatabase:
     def __init__(self, path: Path | str, *, modules: Sequence[SchemaModule] = MODULES) -> None:
         self._lock = threading.RLock()
+        self._reader = threading.local()
+        self._path = Path(path).absolute() if path != ":memory:" else None
         self._group = False
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -90,7 +92,37 @@ class KnowledgeDatabase:
                 self._connection.execute("PRAGMA synchronous=FULL")
 
     @contextmanager
+    def search_reader(self, stopped: threading.Event) -> Iterator[None]:
+        """One read-only WAL snapshot for this worker, including nested repository reads.
+
+        A slow ranker or filesystem check must not own the library lock. Only this connection
+        watches the cancellation flag. Never interrupt the shared connection or another chat.
+        """
+        if self._path is None:
+            yield
+            return
+        conn = sqlite3.connect(self._path.as_uri() + "?mode=ro", uri=True)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.create_function("skaz_fold", 1, _fold, deterministic=True)
+            conn.create_function("skaz_identifiers", 2, matches_identifiers, deterministic=True)
+            library_search.register(conn)
+            conn.set_progress_handler(stopped.is_set, 1000)
+            conn.execute("BEGIN")
+            self._reader.current = conn, stopped
+            yield
+        finally:
+            self._reader.current = None
+            conn.close()
+
+    @contextmanager
     def read(self) -> Iterator[sqlite3.Connection]:
+        if current := getattr(self._reader, "current", None):
+            conn, stopped = current
+            if stopped.is_set():
+                raise sqlite3.OperationalError("Search stopped")
+            yield conn
+            return
         with self._lock:
             yield self._connection
 

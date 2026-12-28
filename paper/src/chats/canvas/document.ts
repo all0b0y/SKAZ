@@ -1,6 +1,6 @@
 import { componentsOf, dataUpdatesOf, readStreamingPreview, readValues } from './messages'
 import type { DataUpdate } from './messages'
-import { Draft, safePointer } from './schema'
+import { CATALOG_ID, Draft, safePointer } from './schema'
 import type { Component, SceneElement } from './schema'
 import type { Session } from './state'
 import type { KbCanvasBlock, KbJsonValue } from '../../types'
@@ -15,7 +15,7 @@ function validData(value:unknown, depth=0, leaves={count:0}): value is KbJsonVal
   if (depth>4) {return false}
   if (Array.isArray(value)) {return value.length<=64 && value.every(v=>validData(v,depth+1,leaves))}
   if (object(value)) {
-    return Object.entries(value).every(([key,v])=>key && key.length<=64
+    return Object.entries(value).every(([key,v])=>key && Array.from(key).length<=64
       && !['__proto__','prototype','constructor','..'].includes(key) && validData(v,depth+1,leaves))
   }
   leaves.count++
@@ -23,8 +23,50 @@ function validData(value:unknown, depth=0, leaves={count:0}): value is KbJsonVal
     || (typeof value==='string' && Array.from(value).length<=500))
 }
 
-function set(data: Data, path: string, value: unknown) {
-  if (!safePointer(path) || path === '/' || !validData(value)) {return}
+function validMessage(message: unknown) {
+  if (!object(message) || (message.version !== undefined && message.version !== '1.0' && message.version !== 'v1.0')) {return false}
+  const keys = Object.keys(message).filter(k => k !== 'version')
+  const kind = keys[0]
+  if (keys.length !== 1 || !kind) {return false}
+  const body = message[kind]
+  if (!object(body)) {return false}
+  switch (kind) {
+    case 'createSurface':
+      return (body.catalogId === undefined || body.catalogId === CATALOG_ID)
+        && (body.dataModel === null || body.dataModel === undefined || object(body.dataModel))
+    case 'updateComponents':
+      return Array.isArray(body.components) && body.components.every(c => object(c) && typeof c.id === 'string')
+    case 'updateDataModel': {
+      const path = body.path === undefined ? '/' : body.path
+      return typeof path === 'string' && safePointer(path) && 'value' in body && (path !== '/' || object(body.value))
+    }
+    default: return false
+  }
+}
+
+// Match json.dumps(ensure_ascii=False), including spaces after commas and colons.
+function cleanData(raw: Data): Data | undefined {
+  let spaces = 0
+  function clean(value: KbJsonValue, depth: number): KbJsonValue {
+    if (depth > 4) {return value}
+    if (typeof value === 'string') {return value.replaceAll(/⟦[^⟦⟧]*⟧/gu,'').normalize('NFC').replaceAll(/[⟦⟧]/gu,'')}
+    if (Array.isArray(value)) {
+      spaces += Math.max(0, value.length - 1)
+      return value.map(x => clean(x, depth + 1))
+    }
+    if (value !== null && typeof value === 'object') {
+      const entries = Object.entries(value)
+      spaces += Math.max(0, entries.length * 2 - 1)
+      return Object.fromEntries(entries.map(([key, x]) => [key, clean(x, depth + 1)]))
+    }
+    return value
+  }
+  const data: unknown = clean(raw, 0)
+  return object(data) && validData(data) && Array.from(JSON.stringify(data)).length + spaces <= 8192 ? data : undefined
+}
+
+function set(data: Data, path: string, value: KbJsonValue) {
+  if (!safePointer(path) || path === '/') {return}
   const fields = path.slice(1).split('/')
   let parent = data
   for (const key of fields.slice(0,-1)) {
@@ -53,12 +95,10 @@ export class CanvasReader {
   private finalized = false
   private data: Data = {}
   private skipped = 0
+  private invalid = false
   private apply({path,value}: DataUpdate) {
-    const next = path==='/' && object(value) ? {...value} : {...this.data}
-    if(!safePointer(path) || (path==='/' && !object(value)) || !validData(value)) {this.skipped++;return}
-    if (path !== '/') {set(next,path,value)}
-    if(validData(next)) {this.data=next}
-    else {this.skipped++}
+    if (path === '/' && object(value)) {this.data = {...value}}
+    else {set(this.data, path, value)}
   }
   read(body: string, closed: boolean): Document {
     // Closing a fence can commit a repair at EOF. If that boundary moves,
@@ -68,20 +108,27 @@ export class CanvasReader {
       this.consumed = ''
       this.data = {}
       this.skipped = 0
+      this.invalid = false
     }
     this.finalized = closed
-    const {values,next,skipped} = readValues(body,this.consumed.length,closed)
+    const {values,next,skipped,prose} = readValues(body,this.consumed.length,closed)
     this.skipped += skipped
     this.consumed = body.slice(0,next)
+    this.invalid ||= prose || !values.every(validMessage)
+    const rejected = {components:[], data:{}, issues:['Invalid data']}
+    if (this.invalid || (closed && body.slice(next).trim())) {return rejected}
     this.draft.add(componentsOf(values))
     for (const update of dataUpdatesOf(values)) {this.apply(update)}
     const preview = next < body.length ? readStreamingPreview(body,next) : []
     const draft = preview.length ? this.draft.clone() : this.draft
     if (preview.length) {draft.add(preview)}
-    const components = draft.tree()
+    const data = cleanData(this.data)
+    if (!data) {return rejected}
+    const components = draft.tree(data)
     const issues = draft.issues.slice()
-    if (this.skipped || (closed && body.slice(next).trim())) {issues.push('Invalid data')}
-    return {components, data:{...this.data}, issues}
+    // Preserve recovered records for diagnostics. Invalid JSON never reaches the surface.
+    if (this.skipped) {issues.push('Invalid data')}
+    return {components, data, issues}
   }
 }
 
@@ -123,11 +170,11 @@ export function prepareView(doc: Document, session: Session) {
       }
       base=valueInRange
     } else if (c.component === 'Choice') {
-      if (!c.options.some(opt => opt.value === value)) {base = c.options[0]?.value}
+      if (value === undefined || value === null) {base = c.options[0]?.value}
     } else if (typeof value !== 'boolean') {base = false}
     if (!Object.is(base,value)) {
       invalid.push({id:c.id, before:value === null || value === undefined ? '—' : String(value).slice(0,80), after:String(base)})
-      set(data,path,base)
+      if (validData(base)) {set(data,path,base)}
     }
     const key = JSON.stringify([c.component,path,signature(c)])
     const save = (v:unknown) => [c.component==='Choice' ? c.options.findIndex(opt=>opt.value===v) : Number(v)]
@@ -142,7 +189,7 @@ export function prepareView(doc: Document, session: Session) {
       }
     }
     const edit = session.edits.get(c.id)
-    if (edit && edit.signature === key) {set(data,path,edit.value)}
+    if (edit && edit.signature === key && validData(edit.value)) {set(data,path,edit.value)}
   }
   for (const c of doc.components) {
     if (c.component !== 'Scene') {continue}

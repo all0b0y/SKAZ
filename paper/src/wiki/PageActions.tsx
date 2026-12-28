@@ -3,7 +3,8 @@ import { diffParts } from './r053.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, get, go, Icon, invalidate, report, send, toast, useData } from '../core';
 import { plural, STUDY_KIND } from '../reference/core';
-import type { KbBlock, KbPage, KbPageDeletePreview, KbPageHistory, KbPageVersion } from '../types';
+import type { KbBlock, KbDeletedPage, KbPage, KbPageDeletePreview, KbPageHistory, KbPageVersion } from '../types';
+import { deleted, pagesChanged } from './Deleted';
 import { dateLabel, pagePath, WIKI } from './data';
 
 export function DeletePages({ ids, close, onDeleted }: {
@@ -22,19 +23,19 @@ export function DeletePages({ ids, close, onDeleted }: {
   async function remove() {
     setBusy(true);
     const removed: Array<string> = [];
+    const copies: Array<KbDeletedPage> = [];
     try {
       for (const item of ids) {
-        await send('DELETE', pagePath(item));
+        const result = await send<KbPageDeletePreview>('DELETE', pagePath(item));
+        if (result.undo_id) {copies.push({undo_id:result.undo_id, title:result.page.title});}
         removed.push(item);
       }
-      toast(title + ' deleted', 'ok');
+      deleted(copies);
     } catch (error) {
-      report(removed.length ? 'Deleted ' + removed.length + ' of ' + ids.length + ' pages. ' +
-        (error instanceof Error ? error.message : 'Deletion stopped.') : error);
+      deleted(copies,{error,total:ids.length});
     } finally {
       if (removed.length) {
-        invalidate('wiki'); invalidate('materials'); invalidate('chats');
-        if (study.length || !id) {invalidate('study');}
+        pagesChanged();
         onDeleted(removed);
       } else {setBusy(false);}
     }
@@ -43,7 +44,9 @@ export function DeletePages({ ids, close, onDeleted }: {
     {preview.loading && <AnimalLoader size="panel" label="Loading details…"/>}
     {preview.error && <p role="alert">{preview.error.message}{' '}
       <button type="button" className="btn ghost sm" onClick={preview.reload}>Retry</button></p>}
-    <p>{id ? `The ${noun} is deleted with its history.` : 'The pages and their notes and history are deleted.'} This can’t be undone.</p>
+    <p>{id ? 'You can bring this page back for 30 days.' : 'You can bring these pages back for 30 days.'}
+      {info?.page.kind === 'concept' ? ' Its materials won’t create it again.' :
+        !id && ' The same materials won’t create deleted concept pages again.'}</p>
     <ul className="w51d">
       <li data-k="gone"><Icon name="trash-2" /><span><b>Deleted</b>{note ? 'Your note and its history' : id ? 'The page and its history' : 'The selected pages and their history'}
         {!note && !!info?.user_notes && <>, and <b className="w51d__em">your note on it</b></>}</span></li>
@@ -51,7 +54,6 @@ export function DeletePages({ ids, close, onDeleted }: {
         {info.linking_pages.length > 3 && ` and ${info.linking_pages.length - 3} more`}. Those pages stay.</span></li>}
       <li data-k="stay"><Icon name="library" /><span><b>Stays</b>{info ? plural(info.sources.length,'source','sources') : 'All sources'} in Materials{study.length > 0 && `, and ${study.join(', ')} in Study`}.</span></li>
     </ul>
-    {!note && id && <p className="t-meta">The agent may write the page again if a new source asks for it. Your note would not come back.</p>}
     <div className="dialog__foot"><button type="button" className="btn ghost" autoFocus onClick={close} disabled={busy}>Cancel</button>
       <button type="button" className="btn danger" onClick={() => void remove()} disabled={busy || (!!id && !info)}>{busy && <AnimalLoader size="icon"/>}Delete {noun}</button></div>
   </Dialog>;

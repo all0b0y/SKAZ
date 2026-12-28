@@ -92,9 +92,8 @@ async def test_a_finding_of_the_scan_warns_and_the_user_decides(env: Env, url: s
     response = await env.client.post(TOOLS + "/check", json={"kind": "skill", "url": url})
     assert response.status_code == 200, response.text
     warning = response.json()["warning"]
-    # A publisher SKAZ knows may use an unusual character. A key inside the text is always shown.
-    trusted_character = "openai" in url and "Q" not in finding
-    assert warning is None if trusted_character else "Look at this before installing" in warning
+    # A finding is shown for a publisher SKAZ knows too.
+    assert "Look at this before installing" in warning
     assert "Q" * 24 not in response.text
     assert len(data(await env.client.get(TOOLS))["skills"]) == 1
 

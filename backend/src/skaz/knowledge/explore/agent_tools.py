@@ -137,6 +137,8 @@ def paper_line(paper: KbFinding) -> dict[str, Any]:
     }
     if paper.new_line:
         line["new_for_the_wiki"] = paper.new_line
+    if work.is_retracted:
+        line["retracted"] = True
     if paper.material_id:
         line["material_id"] = paper.material_id
     if paper.same_as:
@@ -221,10 +223,12 @@ class ExploreTools:
             "venue": work.venue, "link": paper.read_url, "cited_by": work.cited_by_count,
         }
         abstract = work.abstract if is_real_abstract(work.abstract, work.title) else None
-        if paper.material_id is not None:
+        if paper.material_id is not None and paper.imported_content not in ("abstract_only", "link_only"):
             return {**card, "read": "abstract" if abstract else "nothing", "abstract": abstract,
                     "note": "The paper is in the user's Materials: read it with skaz_read_material."}
-        full, why = (None, None) if args.abstract_only else await self.texts.full(work.id)
+        full, why = (None, None) if args.abstract_only else await self.texts.full(
+            work, read_url=paper.read_url
+        )
         if full is None:
             return {**card, "read": "abstract" if abstract else "nothing", "abstract": abstract,
                     **({"note": why} if why else {})}
@@ -248,10 +252,11 @@ class ExploreTools:
         topic_id = self._own_topic(ref.chat_id)
         if topic_id is None:
             raise ToolInputError("Only the specialist of a topic writes its dossier.")
+        author = "user" if args.from_user else "specialist"
         if args.note_id is None:
             assert args.kind is not None and args.text is not None
             body = KbTopicNoteCreate(kind=args.kind, text=args.text, work_ids=args.work_ids or [])
-            return {"status": "added", "note_id": self.desk.write_note(topic_id, body, "specialist").id}
+            return {"status": "added", "note_id": self.desk.write_note(topic_id, body, author).id}
         before = self.desk.store.note(topic_id, args.note_id)
         if before.ended:
             raise ToolInputError("This line has changed since. Read the dossier again with skaz_topics.")
@@ -262,7 +267,7 @@ class ExploreTools:
             self.desk.store.end_note(topic_id, args.note_id)
             return {"status": "removed", "note_id": args.note_id}
         change = KbTopicNoteChange(kind=args.kind, text=args.text, work_ids=args.work_ids)
-        changed = self.desk.rewrite_note(topic_id, args.note_id, change, "specialist")
+        changed = self.desk.rewrite_note(topic_id, args.note_id, change, author)
         return {"status": "changed", "note_id": changed.id}
 
 

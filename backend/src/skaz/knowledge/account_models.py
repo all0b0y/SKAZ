@@ -40,6 +40,7 @@ class KbAccount(BaseModel):
     base_url: str | None
     key_last4: str | None
     state: Literal["ok", "refused", "unchecked"]
+    agent_states: dict[AccountAgent, Literal["ok", "refused", "unchecked"]] = Field(default_factory=dict)
     checked_at: str | None
     external_agent: AccountAgent | None = None
 

@@ -256,7 +256,9 @@ class TopicStore:
             connection.execute(
                 "UPDATE explore_topics SET (watch, watch_from, watched_at, watch_asleep_at) = (SELECT watch,"
                 " watch_from, watched_at, watch_asleep_at FROM explore_topics WHERE id = ?)"
-                " WHERE id = ? AND watch IS NULL", (source, target))
+                " WHERE id = ? AND (watch IS NULL OR (watch_asleep_at IS NOT NULL AND EXISTS ("
+                " SELECT 1 FROM explore_topics WHERE id = ? AND watch IS NOT NULL"
+                " AND watch_asleep_at IS NULL)))", (source, target, source))
             connection.execute("UPDATE explore_topics SET merged_into = ? WHERE id = ? OR merged_into = ?",
                                (target, source, source))
             connection.execute(
@@ -296,6 +298,24 @@ class TopicStore:
             connection.executemany("DELETE FROM chat_threads WHERE id = ?", [(chat,) for chat in shells])
 
     # -- papers ----------------------------------------------------------------------------------------
+
+    def hold_waiting(self, run_id: str) -> set[str]:
+        """Keep unseen findings out of portions until their fit has been checked again."""
+        with self.db.write() as connection:
+            rows = connection.execute(
+                "UPDATE explore_findings SET details_json = json_set(details_json, '$.waits', 'recheck')"
+                " WHERE run_id = ? AND label != 'covered'"
+                " AND json_extract(details_json, '$.waits') IN (1, 'recheck') RETURNING id", (run_id,)
+            ).fetchall()
+        return {row[0] for row in rows}
+
+    def requeue(self, findings: Sequence[tuple[float | None, str, str]]) -> None:
+        """A new fit changes the order and its explanation, never the wiki comparison."""
+        with self.db.write() as connection:
+            connection.executemany(
+                "UPDATE explore_findings SET details_json = json_set(details_json,"
+                " '$.waits', json('true'), '$.relevance', ?), reason = ?"
+                " WHERE id = ? AND json_extract(details_json, '$.waits') = 'recheck'", findings)
 
     def papers(self, topic_id: str) -> list[FindingRow]:
         """One row for a paper, the newest, in the order "For you"."""

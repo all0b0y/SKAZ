@@ -120,6 +120,8 @@ class FakeScience:
         self.closed: set[str] = set()
         self.error: Exception | None = None
         self.calls: list[tuple[str, Any]] = []
+        #: The years a question about citations or neighbours was asked for.
+        self.bounds: list[tuple[str, date | None, date | None]] = []
 
     def _check(self, name: str, arg: Any) -> None:
         self.calls.append((name, arg))
@@ -137,10 +139,12 @@ class FakeScience:
         work_ids: Sequence[str],
         *,
         since: date | None = None,
+        until: date | None = None,
         cursor: str | None = None,
         run_id: str | None = None,
         most_cited: bool = False,
     ) -> KbScienceResults:
+        self.bounds.append(("citing", since, until))
         self._check("citing", (list(work_ids), since))
         return results(self.citing_works)
 
@@ -150,9 +154,11 @@ class FakeScience:
         topic_ids: Sequence[str],
         *,
         since: date | None = None,
+        until: date | None = None,
         cursor: str | None = None,
         run_id: str | None = None,
     ) -> KbScienceResults:
+        self.bounds.append(("neighbours", since, until))
         self._check("neighbours", (list(work_ids), list(topic_ids)))
         return results(self.neighbour_works)
 
@@ -273,7 +279,7 @@ class FakeNovelty:
         self.checked: list[str] = []
         self.gate: asyncio.Event | None = None
 
-    async def check(self, works: Sequence[KbScienceWork]) -> Sequence[Sequence[KbThesis]]:
+    async def check(self, works: Sequence[KbScienceWork], about: str = "") -> Sequence[Sequence[KbThesis]]:
         if self.gate is not None:
             await self.gate.wait()
         out = []
@@ -802,6 +808,7 @@ async def test_two_concurrent_continues_start_one_runner(parts: SimpleNamespace)
     paused = await _paused_by_daily_limit(parts)
     assert paused.checkpoint is not None
     body = KbContinue(checkpoint_id=paused.checkpoint.id, revision=paused.checkpoint.revision)
+    refused = parts.science.count("search")
     parts.novelty.gate = asyncio.Event()
     outcomes = await asyncio.gather(
         parts.funnel.resume(paused.id, body), parts.funnel.resume(paused.id, body), return_exceptions=True
@@ -812,7 +819,7 @@ async def test_two_concurrent_continues_start_one_runner(parts: SimpleNamespace)
     done = await parts.funnel.settled(paused.id)
     assert (done.state, done.counters.novelty_checked) == ("done", 1)
     assert parts.novelty.checked == ["work-1"]  # the paid comparison ran once
-    assert parts.science.count("search") == 3  # the refused first try, then OpenAlex and arXiv once
+    assert parts.science.count("search") - refused == 2  # OpenAlex and arXiv are asked again, each once
 
 
 async def test_continue_waits_for_the_stopping_runner_and_never_runs_two(parts: SimpleNamespace) -> None:

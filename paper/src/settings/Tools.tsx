@@ -38,10 +38,10 @@ function Add({ kind, close }: {kind: 'mcp'|'skill'; close: () => void}) {
         {mcp && <label><span>Name</span><input placeholder="Zotero" autoFocus maxLength={100} value={name} onChange={e => setName(e.target.value)}/></label>}
         <label><span>{mcp ? 'Command or URL' : 'Skill folder, SKILL.md or HTTPS URL'}</span>
           <input autoFocus={!mcp} value={source} autoComplete="off" spellCheck={false} required
-            placeholder={mcp ? 'npx zotero-mcp  ·  https://mcp.example.com/sse' : '~/skills/exam-planner'}
+            placeholder={mcp ? 'npx zotero-mcp  ·  https://mcp.example.com/mcp' : '~/skills/exam-planner'}
             onChange={e => setSource(e.target.value)}/></label>
       </div>
-      <p className="t-meta">{mcp ? 'SKAZ asks the server for its tools. Each chat still asks before a tool acts.' :
+      <p className="t-meta">{mcp ? 'Use a Streamable HTTP URL or a local command. SKAZ asks the server for its tools. Each chat still asks before a tool acts.' :
         'Enter a path or URL, or choose a local file. Skills do not grant permissions or run bundled scripts.'}</p>
       <div className="dialog__foot">
         {busy && <span role="status" aria-label="Checking source"><AnimalLoader size="inline"/></span>}

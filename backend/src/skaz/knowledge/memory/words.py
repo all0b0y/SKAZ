@@ -7,14 +7,27 @@ _STEMS = 24
 _VOWELS = "аеиоуыэюя"
 _STOP = frozenset(
     """
-как что это для или мне меня мой моя мои моё чтобы если когда где куда откуда сколько какая какой какие
-какое почему зачем нужно надо можно есть был была было были быть буду будет ещё еще уже только очень
-просто сейчас теперь потом тоже так там тут этот эта эти того этого всё все весь себя себе свой свою они
-она оно его ему нас нам вас вам ты вы про при под над без после перед между через снова опять лучше хочу
+бы во вы да до ее ей ею за же из им их ко ли ль мы на не ни но ну об он от по со то ты уж
+как что это для или мне меня мой моя мои мое чтобы если когда где куда откуда сколько какая какой какие
+какое почему зачем нужно надо можно есть был была было были быть буду будет еще уже только очень
+просто сейчас теперь потом тоже так там тут этот эта эти того этого все весь себя себе свой свою они
+она оно его ему нас нам нами вас вам вами кто кого кому кем чего чем чей чья чье чьи
+него нее них нем ней ним ними
+наш наша наши наше ваш ваша ваши ваше твой твоя твои твое этой этих этом этим эту тот те тех тем
+про при под над без после перед между через изо подо обо возле кроме около против среди ради
+либо потому хотя пока будто также зато ведь даже снова опять лучше хочу
 могу помоги подскажи расскажи объясни
 напомни сделай сделать делать дай скажи пожалуйста the and for with that this what how why when where which
-can could should would please help about from have has are was were does did not you your my me
+am an as at be by do he if in is it me my no of on or so to up us we
+can could should would please help about from have has are was were does did not you your
+she they them him her his its our their mine yours ours hers theirs who whom whose these those
+but nor yet than then into onto over under through between before after without while since until
 """.split())  # noqa: SIM905 — easier to read than a list
+
+# A longer stop word can still be part of a name. Single letters are absent from _STOP.
+_SHORT_WORDS = {word for word in _STOP if len(word) <= 2} | {
+    "а", "б", "в", "ж", "и", "к", "о", "с", "у", "я", "a", "i", "аж", "де", "ка",
+}
 
 
 def folded(text: str) -> str:
@@ -32,11 +45,74 @@ def _stem(word: str) -> str:
 def _meaning(text: str) -> list[str]:
     """Words that may carry meaning, as they were written."""
     return [word for word in re.findall(r"\w+", folded(text))
-            if len(word) > 2 and word.casefold() not in _STOP]
+            if len(word) >= 2 and word.casefold() not in _STOP]
+
+
+# Keep this vocabulary local to recall. Politeness, quantities and durations can still
+# be important when checking whether a later fact replaces an older one.
+_COMMON = re.compile(
+    r"работа(?:ть|ет|ют|ешь|ем|л[аои]?)|провер(?:ь|ить|яй|ьте|ка|ку|яет)|состав(?:ь|ьте|ить)|"
+    r"мож(?:ешь|ете)|получа(?:ется|лось)|помо(?:чь|жет)|написать|напиши|хотел[аи]?|текст[ауеы]?|"
+    r"недел[яюеиь]|час(?:а|ов)?|минут[аыу]?|день|дня|дней|месяц(?:а|ев)?|год[ау]?|лет|"
+    r"один|одн[аоу]|дв[ае]|дважды|три|четыре|пять|шесть|семь|восемь|девять|десять|"
+    r"спасибо|привет|продолжай|пока|здравствуй(?:те)?|нуж(?:ен|на|ны)|"
+    r"(?:хорош|плох|больш|маленьк|нов|стар|отличн|прекрасн|замечательн|великолепн|интересн|"
+    r"классн|огромн|лучши?|худши?)"
+    r"(?:ий|ый|ая|ое|ее|ие|ые|ую|ей|ой|ых|их|ого|его|им|ым|ом|ем|ому|ему|ыми|ими|о|а|и|ы|е)?|"
+    r"лучше|хуже|супер|здорово|круто|молодец|понял[аи]?|понятно|ясно|класс|чудесно|превосходно|"
+    r"неплохо|умница|молодцы|прелестно|благодарю|потрясающе|"
+    r"good|better|best|bad|worse|worst|great|perfect|excellent|awesome|amazing|nice|wonderful|"
+    r"cool|brilliant|fantastic|superb|terrific|lovely|impressive|incredible|fine|clever|"
+    r"new(?:er|est)?|old(?:er|est)?|big(?:ger|gest)?|larg(?:e|er|est)|small(?:er|est)?|"
+    r"works?|working|check|write|make|give|tell|show|explain|text|want|like|need|thanks?|hello|"
+    r"one|two|three|four|five|six|seven|eight|nine|ten|days?|weeks?|months?|years?|hours?|minutes?"
+)
+
+
+def recall_terms(text: str) -> list[str]:
+    # Keep the full spelling for compound names. Stemming before splitting
+    # would lose the final letters of the second part.
+    terms: dict[str, None] = {}
+    previous = ""
+    end = 0
+    text = folded(text).casefold()
+    for match in re.finditer(r"\w+\+\+|\w+#|[^\W_]+", text):
+        word = match[0]
+        if word in _SHORT_WORDS:
+            previous = ""
+            continue
+        useful = word not in _STOP and not _COMMON.fullmatch(word)
+        if useful and len(word) >= 2 and not word.isdecimal():
+            terms[word] = None
+        if (previous and re.fullmatch(r"[\s._‐‑–—-]+", text[end:match.start()])
+                and len(previous + word) >= 3 and (previous + word).isalnum()
+                and not (previous + word).isdecimal()):
+            terms[previous + word] = None
+        previous = word
+        end = match.end()
+        if len(terms) >= _STEMS:
+            break
+    return list(terms)[:_STEMS]
+
+
+def recall_query(word: str) -> str:
+    """FTS treats dots, hyphens and spaces alike. Only the last part can change its ending."""
+    query = search_for(_stem(word))
+    if word.isalnum() and 3 <= len(word) <= 48:
+        for i in range(1, len(word)):
+            first, last = word[:i], word[i:]
+            if first in _SHORT_WORDS or last in _SHORT_WORDS:
+                continue
+            if len(last) == 3 and last[-1] in _VOWELS + "йь":
+                endings = (*_VOWELS, "й", "ь", "ем", "ом", "ей", "ой", "ев", "ям", "ях", "ями")
+                query += "".join(f' OR "{first} {last[:2]}{ending}"' for ending in endings)
+            else:
+                query += f' OR "{first} {_stem(last)}"' + ("*" if len(last) >= 3 else "")
+    return query
 
 
 def stems(text: str) -> list[str]:
-    """Beginnings of the words that carry meaning. Endings change in Russian, beginnings hardly do."""
+    """Meaningful words. Two-character terms stay whole, longer words can match by prefix."""
     return list(dict.fromkeys(_stem(word.casefold()) for word in _meaning(text)))[:_STEMS]
 
 
@@ -47,6 +123,10 @@ def _is_short_name(stem: str) -> bool:
 def search_for(stem: str) -> str:
     """What full-text search looks for. A word like «Аня» has nothing left without its ending, so its
     forms are listed: «ан*» would also be every analysis."""
+    if stem.endswith(("++", "#")):
+        return f'"{stem.rstrip("+#")}"'
+    if len(stem) == 2:
+        return f'"{stem}"'
     forms = [f'"{stem[:2]}{ending}"' for ending in (*_VOWELS, "ей", "ой")] if _is_short_name(stem) else []
     return " OR ".join([f'"{stem}"*', *forms])
 

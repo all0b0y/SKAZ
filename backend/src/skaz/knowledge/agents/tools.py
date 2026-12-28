@@ -25,10 +25,12 @@ import hmac
 import json
 import logging
 import secrets
+import threading
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
+from functools import cached_property
 from typing import Annotated, Any, Literal, Protocol, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
@@ -36,14 +38,15 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from ..answer_blocks import canvas
 from ..answer_blocks import registry as answer_blocks
 from ..index.recovery import alternatives
-from ..index.search import FragmentHit, SearchResults, SnippetPart, search
+from ..index.search import FragmentHit, SearchOrder, SearchResults, SnippetPart, search
 from ..index.source_queries import ranking_version
 from ..library.layout import STUDY_KINDS
 from ..markdown.page import PAGE_KINDS
 from ..markdown.source import MATERIAL_KINDS, MaterialKind
 from ..markdown.text import format_timestamp, name_key
+from ..permissions.waits import tool_timeout
 from ..service import KnowledgeService
-from ..sources.guard.visibility import UNREADABLE, ExclusionsUnreadable, excluded_segs
+from ..sources.guard.visibility import UNREADABLE, ExclusionsUnreadable, excluded_segs, read_excluded
 from ..sources.material_search import agent_titles
 from ..store.database import MAX_DB_INT
 from ..store.records import FolderRecord, FragmentRecord, MaterialRecord, PageRecord
@@ -90,14 +93,17 @@ class _Args(BaseModel):
 
 # Binding IDs and transport UUIDs are never material IDs. Query and pattern remain literal user text.
 _MaterialId = Annotated[str, StringConstraints(min_length=5, max_length=120, pattern=r"^mat-[A-Za-z0-9_-]+$")]
+_Marker = Annotated[str, StringConstraints(min_length=1, max_length=128)]
+_Offset = Annotated[int, Field(ge=0, le=1_000_000)] | _Marker
+_OFFSET = Field(default=0, description="Pass next_offset unchanged, or give a zero-based row number.")
 _FolderRef = Field(default=None, min_length=1, max_length=300,
-                   description="Folder id or exact folder name (see skaz_list_folders).")
+                   description="Folder id or exact folder name.")
 
 
 class WikiIndexArgs(_Args):
     kind: WikiPageKind | None = Field(default=None, description="Only pages of this kind.")
     folder: str | None = _FolderRef
-    offset: int = Field(default=0, ge=0, le=1_000_000, description="Skip this many pages (pagination).")
+    offset: _Offset = _OFFSET
     limit: int = Field(default=50, ge=1, le=100, description="Pages per call.")
 
 
@@ -105,8 +111,9 @@ class ReadPageArgs(_Args):
     page_id: str | None = Field(default=None, min_length=1, max_length=120, description="Page id.")
     title: str | None = Field(default=None, min_length=1, max_length=300,
                               description="Exact page title or alias, when the id is unknown.")
-    from_entry: int = Field(default=0, ge=0, le=100_000,
-                            description="Continue from this entry index (from next_from_entry).")
+    from_entry: Annotated[int, Field(ge=0, le=100_000)] | _Marker = Field(
+        default=0, description="Pass next_from_entry unchanged, or give a zero-based entry number.",
+    )
 
     @model_validator(mode="after")
     def _one_reference(self) -> ReadPageArgs:
@@ -195,7 +202,7 @@ class GrepArgs(_TopicArgs):
     kinds: list[SearchKind] | None = Field(default=None, max_length=12)
     exclude_material_ids: list[_MaterialId] = Field(default_factory=list, max_length=3000)
     limit: int = Field(default=8, ge=1, le=30)
-    cursor: str | None = Field(default=None, min_length=1, max_length=400,
+    cursor: str | None = Field(default=None, min_length=1, max_length=1024,
                                description="Pass next_cursor from the previous grep to continue.")
 
 
@@ -203,7 +210,7 @@ class NeighborsArgs(_Args):
     page_id: str = Field(
         min_length=1, max_length=120, description="Wiki page id (from skaz_wiki_index or skaz_search)."
     )
-    offset: int = Field(default=0, ge=0, le=1_000_000)
+    offset: _Offset = _OFFSET
     limit: int = Field(default=20, ge=1, le=50)
 
 
@@ -248,12 +255,12 @@ class ListMaterialsArgs(_Args):
     kind: MaterialKind | None = Field(default=None, description="Only materials of this kind.")
     recent: int | None = Field(default=None, ge=1, le=100,
                                description="Only the N most recently added materials.")
-    offset: int = Field(default=0, ge=0, le=1_000_000)
+    offset: _Offset = _OFFSET
     limit: int = Field(default=50, ge=1, le=100)
 
 
 class ListFoldersArgs(_Args):
-    pass
+    offset: _Offset = _OFFSET
 
 
 class RecentSpeechArgs(_PassageArgs):
@@ -283,6 +290,7 @@ class ToolContext:
 
     run_id: str
     engine: EngineId | None = None
+    message_id: str | None = None
 
 
 #: N7-4: a chat's source scope for one library tool call — (tool, args, context) → (a refusal, or a
@@ -316,7 +324,7 @@ def _allowed(item_id: str) -> bool:
     return scope is None or scope.allows(item_id)
 
 
-#: An interactive tool (it may wait for the user): runs on the event loop, never on a timer of SKAZ.
+#: Interactive tools run on the event loop. Human waits pause their deadline.
 AsyncHandler = Callable[[ToolContext | None, Any], Awaitable[dict[str, Any]]]
 
 
@@ -342,7 +350,7 @@ class SkazTool:
     def interactive(self) -> bool:
         return self.run is not None
 
-    @property
+    @cached_property
     def input_schema(self) -> dict[str, Any]:
         return input_schema(self.args)
 
@@ -359,6 +367,12 @@ def input_schema(model: type[BaseModel]) -> dict[str, Any]:
     definitions = raw.pop("$defs", {})
     # Nested models (the wiki tools' blocks and changes) are inlined: some agents refuse ``$ref``.
     cleaned: dict[str, Any] = _clean(_inline(raw, definitions, ()))
+    for field in cleaned.get("properties", {}).values():
+        # Some agents show a field's description but not its bounds, and learn them from a refusal.
+        limit = field.get("maximum")
+        about = field.get("description", "")
+        if limit is not None and limit <= 10_000 and str(limit) not in about:
+            field["description"] = f"{about} At most {limit}.".strip()
     return cleaned
 
 
@@ -385,7 +399,11 @@ def _clean(node: Any) -> Any:
     options = node.get("anyOf")
     if isinstance(options, list):
         concrete = [option for option in options if option != {"type": "null"}]
-        if len(concrete) == 1 and len(concrete) < len(options):
+        # JSON Schema applies length constraints only to strings, bounds only to numbers.
+        if [item.get("type") for item in options] == ["integer", "string"]:
+            node = {**options[0], **options[1], **node, "type": ["integer", "string"]}
+            node.pop("anyOf")
+        elif len(concrete) == 1 and len(concrete) < len(options):
             merged = {key: value for key, value in node.items() if key != "anyOf"}
             merged.update(concrete[0])
             node = merged
@@ -407,6 +425,10 @@ def _clean(node: Any) -> Any:
 
 def render(tool: str, payload: Mapping[str, Any], *, web: bool = False) -> str:
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if tool in {"skaz_read_file", "skaz_mcp_list", "skaz_mcp_call"}:
+        # Escape a potential fence in JSON, preserving every character after decoding.
+        body = (body.replace("<", r"\u003c").replace("\x85", r"\u0085")
+                .replace("\u2028", r"\u2028").replace("\u2029", r"\u2029"))
     if tool in {"skaz_mcp_list", "skaz_mcp_call"}:
         return connected_app_block(f"skaz tool {tool}", body)
     return untrusted_block(f"skaz tool {tool}", body, web=web)
@@ -426,7 +448,7 @@ def _fit(tool: str, payload: dict[str, Any], key: str, items: Sequence[dict[str,
         cost = size(json.dumps(item, ensure_ascii=False, separators=(",", ":"))) + 1
         if cost > budget:
             if not chosen and "text" in item:  # a single huge item: cut its text rather than return nothing
-                chosen.append(_cut_text(item, budget))
+                chosen.append(_cut_text(item, budget, tail=newest_first))
             break
         budget -= cost
         chosen.append(item)
@@ -435,7 +457,7 @@ def _fit(tool: str, payload: dict[str, Any], key: str, items: Sequence[dict[str,
     return chosen, len(chosen) < len(items)
 
 
-def _cut_text(item: dict[str, Any], budget: int) -> dict[str, Any]:
+def _cut_text(item: dict[str, Any], budget: int, *, tail: bool = False) -> dict[str, Any]:
     # Reserve the marker and metadata, then count serialized bytes including JSON escaping.
     text = str(item["text"])
     head = {**item, "text": _TRUNCATED, "text_truncated": True}
@@ -443,12 +465,14 @@ def _cut_text(item: dict[str, Any], budget: int) -> dict[str, Any]:
     low, high = 0, min(len(text), max(0, available))
     while low < high:
         mid = (low + high + 1) // 2
-        if size(json.dumps(text[:mid], ensure_ascii=False)) - 2 <= available:
+        if size(json.dumps(text[-mid:] if tail else text[:mid], ensure_ascii=False)) - 2 <= available:
             low = mid
         else:
             high = mid - 1
     if not low:
         raise ToolInputError("Insufficient space for the requested passage.")
+    if tail:
+        return {**head, "text": text[-low:], "start_char": len(text) - low, "end_char": len(text)}
     return {**head, "text": text[:low] + _TRUNCATED}
 
 
@@ -497,7 +521,7 @@ def _folder(kb: KnowledgeService, reference: str | None) -> FolderRecord | None:
     for folder in kb.folders():
         if (allowed is None or folder.id in allowed) and name_key(folder.name) == key:
             return folder
-    raise ToolInputError("Folder not found. Use skaz_list_folders to see folder ids and names.")
+    raise ToolInputError("Folder not found. Omit folder to search the available sources.")
 
 
 def _material(kb: KnowledgeService, material_id: str) -> MaterialRecord:
@@ -554,6 +578,19 @@ class _Hidden:
         self._known: dict[str, frozenset[int] | None] = {}
         self.unreadable = False
 
+    def check_lists(self, where: str, values: list[str]) -> None:
+        """Grep must announce unavailable sources even before reaching them in scan order."""
+        root = self.kb.require().root
+        with self.kb.db.read() as db:
+            rows = db.execute(f"SELECT m.id,m.rel_dir FROM materials m WHERE 1{where}", values).fetchall()
+        for mid, directory in rows:
+            try:
+                self._known[mid] = read_excluded(root / directory)
+            except ExclusionsUnreadable:
+                self._known[mid] = None
+                self.unreadable = True
+                break
+
     def __call__(self, material_id: str, seg: int) -> bool:
         if material_id not in self._known:
             try:
@@ -595,41 +632,80 @@ def _material_brief(record: MaterialRecord, folders: Mapping[str, str]) -> dict[
 # Handlers that list items fit them to the tool's output limit themselves.
 
 
+def _page_key(kb: KnowledgeService, args: _Args, order: object = None) -> str:
+    scope = SOURCE_FILTER.get()
+    selection = args.model_dump(exclude={"offset", "from_entry", "limit", "cursor", "topic"})
+    with kb.db.read() as conn:
+        library = conn.execute("SELECT (SELECT library_id FROM library_state)").fetchone()[0]
+    return json.dumps([type(args).__name__, library, selection, order,
+                       sorted(scope.only) if scope and scope.only is not None else None,
+                       sorted(scope.excluded) if scope else None])
+
+
+def _marker(key: str, row: int, char: int = 0) -> str:
+    position = f"{row}.{char}"
+    tag = hmac.new(_SEARCH_CURSOR_KEY, f"{key}:{position}".encode(), hashlib.sha256).hexdigest()[:24]
+    return f"{position}.{tag}"
+
+
+def _position(key: str, offset: int | str) -> tuple[int, int]:
+    if isinstance(offset, int):
+        return offset, 0
+    parts = offset.split(".")
+    if len(parts) == 3 and offset.isascii() and parts[0].isdigit() and parts[1].isdigit():
+        row, char = map(int, parts[:2])
+        if hmac.compare_digest(_marker(key, row, char), offset):
+            return row, char
+    raise ToolInputError("The list, selection or continuation changed. Restart without the marker.")
+
+
 def _wiki_index(kb: KnowledgeService, args: WikiIndexArgs) -> dict[str, Any]:
     folder = _folder(kb, args.folder)
     pages = [page for page in kb.page_repo.list_all(kind=args.kind, folder_id=folder.id if folder else None)
              if _allowed(page.id) and page.kind not in STUDY_KINDS]
-    window = pages[args.offset: args.offset + args.limit]
+    key = _page_key(kb, args, [p.id for p in pages])
+    offset, _ = _position(key, args.offset)
+    window = pages[offset:offset + args.limit]
+    summaries = kb.page_repo.summaries([p.id for p in window], _SUMMARY_CHARS)
     items = []
     for page in window:
-        blocks = kb.page_repo.blocks(page.id)
         items.append({
             "id": page.id, "kind": page.kind, "title": page.title, "original": page.original,
             "aliases": list(page.aliases), "folders": list(page.folders),
-            "summary": _clip(blocks[0].text, _SUMMARY_CHARS) if blocks else "",
+            "summary": _clip(summaries[page.id], _SUMMARY_CHARS),
         })
-    payload: dict[str, Any] = {"total": len(pages), "offset": args.offset}
+    payload: dict[str, Any] = {"total": len(pages), "offset": offset}
     chosen, cut = _fit("skaz_wiki_index", payload, "pages", items, DEFAULT_MAX_OUTPUT_BYTES)
-    following = args.offset + len(chosen)
+    following = offset + len(chosen)
     payload.update(pages=chosen, has_more=following < len(pages) or cut,
-                   next_offset=following if following < len(pages) else None)
+                   next_offset=_marker(key, following) if following < len(pages) else None)
     return payload
 
 
 def _read_page(kb: KnowledgeService, args: ReadPageArgs) -> dict[str, Any]:
-    page = _page(kb, args)
+    try:
+        page = _page(kb, args)
+    except ToolInputError:
+        if isinstance(args.from_entry, str):
+            raise ToolInputError("Page unavailable. Restart without the marker.") from None
+        raise
     blocks = kb.page_repo.blocks(page.id)
-    keys = {(cite.material_id, cite.seg) for block in blocks for cite in block.citations}
+    key = _page_key(kb, args, (page.id, page.title, [
+        (block.block_id, block.hash, hashlib.sha256(block.text.encode()).hexdigest()) for block in blocks
+    ]))
+    offset, start = _position(key, args.from_entry)
+    keys = {(cite.material_id, cite.seg) for block in blocks for cite in block.citations
+            if _allowed(cite.material_id)}
     fragments = kb.material_repo.fragment_map(keys)
     hidden = _Hidden(kb)
-    entries = []
-    for index, block in enumerate(blocks[args.from_entry:], start=args.from_entry):
+    entries: list[dict[str, Any]] = []
+    for index, block in enumerate(blocks[offset:], start=offset):
         cites = []
         for cite in block.citations:
             found = fragments.get((cite.material_id, cite.seg))
             item: dict[str, Any] = {"ref": f"{cite.material_id}:seg-{cite.seg}",
                                     "available": found is not None}
-            if hidden(cite.material_id, cite.seg):
+            if not _allowed(cite.material_id) or hidden(cite.material_id, cite.seg):
                 item["excluded"] = True  # the quote is text of an excluded fragment
             elif cite.quote:
                 item["quote"] = cite.quote
@@ -643,16 +719,26 @@ def _read_page(kb: KnowledgeService, args: ReadPageArgs) -> dict[str, Any]:
             cites.append(item)
         entries.append({"index": index, "id": block.block_id, "section": block.section, "kind": block.kind,
                         "owner": block.owner, "text": block.text, "cites": cites})
+    if start:
+        entries[0].update(text=entries[0]["text"][start:], start_char=start)
     payload: dict[str, Any] = {
         "page": {"id": page.id, "kind": page.kind, "title": page.title, "original": page.original,
                  "aliases": list(page.aliases), "folders": list(page.folders), "language": page.language,
-                 "sources": list(page.sources)},
+                 "sources": [key for key in page.sources if _allowed(key)]},
         "entry_count": len(blocks),
     }
     chosen, cut = _fit("skaz_read_page", payload, "entries", entries, DEFAULT_MAX_OUTPUT_BYTES)
-    following = args.from_entry + len(chosen)
+    following, char = offset + len(chosen), 0
+    if chosen and chosen[0].get("text_truncated"):
+        # Prefer a word boundary. A single unbroken token can still span several calls.
+        text = chosen[0]["text"].removesuffix(_TRUNCATED)
+        boundary = max(text.rfind(" "), text.rfind("\n"), text.rfind("\t")) + 1
+        if boundary >= len(text) // 2 and boundary:
+            text = text[:boundary]
+        following, char, cut = offset, start + len(text), True
+        chosen[0].update(text=text, start_char=start, end_char=char)
     payload.update(entries=chosen, has_more=cut,
-                   next_from_entry=following if cut else None)
+                   next_from_entry=_marker(key, following, char) if cut else None)
     return payload
 
 
@@ -682,8 +768,19 @@ def _search_offsets(key: str, cursor: str | None) -> dict[str, int]:
 
 
 def _search_page(args: SearchArgs, key: str, offsets: dict[str, int],
-                 sections: dict[str, list[dict[str, Any]]], route: str) -> dict[str, Any]:
+                 sections: dict[str, list[dict[str, Any]]], route: str,
+                 material_ids: list[str], ranked: SearchOrder) -> dict[str, Any]:
     """Share the byte budget round-robin. Only advance each stream by rows actually returned."""
+    def checkpoint(counts: dict[str, int]) -> str:
+        # Filesystem exclusions may change without a database write. Never apply a row
+        # offset to a different visible prefix, including the merged titles view.
+        prefix = (material_ids[:counts["materials"]], ranked.fragments[:counts["fragments"]],
+                  ranked.pages[:counts["pages"]], ranked.blocks[:counts["blocks"]])
+        tag = hmac.new(_SEARCH_CURSOR_KEY, json.dumps(prefix).encode(), hashlib.sha256).hexdigest()[:16]
+        return f"{route}-{tag}"
+
+    if args.cursor and args.cursor.partition(".")[0] != checkpoint(offsets):
+        raise ToolInputError("Search results changed. Restart without cursor.")
     selected: dict[str, list[dict[str, Any]]] = {k: [] for k in sections}
     payload: dict[str, Any] = {"query": args.query, **selected}
     if args.format != "titles":
@@ -716,7 +813,8 @@ def _search_page(args: SearchArgs, key: str, offsets: dict[str, int],
     if more and not count:
         raise ToolInputError("One search hit exceeds the output size limit. Try format=titles.")
     following = {k: offsets[k] + len(rows) for k, rows in selected.items()}
-    cursor = route + "." + _search_cursor(key + route, following) if more else None
+    stamp = checkpoint(following) if more else ""
+    cursor = stamp + "." + _search_cursor(key + stamp, following) if more else None
     payload.update(has_more=more, next_cursor=cursor)
     return payload
 
@@ -755,8 +853,6 @@ def _dated_hits(kb: KnowledgeService, name: str, result: dict[str, Any]) -> dict
 
 
 def _search(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
-    if args.material_id is not None:
-        _material(kb, args.material_id)
     return _dated_hits(kb, "skaz_search", _search_hits(kb, args))
 
 
@@ -770,8 +866,6 @@ def scoped_search(kb: KnowledgeService, args: SearchArgs, scope: SourceFilter | 
 
 
 def _search_hits(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
-    target = _folder(kb, args.folder)
-    folder = target.id if target else None
     scope = SOURCE_FILTER.get()
     only = scope.only if scope else None
     excluded = set(args.exclude_material_ids)
@@ -779,10 +873,15 @@ def _search_hits(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
         excluded.update(scope.excluded)
     # The cursor carries positions, never permissions. Re-evaluate access on every request.
     ranking = ranking_version()
-    key = json.dumps([ranking, args.model_dump(exclude={"cursor", "limit", "topic"}), folder,
-                      sorted(only) if only is not None else None, sorted(excluded)])
-    previous, _, position = (args.cursor or "").partition(".")
-    offsets = _search_offsets(key + previous, position if args.cursor else None)
+    key = _page_key(kb, args, ranking)
+    stamp, _, position = (args.cursor or "").partition(".")
+    previous = stamp.partition("-")[0]
+    offsets = _search_offsets(key + stamp, position if args.cursor else None)
+    ranked = SearchOrder()
+    if args.material_id is not None:
+        _material(kb, args.material_id)
+    target = _folder(kb, args.folder)
+    folder = target.id if target else None
     grouped = args.format == "titles"
     # For grouped titles, merging two distinct prefixes of N rows gives at least the first
     # N unique sources (or all remaining sources). No skipped snippets need to be loaded.
@@ -793,12 +892,15 @@ def _search_hits(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
         # Do not apply a continuation to another spelling, or to a newly exact match.
         route = hmac.new(_SEARCH_CURSOR_KEY, f"{method}:{query}".encode(), hashlib.sha256).hexdigest()[:16]
         changed = previous and previous != route
+        nonlocal ranked
+        ranked = SearchOrder()
         results = search(kb.db, query, limit=take, kinds=args.kinds, material=args.material_id,
                          folder=folder, hidden=hidden, evidence=True, only=only, excluded=excluded,
                          ranking=ranking,
                          fragment_offset=0 if changed else offsets["fragments"],
                          block_offset=0 if changed else offsets["blocks"],
-                         page_offset=0 if grouped or changed else offsets["pages"], titles_only=grouped)
+                         page_offset=0 if grouped or changed else offsets["pages"], titles_only=grouped,
+                         order=None if grouped else ranked)
         if results.degraded:
             raise ToolInputError(
                 "The search index could not be read. Try again; this was not an empty search."
@@ -828,7 +930,7 @@ def _search_hits(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
             for section in sections.values():
                 for row in section:
                     row.update(match_method=method, matched_query=results.query)
-        page = _search_page(args, key, offsets, sections, route)
+        page = _search_page(args, key, offsets, sections, route, material_ids, ranked)
         if hidden.unreadable:
             # Report an incomplete lookup without exposing a restricted id or title.
             page["incomplete"] = True
@@ -848,10 +950,13 @@ def _search_hits(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
         for block in results.blocks:
             by_page.setdefault(block.page_id, {"id": block.page_id, "title": block.page_title,
                                                "kind": block.page_kind})
+        material_ids = list(by_material)
+        ranked.pages = list(by_page)
         return project({
             "materials": list(by_material.values())[offsets["materials"]:], "fragments": [],
             "pages": list(by_page.values())[offsets["pages"]:], "blocks": [],
         })
+    material_ids = [item["id"] for item in materials]
     full = args.format == "full"
     fragments = [
         {**_excerpt(hit), "material_id": hit.material_id, "material_title": hit.material_title,
@@ -997,17 +1102,19 @@ def _list_materials(kb: KnowledgeService, args: ListMaterialsArgs) -> dict[str, 
                if _allowed(record.id)]  # newest first; only what the chat's sources allow (Q1 n78 L-2)
     if args.recent is not None:
         records = records[: args.recent]
+    key = _page_key(kb, args, [record.id for record in records])
+    offset, _ = _position(key, args.offset)
     names = _folder_names(kb)
-    window = [_material_brief(record, names) for record in records[args.offset: args.offset + args.limit]]
-    payload: dict[str, Any] = {"total": len(records), "offset": args.offset}
+    window = [_material_brief(record, names) for record in records[offset:offset + args.limit]]
+    payload: dict[str, Any] = {"total": len(records), "offset": offset}
     chosen, cut = _fit("skaz_list_materials", payload, "materials", window, DEFAULT_MAX_OUTPUT_BYTES)
-    following = args.offset + len(chosen)
+    following = offset + len(chosen)
     payload.update(materials=chosen, has_more=following < len(records) or cut,
-                   next_offset=following if following < len(records) else None)
+                   next_offset=_marker(key, following) if following < len(records) else None)
     return _dated_hits(kb, "skaz_list_materials", payload)
 
 
-def _list_folders(kb: KnowledgeService, _args: ListFoldersArgs) -> dict[str, Any]:
+def _list_folders(kb: KnowledgeService, args: ListFoldersArgs) -> dict[str, Any]:
     scope = SOURCE_FILTER.get()
     if scope is None:
         folders = [{"id": f.id, "name": f.name, "system": f.system, "materials": f.material_count}
@@ -1016,9 +1123,12 @@ def _list_folders(kb: KnowledgeService, _args: ListFoldersArgs) -> dict[str, Any
         allowed_ids, counts = _allowed_folders(kb, scope)
         folders = [{"id": f.id, "name": f.name, "system": f.system, "materials": counts.get(f.id, 0)}
                    for f in kb.folders() if f.id in allowed_ids]
+    key = _page_key(kb, args, [f["id"] for f in folders])
+    offset, _ = _position(key, args.offset)
     payload: dict[str, Any] = {}
-    chosen, cut = _fit("skaz_list_folders", payload, "folders", folders, DEFAULT_MAX_OUTPUT_BYTES)
-    payload.update(folders=chosen, has_more=cut)
+    chosen, cut = _fit("skaz_list_folders", payload, "folders", folders[offset:], DEFAULT_MAX_OUTPUT_BYTES)
+    payload.update(folders=chosen, has_more=cut,
+                   next_offset=_marker(key, offset + len(chosen)) if cut else None)
     return payload
 
 
@@ -1035,18 +1145,15 @@ def _recent_speech(kb: KnowledgeService, args: RecentSpeechArgs) -> dict[str, An
     if record.kind not in TIMED_KINDS:
         raise ToolInputError("This material is not a recording or video; use skaz_read_material.")
     excluded = _excluded(kb, record.id)
-    fragments = [f for f in kb.material_repo.fragments(record.id)
-                 if f.start_ms is not None and f.seg not in excluded]
+    until, selected = kb.material_repo.recent_speech(record.id, args.minutes, excluded)
     payload: dict[str, Any] = {"material": _head(kb, record),
                                "requested_minutes": args.minutes,
                                "still_recording": record.status == "recording"}
-    if not fragments:
+    if until is None:
         payload.update(fragments=[], transcribed_until_ms=None, has_more=False,
                        note="No speech has been transcribed yet.")
         return payload
-    until = max((f.end_ms if f.end_ms is not None else f.start_ms or 0) for f in fragments)
     since = max(0, until - args.minutes * 60_000)
-    selected = [f for f in fragments if (f.end_ms if f.end_ms is not None else f.start_ms or 0) > since]
     payload.update(
         transcribed_until_ms=until, transcribed_until=format_timestamp(until),
         window_from_ms=since, window_from=format_timestamp(since),
@@ -1055,7 +1162,7 @@ def _recent_speech(kb: KnowledgeService, args: RecentSpeechArgs) -> dict[str, An
     )
     chosen, cut = _fit("skaz_recent_speech", payload, "fragments", [_fragment(f) for f in selected],
                        MATERIAL_READ_MAX_OUTPUT_BYTES, newest_first=True)
-    payload.update(fragments=chosen, has_more=cut,
+    payload.update(fragments=chosen, has_more=cut or any(f.get("text_truncated") for f in chosen),
                    omitted_older_fragments=len(selected) - len(chosen))
     if chosen and chosen[0].get("start_ms") is not None:
         payload["covered_from"] = format_timestamp(int(chosen[0]["start_ms"]))
@@ -1150,7 +1257,7 @@ def _answer_blocks(_kb: KnowledgeService, args: AnswerBlocksArgs) -> dict[str, A
         "rules": list(BLOCK_RULES[:4]) if specs else [],
     }
     if canvas.KIND in wanted:
-        result["canvas"] = {**canvas.catalog(), "rules": list(CANVAS_RULES),
+        result["canvas"] = {**_shared_schemas(canvas.catalog()), "rules": list(CANVAS_RULES),
                             "example": canvas.fence(canvas.EXAMPLE)}
     if unknown:
         result["hint"] = ("Tables, charts, key numbers, comparisons and overviews are drawn as a canvas: "
@@ -1158,14 +1265,48 @@ def _answer_blocks(_kb: KnowledgeService, args: AnswerBlocksArgs) -> dict[str, A
     return result
 
 
+def _shared_schemas(found: dict[str, Any]) -> dict[str, Any]:
+    """Say a field schema that many components and shapes repeat once, under a name of its own."""
+    uses: dict[str, list[tuple[dict[str, Any], str]]] = {}
+
+    def visit(node: Any) -> None:
+        if isinstance(node, list):
+            for item in node:
+                visit(item)
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                if key == "properties" and isinstance(value, dict):
+                    for name, schema in value.items():
+                        uses.setdefault(json.dumps(schema, sort_keys=True), []).append((value, name))
+                visit(value)
+
+    visit([found["$defs"], found["components"]])
+    shared: dict[str, Any] = {}
+    for text, places in uses.items():
+        if len(places) < 3 or len(text) < 60:
+            continue
+        names = {name for _owner, name in places}
+        schema = json.loads(text)
+        types = "".join(str(option["type"]).capitalize() for option in schema.get("anyOf", ())
+                        if isinstance(option, dict) and "type" in option)
+        name = names.pop() if len(names) == 1 else types or "Field"
+        number = 1
+        while (unique := name if number == 1 else f"{name}{number}") in shared or unique in found["$defs"]:
+            number += 1
+        shared[unique] = schema
+        for owner, field in places:
+            owner[field] = {"$ref": f"#/$defs/{unique}"}
+    return {**found, "$defs": {**found["$defs"], **shared}}
+
+
 def block_catalog() -> dict[str, Any]:
     """The canvas components and the self_check schema in one piece, for the skill that explains them."""
     found: dict[str, Any] = canvas.catalog()
     specs, _unknown = answer_blocks.known(OFFERED_BLOCKS)
     return {
-        # The rules that come with it already show an example. The whole result stays below the
-        # 40 KB where some agents cut a tool result in the middle.
-        "canvas": {**found, "rules": list(CANVAS_RULES)},
+        # The rules that come with it already show an example. The whole result, wrapped and escaped
+        # by the agent, stays below the 40 KB where some agents cut a tool result in the middle.
+        "canvas": {**_shared_schemas(found), "rules": list(CANVAS_RULES)},
         "blocks": [{"name": spec.name, "schema": input_schema(spec.schema),
                     "example": answer_blocks.example_fence(spec)} for spec in specs],
         "block_rules": list(BLOCK_RULES[:4]),
@@ -1283,6 +1424,7 @@ TOOLS: tuple[SkazTool, ...] = (
         "architecture/mechanism drawings, local Sliders/Choices/Toggles and pure calc/format/when bindings) "
         "or the self_check block schema, with "
         "streaming rules and an example. "
+        "The visuals skill already includes this catalog. If you have not read visuals, "
         "MUST call before the first ```skaz-canvas or ```skaz-block of a chat — never guess fields. "
         "Do NOT call for plain prose, code, greetings, or short answers.",
         AnswerBlocksArgs, _answer_blocks, own_data=True, max_output_bytes=60_000,
@@ -1300,10 +1442,13 @@ class ToolRegistry:
             raise ValueError("SKAZ tool names must be unique and start with skaz_")
         self.kb = kb
         self._tools = {tool.name: tool for tool in tools}
+        self._specs = {tool.name: tool.spec() for tool in tools}
         self.library_reads = LibraryReads()
         self.research = ResearchMemory()
         #: N7-4: what a chat's sources allow its library tools to give (``permissions.source_scope``).
         self.scope: ScopeHook | None = None
+        self.check_result: Callable[[ToolContext, object], Awaitable[bool]] | None = None
+        self.current_message: Callable[[str], str | None] | None = None
         self.count_context: Callable[[str, ContextKind, int], Awaitable[None]] | None = None
 
     @property
@@ -1316,6 +1461,7 @@ class ToolRegistry:
             if tool.name in self._tools or not tool.name.startswith("skaz_"):
                 raise ValueError("SKAZ tool names must be unique and start with skaz_")
             self._tools[tool.name] = tool
+            self._specs[tool.name] = tool.spec()
 
     def get(self, name: str) -> SkazTool | None:
         return self._tools.get(name)
@@ -1326,10 +1472,15 @@ class ToolRegistry:
             unknown = set(names) - set(self._tools)
             if unknown:
                 raise ValueError(f"Unknown SKAZ tools: {', '.join(sorted(unknown))}")
-        return tuple(tool.spec() for tool in self._tools.values() if names is None or tool.name in names)
+        return tuple(spec for name, spec in self._specs.items() if names is None or name in names)
 
     async def call(self, name: str, arguments: Any, context: ToolContext | None = None, *,
                    active: Callable[[], bool] | None = None) -> ToolOutcome:
+        if context is not None and self.current_message is not None:
+            message = self.current_message(context.run_id)
+            if context.message_id is not None and context.message_id != message:
+                return ToolOutcome("Library access ended for this message.", is_error=True)
+            context = replace(context, message_id=message)
         tool = self._tools.get(name)
         if tool is None:
             return ToolOutcome(f"Unknown tool {name[:80]!r}.", is_error=True)
@@ -1356,6 +1507,8 @@ class ToolRegistry:
             outcome = await self._status(book or Notebook(), args, scope, active)
             if context and book and not self.research.current(context.run_id, book):
                 return unavailable
+            if self.check_result and context and not await self.check_result(context, scope):
+                return unavailable
             return unavailable if active is not None and not active() else outcome
         ordinal = 0
         if context is not None and name in LIBRARY_READS:
@@ -1363,7 +1516,7 @@ class ToolRegistry:
             # attempts enter the shared budget. An empty result, failure or cancellation never refunds it.
             if active is not None and not active():
                 return unavailable
-            reserved = await self.library_reads.reserve(context.run_id)
+            reserved = await self.library_reads.reserve(context)
             if reserved is None or (active is not None and not active()):
                 return unavailable
             if reserved == 0:
@@ -1381,13 +1534,15 @@ class ToolRegistry:
         if (ordinal or book or kind) and expired():
             return unavailable
         if ordinal == MAX_LIBRARY_READS and outcome.is_error:
-            return ToolOutcome(f"{outcome.text} {READ_LIMIT_NOTE}", is_error=True)
+            outcome = ToolOutcome(f"{outcome.text} {READ_LIMIT_NOTE}", is_error=True)
         # Both dynamic Codex tools and MCP return this final, narrowed and size-checked text.
         if self.count_context and context and kind and not outcome.is_error:
             await self.count_context(context.run_id, kind, len(outcome.text))
             if expired():  # dispatch or scope may change during the accounting write
                 return unavailable
-        return outcome
+        if self.check_result and context and not await self.check_result(context, scope):
+            return unavailable
+        return unavailable if expired() else outcome
 
     async def _status(self, book: Notebook, args: ResearchStatusArgs,
                       scope: SourceFilter | None, active: Callable[[], bool] | None) -> ToolOutcome:
@@ -1422,13 +1577,19 @@ class ToolRegistry:
                        book: Notebook | None = None, active: Callable[[], bool] | None = None) -> ToolOutcome:
         if tool.run is not None:
             return await self._interactive(tool, args, context, narrow, book, active)
-        assert tool.handler is not None
+        stopped = threading.Event()
+
+        def run() -> dict[str, Any]:
+            assert tool.handler is not None
+            if tool.name in {"skaz_search", "skaz_grep"}:
+                with self.kb.db.search_reader(stopped):
+                    return tool.handler(self.kb, args)
+            return tool.handler(self.kb, args)
+
         token = SOURCE_FILTER.set(getattr(narrow, "scope", None))
         try:
             async with asyncio.timeout(tool.timeout_s):
-                # Reads only; abandoning a slow read on timeout is harmless. The thread gets the
-                # context with ``SOURCE_FILTER`` (``asyncio.to_thread`` copies it).
-                payload = await asyncio.to_thread(tool.handler, self.kb, args)
+                payload = await asyncio.to_thread(run)
         except ToolInputError as error:
             return ToolOutcome(str(error), is_error=True)
         except TimeoutError as error:
@@ -1438,6 +1599,7 @@ class ToolRegistry:
             log.error("Tool %s failed: %s", tool.name, type(error).__name__)
             return ToolOutcome("The library could not be read right now.", is_error=True)
         finally:
+            stopped.set()
             SOURCE_FILTER.reset(token)
         if narrow is not None:
             narrowed = narrow(payload)
@@ -1470,10 +1632,12 @@ class ToolRegistry:
     async def _interactive(tool: SkazTool, args: Any, context: ToolContext | None,
                            narrow: ResultNarrowing | None = None, book: Notebook | None = None,
                            active: Callable[[], bool] | None = None) -> ToolOutcome:
-        """A wiki change or a question: waits for the user (no SKAZ timeout); SKAZ's own JSON, not data."""
+        """Human waits pause this call's deadline. Disk writes drain before cancellation escapes."""
         assert tool.run is not None
+        token = SOURCE_FILTER.set(getattr(narrow, "scope", None))
         try:
-            payload = await tool.run(context, args)
+            async with tool_timeout(tool.timeout_s):
+                payload = await tool.run(context, args)
             if narrow is not None:
                 narrowed = narrow(payload)
                 if isinstance(narrowed, str):
@@ -1481,11 +1645,16 @@ class ToolRegistry:
                 payload = narrowed
         except ToolInputError as error:
             return ToolOutcome(str(error), is_error=True)
+        except TimeoutError:
+            return ToolOutcome("The tool timed out. Check whether the action finished before retrying.",
+                               is_error=True)
         except asyncio.CancelledError:
             raise
         except Exception as error:
             log.error("Tool %s failed: %s", tool.name, type(error).__name__)
             return ToolOutcome("SKAZ could not do this right now.", is_error=True)
+        finally:
+            SOURCE_FILTER.reset(token)
         text = (render(tool.name, payload, web=not tool.user_file)
                 if tool.untrusted_result and payload.get("status") == "ok" else
                 json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
@@ -1504,6 +1673,8 @@ def _expected(tool: SkazTool, error: ValidationError) -> str:
     if not any(item["type"] in ("missing", "extra_forbidden") or item["type"].endswith("_type")
                for item in error.errors()):
         return ""
+    if tool.args is ListFoldersArgs:
+        return "\nPass {} or just offset (a row number or the previous next_offset)."
     schema = json.dumps(tool.input_schema, ensure_ascii=False, separators=(",", ":"))
     return f"\nCall {tool.name} again with arguments in this format: {schema}"
 

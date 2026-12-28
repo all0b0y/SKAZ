@@ -376,3 +376,52 @@ async def test_notes_http_and_settings_contract(kb_app: Any, kb_client: httpx.As
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=kb_app),
                                  base_url="http://127.0.0.1:8765") as client:
         assert (await client.post(f"/kb/materials/{material}/notes")).status_code == 401
+
+
+@pytest.mark.parametrize("stop", ["failure", "budget"])
+async def test_retry_or_continue_of_refresh_still_updates_notes(kb: KnowledgeService, stop: str) -> None:
+    from .ingest_support import wait_finished
+    from .wiki_support import (
+        LECTURE_CONCEPTS,
+        LECTURE_NOTES,
+        RECOGNITION,
+        correction,
+        corrections,
+        ingest_done,
+        settle_wiki,
+        wired,
+    )
+
+    change = corrections(correction(1, "беспорядка", "без порядка"))
+    wiki = ScriptedWiki(notes=[LECTURE_NOTES], concepts=[LECTURE_CONCEPTS], answers={RECOGNITION: [change]})
+    ingest, service = wired(kb, wiki)
+    mid = add_material(kb, "WR6", "Lecture")
+    try:
+        await ingest_done(ingest, mid)
+        await settle_wiki(service, ingest)
+        note = kb.pages(kind="note")[0]
+        ingest.update_settings(write_notes_automatically=False)
+        if stop == "budget":
+            kb.settings.set(WIKI_BUDGET, 50_000)
+            wiki.queues[prompts.NOTES_SCHEMA_TITLE] = [LECTURE_NOTES + " " * 50_000]
+        else:
+            wiki.queues[prompts.NOTES_SCHEMA_TITLE] = ["broken"] * 6
+        _, entries = service.corrections.corrections(mid)
+        change_result = await service.change_correction(entries[0].id, "accept")
+        assert change_result.job is not None
+        stopped = await wait_finished(ingest, change_result.job.id)
+        assert stopped.state == ("failed" if stop == "failure" else "paused"), stopped.error
+        assert "мера беспорядка" not in (kb.library_root / note.rel_path).read_text()
+        kb.settings.set(WIKI_BUDGET, 2_000_000)
+        wiki.queues[prompts.NOTES_SCHEMA_TITLE] = [LECTURE_NOTES.replace("беспорядка", "без порядка")]
+        wiki.queues[prompts.CONCEPTS_SCHEMA_TITLE] = [LECTURE_CONCEPTS.replace("беспорядка", "без порядка")]
+        again = await ingest.request_from_user(mid)
+        record = await wait_finished(ingest, again.id)
+        await settle_wiki(service, ingest)
+        assert record.state == "done", record.error
+        assert record.kind == "refresh"
+        assert "мера без порядка" in (kb.library_root / note.rel_path).read_text()
+        assert not ingest.settings().write_notes_automatically
+    finally:
+        await service.close()
+        await ingest.close()

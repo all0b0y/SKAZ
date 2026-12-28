@@ -26,6 +26,7 @@ from . import (
     card_ranges,
     chat_archive,
     chat_branches,
+    chat_context,
     chat_context_parts,
     chat_history,
     chat_memory,
@@ -40,6 +41,7 @@ from . import (
     graph_delta,
     ingest,
     library_access,
+    library_search,
     lookup,
     maintenance,
     material_activity,
@@ -57,6 +59,7 @@ from . import (
     study_shelf,
     web_search,
     wiki2,
+    wiki_choices,
     wiki_connections,
     wiki_execution,
     wiki_history,
@@ -112,6 +115,9 @@ MODULES: tuple[SchemaModule, ...] = (
     material_changes,
     chat_history,
     chat_memory,
+    wiki_choices,
+    library_search,
+    chat_context,
 )
 
 _VERSIONS_SQL = """
@@ -129,6 +135,7 @@ def applied_versions(connection: sqlite3.Connection) -> dict[str, int]:
 
 def apply_schemas(connection: sqlite3.Connection, modules: Sequence[SchemaModule] = MODULES) -> None:
     """Bring every module to its version. Caller commits; DDL errors propagate."""
+    library_search.register(connection)
     names = [module.NAME for module in modules]
     if len(set(names)) != len(names):
         raise SchemaError("Schema module names must be unique.")

@@ -289,7 +289,11 @@ function compile(expr: string): { ast: Node; vars: Array<string> } | undefined {
   try {
     const parsed = parse(expr)
     const entry = { ast: parsed.ast, vars: [...parsed.vars] }
-    if (AST_CACHE.size < 256) {AST_CACHE.set(expr, entry)}
+    if (AST_CACHE.size >= 256) {
+      const oldest = AST_CACHE.keys().next()
+      if (!oldest.done) {AST_CACHE.delete(oldest.value)}
+    }
+    AST_CACHE.set(expr, entry)
     return entry
   } catch {
     return undefined

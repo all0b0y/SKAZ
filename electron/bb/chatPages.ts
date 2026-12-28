@@ -1,10 +1,13 @@
+import { createHash } from 'node:crypto';
 import type { BbChatCursor } from '../../frontend/src/api/bbChat';
+import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import type { KbFailure, KbMessage } from '../../frontend/src/api/kb/types.gen';
 import type { BbChatSdk, ChatSdkTimeline } from './chatSdk';
-import { adjacentTurnRows, assistantTurnSequences, chatFailure, leadingAssistantTurn } from './chatTimeline';
+import { adjacentTurnRows, assistantTurnSequences, chatFailure, flattened, leadingAssistantTurn, selectedTimelineRows } from './chatTimeline';
 import { record } from './capabilityValues';
 
 const MAX_ADJACENT_PAGES = 6;
+const ROW_LIMIT = 1500;
 type ThreadArea = BbChatSdk['threads'];
 
 export function nativeTimeline(threads: Pick<ThreadArea, 'timeline'>, threadId: string, before?: BbChatCursor): Promise<ChatSdkTimeline> {
@@ -17,21 +20,71 @@ export function earlierCursor(current: BbChatCursor, older: BbChatCursor | null,
   return !visited.has(JSON.stringify(older));
 }
 
+// SDK cursors address whole segments. A single segment can contain more
+// than a page of work. Its boundary must survive new rows at the tail.
+const rowKey = (id: unknown) => createHash('sha256').update(String(id)).digest('hex');
+
+async function boundedPage(threads: Pick<ThreadArea, 'timeline'>, threadId: string, before?: BbChatCursor) {
+  const native = before?.native === undefined ? before : before.native ?? undefined;
+  const page = await nativeTimeline(threads, threadId, native);
+  const rows = flattened(page.rows, Number.MAX_SAFE_INTEGER, undefined, threadId);
+  const end = before?.native === undefined ? rows.length : rows.findIndex(row =>
+    row.sourceSeqStart === before.anchorSeq && rowKey(row.id) === before.anchorId);
+  if (end < 0) {throw new Error('The chat history changed while reading this page.');}
+  if (end === rows.length && end <= ROW_LIMIT) {return {...page, size: end, splitTurn:undefined};}
+
+  let start = Math.max(0, end - ROW_LIMIT);
+  const selected = new Set<typeof rows[number]>();
+  const turn = rows[start]?.turnId;
+  let splitTurn: string | undefined;
+  const first = rows[start];
+  if (start && typeof turn === 'string' &&
+    (first?.role !== 'user' || (typeof first.text === 'string' && planChangeNote(first.text)))) {
+    // Repeat the owning question on the split page. The usual merge by id
+    // removes this overlap when the earlier steps arrive.
+    for (let i = start - 1; i >= 0; i--) {
+      const row = rows[i];
+      if (!row || (row.turnId && row.turnId !== turn)) {break;}
+      if (row.role === 'user' && row.initiator === 'user' && typeof row.text === 'string' && !planChangeNote(row.text)) {
+        selected.add(row);
+        splitTurn = turn;
+        start++;
+        break;
+      }
+    }
+  }
+  for (const row of rows.slice(start, end)) {selected.add(row);}
+  const edge = rows[start];
+  let olderCursor: BbChatCursor | null = page.timelinePage.olderCursor;
+  if (start && edge) {
+    if (typeof edge.sourceSeqStart !== 'number' || !Number.isSafeInteger(edge.sourceSeqStart)) {
+      throw new Error('Invalid chat page boundary.');
+    }
+    olderCursor = {anchorSeq:edge.sourceSeqStart, anchorId:rowKey(edge.id),
+      native:native ? {anchorSeq:native.anchorSeq, anchorId:native.anchorId} : null};
+  }
+  return {...page, rows:selectedTimelineRows(page.rows, selected), size:selected.size, splitTurn,
+    timelinePage:{olderCursor}};
+}
+
 /** Recover the beginning of the leading assistant turn without reading unrelated history. */
 export async function readBbChatPage(threads: Pick<ThreadArea, 'timeline'>, threadId: string, before?: BbChatCursor) {
-  const page = await nativeTimeline(threads, threadId, before);
-  const turn = leadingAssistantTurn(page.rows, threadId);
+  const { size, splitTurn, ...page } = await boundedPage(threads, threadId, before);
+  const turn = splitTurn ?? leadingAssistantTurn(page.rows, threadId);
   let cursor: BbChatCursor | null = page.timelinePage.olderCursor;
-  if (!turn || !cursor || before) { return { ...page, beforePartialTurnId: cursor ? turn : undefined }; }
+  if (!turn || !cursor || before || cursor.native !== undefined) { return { ...page, beforePartialTurnId: cursor ? turn : undefined }; }
   const batches: Array<Array<unknown>> = [page.rows];
+  let remaining = ROW_LIMIT - size;
   const visited = new Set<string>();
   let resume: BbChatCursor | null = cursor;
   let mixedPage = false;
   for (let count = 0; count < MAX_ADJACENT_PAGES; count += 1) {
     visited.add(JSON.stringify(cursor));
-    const previous: ChatSdkTimeline | null = await nativeTimeline(threads, threadId, cursor).catch(() => null);
+    const previous: ChatSdkTimeline | null = await boundedPage(threads, threadId, cursor).catch(() => null);
     if (!previous) { break; }
     const adjacent = adjacentTurnRows(previous.rows, threadId, turn);
+    if (adjacent.rows.length > remaining) {break;}
+    remaining -= adjacent.rows.length;
     batches.push(adjacent.rows);
     const older: BbChatCursor | null = previous.timelinePage.olderCursor;
     mixedPage ||= adjacent.hasUnconsumedRows;
@@ -39,7 +92,7 @@ export async function readBbChatPage(threads: Pick<ThreadArea, 'timeline'>, thre
     if (adjacent.reachesStart || !older) {
       return { ...page, timelinePage: { olderCursor: resume }, rows: batches.reverse().flat(), beforePartialTurnId: undefined };
     }
-    if (!earlierCursor(cursor, older, visited)) { break; }
+    if (!earlierCursor(cursor, older, visited) || older.native !== undefined) { break; }
     cursor = older;
   }
   return { ...page, timelinePage: { olderCursor: resume }, rows: batches.reverse().flat(), beforePartialTurnId: turn };

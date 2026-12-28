@@ -8,19 +8,26 @@ import sqlite3
 from dataclasses import dataclass, replace
 from typing import cast
 
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from ..agents.engine import EngineId
+from ..api.schemas_chats import KbDiscussFinding
+from ..chats.context import StudyReader
+from ..chats.material_cache import MaterialCache
 from ..chats.model import Chat
 from ..chats.store import ChatRepository
 from ..errors import NotFound
-from ..explore.discuss import discuss_badge, discuss_state
+from ..explore.discuss import discuss_badge, discuss_badges, discuss_state
 from ..explore.topic_rules import live_topic
 from ..ids import utc_now
-from ..permissions.search_rules import ChatRules, SearchRulesStore
+from ..ingest.protocols import TextLayer
+from ..permissions.search_rules import ChatRules, FocusMode, SearchRulesStore
 from ..permissions.source_scope import SourceScope, scope_of
 from ..service import KnowledgeService
+from ..store.schema.bb_chat_bindings import save_snapshot
 from .bb_adoptions import BbAdoption, active_library_id, pending_adoption
+from .bb_answer_stamps import AnswerStamps
+from .bb_delivery import Deliveries
 from .bb_models import (
     FIXED_SCOPES,
     BbBind,
@@ -46,10 +53,14 @@ WITH RECURSIVE leaves(ancestor, leaf) AS (
     SELECT k.parent_chat_id, a.leaf FROM bb_chat_continuations k JOIN leaves a ON a.ancestor = k.chat_id
 )
 SELECT b.*, c.title, c.title_auto, c.model, c.effort, c.recording_material_id, k.parent_chat_id,
-       k.expected_parent_scope_revision, k.continuation_version, k.include_history, l.leaf
+       k.expected_parent_scope_revision, k.continuation_version, k.include_history, l.leaf,
+       p.library_id AS parent_library, p.scope AS parent_scope, p.scope_generation AS parent_generation,
+       r.rules AS parent_rules
 FROM bb_chat_bindings b JOIN chat_threads c ON c.id = b.chat_id
 LEFT JOIN bb_chat_continuations k ON k.chat_id = b.chat_id
 LEFT JOIN leaves l ON l.ancestor = b.chat_id
+LEFT JOIN bb_chat_bindings p ON p.chat_id = k.parent_chat_id
+LEFT JOIN chat_search_rules r ON r.chat_id = p.chat_id
 """
 
 
@@ -61,11 +72,80 @@ class BbBindingConflict(Exception):
         self.code = code
 
 
+class SourceSnapshot(BaseModel, frozen=True):
+    """The finite set behind a restricted grant."""
+
+    mode: FocusMode
+    selected: bool
+    ids: frozenset[str]
+    excluded: frozenset[str]
+    folders: frozenset[str] | None
+    study_pages: frozenset[str]
+
+    def covers(self, old: SourceSnapshot, connection: sqlite3.Connection) -> bool:
+        if ((self.mode != old.mode and self.mode != "library" and old.mode != "agent")
+                or (self.selected and not old.selected)):
+            return False
+        # Absence from the grant is a revocation only while the source still exists.
+        missing = old.ids - self.ids
+        if missing and connection.execute(
+            "SELECT 1 FROM json_each(?) WHERE value IN (SELECT id FROM materials) "
+            "OR value IN (SELECT id FROM pages) LIMIT 1",
+            (json.dumps(list(missing)),),
+        ).fetchone():
+            return False
+        if self.folders is None or (missing and not self.ids and not self.folders):
+            return True  # A deleted single recording also loses its enclosing folder.
+        if old.folders is None:
+            return False
+        removed = old.folders - self.folders
+        return not removed or connection.execute(
+            "SELECT 1 FROM folders WHERE id IN (SELECT value FROM json_each(?)) LIMIT 1",
+            (json.dumps(list(removed)),),
+        ).fetchone() is None
+
+    def scope(self) -> SourceScope:
+        return SourceScope(self.ids, self.excluded, self.folders, self.study_pages)
+
+
 @dataclass(frozen=True)
 class ResolvedBinding:
     binding: BbBinding
     sources: SourceScope | None
     grant_revision: str
+    snapshot: SourceSnapshot | None
+    generation: str
+
+    def snapshot_key(self, connection: sqlite3.Connection) -> str | None:
+        if self.snapshot is None:
+            return None
+        return save_snapshot(connection, {**self.snapshot.model_dump(mode="json"),
+                                          "generation": self.generation})
+
+    def at_grant(self, connection: sqlite3.Connection, row: sqlite3.Row) -> ResolvedBinding | None:
+        """Recheck the whole original grant. Never return a larger set to its tools."""
+        if self.binding.archived_at_ms is not None:
+            return None
+        if row["source_snapshot"] is None:
+            return self if row["scope_revision"] == self.grant_revision else None
+        generation, _, digest = row["source_snapshot"].rpartition(":")
+        if generation != self.generation:
+            return None
+        saved = connection.execute("SELECT data FROM bb_source_snapshots WHERE digest=?",
+                                   (digest,)).fetchone()
+        if saved is None:
+            return None
+        try:
+            old = SourceSnapshot.model_validate_json(saved[0])
+        except ValidationError:
+            return None
+        if self.snapshot is not None:
+            if not self.snapshot.covers(old, connection):
+                return None
+            # Study pages may be visible by citation outside the plain source selection.
+            old = old.model_copy(update={"ids": old.ids & self.snapshot.ids,
+                                         "excluded": old.excluded | self.snapshot.excluded})
+        return replace(self, sources=old.scope(), snapshot=old, grant_revision=row["scope_revision"])
 
 
 def _thread(row: sqlite3.Row) -> BbThread:
@@ -89,9 +169,33 @@ def _revision(row: sqlite3.Row, rules: ChatRules, sources: SourceScope | None) -
     return hashlib.sha256(json.dumps(data, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
+def _public(library: str, generation: str, rules: ChatRules) -> str:
+    # Preserve the original public value for unrestricted chats.
+    data = (library, generation, rules.library_sources, rules.sources_since, None, None, None)
+    return hashlib.sha256(json.dumps(data, separators=(",", ":")).encode()).hexdigest()
+
+
+def _parent_revision(row: sqlite3.Row, rules: ChatRules) -> str | None:
+    """Old links included the expanded library. Only translate an unchanged inherited selection."""
+    stored: str | None = row["expected_parent_scope_revision"]
+    if not stored or row["parent_library"] != row["library_id"] or row["scope"] != row["parent_scope"]:
+        return stored
+    parent = ChatRules.from_json(json.loads(row["parent_rules"])) if row["parent_rules"] else ChatRules()
+    if (parent.library_sources != rules.library_sources
+            or (parent.sources_since and rules.sources_since and parent.sources_since > rules.sources_since)):
+        return stored
+    return _public(row["parent_library"], row["parent_generation"], parent)
+
+
 class BbChatBindings:
     def __init__(self, kb: KnowledgeService) -> None:
         self.kb = kb
+        self.materials = MaterialCache()
+        self.deliveries = Deliveries()
+        self.study: StudyReader | None = None
+        self.text_layer: TextLayer | None = None
+        self.catalogs: dict[str, tuple[int, str]] = {}
+        self.answer_stamps = AnswerStamps()
         self.rules = SearchRulesStore(kb.db, kb.settings)
 
     def _library(self) -> str:
@@ -118,7 +222,8 @@ class BbChatBindings:
             raise BbBindingConflict("BB_SCOPE_REFERENCE_MISSING")
         return found
 
-    def _source_ids(self, scope: BindingScope, chat_id: str) -> tuple[frozenset[str], frozenset[str]] | None:
+    def _source_ids(self, scope: BindingScope, chat_id: str, *,
+                    existing: bool = False) -> tuple[frozenset[str], frozenset[str]] | None:
         if scope.kind == "all" or scope.kind == "explore":
             return None
         if scope.kind == "topic":
@@ -126,6 +231,8 @@ class BbChatBindings:
             return None
         if scope.kind == "session" or scope.kind == "material":
             material = self.kb.material_repo.get(scope.material_id)
+            if material is None and existing:
+                return frozenset(), frozenset()
             if material is None or (scope.kind == "session" and material.kind != "recording"):
                 raise BbBindingConflict("BB_SCOPE_REFERENCE_MISSING")
             return frozenset({material.id}), frozenset({material.folder_id})
@@ -138,6 +245,8 @@ class BbChatBindings:
                 return frozenset(), frozenset()
             return frozenset({material.id}), frozenset({material.folder_id})
         if self.kb.folder_repo.get(scope.folder_id) is None:
+            if existing:
+                return frozenset(), frozenset()
             raise BbBindingConflict("BB_SCOPE_REFERENCE_MISSING")
         ids = frozenset([
             *(item.id for item in self.kb.materials(folder_id=scope.folder_id)),
@@ -147,7 +256,7 @@ class BbChatBindings:
 
     def sources(self, scope: BindingScope, chat_id: str, rules: ChatRules) -> SourceScope | None:
         base = scope_of(rules)
-        selected = self._source_ids(scope, chat_id)
+        selected = self._source_ids(scope, chat_id, existing=True)
         if selected is None:
             return base
         ids, folders = selected
@@ -157,10 +266,26 @@ class BbChatBindings:
             ids &= base.only
         return SourceScope(ids, base.excluded if base is not None else frozenset(), folders)
 
+    def _snapshot(self, rules: ChatRules, sources: SourceScope) -> SourceSnapshot:
+        # A selection may contain folder ids or ids which are not in the library yet.
+        # Only existing, accessible sources can become part of this turn.
+        with self.kb.db.read() as connection:
+            ids = frozenset(r[0] for r in connection.execute(
+                "SELECT id FROM material_access UNION ALL SELECT id FROM pages"
+            ) if sources.allows(r[0]))
+            study_pages = frozenset(r[0] for r in connection.execute(
+                "SELECT id FROM pages WHERE kind IN ('deck', 'test')"
+            ))
+        return SourceSnapshot(mode=rules.mode,
+                              selected=rules.sources_only, ids=ids,
+                              excluded=sources.excluded,
+                              folders=sources.folders, study_pages=study_pages)
+
     def _resolve(self, row: sqlite3.Row, *, require_access: bool,
-                 allow_archived: bool = False) -> ResolvedBinding:
+                 allow_archived: bool = False, rules: ChatRules | None = None,
+                 badges: dict[str, KbDiscussFinding] | None = None) -> ResolvedBinding:
         scope = _SCOPE.validate_json(row["scope"])
-        rules = self.rules.chat(row["chat_id"])
+        rules = rules or self.rules.chat(row["chat_id"])
         sources = scope_of(rules)
         if require_access:
             if row["archived_at_ms"] is not None and not allow_archived:
@@ -168,7 +293,7 @@ class BbChatBindings:
             if row["library_id"] != self._library():
                 raise BbBindingConflict("BB_LIBRARY_MISMATCH")
             sources = self.sources(scope, row["chat_id"], rules)
-        revision = _revision(row, rules, scope_of(rules))
+        revision = _public(row["library_id"], row["scope_generation"], rules)
         recording_id = row["recording_material_id"]
         if (scope.kind != "session" and scope.kind != "material") or recording_id != scope.material_id:
             recording_id = None
@@ -178,12 +303,15 @@ class BbChatBindings:
                          model=row["model"], effort=row["effort"],
                          continuation_leaf_id=row["leaf"],
                          continuation=row["parent_chat_id"] is not None, parent_chat_id=row["parent_chat_id"],
-                         expected_parent_scope_revision=row["expected_parent_scope_revision"],
+                         expected_parent_scope_revision=_parent_revision(row, rules),
                          continuation_version=row["continuation_version"],
                          include_history=bool(row["include_history"]),
-                         discuss_finding=discuss_badge(self.kb.db, self.finding_owner(row["chat_id"]))
+                         discuss_finding=(badges.get(row["chat_id"]) if badges is not None else
+                                          discuss_badge(self.kb.db, self.finding_owner(row["chat_id"])))
                          if scope.kind == "finding" else None, recording_material_id=recording_id)
-        return ResolvedBinding(view, sources, _revision(row, rules, sources))
+        snapshot = self._snapshot(rules, sources) if require_access and sources is not None else None
+        grant = _revision(row, rules, sources) if require_access else revision
+        return ResolvedBinding(view, sources, grant, snapshot, row["scope_generation"])
 
     @staticmethod
     def row(connection: sqlite3.Connection, chat_id: str) -> sqlite3.Row:
@@ -214,7 +342,19 @@ class BbChatBindings:
         with self.kb.db.read() as connection:
             where = "" if include_archived else " WHERE b.archived_at_ms IS NULL"
             rows = connection.execute(_SELECT + where + " ORDER BY c.updated_at DESC, b.chat_id").fetchall()
-            return [self._resolve(row, require_access=False).binding for row in rows]
+            rules = self.rules.batch(connection, [r["chat_id"] for r in rows])
+            parents = {r["chat_id"]: r["parent_chat_id"] for r in rows if r["parent_chat_id"]}
+            owners: dict[str, str] = {}
+            for row in rows:
+                if json.loads(row["scope"])["kind"] == "finding":
+                    owner = row["chat_id"]
+                    while owner in parents:
+                        owner = parents[owner]
+                    owners[row["chat_id"]] = owner
+            found = discuss_badges(self.kb.db, list(set(owners.values())))
+            badges = {chat: found[owner] for chat, owner in owners.items() if owner in found}
+            return [self._resolve(row, require_access=False, rules=rules[row["chat_id"]],
+                                  badges=badges).binding for row in rows]
 
     def adoption(self, chat_id: str) -> BbAdoption:
         library_id = self._library()
@@ -244,7 +384,9 @@ class BbChatBindings:
                 if (actual.scope != request.scope or actual.continuation != request.continuation
                         or (request.continuation and (
                             actual.parent_chat_id != request.parent_chat_id
-                            or actual.expected_parent_scope_revision != request.expected_parent_scope_revision
+                            or request.expected_parent_scope_revision not in (
+                                actual.expected_parent_scope_revision,
+                                present["expected_parent_scope_revision"])
                             or actual.include_history != request.include_history
                             or actual.continuation_version != request.continuation_version))):
                     raise BbBindingConflict("BB_BINDING_MISMATCH")

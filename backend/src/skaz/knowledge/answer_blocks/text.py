@@ -22,7 +22,8 @@ def _strings(node: Any, skip: frozenset[str] = frozenset({"id", "kind"})) -> lis
     if isinstance(node, list):
         return [text for item in node for text in _strings(item, skip)]
     if isinstance(node, dict):
-        return [text for key, value in node.items() if key not in skip for text in _strings(value, skip)]
+        return [text for key, value in node.items() if key not in skip and not key.endswith("_id")
+                for text in _strings(value, skip)]
     return []
 
 
@@ -41,6 +42,8 @@ def block_plain(part: BlockPart) -> str:
     if data is not None and part.kind == canvas.KIND:
         block = _readable(data)
         return "\n" + canvas.plain(block) + "\n" if isinstance(block, canvas.KbCanvasBlock) else ""
+    if part.kind == "self_check" and isinstance(data, dict):
+        data.pop("why", None)
     return "\n" + "\n".join(_strings(data)) + "\n" if data is not None else ""
 
 

@@ -199,7 +199,9 @@ class KbCitation(BaseModel):
     #: The verbatim quote the claim rests on; highlight it rather than the whole fragment.
     quote: str | None = None
     #: Matching the excerpt and supporting the claim are independent checks.
-    quote_status: Literal["matched", "short", "mismatch", "missing", "unavailable"] | None = Field(
+    quote_status: Literal[
+        "matched", "short", "mismatch", "missing", "unavailable", "out_of_focus",
+    ] | None = Field(
         default=None, exclude_if=lambda x: x is None,
     )
     claim_status: Literal["unverified", "supported", "contradicted"] | None = Field(

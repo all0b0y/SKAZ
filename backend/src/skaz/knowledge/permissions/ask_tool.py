@@ -26,7 +26,7 @@ from pydantic import Field
 from ...native_io import disk_call
 from ..agents.engine import EngineId
 from ..agents.tools import SkazTool, ToolContext, ToolInputError, _Args
-from .questions import MAX_OPTIONS, QuestionBroker, Reply
+from .questions import MAX_OPTIONS, QuestionBroker, QuestionInvalid, Reply
 from .store import QuestionOption, RunRef
 
 ASK_TOOL = "skaz_ask_user"
@@ -67,11 +67,14 @@ def ask_tool(questions: QuestionBroker, runs: Callable[[str], RunRef | None],
             raise ToolInputError("recommended_index points past the options.")
         options = [QuestionOption(option.label, option.description, index == args.recommended_index)
                    for index, option in enumerate(args.options)]
-        reply = await study(ref, args.question, options) if bb and study else None
-        if reply is None:
-            reply = await questions.ask(ref, args.question, options, wait_s=BB_WAIT_S if bb else None)
-        elif reply.status == "timed_out":
-            return {"status": "timed_out", "message": "The test approval expired. No test was created."}
+        try:
+            reply = await study(ref, args.question, options) if bb and study else None
+            if reply is None:
+                reply = await questions.ask(ref, args.question, options, wait_s=BB_WAIT_S if bb else None)
+            elif reply.status == "timed_out":
+                return {"status": "timed_out", "message": "The test approval expired. No test was created."}
+        except QuestionInvalid as error:
+            raise ToolInputError(error.message) from error
         if reply.status == "timed_out":
             return {"status": "timed_out", "message": "End this turn now. Do not ask again. The question "
                     "stays in the chat and the user can answer in a new message."}

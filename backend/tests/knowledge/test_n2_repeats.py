@@ -217,11 +217,24 @@ async def test_re_adding_the_repeating_source_strengthens_once_not_twice(ready: 
     assert cites.count(case.textbook) == 1 and case.disorder().body.count("|Учебник · ") == 1
 
 
-async def test_re_adding_without_the_concept_takes_its_citation_off_the_statement(
+async def test_re_adding_without_the_concept_keeps_its_citation_until_the_quote_is_gone(
         ready: KnowledgeService) -> None:
     case = await _case(ready, p_yes=0.95)
     other = concepts(concept("Джоуль", None, [block("from_source", UNIT, cite(2, "измеряется в джоулях"))]))
     case.wiki.queues[ingest_prompts.NOTES_SCHEMA_TITLE].append(TEXTBOOK_NOTES)
+    case.wiki.queues[ingest_prompts.CONCEPTS_SCHEMA_TITLE].append(other)
+    await ingest_done(case.ingest, case.textbook)
+    await settle_wiki(case.service, case.ingest)
+    assert case.statements()[DISORDER] == {case.lecture, case.textbook}
+    assert case.disorder().body.count("|Учебник · ") == 1
+    page = ready.page_repo.get(case.page_id)
+    assert page is not None and case.textbook in page.sources
+
+    source = ready.require().read_material(case.textbook).source_path
+    # The original unit quote included "на кельвин", which the shorter cut did not replace.
+    source.write_text(source.read_text().replace("мера беспорядка", "параметр").replace(" на кельвин", ""))
+    case.wiki.queues[ingest_prompts.NOTES_SCHEMA_TITLE].append(
+        TEXTBOOK_NOTES.replace("мера беспорядка", "параметр").replace(" на кельвин", ""))
     case.wiki.queues[ingest_prompts.CONCEPTS_SCHEMA_TITLE].append(other)
     await ingest_done(case.ingest, case.textbook)
     await settle_wiki(case.service, case.ingest)

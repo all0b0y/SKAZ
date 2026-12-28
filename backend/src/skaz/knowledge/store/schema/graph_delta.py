@@ -2,8 +2,20 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 NAME = "graph_delta"
-VERSION = 1
+VERSION = 2
+
+
+def _reclassify(connection: sqlite3.Connection) -> None:
+    if not any(row[1] == "destination" for row in connection.execute("PRAGMA table_info(graph_refs)")):
+        connection.execute("ALTER TABLE graph_refs ADD COLUMN destination TEXT")
+    # Re-read blocks once: v1 discarded a text link when a navigation list came first.
+    connection.execute("INSERT OR IGNORE INTO graph_dirty SELECT id FROM pages")
+
+
+UPGRADES = {2: _reclassify}
 
 # Keep the last indexed spelling of a destination until refresh. Page writes are commonly a
 # DELETE followed by an INSERT. Cascading these rows would lose the old name on rename.
@@ -18,7 +30,7 @@ CREATE INDEX IF NOT EXISTS graph_name_title ON graph_names(title_key);
 -- Include unresolved links. A new, renamed or deleted page can make a title ambiguous or unique.
 CREATE TABLE IF NOT EXISTS graph_refs(
     source TEXT NOT NULL, target TEXT NOT NULL, title_key TEXT NOT NULL,
-    kind TEXT NOT NULL, block_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+    kind TEXT NOT NULL, block_id TEXT NOT NULL, ordinal INTEGER NOT NULL, destination TEXT,
     PRIMARY KEY(source, target, kind)
 );
 CREATE INDEX IF NOT EXISTS graph_ref_path ON graph_refs(target, source);

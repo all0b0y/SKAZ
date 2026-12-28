@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from itertools import zip_longest
 from uuid import uuid4
 
 from ...native_io import disk_call
@@ -42,28 +43,76 @@ MAX_CONCEPTS = 15
 MAX_CITES = 6
 
 Log = Callable[[str], Awaitable[None]]
+OverviewRow = tuple[str, str, PageRecord | None, list[Statement]]
+
+
+def _turns(pages: list[list[Statement]], chars: int) -> list[Statement]:
+    """Each page gets a turn before any gets two. Spread a partial turn over the whole list."""
+    kept: list[Statement] = []
+    for turn in zip_longest(*pages):
+        group = [item for item in turn if item is not None]
+        slots = min(len(group), MAX_STATEMENTS_PER_MATERIAL - len(kept))
+        for count in range(slots, 0, -1):
+            batch = [group[i * len(group) // count] for i in range(count)]
+            size = sum(len(item.text) for item in batch)
+            if size <= chars:
+                kept.extend(batch)
+                chars -= size
+                if count < len(group) or len(kept) == MAX_STATEMENTS_PER_MATERIAL:
+                    return kept
+                break
+        else:
+            break
+    return kept
+
+
+def _sample(evidence: dict[str, list[list[Statement]]],
+            journal: list[str] | None) -> dict[str, list[Statement]]:
+    """Give short materials what they need, then divide the remaining space equally."""
+    candidates = {mid: pages for mid, pages in evidence.items() if pages}
+
+    def demand(mid: str) -> int:
+        return sum(len(item.text) for item in _turns(candidates[mid], MAX_CHARS))
+
+    remaining = MAX_CHARS
+    shortened = 0
+    sampled: dict[str, list[Statement]] = {}
+    for index, mid in enumerate(sorted(candidates, key=demand)):
+        share = remaining // (len(candidates) - index)
+        kept = _turns(candidates[mid], share)
+        if not kept and share:
+            first = candidates[mid][0][0]
+            kept.append(replace(first, text=first.text[:share]))
+            shortened += 1
+        sampled[mid] = kept
+        remaining -= sum(len(item.text) for item in kept)
+    if shortened and journal is not None:
+        journal.append(f"Overview size limits: {shortened} statement(s) shortened.")
+    return sampled
 
 
 class FolderOverviews:
     def __init__(self, ctx: WikiContext) -> None:
         self.ctx = ctx
 
-    def _inputs(self, folder_id: str) -> list[tuple[str, str, PageRecord | None, list[Statement]]]:
+    def _inputs(self, folder_id: str, journal: list[str] | None = None) -> list[OverviewRow]:
         """(material id, title, its Notes page, statements) in the order the materials were added."""
         kb = self.ctx.kb
         materials = sorted(kb.materials(folder_id=folder_id), key=lambda record: record.created_at)
         by_id = {m.id: m for m in materials}
         notes: dict[str, PageRecord] = {}
-        evidence: dict[str, list[Statement]] = {m.id: [] for m in materials}
+        evidence: dict[str, list[list[Statement]]] = {m.id: [] for m in materials}
+        available = 0
         for page in kb.pages(kind="note"):
             if len(page.sources) != 1:
                 continue
             mid = page.sources[0]
             if mid in by_id and mid not in notes:
-                items = page_statements(kb, page.id, limit=MAX_STATEMENTS_PER_MATERIAL)
+                items = page_statements(kb, page.id)
                 if items:  # A personal note with no source statements is not the material's Notes.
                     notes[mid] = page
-                    evidence[mid] = items
+                    available += len(items)
+                    evidence[mid].append(items[:MAX_STATEMENTS_PER_MATERIAL])
 
         missing = by_id.keys() - notes.keys()
         if missing:
@@ -72,32 +121,25 @@ class FolderOverviews:
                 sources = missing.intersection(page.sources)
                 if not sources:
                     continue
+                on_page: dict[str, list[Statement]] = {}
                 for item in page_statements(kb, page.id):
                     # A shared concept can also cite other folders. A merged statement can
                     # support several materials, but each gets only its own citations.
                     for mid in sources.intersection(c.material_id for c in item.cites):
-                        cites = tuple(c for c in item.cites if c.material_id == mid)
-                        evidence[mid].append(replace(item, cites=cites, material_title=by_id[mid].title,
-                                                     folder_name=folder.name if folder else ""))
-                        if len(evidence[mid]) == MAX_STATEMENTS_PER_MATERIAL:
-                            missing.remove(mid)
-                            sources.remove(mid)
-                    if not sources:
-                        break
-                if not missing:
-                    break
+                        available += 1
+                        group = on_page.setdefault(mid, [])
+                        if len(group) < MAX_STATEMENTS_PER_MATERIAL:
+                            cites = tuple(c for c in item.cites if c.material_id == mid)
+                            group.append(replace(item, cites=cites, material_title=by_id[mid].title,
+                                                 folder_name=folder.name if folder else ""))
+                for mid, group in on_page.items():
+                    evidence[mid].append(group)
 
-        result = []
-        budget = MAX_CHARS
-        for material in materials:
-            statements: list[Statement] = []
-            for item in evidence[material.id]:
-                if budget < len(item.text):
-                    break
-                budget -= len(item.text)
-                statements.append(item)
-            result.append((material.id, material.title, notes.get(material.id), statements))
-        return result
+        sampled = _sample(evidence, journal)
+        omitted = available - sum(map(len, sampled.values()))
+        if journal is not None and omitted:
+            journal.append(f"Overview size limits: {omitted} of {available} cited statements left out.")
+        return [(m.id, m.title, notes.get(m.id), sampled.get(m.id, [])) for m in materials]
 
     async def write(self, folder_id: str, caller: AgentCaller, log: Log) -> str | None:
         kb = self.ctx.kb
@@ -106,7 +148,10 @@ class FolderOverviews:
         folder = await disk_call(kb.folder_repo.get, folder_id)
         if folder is None:
             return None
-        inputs = await disk_call(self._inputs, folder_id)
+        journal: list[str] = []
+        inputs = await disk_call(self._inputs, folder_id, journal)
+        for message in journal:
+            await log(message)
         numbered = [item for _id, _title, _note, statements in inputs for item in statements]
         if not numbered:
             await log(f"“{folder.name}” has no cited wiki statements yet. No overview was written.")
@@ -172,7 +217,7 @@ class FolderOverviews:
         return Block.create(CONCEPTS_ID, "connection", links)
 
     @staticmethod
-    def _materials_block(inputs: list[tuple[str, str, PageRecord | None, list[Statement]]]) -> Block:
+    def _materials_block(inputs: list[OverviewRow]) -> Block:
         items = []
         for number, (_material_id, title, note, _statements) in enumerate(inputs, start=1):
             link = f"[[{note.rel_path.removesuffix('.md')}|{title}]]" if note is not None else title

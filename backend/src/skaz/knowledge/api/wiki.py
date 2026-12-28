@@ -27,15 +27,24 @@ from .schemas_wiki2 import (
     KbBlockCreate,
     KbBlockUpdate,
     KbCompactGraph,
+    KbDeletedPage,
+    KbDeletedPages,
     KbGraph,
+    KbMergedPage,
+    KbPageChoice,
+    KbPageDecision,
     KbPageDeletePreview,
     KbPageFile,
     KbPageHistory,
     KbPageLinking,
+    KbPageMerge,
+    KbPageRecovery,
     KbPageRename,
     KbRecognitionSettings,
     KbRecognitionSettingsUpdate,
     KbRescanResult,
+    KbReviewPage,
+    KbReviewPages,
     KbSourceKept,
     KbWikiFile,
 )
@@ -229,6 +238,7 @@ async def rename_page(page_id: str, body: KbPageRename, wiki: WikiDep) -> KbPage
 def _delete_view(plan: PageDeletePlan) -> KbPageDeletePreview:
     return KbPageDeletePreview(
         page=KbPageRef(id=plan.page.id, kind=cast(PageKind, plan.page.kind), title=plan.page.title),
+        undo_id=plan.undo_id,
         linking_pages=[
             KbPageLinking(
                 page=KbPageRef(id=item.ref.id, kind=cast(PageKind, item.ref.kind), title=item.ref.title),
@@ -241,6 +251,40 @@ def _delete_view(plan: PageDeletePlan) -> KbPageDeletePreview:
         user_notes=plan.user_notes,
         sources=[KbSourceKept(id=material_id, title=title) for material_id, title in plan.sources],
     )
+
+
+@router.post("/pages/{page_id}/merge")
+async def merge_page(page_id: str, body: KbPageMerge, wiki: WikiDep) -> KbMergedPage:
+    return KbMergedPage(undo_id=await kb_call(wiki.merge_page, page_id, body.into_id))
+
+
+@router.post("/merges/{undo_id}/undo")
+async def undo_merge(undo_id: str, wiki: WikiDep) -> KbPageRecovery:
+    await kb_call(wiki.undo_merge, undo_id)
+    return KbPageRecovery(warnings=[])
+
+
+@router.get("/check")
+async def pages_to_check(wiki: WikiDep) -> KbReviewPages:
+    rows = await kb_call(wiki.pages_to_check)
+    return KbReviewPages(pages=[KbReviewPage.model_validate(row, from_attributes=True) for row in rows])
+
+
+@router.post("/check/{page_id}")
+async def choose_page(page_id: str, body: KbPageChoice, wiki: WikiDep) -> KbPageDecision:
+    key = await kb_call(wiki.check_page, page_id, body.choice, body.revision)
+    return KbPageDecision(undo_id=key)
+
+
+@router.get("/recently-deleted")
+async def recently_deleted(wiki: WikiDep) -> KbDeletedPages:
+    pages = await kb_call(wiki.deleted_pages)
+    return KbDeletedPages(pages=[KbDeletedPage(undo_id=p.undo_id, title=p.title) for p in pages])
+
+
+@router.post("/recently-deleted/{undo_id}/restore")
+async def bring_back(undo_id: str, wiki: WikiDep) -> KbPageRecovery:
+    return KbPageRecovery(warnings=await kb_call(wiki.bring_back, undo_id))
 
 
 @router.get("/pages/{page_id}/delete-preview")

@@ -40,6 +40,8 @@ class KbScienceLocation(BaseModel):
     url: str
     kind: Literal["tei", "arxiv_html", "open_page", "publisher"]
     open_access: bool
+    #: A catalogue can identify a PDF even when its URL has no file extension.
+    is_pdf: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class KbPaidAccess(BaseModel):
@@ -87,6 +89,8 @@ class KbScienceText(BaseModel):
     text: str
     source_url: str | None
     access: KbPaidAccess
+    #: The page advertised a PDF, even if its address was opaque. This is local reading context.
+    pdf_listed: bool = Field(default=False, exclude=True)
 
 
 class KbScienceEgress(BaseModel):

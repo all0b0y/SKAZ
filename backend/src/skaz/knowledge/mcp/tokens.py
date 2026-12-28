@@ -61,6 +61,17 @@ class McpTokens:
             for key in [key for key, grant in self._grants.items() if grant.scope.run_id == run_id]:
                 del self._grants[key]
 
+    def refresh_tools(self, token: str, scope: McpRunScope) -> bool:
+        """Only a live grant of the same run can change names. Keep deadline and call budget."""
+        with self._lock:
+            self._sweep()
+            grant = self._grants.get(self._digest(token))
+            if not grant or grant.scope.run_id != scope.run_id:
+                return False
+            if grant.scope != scope:
+                grant.scope = scope
+            return True
+
     def reset_run_calls(self, run_id: str) -> None:
         with self._lock:
             for grant in self._grants.values():

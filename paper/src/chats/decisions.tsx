@@ -1,24 +1,37 @@
 import { KIND } from './reference'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import type { PaperQuestion } from '../../../electron/paperContract'
 import { BB_HISTORY_RANGE } from '../../../frontend/src/api/bbChat'
 import { bbAssistantMessageId } from '../../../frontend/src/api/bbCanvas'
 import { Icon, invalidate, mark, report, toast, useData, useIncrementalData } from '../core'
 import type {
   BbCapabilityRequest, BbCapabilityResponse, BbChatMessage, BbNativeAnswer, BbNativeInteraction, BbProductInteraction, BbResolvedApproval,
-  BbSetupCard, BbTestPlan, KbTestPlan,
+  BbSetupCard, BbTestPlan, KbTestPlan, BbProductPage,
 } from '../types'
 import { capability } from './model'
 import { useChangeNotice } from './undo'
 import { WikiChange, wikiTitle, wikiVerb } from './WikiChange'
+import { WebRules } from './WebRules'
 import { ru } from './workLabels'
 import type { FollowUp } from './question'
 import { TestPlan, planWords, readyPlan } from '../study/TestPlan'
+import { openLibrary } from '../shared/library'
 
 export type Decisions = {
   native: ReadonlyArray<BbNativeInteraction>
   resolved: ReadonlyArray<BbResolvedApproval>
   product: ReadonlyArray<BbProductInteraction>
+}
+
+/** Free text is an answer only when there is exactly one unambiguous recipient. */
+function textQuestion(decisions: Decisions) {
+  if (decisions.native.length) {return}
+  const pending = decisions.product.filter(item => item.status === 'pending')
+  const item = pending[0]
+  if (pending.length !== 1 || item?.kind !== 'question' || item.originChatId || item.late !== false ||
+    item.purpose === 'study_consent' || item.id.startsWith('q-study-') || item.questions.length !== 1 ||
+    !item.questions[0]?.allowFreeText || item.questions[0].multiSelect) {return}
+  return item.id
 }
 
 type InteractionHistory = Extract<BbCapabilityResponse, { kind: 'interactions' }> & { questions?: ReadonlyArray<PaperQuestion> }
@@ -75,9 +88,35 @@ export function approvalAnchors(messages: ReadonlyArray<BbChatMessage>) {
   }
 }
 
+type ProductHistory = BbProductPage & {library: string | null; chatId: string}
+
+async function readProduct(chatId: string, previous?: ProductHistory): Promise<ProductHistory> {
+  const library = openLibrary()
+  const since = previous?.chatId === chatId && previous.library === library ? previous.cursor : undefined
+  const reply = await capability({op:'product.list', chatId, ...(since !== undefined && {since})})
+  if (reply.kind !== 'product' || !Array.isArray(reply.interactions) || library !== openLibrary()) {
+    throw new Error('Can’t read chat permissions.')
+  }
+  const rows: ReadonlyArray<BbProductInteraction> = reply.interactions
+  const changes = new Map(rows.map(item => [item.id, item]))
+  const cursor = Number.isSafeInteger(reply.cursor) && (reply.cursor ?? -1) >= 0 ? reply.cursor : undefined
+  if (reply.partial !== true) {return {library, chatId, cursor, interactions:[...changes.values()]}}
+  if (since === undefined || !previous) {throw new Error('Can’t read chat permissions.')}
+  const retained = previous.interactions.map(item => {
+    const updated = changes.get(item.id)
+    changes.delete(item.id)
+    return updated ?? item
+  })
+  return {library, chatId, cursor, interactions:[...changes.values(), ...retained]}
+}
+
 export function useDecisions(chatId: string | undefined, chainIds?: ReadonlyArray<string>, messages?: ReadonlyArray<BbChatMessage>) {
+  const [answered, setAnswered] = useState<{id:string; chatId?:string; library:string|null}>()
+  const library = openLibrary()
+  const dismiss = useCallback((id:string) => setAnswered({id, chatId, library}), [chatId, library])
   const parents = chainIds?.filter(id => id !== chatId) ?? []
-  const history = useData(chatId && parents.length ? 'chats:earlier:' + JSON.stringify(parents) : null, async () => {
+  // A decision invalidates the active chat. Its predecessors are read-only.
+  const history = useData(chatId && parents.length ? 'earlier-decisions:' + JSON.stringify([library, parents]) : null, async () => {
     const product: Array<BbProductInteraction> = []
     const records: Array<{id:string; resolved:ReadonlyArray<BbResolvedApproval>; questions:ReadonlyArray<PaperQuestion>}> = []
     for (const id of parents) {
@@ -120,12 +159,10 @@ export function useDecisions(chatId: string | undefined, chainIds?: ReadonlyArra
     if (!chatId) { throw new Error('Missing chat.') }
     return readInteractions(chatId, previous)
   })
-  const product = useData(chatId ? 'chats:product:' + chatId : null, async () => {
+  const product = useData<ProductHistory>(chatId ? 'chats:product:' + chatId : null, {async update(previous) {
     if (!chatId) { throw new Error('Missing chat.') }
-    const reply = await capability({ op: 'product.list', chatId })
-    if (reply.kind !== 'product') {throw new Error('Can’t read chat permissions.')}
-    return reply
-  })
+    return readProduct(chatId, previous)
+  }})
   useChangeNotice(chatId, product.data?.interactions)
   const questions = useMemo(() => {
     const byMessage = new Map<string, Array<PaperQuestion>>()
@@ -138,14 +175,17 @@ export function useDecisions(chatId: string | undefined, chainIds?: ReadonlyArra
   }, [native.data,earlier])
   const all = useMemo(() => {
     const current = (native.data?.resolved ?? []).map(({part,decision}) => ({decision,part:anchorApproval(part)}))
+    const hidden = answered && answered.chatId === chatId && answered.library === library ? answered.id : undefined
+    const visible = product.data?.interactions.filter(item => item.id !== hidden || item.status !== 'pending') ?? []
     return parents.length && history.data ? {
       resolved: [...earlier.resolved,...current],
-      product: [...history.data.product, ...product.data?.interactions ?? []],
-    } : {resolved: current,product: product.data?.interactions ?? []}
-  }, [native.data,product.data,history.data,parents.length,earlier,anchorApproval])
+      product: [...history.data.product, ...visible],
+    } : {resolved: current,product: visible}
+  }, [native.data,product.data,history.data,parents.length,earlier,anchorApproval,answered,chatId,library])
+  const decisions = { native: native.data?.interactions ?? [], ...all }
   return {
-    questions,
-    decisions: { native: native.data?.interactions ?? [], ...all },
+    questions, dismiss, decisions,
+    questionId: native.data && product.data ? textQuestion(decisions) : undefined,
     error: native.error ?? product.error ?? history.error,
   }
 }
@@ -255,6 +295,7 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
 }) {
   const native = item.kind === 'approval'
   const russian = ru()
+  const fix = !native && item.wikiFix
   const wiki = native ? undefined : item.wiki
   const mcp = !native && item.mcp
   const memory = !native && item.memory
@@ -280,6 +321,7 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
     item.detail === 'skaz_mcp_propose' ? (russian ? 'Разрешить запрос на подключение приложения?' : 'Allow a request to connect an app?') :
     item.detail === 'skaz_calculate' ? (russian ? 'Выполнить код Python в изолированной среде?' : 'Run Python code in an isolated environment?') : null)
   const title = builtInTitle || (native ? read?.title ?? (russian && tool ? 'Разрешить вызов инструмента?' : titles[item.subject]) :
+    fix ? (russian ? 'Исправить страницу «' + item.title + '» в вики' : 'Fix “' + item.title + '” in wiki') :
     setup ? setup.title : wiki ? wikiTitle(wiki, item.title) : mcp ? (russian ? 'Передать данные подключению?' : 'Share data with this connection?') :
       russian && item.kind === 'web_search' ? 'Разрешить поиск в интернете?' : item.title)
   const kind = native ? ({ command: 'command', file_change: 'file', tool_use: 'tool', plan: 'plan',
@@ -294,7 +336,6 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
   const note = appPrompt && item.note === 'This step only lets the agent ask SKAZ. A matching chat permission may already exist.'
     ? (russian ? 'В этом чате уже может действовать подходящее разрешение.' : 'A matching chat permission may already exist.')
     : native && item.note
-  const fix = !native && item.wikiFix
   const buttons = item.decisions.filter(d => d !== 'allow_chat' || (native ? item.subject === 'tool_use' : !memory))
   const persistent = buttons.some(d => d === 'allow_chat')
   const always = russian ? 'Разрешить всегда в этом чате' : 'Always allow in this chat'
@@ -351,6 +392,7 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
       {!native && setup && item.setup && <SetupDetails setup={item.setup}/>}
       {!!asked.length && <SetupKeys fields={asked} disabled={disabled} onReady={setTyped} submit={connect}/>}
       {!native && item.webSearch?.query && item.webSearch.query !== item.detail && <div className="perm__query">{item.webSearch.query}</div>}
+      {!native && item.webSearch?.rules && <WebRules rules={item.webSearch.rules}/>}
       {!read && note && <small className="perm__note">{note}</small>}
     </div>
     <div className="perm__acts" onKeyDown={event => {
@@ -393,7 +435,8 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
             if (event.detail <= 1 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {choose()}
           }} className={'btn ' + style + ' sm'}
           data-act="perm" data-v={value} data-decision={action}>
-          {chat ? always : action === 'once' && setup ? setup.action : action === 'once' && wiki ? wikiVerb[wiki.action] :
+          {chat ? always : action === 'once' && fix ? (russian ? 'Исправить в вики' : 'Fix in wiki') :
+            action === 'once' && setup ? setup.action : action === 'once' && wiki ? wikiVerb[wiki.action] :
             russian && kind === 'tool' ? (deny ? 'Отклонить' : 'Разрешить один раз') : label}{deny && <kbd>N</kbd>}
         </button>
       })}
@@ -437,8 +480,8 @@ function PlanCard({ item, plan: offered, chatId, agent, commit, disabled }: {
   </section>
 }
 
-function QuestionCard({ item, chatId, agent, commit, disabled }: {
-  item: Question; chatId: string; agent: string; commit: Commit; disabled: boolean
+function QuestionCard({ item, chatId, agent, commit, disabled, composer }: {
+  item: Question; chatId: string; agent: string; commit: Commit; disabled: boolean; composer: boolean
 }) {
   const [values, setValues] = useState<Record<string, BbNativeAnswer>>({})
   const direct = item.questions.length === 1 && !item.questions[0]?.multiSelect
@@ -520,7 +563,8 @@ function QuestionCard({ item, chatId, agent, commit, disabled }: {
             value={current?.freeText ?? ''} onChange={e => setValues({ ...values,
               [q.id]: { questionId: q.id, selected: [], freeText: e.target.value },
             })} /><kbd aria-label="Enter"><Icon name="corner-down-left" size={12}/></kbd></label>}
-        {q.options.length > 1 && <p className="q53__hint">1–{q.options.length} to pick · {late ? 'your next message also answers it' : 'the agent waits'}</p>}
+        {(composer || q.options.length > 1) && <p className="q53__hint">{q.options.length > 1 && <>1–{q.options.length} to pick · </>}
+          {composer ? 'You can also type your answer in the message field.' : late ? 'your next message also answers it' : 'the agent waits'}</p>}
       </section>
     })}
     <button className="btn fill sm" type="submit" hidden={direct} disabled={disabled || !valid}>Send</button>
@@ -561,12 +605,13 @@ function RequestList({ decisions, chatId, agent, onDecision, sendMessage }: {
         cancel?.()
         if ('purpose' in source && source.purpose === 'study_consent') {throw new Error('Разрешение истекло. Тест не создан.')}
         if (!sendMessage) {throw new Error('This chat is busy or read-only.')}
-        await sendMessage(response.text)
+        if (response.requestId) {await sendMessage(response.text, response.requestId)}
+        else {await sendMessage(response.text)}
       }
       mark('P15', performance.now() - began)
       setHandled(old => [...old, key])
       invalidate('chats')
-      if (request.op === 'product.decide') {invalidate('wiki')}
+      if (request.op === 'product.decide' && !('wikiFix' in source && source.wikiFix)) {invalidate('wiki')}
       if (source.kind === 'web_search') {invalidate('focus:' + chatId)}
     } catch (error) { cancel?.(); report(error) } finally { busy.current = false; setSending(false) }
   }
@@ -578,7 +623,8 @@ function RequestList({ decisions, chatId, agent, onDecision, sendMessage }: {
       aria-label={multiple ? 'Pending requests' : undefined}>
       {pending.map(({key,item}) => 'plan' in item && item.plan
         ? <PlanCard key={key} item={item} plan={item.plan} chatId={chatId} agent={agent} disabled={sending} commit={request => void commit(request)} />
-        : item.kind === 'question' ? <QuestionCard key={key} item={item} chatId={chatId} agent={agent} disabled={sending} commit={request => void commit(request)} />
+        : item.kind === 'question' ? <QuestionCard key={key} item={item} chatId={chatId} agent={agent} disabled={sending}
+          composer={textQuestion(decisions) === item.id} commit={request => void commit(request)} />
         : <ApprovalCard key={key} item={item} chatId={chatId} disabled={sending} commit={request => void commit(request)} />)}
     </div>
   </div>

@@ -51,8 +51,8 @@ def test_never_quote_clipped_edges_or_two_word_menu_items() -> None:
 
 async def test_find_prioritizes_the_match_and_paging_preserves_whole_sentences(
         browser: Browsing, ready: KnowledgeService) -> None:
-    text = ("Complete sentence in navigation list.\n" * 50 + "This is my lead.\n"
-            + "Another sentence in navigation list.\n" * 50 + PARAGRAPH * 3)
+    text = ("Complete sentence in navigation list.\n" * 150 + "This is my lead.\n"
+            + "Another sentence in navigation list.\n" * 150 + PARAGRAPH * 3)
     browser.desktop.pages[PAGE] = {"text": text}
     first = await browser.open_page()
     match = payload(await browser.read(snapshot_id=first["snapshot_id"], find="my lead"))

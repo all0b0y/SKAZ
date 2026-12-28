@@ -43,10 +43,11 @@ export async function bbList(options: {
 
 type Snapshot<T> = { data: T | undefined; error: Error | null; loading: boolean };
 type Load<T> = (source?: 'watch') => Promise<T>;
-type IncrementalLoad<T> = (previous: T | undefined, source?: 'watch') => Promise<T>;
+type IncrementalLoad<T> = (previous: T | undefined, source?: 'watch', error?: Error | null) => Promise<T>;
 type Entry = {
   snapshot: Snapshot<unknown>;
   listeners: Map<() => void, Load<unknown>>;
+  models?: boolean;
   generation: number;
   refreshing: boolean;
   watchPending?: boolean;
@@ -79,7 +80,7 @@ function refresh(entry: Entry, source?: 'watch', dormant?: Load<unknown>) {
   Promise.resolve().then(() => loader(source)).then(data => {
     if (generation !== entry.generation) {return;}
     entry.refreshing = false;
-    entry.expires = Date.now() + 30_000;
+    entry.expires = entry.models && Array.isArray(data) && !data.length ? 0 : Date.now() + 30_000;
     if (!entry.snapshot.loading && !entry.snapshot.error && Object.is(data, entry.snapshot.data)) {return;}
     notify(entry, {data, loading: false, error: null});
   }, (error:unknown) => {
@@ -95,6 +96,15 @@ function evict(key: string, entry: Entry) {
   entry.generation++;
   cache.delete(key);
 }
+// A chat ID (and its decision feed cursor) is local to a library.
+window.addEventListener('paper:library-changed', () => {
+  for (const [key, entry] of cache) {
+    if (!key.startsWith('chats:product:') && !key.startsWith('earlier-decisions:') && !key.startsWith('chats:interactions:')) {continue;}
+    if (!entry.listeners.size) {evict(key, entry); continue;}
+    notify(entry, pending);
+    refresh(entry);
+  }
+});
 // Reuse an existing cache slot. A returning subscriber joins this read, while
 // eviction, a library change or a later write still retires this generation.
 /** Reconcile a lifecycle event with a retained snapshot. An opening view can
@@ -135,8 +145,10 @@ export function invalidate(prefix: string, source?: 'watch', exceptKey?: string)
 /** Cache subscriptions rather than effects so simultaneous panels share a single request.
  * A passive label can reuse a successful result until the panel opens. Explicit
  * invalidation, errors, library changes and the LRU limit still apply. */
-export function useData<T>(key: string | null, load: () => Promise<T>, passive = false): Snapshot<T> & {reload: () => void} {
-  return useIncrementalData(key, () => load(), passive);
+export function useData<T>(key: string | null, load: (() => Promise<T>) | {update: (previous?: T) => Promise<T>}, passive = false): Snapshot<T> & {reload: () => void} {
+  // Keep the last good value visible on an error, but restart a delta feed from scratch.
+  return useIncrementalData<T>(key, (previous, _, error) =>
+    typeof load === 'function' ? load() : load.update(error ? undefined : previous), passive);
 }
 
 // Only completed generations supply the cursor for a subsequent read.
@@ -155,10 +167,13 @@ export function useIncrementalData<T>(key: string | null, load: IncrementalLoad<
   }, [key, load, passive]);
   const subscribe = useCallback((listener: () => void) => {
     if (key === null) {return () => {};}
-    const entry: Entry = cache.get(key) ?? {snapshot: empty, refreshing: false, generation: 0, expires: 0, listeners: new Map()};
+    const entry: Entry = cache.get(key) ?? {snapshot: empty, models:key.startsWith('agents:models:'), refreshing: false, generation: 0, expires: 0, listeners: new Map()};
     cache.delete(key);
     cache.set(key, entry);
-    entry.listeners.set(listener, source => ref.current(current(key, ref.current).data, source));
+    entry.listeners.set(listener, source => {
+      const snapshot = current(key, ref.current);
+      return ref.current(snapshot.data, source, snapshot.error);
+    });
     if (!entry.refreshing && (!entry.expires || (!passiveRef.current && entry.expires <= Date.now()))) {refresh(entry);}
     if (cache.size > 64) {
       for (const [oldKey, old] of cache) {

@@ -1,7 +1,10 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useChatPapers } from '../explore/ChatPapers'
 import { AnimalLoader } from '../shared/AnimalLoader'
+import { openLibrary } from '../shared/library'
 import Composer from '../composer'
+import { textMessage } from '../composer/drafts'
+import type { OpenQuestion } from '../composer'
 import { isEngine, modelName } from '../composer/models'
 import { Icon, invalidate, Popover, report, toast } from '../core'
 import type { BbChatMessage } from '../types'
@@ -12,7 +15,7 @@ import { useBeside } from './beside'
 import { ChangeDialog, ExportDialog, Overview } from './dialogs'
 import { FindBar, useHistory } from './history'
 import { Compaction, compactionsOf } from './compaction'
-import { archiveConversation, asTurns, chatRequest, engineNames, turnOrigin } from './model';
+import { archiveConversation, asTurns, capability, chatRequest, engineNames, turnOrigin } from './model';
 import type { Conversation, Draft, Entry, Turn } from './model';
 import type { LiveText } from './stream'
 import { PendingTurn, TurnView } from './turn';
@@ -24,7 +27,7 @@ type Props = {
 }
 
 type DockProps = Pick<Props, 'onSend' | 'onStop'> & {
-  chat: Conversation['chat']; busy: boolean
+  chat: Conversation['chat']; busy: boolean; question?: OpenQuestion
 }
 function ProviderBoundary({engine, model}: Pick<BbChatMessage,'engine'|'model'>) {
   const title = engine ? 'Continued with ' + engineNames[engine] : 'Conversation continued'
@@ -36,13 +39,13 @@ function ProviderBoundary({engine, model}: Pick<BbChatMessage,'engine'|'model'>)
 
 // The editor consumes the model, plan and controls. Timeline fragments and
 // progress timestamps must not recreate its callbacks, queue, or text field.
-const ChatComposer = memo(function ChatComposer({chat, busy, onSend, onStop}: DockProps) {
-  return <Composer chat={chat} home={false} busy={busy} onStop={onStop}
+const ChatComposer = memo(function ChatComposer({chat, busy, onSend, onStop, question}: DockProps) {
+  return <Composer chat={chat} home={false} busy={busy} onStop={onStop} question={question}
     queue={<Queue key={chat.id} id={chat.id} idle={!busy} compacting={!!chat.compacting} />} onSend={onSend} />
 }, (previous, next) => {
   const a = previous.chat
   const b = next.chat
-  return previous.busy === next.busy && previous.onStop === next.onStop && previous.onSend === next.onSend &&
+  return previous.question === next.question && previous.busy === next.busy && previous.onStop === next.onStop && previous.onSend === next.onSend &&
     a.id === b.id && a.engine === b.engine && a.model === b.model && a.effort === b.effort &&
     a.compacting === b.compacting && a.canCompact === b.canCompact &&
     a.waiting_for_user === b.waiting_for_user && a.plan?.sourceSeq === b.plan?.sourceSeq && a.plan?.updated_at === b.plan?.updated_at &&
@@ -84,17 +87,34 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
     return onSend(draft)
   }, [setFollowing, onSend])
   const turns = useMemo(() => asTurns(history.messages), [history.messages])
-  const { decisions, questions, error } = useDecisions(conversation.source === 'adoptable' ? undefined : chat.id, chat.chainIds, history.messages)
+  const { decisions, questions, error, dismiss, questionId } = useDecisions(conversation.source === 'adoptable' ? undefined : chat.id, chat.chainIds, history.messages)
   const products = useMemo(() => productsByTurn(turns, decisions.product), [turns, decisions.product])
   const waiting = writable && needsAnswer(decisions)
   const answering = writable && (chat.state === 'answering' || !!chat.waiting_for_user || waiting)
   const papers = useChatPapers(chat.id, turns, decisions?.product.some(item =>
     item.status === 'allowed' && !!item.webSearch?.science) ?? false, answering)
   const locked = !!pending || answering || working
-  const sendMessage = useCallback(async (text: string) => {
+  const waitingId = writable && !error && !pending && !frozen && !working && !chat.compacting ? questionId : undefined
+  const openQuestion = useMemo<OpenQuestion | undefined>(() => waitingId ? {
+    id:waitingId,
+    async answer(text) {
+      const cancel = live.waitForResume(chat.engine)
+      try {
+        const result = await capability({op:'product.answer', chatId:chat.id, interactionId:waitingId, text})
+        if (result.kind === 'message' && result.text?.trim()) {cancel(); return result}
+        if (result.kind !== 'ok') {throw new Error('The question could not be answered.')}
+        dismiss(waitingId)
+        invalidate('chats')
+        return result
+      } catch (error_) {cancel(); throw error_}
+    },
+  } : undefined, [waitingId, live, chat.engine, chat.id, dismiss])
+  const libraryId = openLibrary()
+  const sendMessage = useCallback(async (text: string, requestId?: string) => {
+    if (openLibrary() !== libraryId) {throw new Error('The active library changed.')}
     if (!writable || pending || working) {throw new Error('This chat is busy or read-only.')}
-    await submit({ input: { text, attachments: [], mentions: [], quotes: [] }, context: {} })
-  }, [writable, pending, working, submit])
+    await submit({...textMessage(text), ...(requestId && {requestId})})
+  }, [writable, pending, working, submit, libraryId])
   const followUp = useCallback((value: string) => sendMessage('Answer to the question: ' + value), [sendMessage])
   const id = chat.id
   useEffect(() => {
@@ -114,7 +134,8 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
   }, [waiting])
   function toggleFind() {
     setMenu(undefined)
-    setFollowing(false)
+    const sc = history.scroll.current
+    setFollowing(!!(find && sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 48))
     setFind(!find)
     setScan(false)
   }
@@ -199,7 +220,8 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
           const engine = firstAnswer?.engine ?? question?.engine ?? (owner === id ? chat.engine : null)
           const model = firstAnswer?.model ?? question?.model ?? null
           const product = products.get(turn.id)
-          const hasDecisions = latest || product || decisions.resolved.some(r => turn.answers.some(m => m.id === r.part.messageId))
+          const resolved = decisions.resolved.filter(r => turn.answers.some(m => m.id === r.part.messageId))
+          const hasDecisions = latest || product || resolved.length
           return <Fragment key={owner + '/' + turn.id}>
           {cardsAt(index)}
           {boundary && <ProviderBoundary engine={engine} model={model} />}
@@ -212,7 +234,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
             followUp={latest && writable && !locked ? followUp : undefined}
             sendMessage={latest && writable ? sendMessage : undefined}
             pendingDecisions={latest && writable ? decisions : undefined}
-            decisions={hasDecisions ? { ...decisions, product: product ?? [] } : undefined}
+            decisions={hasDecisions ? { native: latest ? decisions.native : [], resolved, product: product ?? [] } : undefined}
             retry={latest && writable && !locked && retryMessageId ? () => void retry() : undefined} />
           {compactionsOf(turn).map(item => <Compaction key={item.id} item={item} />)}
           </Fragment>
@@ -244,7 +266,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         <button type="button" className="btn ghost sm" onClick={() => setDialog('delete')}>Delete</button>
         <button type="button" className="btn fill sm" disabled={working} onClick={() => void archive()}><Icon name="archive-restore" />Restore</button>
       </div> : !writable ? <div className="arch"><Icon name="archive" /><span className="t"><b>This chat is read-only</b></span></div>
-        : <ChatComposer chat={chat} busy={answering || !!pending} onStop={onStop} onSend={submit} />}
+        : <ChatComposer chat={chat} busy={answering || !!pending} question={openQuestion} onStop={onStop} onSend={submit} />}
     </div>
     {overview && <Overview conversation={{ ...conversation, chat: { ...chat, messages: history.messages } }}
       loading={history.hasOlder && !history.failure} onClose={() => setOverview(false)} />}

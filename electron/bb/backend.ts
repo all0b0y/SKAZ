@@ -9,9 +9,12 @@ const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const PRODUCT_CHANGES = /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}\/changes\?after=[0-9]{1,16}$/u;
 
 export class BbBackendError extends Error {
-  constructor(readonly status: number, readonly code?: string, readonly undoMessage?: string) {
-    super(`SKAZ backend request failed (HTTP ${status}).`);
+  constructor(readonly status: number, readonly code?: string, readonly undoMessage?: string, reason?: string) {
+    super(reason ?? BbBackendError.generic(status));
   }
+
+  private static generic(status: number) {return `SKAZ backend request failed (HTTP ${status}).`;}
+  get reason() {return this.message === BbBackendError.generic(this.status) ? undefined : this.message;}
 }
 
 export interface BbBackend {
@@ -24,12 +27,12 @@ function permitted(method: Method, path: string): boolean {
   if (method === 'GET') {
     return /^\/kb\/internal\/bb\/adoption\/[a-zA-Z0-9_-]{1,128}$/u.test(path)
       || path === '/kb/internal/bb/deletions'
-      || path === '/kb/internal/bb/history'
+      || /^\/kb\/internal\/bb\/history(?:\?skip=[0-9]{1,9})?$/u.test(path)
       || path === '/kb/internal/bb/settings/humanizer'
       || /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9_-]{1,128}\/files\/file-[a-f0-9]{12}(?:\?metadata=true)?$/u.test(path)
       || /^\/kb\/internal\/bb\/connections\/ext-[a-f0-9]{12}$/u.test(path)
       || PRODUCT_CHANGES.test(path)
-      || /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}(?:\?offset=[0-9]{1,9})?$/u.test(path)
+      || /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}(?:\?(?:offset=[0-9]{1,9}|since=[0-9]{1,16}))?$/u.test(path)
       || /^\/kb\/internal\/bb\/bindings(?:\/(?:[a-zA-Z0-9_-]{1,128})|\?include_archived=(?:true|false))?$/u.test(path);
   }
   return method === 'POST' && (
@@ -92,6 +95,16 @@ export function createBbBackend(manager: Pick<BackendManager, 'getHandle'>): BbB
               const data: unknown = length === 0 ? undefined : JSON.parse(Buffer.concat(chunks).toString('utf8'));
               if (!success) {
                 const responseBody = record(data);
+                // Only ChatRoute refusals on save carry a public reason and domain code.
+                if (method === 'POST' && (path === '/kb/internal/bb/save-answer' || path === '/kb/internal/bb/save-chat')
+                    && status >= 400 && status < 500) {
+                  const detail = record(responseBody?.detail);
+                  const reason = text(responseBody?.detail ?? responseBody?.message, 4096) ?? text(detail?.message, 4096);
+                  const saveCode = responseBody?.code ?? responseBody?.error_code ?? detail?.error_code ?? detail?.code;
+                  reject(new BbBackendError(status, typeof saveCode === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/u.test(saveCode)
+                    ? saveCode : undefined, undefined, reason ?? undefined));
+                  return;
+                }
                 const code = record(responseBody?.detail)?.error_code ?? responseBody?.error_code ?? responseBody?.detail;
                 // ChatRoute exposes a user-facing refusal for Undo. Keep all other internal details private.
                 const refusal = method === 'POST' && path.startsWith('/kb/internal/bb/product/')

@@ -89,7 +89,9 @@ async def test_bb_question_timeout_keeps_card_until_next_dispatch(
     assert item["late"]
     path = f"{product}/{item['id']}/answer"
     answer = await client.post(path, headers=MAIN, json={"option_index": 1})
-    assert answer.json() == {"kind": "message", "text": "Answer to the question: First"}
+    late = answer.json()
+    text = "Answer to the question: First"
+    assert late == {"kind": "message", "text": text, "request_id": late["request_id"]}
     assert (await _pending(client, product, "question"))["late"]
     dispatch = await _control(client, "activate", {**fields, "request_id": "request-late",
                                                    "dispatch_message_id": "next-message"})

@@ -10,6 +10,7 @@ from html import escape
 from typing import Literal
 
 from ..answer_blocks.registry import KINDS
+from ..quoted_words import REPORTED_BEFORE, REPORTED_INSIDE, quoted_words
 from .experience import ResponseEvidence, ranked_evidence
 from .graph import Area, GraphEntry, GraphState
 from .observations import FAMILIES, SHARED_CHAT, Family, Hypothesis, pattern_id
@@ -153,21 +154,6 @@ _MAX_SAVED_LINES = 6
 _LONG_MESSAGE_CHARS = 400
 _LONG_MESSAGE_LINES = 4
 
-_SAID = r"сказал\w*|написал\w*|говорит|говорил\w*|говорят|пишет|said|says|wrote|writes|told me"
-#: Before the words, in the same sentence: someone else is speaking.
-_REPORTED_BEFORE = re.compile(
-    rf"(?<!\w)(?:{_SAID}|по словам|согласно|утвержда\w*|цитат\w*|лектор\w*|преподавател\w*|спикер\w*|"
-    r"автор\w*|в (?:лекции|статье|тексте|книге|видео|документе|материале|транскрипте|записи|письме)|"
-    r"according to|claims|quot\w*|lecturer|speaker|author|"
-    r"in the (?:lecture|article|text|book|video|document|transcript|recording|email))(?!\w)",
-    re.IGNORECASE,
-)
-#: Inside the words: they frame someone else's statement («Лектор сказал: …», 'He said, "…"').
-_REPORTED_INSIDE = re.compile(
-    rf"(?<!\w)(?:{_SAID})(?:\s*[,:]|\s+(?:что|that)(?!\w)|\s*[«“\"„])"
-    r"|(?:^|[,;:]\s*)(?:по словам|согласно|according to)(?!\w)",
-    re.IGNORECASE,
-)
 _ONE_OFF = re.compile(
     r"(?<!\w)(?:(?:this|for this) (?:turn|time|answer|reply)(?: only)?|just (?:this )?once"
     r"|на этот раз|в этот раз|только (?:сейчас|сегодня|в этом ответе)|в этом ответе)(?!\w)",
@@ -188,41 +174,12 @@ class NotOwnWords(ValueError):
     """Why these words can't be saved to Me as the user's own lasting statement."""
 
 
-def _quoted(text: str, start: int) -> bool:
-    """Whether ``start`` is inside quotation marks the user opened before it."""
-    guillemets, curly, low, straight = 0, False, False, False
-    for char in text[:start]:
-        if char == "«":
-            guillemets += 1
-        elif char == "»":
-            guillemets = max(0, guillemets - 1)
-        elif char == "„":
-            low = True
-        elif char == "“":
-            low, curly = (False, curly) if low else (low, True)
-        elif char == "”":
-            curly = False
-        elif char == '"':
-            straight = not straight
-    return bool(guillemets) or curly or low or straight
-
-
-def quoted_words(text: str, start: int) -> str | None:
-    """Why the words at ``start`` are a quotation and not the user speaking; ``None``: they are not one."""
-    line_start = text.rfind("\n", 0, start) + 1
-    if text[line_start:].lstrip().startswith(">") or text[:start].count("```") % 2:
-        return "These words are quoted or in a code block, not the user's own statement."
-    if text[line_start:start].count("`") % 2 or _quoted(text, start):
-        return "These words are inside quotation marks: the user is quoting someone, not stating it."
-    return None
-
-
 def _refusal(text: str, start: int, end: int) -> str | None:
     if (quoted := quoted_words(text, start)) is not None:
         return quoted
     sentence = max(text.rfind(mark, 0, start) for mark in ".!?\n") + 1
     before, words = text[sentence:start], text[start:end]
-    if _REPORTED_BEFORE.search(before) or _REPORTED_INSIDE.search(words):
+    if REPORTED_BEFORE.search(before) or REPORTED_INSIDE.search(words):
         return "These words report what someone else said or wrote, not what the user states."
     if _ONE_OFF.search(before) or _ONE_OFF.search(words):
         return "This applies only now, not lastingly: don't save it."

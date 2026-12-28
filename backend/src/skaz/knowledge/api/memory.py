@@ -59,6 +59,7 @@ class KbMemory(BaseModel):
     waiting: int
     #: Why reading has stopped for now, in plain words.
     problem: str | None
+    next_try_at: str | None = None
     nights: list[KbMemoryNight]
     #: The Memory model; ``None``: as in chats.
     agent: KbStudyAgent | None
@@ -113,7 +114,8 @@ def _view(memory: ChatMemory) -> KbMemory:
                 "SELECT count(DISTINCT e.chat_id) FROM memory_episodes e WHERE NOT EXISTS ("
                 "SELECT 1 FROM bb_chat_bindings b WHERE b.chat_id = e.chat_id AND b.library_id <> ?)",
                 (library or "",)).fetchone()[0],
-            waiting=waiting, problem=memory.problem, nights=_nights(connection, library or ""),
+            waiting=waiting, problem=memory.problem, next_try_at=memory.next_try_at,
+            nights=_nights(connection, library or ""),
             agent=None if own is None else KbStudyAgent(engine=own.engine, model=own.model,
                                                         effort=own.effort))
 

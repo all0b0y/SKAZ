@@ -9,7 +9,7 @@ from datetime import UTC
 from ..api.schemas_chats import KbChatExport, KbSavedAnalysis
 from ..chats.analysis import AnalysisRefused, AnalysisWriter, Section
 from ..chats.export import ExportFormat, export_chat
-from ..chats.model import Chat, Message, MessageInput, TextPart
+from ..chats.model import Chat, Message, MessageInput, Quote, TextPart
 from ..chats.resolve import MaterialReader
 from ..chats.saved_answers import appended_page
 from ..chats.store import ChatRepository
@@ -43,11 +43,18 @@ def _messages(chat: Chat, reader: MaterialReader, scope: SourceScope | None,
     for seq, record in enumerate(request.messages):
         created = (record.created_at.astimezone(UTC).isoformat() if record.created_at is not None else "")
         is_user = record.role == "user"
+        if record.state != "done" and not isinstance(request, BbExportTranscript):
+            continue
+        quotes = tuple(
+            Quote(**quote.model_dump()) for quote in record.quotes
+            if scope is None or scope.allows(quote.id) or (quote.source == "chat" and quote.id == chat.id)
+        )
         parts = (TextPart(record.text),) if is_user else project_answer(reader, scope, chat.id, record.text)
-        if parts:
+        if parts or record.state != "done":
             messages.append(Message(
-                record.message_id, chat.id, seq, record.role, "done", created, parts,
-                engine=None if is_user else chat.engine, input=MessageInput(record.text) if is_user else None,
+                record.message_id, chat.id, seq, record.role, record.state, created, parts,
+                engine=None if is_user else chat.engine,
+                input=MessageInput(record.text, quotes=quotes) if is_user else None,
                 reply_to=record.reply_to,
             ))
     return messages
@@ -90,7 +97,10 @@ def saved_answer_page(kb: KnowledgeService, request: BbThread, ids: Iterable[str
 def _page_id(request: BbTranscript, target: str | None) -> str:
     if target is not None:
         return saved_answer_page_id(request, target)
-    return _analysis_key(request, False, [msg.model_dump(mode="json") for msg in request.messages])
+    return _analysis_key(request, False, [
+        msg.model_dump(mode="json", exclude={"quotes", "files", "state"})
+        for msg in request.messages if msg.state == "done"
+    ])
 
 
 def _verify_current(bindings: BbChatBindings, request: BbTranscript, resolved: ResolvedBinding, *,
@@ -145,7 +155,9 @@ def export(bindings: BbChatBindings, text_layer: TextLayer, request: BbExportTra
     chat = _chat(bindings, request.chat_id)
     reader = MaterialReader(bindings.kb, text_layer)
     messages = _messages(chat, reader, resolved.sources, request)
-    result = export_chat(bindings.kb, chat, messages, utc_now, request.format)
+    files = {msg.message_id: [" ".join(name.replace("\\", "/").rsplit("/", 1)[-1].split())
+                              for name in msg.files] for msg in request.messages if msg.files}
+    result = export_chat(bindings.kb, chat, messages, utc_now, request.format, files=files)
     _verify_current(bindings, request, resolved, allow_archived=True)
     return BbChatExport(file_name=result.file_name, format=result.format, content=result.content,
                         scope_revision=resolved.grant_revision)

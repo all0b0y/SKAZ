@@ -69,6 +69,14 @@ class FileChange:
                          "other": self.library.relative(aside)})
         return aside
 
+    def publish(self, path: Path, data: bytes) -> Path:
+        """Stage a new file for an exclusive rename. Only our published bytes can be rolled back."""
+        staged = self.area / str(len(self.ops))
+        self.ops.append({"kind": "publish", "path": self.library.relative(path),
+                         "other": self.library.relative(staged), "new": _digest(data)})
+        self.backups.append((staged, data))
+        return staged
+
     def rewrite(self, path: Path, original: bytes, updated: bytes) -> None:
         backup = self.area / str(len(self.ops))
         self.ops.append({"kind": "rewrite", "path": self.library.relative(path),
@@ -103,6 +111,9 @@ class FileChange:
         fsync_dir(self.area.parent.parent)
         for backup, original in self.backups:
             write_atomic(backup, original)
+        # A missing staged file means "published" only after staging completed.
+        if any(op["kind"] == "publish" for op in self.ops):
+            write_atomic(self.area / "ready", b"")
         fsync_dir(self.area)
 
     @contextmanager
@@ -170,7 +181,13 @@ class FileChange:
 
     def _undo_one(self, op: dict[str, str]) -> None:
         path, other = self._path(op["path"]), self._path(op["other"])
-        if op["kind"] == "rewrite":
+        if op["kind"] == "publish":
+            # A failed exclusive rename leaves the staged file and the competing page in place.
+            if ((self.area / "ready").is_file() and not other.exists()
+                    and path.is_file() and _digest(path.read_bytes()) == op["new"]):
+                rename_exclusive(path, other)
+                fsync_dir(path.parent)
+        elif op["kind"] == "rewrite":
             if not path.is_file():
                 raise LibraryUnavailable("A file needed for library recovery is unavailable.")
             current = _digest(path.read_bytes())

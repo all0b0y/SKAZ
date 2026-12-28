@@ -1,6 +1,7 @@
 import { AnimalLoader } from '../shared/AnimalLoader';
 import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
+import { ChoiceDialog, SearchChoices } from './ChoiceDialog';
+import type { EditProps } from './ChoiceDialog';
 import { Dialog, get, go, Icon, invalidate, report, send, useData } from '../core';
 import { useDelayed, usePages } from '../materials/catalog';
 import type { Material, Page } from '../materials/catalog';
@@ -17,36 +18,12 @@ function useMap(parent?:string) {
 }
 
 type Overlay = {close:()=>void};
-function Edit({title,submit,close,enabled,save,children}: Overlay & {
-  title:string; submit:string; enabled:boolean; save:()=>Promise<string|undefined>; children:ReactNode;
-}) {
-  const [pending, wait] = useState(false);
-  const [error, fail] = useState('');
-  const cancel = () => {if (!pending) {close();}};
-  async function apply() {
-    if (!enabled || pending) {return;}
-    wait(true);
-    try {
-      const target = await save();
-      invalidate(prefix);
-      invalidate('explore:map');
-      close();
-      open(target);
-    } catch (error_) {
-      fail(error_ instanceof Error ? error_.message : 'Could not save this topic.');
-      wait(false);
-    }
-  }
-  return <Dialog title={title} onClose={cancel}>
-    <form onSubmit={e => {e.preventDefault(); void apply();}}>
-      {children}
-      {error && <p className="t-meta" role="alert">{error}</p>}
-      <div className="dialog__foot">
-        <button type="button" className="btn ghost" disabled={pending} onClick={cancel}>Cancel</button>
-        <button type="submit" className="btn fill" disabled={!enabled || pending}>{pending && <AnimalLoader size="icon"/>}{submit}</button>
-      </div>
-    </form>
-  </Dialog>;
+function Edit(props:EditProps) {
+  return <ChoiceDialog {...props} fallback="Could not save this topic." done={target=>{
+    invalidate(prefix);
+    invalidate('explore:map');
+    open(target);
+  }}/>;
 }
 
 export function NewTopic({parent,area}:{parent?:string; area?:KbArea}) {
@@ -106,17 +83,9 @@ function AddMaterial({area,close}:Overlay & {area:KbArea}) {
     await send('PUT','/kb/materials/' + encodeURIComponent(id) + '/topic',body);
     return area.id;
   }}>
-    <label className="r51n__l">Move a material to «{area.name}»
-      <input type="search" autoFocus value={text} placeholder="Search materials" maxLength={255}
-        onChange={event=>{set(event.target.value); choose('');}}/>
-    </label>
-    <div className="wk-topic-choices">
-      {items.map(item=><label key={item.id}>
-        <input type="radio" name="material" checked={id === item.id} onChange={()=>choose(item.id)}/>{item.title}
-      </label>)}
-      {!items.length && !loading && !failed && <p className="t-meta">No materials found.</p>}
-      {footer}
-    </div>
+    <SearchChoices name="material" label={'Move a material to «'+area.name+'»'} placeholder="Search materials"
+      empty="No materials found." text={text} set={set} id={id} choose={choose} items={items}
+      loading={loading} failed={failed} footer={footer}/>
   </Edit>;
 }
 

@@ -2,36 +2,54 @@ import { count, record, text } from './capabilityValues';
 import { readReceipt } from './chatReceipts';
 import type { BbChatSdk } from './chatSdk';
 
-/** Stop is thread-wide in BB. Never issue or repeat it on the strength of a
- * thread status alone. Match the latest root request, then its own turn. */
+/** BB stops a whole thread. A newer request may be steering the very same
+ * turn, so match the hidden receipt to its native input and then its turn. */
 export async function readStopTarget(threads: BbChatSdk['threads'], threadId: string, requestId: string) {
-  const events = await threads.events.list({ threadId, order:'desc', limit:100, types:[
-    'client/turn/requested','turn/started','turn/input/accepted','turn/completed','system/thread/interrupted',
+  const events = await threads.events.list({ threadId, order: 'desc', limit: 100, types: [
+    'client/turn/requested', 'turn/started', 'turn/input/accepted', 'turn/completed', 'system/thread/interrupted',
   ] });
   const root = events.filter(event => event.threadId === threadId && !event.parentToolCallId &&
-    !record(event.data)?.parentToolCallId && count(event.seq) !== null).sort((a,b)=>(b.seq ?? 0) - (a.seq ?? 0));
-  const requests = root.filter(event=>event.type === 'client/turn/requested');
-  const latest = requests[0];
-  const target = requests.find(event=>readReceipt(record(event.data)?.input) === requestId);
-  if (!latest || !target) {return 'waiting';}
-  if (target !== latest) {return 'superseded';}
-  const nativeId = text(record(target.data)?.requestId);
+    !record(event.data)?.parentToolCallId && count(event.seq) !== null).sort((a,b) => (a.seq ?? 0) - (b.seq ?? 0));
+  const target = root.findIndex(event => event.type === 'client/turn/requested' && readReceipt(record(event.data)?.input) === requestId);
+  if (target < 0) {return 'missing';}
+  const nativeId = text(record(root[target]?.data)?.requestId);
   if (!nativeId) {return 'waiting';}
-  const newer = root.slice(0,root.indexOf(target));
-  const accepted = newer.find(event=>event.type === 'turn/input/accepted');
-  if (accepted && record(accepted.data)?.clientRequestId !== nativeId) {return 'superseded';}
-  const turn = accepted ?? newer.find(event=>event.type === 'turn/started' &&
-    (record(event.data)?.clientRequestId === nativeId || record(event.data)?.requestId === nativeId));
-  const turnId = turn?.scope?.kind === 'turn' ? turn.scope.turnId : undefined;
-  if (turn && !turnId) {return 'waiting';}
-  const after = turn ? newer.slice(0,newer.indexOf(turn)) : newer;
-  if (turnId && after.some(event=>event.type === 'turn/completed' && event.scope?.kind === 'turn' &&
+  const later = root.slice(target + 1);
+  const input = (event: typeof root[number]) => event.type === 'turn/started' || event.type === 'turn/input/accepted';
+  const inputId = (event: typeof root[number]) => text(record(event.data)?.clientRequestId) ??
+    (event.type === 'turn/started' ? text(record(event.data)?.requestId) : null);
+  const owner = later.find(event => input(event) && inputId(event) === nativeId &&
+    event.scope?.kind === 'turn' && event.scope.turnId);
+  const turnId = owner?.scope?.turnId;
+  if (turnId && later.some(event => event.type === 'turn/completed' && event.scope?.kind === 'turn' &&
     event.scope.turnId === turnId)) {return 'finished';}
-  if (after.some(event=>event.type === 'system/thread/interrupted' &&
-    record(event.data)?.reason === 'manual-stop')) {return 'interrupted';}
-  if (turnId) {return 'accepted';}
-  // An active turn before this request may still belong to an earlier question.
-  const previous = root.slice(root.indexOf(target)+1).find(event=>
-    event.type === 'turn/started' || event.type === 'turn/input/accepted' || event.type === 'turn/completed');
+
+  const after = owner ? later.slice(later.indexOf(owner) + 1) : later;
+  if (after.some(event => input(event) && (event.scope?.kind !== 'turn' || !event.scope.turnId || event.scope.turnId !== turnId))) {
+    return turnId ? 'superseded' : 'waiting';
+  }
+  if (after.some(event => event.type === 'system/thread/interrupted' && record(event.data)?.reason === 'manual-stop')) {
+    return 'interrupted';
+  }
+  if (turnId) {
+    // Until BB attaches a newer request to this turn it could belong to a
+    // successor. In particular, a late acceptance cannot undo a newer start.
+    const latestStart = later.slice().reverse().find(event => event.type === 'turn/started');
+    if (latestStart && latestStart.scope?.turnId !== turnId) {return 'waiting';}
+    const attached = new Set(later.filter(event => input(event) && event.scope?.kind === 'turn' &&
+      event.scope.turnId === turnId).map(inputId));
+    for (const event of later) {
+      if (event.type !== 'client/turn/requested') {continue;}
+      const id = text(record(event.data)?.requestId);
+      if (!id || !attached.has(id)) {return 'waiting';}
+    }
+    return 'accepted';
+  }
+
+  // Before acceptance only the latest, unambiguous startup can be stopped.
+  // An earlier active turn may still own the thread.
+  if (later.length) {return 'waiting';}
+  const previous = root.slice(0, target).reverse().find(event => input(event) ||
+    event.type === 'turn/completed' || event.type === 'client/turn/requested');
   return previous && previous.type !== 'turn/completed' ? 'waiting' : 'starting';
 }

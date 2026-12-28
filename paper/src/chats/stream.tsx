@@ -1,5 +1,4 @@
 import { isPageHidden } from '../shared/visibility';
-import { diagramFence } from '../shared/diagramHeader'
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { flushSync } from 'react-dom'
@@ -9,11 +8,12 @@ import { Blocks, hideTokens, knowledgeLabel, LiveParagraph, markAt, markIndex, s
 import { useClockTick } from './activity'
 import { useAnswerTiming } from './turnTiming'
 import type { BbChatMessage, BbChatSnapshot, BbLiveAssistantText, KbAnswerBlockPart, KbMessagePart } from '../types'
-import { AnswerBlock } from './blocks'
+import { AnswerReference, CheckedBlock } from './answer'
+import type { ReferencePart } from './answer'
 import { LiveCanvas } from './canvas'
 import { CanvasMessage, useCanvasLanguage } from './canvas/state'
 import { bbAssistantMessageId, canvasTurnId } from '../../../frontend/src/api/bbCanvas'
-import { splitCanvas } from './canvas/messages'
+import { continuesFence, splitCanvas } from './canvas/messages'
 import type { Piece as Written } from './canvas/messages'
 
 type TimedText = BbLiveAssistantText & { eventAt?: number; contextMs?: number; dispatchedAt?: number }
@@ -84,6 +84,13 @@ export class LiveText {
     return () => { if (this.decision === clock) {this.decision = undefined} }
   }
   push(update: TimedText) {
+    if (update.withheld) {
+      this.cancel()
+      this.receivedAt = 0
+      this.latest = update
+      this.draw?.(update)
+      return
+    }
     const first = update.items[0]
     if (this.paused || !first) {return}
     if (this.latest?.turnId !== update.turnId) {
@@ -201,82 +208,43 @@ export class LiveText {
   }
 }
 
-// Only mask candidates during the stream. The final projection validates the
-// entire object and restores ordinary JSON examples that are not SKAZ blocks.
-function preview(value: string): string {
-  if (!value.includes('```')) {return value}
-  const lines = value.split('\n')
-  const shown: Array<string> = []
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? ''
-    const open = /^[ \t]{0,12}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})?(`{3,})([^`]*)$/u.exec(line)
-    if (!open) {shown.push(line); continue}
-    const fence = open[1] ?? '```'
-    const label = open[2]?.trim().toLowerCase()
-    let end = i + 1
-    let first = ''
-    while (end < lines.length) {
-      const body = lines[end]?.trim()
-      if (body?.startsWith(fence) && /^`+$/u.test(body)) {break}
-      if (!first && body) {first = body}
-      end++
-    }
-    if (diagramFence(label, first)) {
-      shown.push('', 'Preparing diagram…', '')
-    } else if (label === 'skaz-block' || ((!label || label === 'json') && first.startsWith('{'))) {
-      shown.push('', 'Preparing block…', '')
-    } else {
-      shown.push(...lines.slice(i, end + 1))
-    }
-    i = end
-  }
-  return shown.join('\n')
-}
+type Row = { id: string; liveText?: string; parts?: Array<KbMessagePart>; text: string; live: boolean }
+type Piece = Written | { kind: 'block'; part: KbAnswerBlockPart } | { kind:'connection';part:ReferencePart }
 
-type Row = { id: string; parts?: Array<KbMessagePart>; text: string; live: boolean }
-type Piece = Written | { kind: 'block'; part: KbAnswerBlockPart }
+const renderable = (part:KbMessagePart) => ['answer_block','cite','web_cite','page','connection','knowledge'].includes(part.type)
 
-const isCanvas = (part: KbMessagePart): part is KbAnswerBlockPart => part.type === 'answer_block' && part.kind === 'canvas'
-
-/** A fragment as prose and canvases in order: the agent's fences while it writes, the checked canvases once it is done. */
-function piecesOf(row: Row): Array<Piece> {
-  if (row.live || !row.parts) {return splitCanvas(row.text)}
+function piecesOf(row: Row, stopped:boolean, put:(node:ReactNode,key:string)=>string): Array<Piece> {
   const pieces: Array<Piece> = []
   let text = ''
-  for (const part of row.parts) {
-    if (isCanvas(part)) {
-      if (text) {pieces.push(...splitCanvas(text))}
-      text = ''
-      pieces.push({ kind: 'block', part })
-      continue
-    }
-    text += part.type === 'text' ? part.text : part.type === 'cite' ? '⟦m:' + part.citation.material_id + ':' + part.citation.seg + '⟧'
-      : part.type === 'knowledge' ? '⟦knowledge⟧' : ''
+  function flush() {
+    if (text) {pieces.push(...splitCanvas(text,stopped ? 'stopped' : 'writing'))}
+    text = ''
   }
-  if (text) {pieces.push(...splitCanvas(text))}
+  for (const part of row.parts ?? [{type:'text' as const,text:row.text}]) {
+    if (part.type === 'answer_block' || part.type === 'connection') {
+      flush()
+      pieces.push(part.type === 'connection' ? {kind:'connection',part} : {kind:'block',part})
+    } else if (part.type === 'cite' || part.type === 'web_cite' || part.type === 'page') {
+      text += put(<AnswerReference part={part}/>,JSON.stringify(part))
+    } else if (part.type === 'text') {text += withoutMarks(part.text)}
+    else if (part.type === 'knowledge') {text += '⟦knowledge⟧'}
+  }
+  flush()
   return pieces
 }
-function canvasRows(rows:Array<Row>) {
-  let next = 0
-  return rows.map(row => {
-    const pieces = piecesOf(row)
-    const indices = pieces.map(piece => piece.kind === 'text' ? undefined : next++)
-    return {row,pieces,indices}
-  })
-}
-const noRefs = () => null
 
 /** Fragments in their order on the screen. All but the last are finished and come with checked citations. */
 function fragmentsOf(answer: BbChatMessage | undefined, update: BbLiveAssistantText | undefined, questionSeq = 0): Array<Row> {
+  if (update?.withheld) {return []}
   const rows = new Map<string, Row>()
   const comments = new Set(answer?.bbAssistant?.fragments.filter(f=>f.phase === 'commentary').map(f=>f.id))
   if (answer) {
-    const known = answer.bbAssistant?.fragments ?? [{ id: '', partStart: 0, partEnd: answer.parts.length }]
-    for (const { id, partStart, partEnd } of known) {
+    const known = answer.bbAssistant?.fragments ?? [{ id: '', partStart: 0, partEnd: answer.parts.length, liveText:undefined }]
+    for (const { id, partStart, partEnd, liveText } of known) {
       if (comments.has(id)) {continue}
       const parts = answer.parts.slice(partStart, partEnd)
       const text = parts.map(part => part.type === 'text' ? part.text : '').join('')
-      if (text || parts.some(isCanvas)) {rows.set(id, { id, parts, text, live: false })}
+      if (text || parts.some(renderable)) {rows.set(id, { id, liveText, parts, text, live: false })}
     }
   }
   const last = [...rows.keys()].at(-1)
@@ -286,9 +254,24 @@ function fragmentsOf(answer: BbChatMessage | undefined, update: BbLiveAssistantT
     if (comments.has(fragmentId)) {continue}
     if (!rows.has(fragmentId) && latest !== undefined && lastSeq < latest) {continue}
     const id = rows.has(fragmentId) || answer?.bbAssistant || !rows.has('') ? fragmentId : ''
-    if (text && (!rows.has(id) || id === last)) {rows.set(id, { id, text, live: true })}
+    const existing = rows.get(id)
+    const verified = existing?.parts?.some(renderable)
+    if (verified && lastSeq <= (answer?.bbAssistant?.fragments.at(-1)?.sourceSeqEnd ?? 0)) {continue}
+    if (existing?.parts && existing.liveText && text.startsWith(existing.liveText)) {
+      const appended = text.slice(existing.liveText.length)
+      if (appended) {rows.set(id, {id, text:existing.text + appended, live:true,
+        parts:[...existing.parts,{type:'text',text:appended}]})}
+    } else if (text && (!existing || id === last)) {rows.set(id, { id, text, live: true })}
   }
-  return [...rows.values()]
+  const joined: Array<Row> = []
+  for (const row of rows.values()) {
+    const prev = joined.at(-1)
+    if (prev && continuesFence(prev.text, row.text)) {
+      prev.parts = [...prev.parts ?? [{type:'text' as const,text:prev.text}], ...row.parts ?? [{type:'text' as const,text:row.text}]]
+      prev.text += row.text
+    } else {joined.push(row)}
+  }
+  return joined
 }
 
 function sameMarks(text: string, a: ReadonlyArray<string>, b: ReadonlyArray<string>) {
@@ -402,18 +385,21 @@ export function StreamingText({ bus, answer, stopped, chatId, questionSeq, input
     return put(<span className="kb-cite" aria-hidden="true">{number}</span>, String(number))
   }
   const rows = fragmentsOf(answer, current, questionSeq ?? answer?.bbAssistant?.inputSeq ?? inputSeq)
-  const body = canvasRows(rows).map(({row,pieces,indices}, index) => {
+  const canvasIndex = {next:0}
+  const body = rows.map((row,index) => {
+    const pieces = piecesOf(row,stopped,put)
     return <Fragment key={row.id}>{pieces.map((piece, k) => {
       const key = row.id + '#' + k
       if (piece.kind === 'canvas') {return <LiveCanvas key={key} body={piece.body} closed={piece.closed}
-        recovered={stopped} canvasIndex={indices[k]} chatId={chatId}/>}
-      if (piece.kind === 'block') {return <AnswerBlock key={key} part={piece.part} refs={noRefs} chatId={chatId} canvasIndex={indices[k]}/>}
+        recovered={stopped} canvasIndex={canvasIndex.next++} chatId={chatId}/>}
+      if (piece.kind === 'connection') {return <AnswerReference key={key} part={piece.part}/>}
+      if (piece.kind === 'block') {return <CheckedBlock key={key} part={piece.part} chatId={chatId} stopped={stopped}
+        canvasIndex={piece.part.kind === 'canvas' || piece.part.block?.kind === 'canvas' ? canvasIndex.next++ : undefined}/>}
       const last = index === rows.length - 1 && k === pieces.length - 1
       const growing = last && !stopped
       let state = drawn.rows.get(key)
       if (!state) {drawn.rows.set(key, state = { blocks: new Blocks(), paragraph: new LiveParagraph(), shown: '' })}
-      const raw = piece.text
-      const text = hideTokens(withoutMarks(growing || row.live ? preview(raw) : raw), token)
+      const text = hideTokens(piece.text, token)
       const words = growing && quiet !== current ? wholeWords(text) : text
       // A pause may have shown half a word. It never disappears again.
       state.shown = words.length < state.shown.length && text.startsWith(state.shown) ? text : words

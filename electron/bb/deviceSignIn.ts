@@ -29,6 +29,11 @@ export function devicePrompt(account: BbSignInAccount, raw: string) {
   return url && code ? {url, code} : undefined;
 }
 
+function browserLogin(account: BbSignInAccount, method: unknown) {
+  return method === 'oauth' || method === 'chatgpt' || method === 'browser' || method === 'device'
+    || (account === 'copilot' && (method === undefined || method === null || method === ''));
+}
+
 export function signedIn(id: BbProviderId, account: BbSignInAccount, raw: string) {
   const text = stripVTControlCharacters(raw);
   if (id === 'codex') {return /^Logged in using ChatGPT\s*$/imu.test(text);}
@@ -46,7 +51,7 @@ export function signedIn(id: BbProviderId, account: BbSignInAccount, raw: string
     return Array.isArray(rows) && rows.some((row:unknown) => !!row && typeof row === 'object'
       && 'id' in row && row.id === target(account) && 'connections' in row && Array.isArray(row.connections)
       && row.connections.some((connection:unknown) => !!connection && typeof connection === 'object'
-        && 'type' in connection && connection.type === 'credential'));
+        && 'type' in connection && connection.type === 'credential' && browserLogin(account, 'method' in connection ? connection.method : undefined)));
   } catch {return false;}
 }
 

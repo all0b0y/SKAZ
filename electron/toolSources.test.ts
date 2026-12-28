@@ -62,9 +62,9 @@ describe('Privileged tool setup', () => {
     expect(await check(consent, 'skill', folder)).toMatchObject({ ok: false, status: 499 });
     expect(await check({ ...consent, chooseSkill: async () => null }, 'skill', null)).toMatchObject({ status: 499 });
     expect(post).not.toHaveBeenCalled();
-    for (const value of [folder, resolve(folder, 'SKILL.md')]) {
+    for (const [value, address] of [[folder, pathToFileURL(folder + '/').href], [resolve(folder, 'SKILL.md'), url]] as const) {
       expect((await check(consent, 'skill', value)).ok).toBe(true);
-      expect(post).toHaveBeenLastCalledWith('/kb/settings/tools/check', { kind: 'skill', url });
+      expect(post).toHaveBeenLastCalledWith('/kb/settings/tools/check', { kind: 'skill', url: address });
     }
   });
 

@@ -8,6 +8,8 @@ part of the fragment as the wiki sees it (corrections applied, layer 4).
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
@@ -18,10 +20,11 @@ from ..answer_blocks.part import QuoteStatus
 from ..errors import KnowledgeError
 from ..ingest.checks import MIN_QUOTE_CHARS, clean_text
 from ..ingest.protocols import IdentityTextLayer, TextLayer
-from ..ingest.sources import ExclusionsUnreadable, IngestSource, load_source
+from ..ingest.sources import ExclusionsUnreadable, IngestSource, load_source, visible_source
 from ..markdown.source import Fragment
 from ..markdown.text import normalize_text, quote_in_fragment
 from ..service import KnowledgeService
+from .material_cache import MaterialCache
 from .model import CitePart, ConnectionPart, ConnectionSide, PagePart, TextPart, ToolPart, WebCitePart
 from .parsing import CiteToken, PageToken, WebCiteToken, parse_token, strip_tokens
 
@@ -30,21 +33,70 @@ MAX_INFERENCE_CHARS = 2_000
 MAX_SIDES = 8
 
 
-def quote_status(quote: str | None, text: str) -> QuoteStatus:
-    """Check presence before minimum length. A fabricated short number is still a mismatch."""
+_TYPE = str.maketrans({
+    "ё": "е", "Ё": "Е", **dict.fromkeys("‐‑‒–—―", "-"),
+    **dict.fromkeys('«»“”„‟', '"'), **dict.fromkeys("‘’‚‛", "'"),
+    "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st",
+})
+_PRINT = re.compile(r"(?P<join>(?<=[^\W\d_])[-‐\u00ad][ \t]*\r?\n[ \t]*(?=[^\W\d_])|\u00ad)"
+                    r"|\s+|.[\u0300-\u036f]*", re.S)
+
+
+def _printed(text: str) -> tuple[str, list[int]]:
+    """Keep a map to the original glyphs. Do not fold case, digits or general punctuation."""
+    glyphs: list[str] = []
+    offsets: list[int] = []
+    for token in _PRINT.finditer(text):
+        if token.lastgroup == "join":
+            continue
+        value = token[0]
+        if value.isspace():
+            if not glyphs or glyphs[-1] == " ":
+                continue
+            value = " "
+        else:
+            value = unicodedata.normalize("NFC", value).translate(_TYPE)
+        glyphs.append(value)
+        offsets.extend([token.start()] * len(value))
+    offsets.append(len(text))
+    return "".join(glyphs).rstrip(), offsets
+
+
+def chat_quote(quote: str | None, text: str) -> tuple[QuoteStatus, str | None]:
+    if not quote or not quote.strip():
+        return "missing", None
+    needle = _printed(quote)[0]
+    if not needle:
+        return "mismatch", None
+    printed, offsets = _printed(text)
+    start = printed.find(needle)
+    while start >= 0:
+        end = start + len(needle)
+        if not ((start and offsets[start - 1] == offsets[start]) or offsets[end - 1] == offsets[end]
+                or (start and needle[0].isdigit() and printed[start - 1].isdigit())
+                or (end < len(printed) and needle[-1].isdigit() and printed[end].isdigit())):
+            original = text[offsets[start]:offsets[end]].strip()
+            return ("short" if len(normalize_text(quote)) < MIN_QUOTE_CHARS else "matched"), original
+        start = printed.find(needle, start + 1)
+    return "mismatch", None
+
+
+def quote_status(quote: str | None, text: str, *, strict: bool = False) -> QuoteStatus:
+    if not strict:
+        return chat_quote(quote, text)[0]
     if not quote or not quote.strip():
         return "missing"
     if not quote_in_fragment(quote, text):
         return "mismatch"
-    if len(normalize_text(quote)) < MIN_QUOTE_CHARS:
-        return "short"
-    return "matched"
+    return "short" if len(normalize_text(quote)) < MIN_QUOTE_CHARS else "matched"
 
 
 class MaterialReader:
     """Material fragments as the wiki sees them, cached for one answer or one save."""
 
-    def __init__(self, kb: KnowledgeService, text_layer: TextLayer | None = None) -> None:
+    def __init__(self, kb: KnowledgeService, text_layer: TextLayer | None = None, *,
+                 cache: MaterialCache | None = None) -> None:
+        self.cache = cache
         self.kb = kb
         self.text_layer = text_layer or IdentityTextLayer()
         self._sources: dict[str, IngestSource | None] = {}
@@ -59,6 +111,8 @@ class MaterialReader:
         if record is None:
             return None
         try:
+            if self.cache:
+                return visible_source(self.cache.read(self.kb, record), self.text_layer)
             return load_source(self.kb.require(), material_id, record.rel_dir, self.text_layer)
         except (KnowledgeError, ExclusionsUnreadable, OSError, ValueError):
             return None  # unreadable now: nothing of it is cited or quoted
@@ -91,10 +145,14 @@ class Resolver:
     def cite(self, token: CiteToken) -> CitePart | None:
         if self.library_allows is not None and not self.library_allows(token.material_id):
             return None
-        if self.reader.fragment(token.material_id, token.seg) is None:
+        fragment = self.reader.fragment(token.material_id, token.seg)
+        if fragment is None:
             return None
-        return CitePart(token.material_id, token.seg,
-                        self.reader.checked_quote(token.material_id, token.seg, token.quote))
+        status, words = chat_quote(token.quote, fragment.text)
+        if status == "short":
+            # Legacy chat accepts a short quote if it is the whole short fragment.
+            words = self.reader.checked_quote(token.material_id, token.seg, words)
+        return CitePart(token.material_id, token.seg, words)
 
     def web_cite(self, token: WebCiteToken, chat_id: str) -> WebCitePart | None:
         from ..permissions.web_citations import resolve_passage

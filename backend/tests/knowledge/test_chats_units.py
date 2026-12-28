@@ -77,7 +77,7 @@ def test_parser_output_does_not_depend_on_how_the_text_was_split() -> None:
         PageToken("pg-x", "c-1"), TextOut(" и "), PageToken("pg-y", None), TextOut(".\n"),
         ConnectionOut('{"folders": [], "inference": "x"}\n'),
         TextOut("Сломано "), CiteToken("mat-b2", 4, None),
-        TextOut(" потом  без конца\nКод:\n```python\nprint('не токен')\n```\n"
+        TextOut(" потом  без конца\nКод:\n```python\nprint('⟦не токен')\n```\n"
                 "Текст ```skaz-connection в середине строки.\n конец"),
     ]
 

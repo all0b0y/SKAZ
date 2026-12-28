@@ -12,7 +12,14 @@ from typing import TYPE_CHECKING, Annotated, Any
 from pydantic import ConfigDict, Field, field_validator
 
 from ...native_io import disk_call
-from ..agents.calculation_program import MAX_CHECK, MAX_CHECKS, MAX_OUTPUT, MAX_SOURCE, MODULES
+from ..agents.calculation_program import (
+    MAX_CHECK,
+    MAX_CHECKS,
+    MAX_OUTPUT,
+    MAX_SOURCE,
+    MODULES,
+    NameDiagnostic,
+)
 from ..agents.tools import SkazTool, ToolContext, ToolInputError, ToolOutcome, _Args
 
 if TYPE_CHECKING:
@@ -133,7 +140,8 @@ def calculation_tool(turn: Callable[[str], RunRef | None]) -> SkazTool:
 
             # Neither arbitrary exception text nor partial stdout may cross the boundary.
             error = result.get("error")
-            message = error if isinstance(error, str) and error in SAFE_ERRORS else "Calculation failed."
+            safe = isinstance(error, NameDiagnostic) or (isinstance(error, str) and error in SAFE_ERRORS)
+            message = error if safe and isinstance(error, str) else "Calculation failed."
             raise _failure(message, line=_index(result.get("line"), len(args.code) + 1),
                            check=_index(result.get("failed_check"), len(args.checks)))
         output = result.get("output")

@@ -173,11 +173,11 @@ it('reopens an already-running turn from its lifecycle boundary and streams only
     expect(list).toHaveBeenNthCalledWith(1, expect.objectContaining({ types: ['turn/started', 'turn/completed'], limit: 10 }));
     expect(list).toHaveBeenNthCalledWith(2, expect.objectContaining({ order: 'asc', afterSeq: 49 }));
     expect(list).toHaveBeenNthCalledWith(3, expect.objectContaining({ order: 'asc', afterSeq: 149 }));
-    expect(received).toHaveBeenLastCalledWith('chat', expect.objectContaining({ items: [expect.objectContaining({ text: 'a'.repeat(99) + 'b' })] }));
+    expect(received).toHaveBeenLastCalledWith('chat', expect.objectContaining({ items: [expect.objectContaining({ offset: 99, text: 'b' })] }));
     tail = [...tail, stored('item/agentMessage/delta', 151, { itemId: 'prose', delta: 'c' })];
     changed?.({ id: threadId, metadata: { eventTypes: ['item/agentMessage/delta'] } });
     await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(3));
-    expect(received).toHaveBeenLastCalledWith('chat', expect.objectContaining({ items: [expect.objectContaining({ text: 'a'.repeat(99) + 'bc' })] }));
+    expect(received).toHaveBeenLastCalledWith('chat', expect.objectContaining({ items: [expect.objectContaining({ offset: 100, text: 'c' })] }));
   } finally { watch.stop(); }
 });
 

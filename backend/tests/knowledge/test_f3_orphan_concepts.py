@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from skaz.knowledge.service import KnowledgeService
+from skaz.knowledge.wiki.history import history
 
 from .ingest_support import block, cite, concept, concepts, wait_finished
 from .test_wiki_edits import page_file
@@ -36,8 +37,22 @@ async def _refresh(case: TwoSources) -> None:
     assert record.state == "done", record.error
 
 
+async def test_an_omitted_concept_with_a_live_quote_keeps_its_history(ready: KnowledgeService) -> None:
+    case, temperature, path = await _without_temperature(ready)
+    before = path.read_bytes()
+    versions = history(ready, temperature)
+    await _refresh(case)
+    assert ready.page_repo.get(temperature) is not None and path.read_bytes() == before
+    ready.rescan()
+    assert history(ready, temperature) == versions
+    note = page_file(ready, case.note_id(case.lecture))
+    assert "Температура" in note.read_text("utf-8")
+
+
 async def test_a_concept_left_without_any_source_is_removed_by_the_rewrite(ready: KnowledgeService) -> None:
     case, temperature, path = await _without_temperature(ready)
+    source = ready.require().read_material(case.lecture).source_path
+    source.write_text(source.read_text().replace("кинетическую", "тепловую"))
     await _refresh(case)
     assert ready.page_repo.get(temperature) is None and not path.exists()
     assert ready.page_repo.get(case.concept_id(ENTROPY_TITLE)) is not None

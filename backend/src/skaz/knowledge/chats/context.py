@@ -7,6 +7,7 @@ rules themselves are written by SKAZ and are the only instructions.
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -35,6 +36,7 @@ from .model import Chat, Message, MessageInput, Quote, Ref
 from .resolve import MaterialReader
 from .selection import diagrams, history_note, selection_context
 from .text import agent_text
+from .turn_context import Addition
 
 if TYPE_CHECKING:  # the permissions package imports the chat modules
     from ..permissions.source_scope import SourceScope
@@ -51,6 +53,33 @@ ATTACHMENT_CHARS = 60_000
 HISTORY_QUOTE_CHARS = 300
 #: The render error the app reports with «Ask the agent to fix» on a diagram (the app's own is ≤ 200).
 DIAGRAM_ERROR_CHARS = 300
+
+_MINUTES = {
+    "одну": 1, "одна": 1, "один": 1, "две": 2, "два": 2, "три": 3, "четыре": 4, "пять": 5,
+    "шесть": 6, "семь": 7, "восемь": 8, "девять": 9, "десять": 10, "одиннадцать": 11,
+    "двенадцать": 12, "тринадцать": 13, "четырнадцать": 14, "пятнадцать": 15,
+    "шестнадцать": 16, "семнадцать": 17, "восемнадцать": 18, "девятнадцать": 19,
+    "двадцать": 20, "тридцать": 30, "сорок": 40, "пятьдесят": 50, "шестьдесят": 60,
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+    "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+}
+
+
+def recent_minutes(question: str) -> int | None:
+    match = re.search(
+        r"\b(?:последн\w*|last|past)\s+(?:(\w+)(?:[ -](\w+))?\s*)?(?:мин(?:ут\w*)?|mins?|minutes?)\b",
+        question.casefold(),
+    )
+    if not match:
+        return None
+    word = match[1] or "1"
+    if match[2]:
+        tens, ones = _MINUTES.get(word, 0), _MINUTES.get(match[2], 0)
+        return tens + ones if tens >= 20 and 0 < ones < 10 else None
+    return int(word) if re.fullmatch(r"[1-9]\d{0,3}", word) else _MINUTES.get(word)
+
 
 class StudyReader(Protocol):
     def open_context(self, block_id: str) -> str | None: ...
@@ -89,7 +118,7 @@ ChatLookup = Callable[[str], tuple[str, Sequence[Message]] | None]
 
 #: The chat prompt's version. Any change to the rules gets the next one, with its full text in
 #: ``prompts/<version>.md`` and a line in ``prompts/CHANGELOG.md`` (``prompt_snapshot``).
-PROMPT_VERSION = "chat-v12"
+PROMPT_VERSION = "chat-v15"
 VERSION_MARKER = f"<prompt_version>{PROMPT_VERSION}</prompt_version>"
 
 ANSWER_DELIVERY = """\
@@ -264,7 +293,7 @@ reviewing saved decks (mentioned with @, with their review state), use skaz_stud
 mode that fits the request (due, new, hard, quick10, all); if it is unclear where to start, ask \
 once. "This card" or "this question" means the one the context says is open. When the user wants \
 to talk about what they marked «Unclear», read the marks with skaz_study_unclear and go through \
-them one at a time; at the end say they can clear the marks with «Clear now» under your answer — \
+them one at a time; at the end say they can clear the marks in Study → Unclear with «Clear now» — \
 you never change marks yourself. Saved decks and tests are not wiki pages: skaz_search and the \
 wiki tools don't see them, and they stay out of ordinary answers. Before you make a test, read \
 skaz_study_past_questions on its topic and don't repeat those questions. When the user wants a \
@@ -417,6 +446,8 @@ SKAZ tools and blocks first: whatever a SKAZ tool or answer block can do, do wit
 plain text — a test, exam or quiz is skaz_study_make_test, flashcards are skaz_study_make_deck, a question \
 to the user is skaz_ask_user, a table, a chart, key numbers or a structured overview is a canvas. \
 The rules of tests, cards, canvases, wiki changes and setup are in skills: read the skill first (see below).
+SKAZ sends the connected operations and installed skills lists when they change. Keep using the latest \
+list of each kind until a replacement or a notice that it is empty arrives.
 Choose the right tool directly:
 {chat_history}- For a user's private record, status or action in an app, check skaz_mcp_list before \
 concluding there is no access. The connected operations index is a hint, possibly partial or stale. \
@@ -456,7 +487,9 @@ If it times out, end the turn and wait for the next user message.
 are about to explain how a system, mechanism, process or quantity works -> the visuals skill FIRST (once per \
 chat), then a canvas or Mermaid. Never draw with characters (ASCII) or in a code block.
 - Flashcards, a test, an exam or a quiz, also as one part of a bigger request -> the study skill FIRST, then \
-skaz_study_make_deck or skaz_study_make_test.
+skaz_study_make_deck or skaz_study_make_test. For questions from your own knowledge wait for the \
+user's approval on the plan or the consent card. Only the user clears marks in Study → Unclear \
+with «Clear now».
 - Optional gap/quote tracker for large multi-source work -> skaz_research_status (never required).
 Budget & grounding: shared ceiling of {max_reads} library calls per message; stop once supported (when a \
 test or deck is asked, stop reading once you have its quotes, then make it). Titles and \
@@ -560,8 +593,13 @@ begin with one sentence that says when it happened and what helped then, as an o
 thing happened with …, … helped. Try it here too?"), and then answer. Shared words alone are not the same \
 trouble.
 - Do not bring up facts the request does not need.
-- The block is not everything. Before you say that something was never discussed, look it up.
-</memory>"""
+- Keep these details out of web searches and wiki pages unless the user explicitly asks.
+{lookup}</memory>"""
+
+
+def memory_rules(has_history: bool) -> str:
+    hint = "- The block is not everything. Before you say that something was never discussed, look it up.\n"
+    return BB_MEMORY.replace("{lookup}", hint if has_history else "")
 
 _BB_EVIDENCE_AND_DELIVERY = """\
 <evidence_and_delivery>
@@ -642,7 +680,7 @@ def bb_instructions(
     if has_me:
         sections.append(_BB_ME)
     if has_memory:
-        sections.append(BB_MEMORY)
+        sections.append(memory_rules(has_history))
     sections.extend((
         _BB_EVIDENCE_AND_DELIVERY.format(min_quote=MIN_QUOTE_CHARS),
         _BB_FORMATTING,
@@ -748,7 +786,8 @@ class ContextBuilder:
                 counts: Counter[ContextKind] | None = None,
                 report: Callable[[str, int, str], None] | None = None,
                 windows: dict[str, Window] | None = None,
-                finding_owner: str | None = None) -> str:
+                finding_owner: str | None = None, include_implicit: bool = True,
+                additions: list[Addition] | None = None) -> str:
         """``scope``: the chat's sources (N7-4); what they don't allow is left out of the implicit context."""
         budget = _Budget()
         sections: list[str] = []
@@ -773,8 +812,12 @@ class ContextBuilder:
                 return True
             why = ("the user excluded it from this chat" if item_id in scope.excluded
                    else "it is outside the sources chosen for this chat")
-            append(f"[SKAZ] The user has {what} open next to the chat, but {why}: its text is not "
-                   "given to you.", "skills")
+            notice = (f"[SKAZ] The user has {what} open next to the chat, but {why}: "
+                      "its text is not given to you.")
+            if additions is None:
+                append(notice, "skills")
+            else:
+                additions.append(Addition(notice))
             return False
 
         windows = windows or {}
@@ -783,30 +826,52 @@ class ContextBuilder:
                 append(window.section, "materials")
                 if key not in given.attachments:
                     budget.left -= len(window.section) + 2
-        for note, label, body in self._recordings(chat, scope, skip=windows):
-            add(note, label, body, "materials")
-        # FX-3: the Explore paper this chat discusses — its card, or its material's full text.
-        discuss = self._discuss(finding_owner or chat.id, allowed)
-        if discuss is not None:
-            append(*discuss)
-        if given.context.page_id and allowed(given.context.page_id, "a wiki page"):
+        def optional(note: str, label: str, body: str, kind: ContextKind, short: str) -> None:
+            if additions is None:
+                add(note, label, body, kind)
+            else:
+                additions.append(Addition(f"{note}\n{untrusted_block(label, body)}", short, kind))
+
+        mentioned = {(ref.type, ref.id) for ref in given.mentions}
+        if include_implicit:
+            minutes = recent_minutes(given.text)
+            for note, label, body, key in self._recordings(chat, scope, skip=windows, minutes=minutes):
+                optional(note, label, body, "materials", f"Recording {key}: use skaz_recent_speech.")
+            # FX-3: the Explore paper this chat discusses — its card, or its material's full text.
+            discuss = self._discuss(finding_owner or chat.id, allowed)
+            if discuss is not None:
+                if additions is None:
+                    append(*discuss)
+                else:
+                    additions.append(Addition(discuss[0], f"Paper in chat {chat.id}.",
+                                              discuss[1] or "skills"))
+        if (given.context.page_id and ("page", given.context.page_id) not in mentioned
+                and allowed(given.context.page_id, "a wiki page")):
             page = self._page(given.context.page_id, _SourceLimit())
             if page is not None:
-                add("The user has this wiki page open next to the chat:", "open page", page, "wiki")
+                optional("The user has this wiki page open next to the chat:", "open page", page,
+                         "wiki", f"Open page {given.context.page_id}: use skaz_read_page.")
         if (given.context.material_id and given.context.material_id not in windows
                 and allowed(given.context.material_id, "a material")):
             material = self._material(given.context.material_id, _SourceLimit())
             if material is not None:
-                add("The user has this material open next to the chat:", "open material",
-                    material, "materials")
+                optional("The user has this material open next to the chat:", "open material",
+                         material, "materials", f"Open material {given.context.material_id}: "
+                         "use skaz_read_material.")
         if given.context.study_id and self.study is not None:
             opened = self.study.open_context(given.context.study_id)
             if opened is not None:
-                add("The user has this study block open; “this card” / “this question” means the "
-                    "current one:",
-                    "open study block", opened)
+                optional("The user has this study block open; “this card” / “this question” means "
+                         "the current one:", "open study block", opened, "skills",
+                         f"Open Study block {given.context.study_id}: use skaz_study_read.")
+        open_page_state: str | None = None
         for index, ref in enumerate(given.mentions):
             if ref.type == "material" and ref.id in windows:
+                continue
+            opened_here = ref.type == "page" and ref.id == given.context.page_id
+            if opened_here and open_page_state is not None:
+                if report:
+                    report("mention", index, open_page_state)
                 continue
             limit = _SourceLimit()
             mention = self._mention(ref, chat.id, chats, limit)
@@ -814,7 +879,11 @@ class ContextBuilder:
             if mention is not None:
                 kind: ContextKind | None = ("wiki" if ref.type == "page" else
                                             "materials" if ref.type == "material" else None)
+                if opened_here:
+                    mention = ("The user mentioned this wiki page and has it open:", *mention[1:])
                 state = limit.status(add(*mention, kind))
+                if opened_here:
+                    open_page_state = state
             if report:
                 report("mention", index, state)
         # The question's own attachments: their own budget, never cut by the general one (X5).
@@ -909,29 +978,30 @@ class ContextBuilder:
         return note + "\n" + untrusted_block("paper card", card_text(state.finding)), None
 
     def _recordings(self, chat: Chat, scope: SourceScope | None = None, *,
-                    skip: dict[str, Window] | None = None) -> list[tuple[str, str, str]]:
+                    skip: dict[str, Window] | None = None,
+                    minutes: int | None = None) -> list[tuple[str, str, str, str]]:
         """The chat's own recording (its latest speech) and recordings in progress — only those the
         chat's sources allow (Q1 n78 M-4)."""
-        found: list[tuple[str, str, str]] = []
+        found: list[tuple[str, str, str, str]] = []
         own = chat.recording_material_id
         if own is not None and not (skip and own in skip) and (scope is None or scope.allows(own)):
             record = self.kb.material_repo.get(own)
             if record is not None:
                 live = "is still recording" if record.status == "recording" else "has finished"
-                tail = self._speech_tail(record)
+                tail = self._speech_tail(record, minutes)
                 body = f"Recording “{record.title}” (id {record.id}) {live}.\n{tail}"
                 found.append(("<recording_transcript>\nThis chat belongs to a recording. "
-                              "Its latest transcribed speech:\n</recording_transcript>", "recording", body))
-        for record in self.kb.material_repo.list_all(kind="recording"):
-            if record.status != "recording" or record.id == own or (scope is not None
-                                                                     and not scope.allows(record.id)):
+                              "Its latest transcribed speech:\n</recording_transcript>",
+                              "recording", body, record.id))
+        for record in self.kb.material_repo.list_all(kind="recording", status="recording"):
+            if record.id == own or (skip and record.id in skip) or (scope and not scope.allows(record.id)):
                 continue
             until = self._transcribed_until(record)
             body = (f"Recording “{record.title}” (id {record.id}) is in progress"
                     + (f", transcribed until {until}" if until else "") + ".")
             found.append(("<recording_status>\nBackground recording availability. Optional tool for "
                           "a request about its recent speech: skaz_recent_speech.\n</recording_status>",
-                          "recording in progress", body))
+                          "recording in progress", body, record.id))
         return found
 
     def _transcribed_until(self, record: MaterialRecord) -> str | None:
@@ -942,20 +1012,34 @@ class ContextBuilder:
         moment = last.end_ms if last.end_ms is not None else last.start_ms
         return format_timestamp(moment) if moment is not None else None
 
-    def _speech_tail(self, record: MaterialRecord) -> str:
+    def _speech_tail(self, record: MaterialRecord, minutes: int | None = None) -> str:
         source = self.reader.source(record.id)
         if source is None or not source.fragments:
             return "No speech has been transcribed yet."
         lines: list[str] = []
         size = 0
-        for fragment in reversed(source.fragments):
+        fragments = source.fragments
+        if minutes is not None:
+            until = max((f.end_ms if f.end_ms is not None else f.start_ms or 0 for f in fragments),
+                        default=0)
+            since = until - minutes * 60_000
+            fragments = tuple(f for f in fragments if f.start_ms is not None and
+                              (f.end_ms > since if f.end_ms is not None else f.start_ms >= since))
+        for fragment in reversed(fragments):
             line = _fragment_line(record.id, fragment.seg, fragment.start_ms, fragment.speaker, fragment.page,
-                                  fragment.text)
+                                  fragment.text[-RECORDING_TAIL_CHARS:])
             if lines and size + len(line) > RECORDING_TAIL_CHARS:
                 break
             lines.append(line)
             size += len(line)
         return "\n".join(reversed(lines))
+
+    def opened(self, key: str, *, page: bool) -> str | None:
+        if page:
+            return self._page(key, _SourceLimit())
+        if self.reader.source(key) is None:
+            return None
+        return self._material(key, _SourceLimit())
 
     def _page(self, page_id: str, limit: _SourceLimit) -> str | None:
         record = self.kb.page_repo.get(page_id)

@@ -55,8 +55,13 @@ def rewrite(library: Library, path: Path, build: Callable[[PageDocument], PageDo
     raise PageChanging(f"“{path.stem}” kept changing while SKAZ was writing it. Retry when it is saved.")
 
 
-def reindex(kb: KnowledgeService, library: Library, path: Path) -> None:
-    indexer.put_page(kb.db, read_page(library, path))
+def reindex(kb: KnowledgeService, library: Library, path: Path, *, expected: str | None = None) -> None:
+    # FileChange must be able to identify the exact bytes it wrote if SQLite rolls back.
+    # External edits still get user ownership in the index. The next ordinary scan marks the file.
+    scanned = read_page(library, path, mark_edits=expected is None)
+    if expected is not None and scanned.source != expected.encode():
+        raise PageChanging(f"“{path.stem}” changed during the operation. Please retry.")
+    indexer.put_page(kb.db, scanned)
 
 
 def forget_page(db: KnowledgeDatabase, page_id: str) -> None:
@@ -91,6 +96,8 @@ def forget_material(db: KnowledgeDatabase, material_id: str, *, library_id: str 
         # Model outputs survive index rebuilds, but go with an explicitly deleted material.
         connection.execute("DELETE FROM card_diagrams WHERE material_id = ?", (material_id,))
         connection.execute("DELETE FROM wiki_checkpoints WHERE material_id = ?", (material_id,))
+        connection.execute("DELETE FROM recognition_answers WHERE material_id = ?", (material_id,))
+        connection.execute("DELETE FROM decision_answers WHERE material_id = ?", (material_id,))
         connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?", (material_id,))
         connection.execute("UPDATE explore_findings SET material_id = NULL WHERE material_id = ?",
                            (material_id,))

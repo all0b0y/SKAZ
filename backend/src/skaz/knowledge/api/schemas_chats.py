@@ -193,6 +193,8 @@ class KbPermissionChange(BaseModel):
     #: Readable block text (citation links left out); ``null`` for an added / removed side.
     before: str | None
     after: str | None
+    citations_before: int = Field(default=0, ge=0)
+    citations_after: int = Field(default=0, ge=0)
     #: from_source / connection / explanation / user_note (the wiki label of the block).
     block_kind: str | None
 

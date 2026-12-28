@@ -29,6 +29,7 @@ import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from functools import cached_property
 from typing import Any, Literal, Protocol, cast
 from urllib.parse import urlsplit
 
@@ -449,6 +450,29 @@ def revoke_web_grants(connection: sqlite3.Connection, chat_id: str) -> bool:
     return native.rowcount + product.rowcount > 0
 
 
+class _Inventory:
+    """Shared only for the lifetime of one locked read of the chat list."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
+    @cached_property
+    def pages(self) -> frozenset[str]:
+        return frozenset(r[0] for r in self.connection.execute("SELECT id FROM pages"))
+
+    @cached_property
+    def materials(self) -> dict[str, str]:
+        return dict(self.connection.execute("SELECT id, folder_id FROM materials"))
+
+    @cached_property
+    def all_materials(self) -> frozenset[str]:
+        return frozenset(self.materials)
+
+    @cached_property
+    def folders(self) -> frozenset[str]:
+        return frozenset(r[0] for r in self.connection.execute("SELECT id FROM folders"))
+
+
 class SearchRulesStore:
     """Plain repository; callers run it off the event loop (``disk_call``)."""
 
@@ -479,41 +503,45 @@ class SearchRulesStore:
 
     def chat(self, chat_id: str) -> ChatRules:
         with self.db.read() as connection:
-            row = connection.execute("SELECT rules FROM chat_search_rules WHERE chat_id = ?",
-                                     (chat_id,)).fetchone()
-            rules = ChatRules.from_json(json.loads(row[0])) if row else ChatRules()
-            # The revocable chat grant is the single authority for Allow. Never copy an
-            # approval through a branch or revive one after the user revoked it.
+            return self.batch(connection, [chat_id])[chat_id]
+
+    def batch(self, connection: sqlite3.Connection, ids: Sequence[str]) -> dict[str, ChatRules]:
+        inventory = _Inventory(connection)
+        rows = connection.execute(
+            "SELECT j.value, r.rules, g.chat_id IS NOT NULL FROM json_each(?) j "
+            "LEFT JOIN chat_search_rules r ON r.chat_id=j.value "
+            "LEFT JOIN web_search_grants g ON g.chat_id=j.value", (json.dumps(ids),))
+        result = {}
+        for key, raw, grant in rows:
+            rules = ChatRules.from_json(json.loads(raw)) if raw else ChatRules()
+            # Only a live chat grant can authorize web access.
             if rules.web_mode != "off":
-                grant = connection.execute("SELECT 1 FROM web_search_grants WHERE chat_id = ?",
-                                           (chat_id,)).fetchone()
                 rules = replace(rules, web_mode="allow" if grant else "ask")
-            return self._resolve_sources(connection, rules)
+            result[key] = self._resolve_sources(inventory, rules)
+        return result
 
     def for_preview(self, rules: ChatRules) -> ChatRules:
         """Home has no chat ID. Resolve its local sources exactly as a stored chat, without grants."""
         with self.db.read() as connection:
-            return self._resolve_sources(connection, rules)
+            return self._resolve_sources(_Inventory(connection), rules)
 
     @staticmethod
-    def _resolve_sources(connection: sqlite3.Connection, rules: ChatRules) -> ChatRules:
+    def _resolve_sources(inventory: _Inventory, rules: ChatRules) -> ChatRules:
         if rules.mode == "agent":
             return replace(rules, eligible=frozenset(), folders=frozenset())
         selected = frozenset(rules.sources) if rules.sources_only else None
         eligible = selected
         folders: frozenset[str] | None = None
         if rules.mode == "wiki":
-            ids = frozenset(r[0] for r in connection.execute("SELECT id FROM pages"))
-            eligible = ids if selected is None else selected & ids
+            eligible = inventory.pages if selected is None else selected & inventory.pages
             folders = frozenset()
         elif rules.mode == "materials" or selected:
-            pairs = connection.execute("SELECT id, folder_id FROM materials")
-            ids = frozenset(item for item, folder in pairs
-                            if selected is None or item in selected or folder in selected)
+            ids = inventory.all_materials if selected is None else frozenset(
+                item for item, folder in inventory.materials.items()
+                if item in selected or folder in selected)
             eligible = ids if rules.mode == "materials" or selected is None else ids | selected
             if selected:
-                folders = frozenset(r[0] for r in connection.execute("SELECT id FROM folders")
-                                    if r[0] in selected)
+                folders = inventory.folders & selected
         return replace(rules, eligible=eligible, folders=folders)
 
     def set_chat(self, chat_id: str, rules: ChatRules, *, update_grant: bool = False) -> ChatRules:

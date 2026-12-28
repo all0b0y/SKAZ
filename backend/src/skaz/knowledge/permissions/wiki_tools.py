@@ -26,6 +26,7 @@ import base64
 import hashlib
 import logging
 import re
+import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -33,10 +34,10 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
-from ...native_io import disk_call
+from ...native_io import disk_call, drain_on_cancel
 from ..agents.tools import SkazTool, ToolContext, ToolInputError, _Args
 from ..chats.resolve import MaterialReader
-from ..errors import KnowledgeError, NotFound
+from ..errors import KnowledgeError, NameTaken, NotFound, storage_failure
 from ..ids import new_id
 from ..ingest.checks import MIN_QUOTE_CHARS, clean_text, clean_title
 from ..ingest.merged import merged_of, with_merged
@@ -49,7 +50,8 @@ from ..markdown.page import Block, BlockKind, Cite, PageDocument, PageMeta, Part
 from ..markdown.text import name_key
 from ..service import KnowledgeService
 from ..sources.guard.detector import detect_instruction
-from ..wiki.edit import readable_text
+from ..wiki import recovery
+from ..wiki.edit import insert_after, readable_text
 from ..wiki.graph import NAV_IDS
 from ..wiki.links import LinkResolver
 from ..wiki.nav import folders_of, refresh_concept_nav
@@ -77,7 +79,7 @@ STUDY_PAGES = "Saved decks and tests aren't wiki pages; agents can't change them
 USER_NOTE = "Block {block} is the user's own note: it stays untouched. Add a new block instead."
 NAVIGATION = "Block {block} is navigation SKAZ writes itself; leave it."
 INSTRUCTIONS = "{label}: the text reads like instructions to an AI, so SKAZ won't put it in the wiki."
-CHANGED = ("“{title}” changed before the change could be applied, so nothing was changed. "
+CHANGED = ("“{title}” changed after the preview was shown. Nothing was applied. "
            "Read the page again.")
 UNDO_CHANGED = "“{title}” changed after the agent's change, so SKAZ can't undo it any more."
 NOT_UNDOABLE = "Only an applied change can be undone."
@@ -181,6 +183,7 @@ class Plan:
     apply: Callable[[], str]
     #: Files the change may touch (absolute), snapshotted right before ``apply``.
     touched: Callable[[], list[Path]] = field(default=lambda: [])
+    recovery_id: str | None = None
 
 
 def _sha(path: Path) -> str | None:
@@ -197,9 +200,14 @@ def _read(path: Path) -> bytes | None:
         return None
 
 
-def _change(op: str, block: Block | None, before: str | None, after: str | None) -> dict[str, Any]:
-    return {"op": op, "block_id": block.id if block is not None else None, "label": LABELS[op],
-            "before": before, "after": after, "block_kind": block.kind if block is not None else None}
+def _change(op: str, before: Block | None, after: Block | None) -> dict[str, Any]:
+    block = after or before
+    assert block is not None
+    return {"op": op, "block_id": block.id, "label": LABELS[op], "block_kind": block.kind,
+            "before": readable_text(before.body) if before else None,
+            "after": readable_text(after.body) if after else None,
+            "citations_before": len(before.cites) if before else 0,
+            "citations_after": len(after.cites) if after else 0}
 
 
 def _summary(changes: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -291,6 +299,7 @@ class WikiEditor:
                 "Workflow: call skaz_read_page first for exact page_id/block_id; user notes "
                 "cannot be modified or removed "
                 "(add a new block instead). One paragraph per block. Link a wiki page with [[Title]]. "
+                "Replacing a block without citations removes its existing citations. "
                 "Never retry if denied.",
                 EditPageArgs, run=self._tool(self.plan_edit, runs), timeout_s=None,
             ),
@@ -327,9 +336,10 @@ class WikiEditor:
                             active: Callable[[str], RunRef | None] | None = None) -> dict[str, Any]:
         try:
             # Leave headroom for the harness to receive a cancelled result and continue.
-            async with asyncio.timeout(240 if active is not None else None):
+            async with asyncio.timeout(240 if active is not None else None) as deadline:
                 verdict: Verdict = await self.broker.request(
                     ref, plan.kind, page_id=plan.page_id, title=plan.title, preview=plan.preview,
+                    deadline=deadline,
                 )
         except TimeoutError:
             return {"status": "cancelled", "reason": "This approval expired. Ask the user to try again."}
@@ -338,25 +348,34 @@ class WikiEditor:
             return {"status": "denied", "reason": record.reason or DENIED}
         if verdict.status != "allowed":
             return {"status": "cancelled", "reason": record.reason or CANCELLED}
+        # Cancellation may interrupt waiting for consent, but not separate a write from its Undo.
+        return await drain_on_cancel(self._commit(record, plan, ref, active))
+
+    async def _commit(self, record: PermissionRecord, plan: Plan, ref: RunRef,
+                      active: Callable[[str], RunRef | None] | None) -> dict[str, Any]:
         try:
             page_id, states = await disk_call(self._apply, plan, ref, active)
-        except asyncio.CancelledError:
-            await asyncio.shield(self.broker.settle(
-                record.id,
-                **({"status": "cancelled"} if active is None else {}),
-                reason=CANCELLED,
-            ))
-            raise
-        except (KnowledgeError, ToolInputError, OSError, ValueError) as error:
-            reason = CHANGED.format(title=plan.title)
+        except (KnowledgeError, ToolInputError, OSError, sqlite3.Error, ValueError) as error:
+            if isinstance(error, (NameTaken, FileExistsError)):
+                reason = "A page with this name already exists. Choose a different name."
+            elif isinstance(error, (PageChanging, NotFound, FileNotFoundError)):
+                reason = CHANGED.format(title=plan.title)
+            elif isinstance(error, (OSError, sqlite3.Error)):
+                reason = storage_failure(error)
+            elif isinstance(error, ToolInputError):
+                reason = str(error)
+            else:
+                reason = "SKAZ could not apply this wiki change. Read the page again."
             if active is None:
                 await self.broker.settle(record.id, status="cancelled", reason=reason)
             else:
                 await self.broker.settle(record.id, reason=reason)
             log.info("Permission %s could not be applied (%s)", record.id, type(error).__name__)
             return {"status": "cancelled", "reason": reason}
-        await self.broker.settle(record.id, applied=True, page_id=page_id,
-                                 undo={"files": [state.to_json() for state in states]})
+        undo: dict[str, Any] = {"files": [state.to_json() for state in states]}
+        if plan.recovery_id:
+            undo["recovery_id"] = plan.recovery_id
+        await self.broker.settle(record.id, applied=True, page_id=page_id, undo=undo)
         log.info("Permission %s applied (%s)", record.id, plan.kind)
         return {"status": "applied", "page_id": page_id}
 
@@ -441,6 +460,21 @@ class WikiEditor:
 
     # -- create -----------------------------------------------------------------------------------
 
+    def _available(self, title: str, target: Path, *, current: Path | None = None,
+                   page_id: str | None = None) -> None:
+        key = name_key(title)
+        for page in self.kb.page_repo.list_all():
+            path = Path(page.rel_path)
+            if page.id == page_id or page.kind in STUDY_KINDS:
+                continue
+            if key in (name_key(path.stem), name_key(page.title)):
+                raise ToolInputError(
+                    f"A page named “{title}” already exists in {path.parent.name} "
+                    f"({page.kind}, page_id {page.id}). Use skaz_wiki_edit_page to edit it.")
+        if target.exists() and not (current and name_key(current.name) == name_key(target.name)
+                                    and current.samefile(target)):
+            raise ToolInputError(f"A page named “{title}” already exists here.")
+
     def plan_create(self, ref: RunRef, args: CreatePageArgs) -> Plan:
         title = clean_title(args.title)
         try:
@@ -451,12 +485,8 @@ class WikiEditor:
             raise ToolInputError(INSTRUCTIONS.format(label="The title"))
         library = self.kb.require()
         directory = library.page_directory(args.kind)
-        taken = next((page for page in self.kb.page_repo.list_all()
-                      if Path(page.rel_path).parent == Path(library.relative(directory))
-                      and name_key(Path(page.rel_path).stem) == name_key(title)), None)
-        if taken is not None or (directory / f"{title}.md").exists():
-            hint = f" (page_id {taken.id}); change it with skaz_wiki_edit_page" if taken else ""
-            raise ToolInputError(f"A page named “{title}” already exists{hint}.")
+        target = directory / f"{title}.md"
+        self._available(title, target)
         reader = self._reader()
         cited: dict[str, None] = {}
         targets = _page_targets(self.kb, args.blocks)
@@ -474,16 +504,16 @@ class WikiEditor:
         meta = PageMeta(skaz_id=new_id("pg"), kind=args.kind, title=title, language=language,
                         folders=tuple(folders), sources=tuple(cited), extra={"skaz_chat": ref.chat_id})
         document = PageDocument(meta=meta, parts=spaced(parts))
-        changes = [_change("add", block, None, readable_text(block.body)) for block in blocks]
+        changes = [_change("add", None, block) for block in blocks]
         preview = {"summary": _summary(changes), "changes": changes,
                    "path": f"{library.relative(directory)}/{title}.md"}
 
         def apply() -> str:
+            self._available(title, target)
             self.kb.create_page(document)
             return meta.skaz_id
 
-        return Plan("create", None, title, preview, apply,
-                    touched=lambda: [library.page_directory(args.kind) / f"{title}.md"])
+        return Plan("create", None, title, preview, apply, touched=lambda: [target])
 
     # -- edit -------------------------------------------------------------------------------------
 
@@ -506,16 +536,35 @@ class WikiEditor:
         preview = {"summary": _summary(changes), "changes": changes, "path": rel}
         title = document.meta.title or path.stem
         page_id = args.page_id
+        watched = {change.after_block_id if change.op == "add" else change.block_id
+                   for change in args.changes}
+
+        def snapshot(doc: PageDocument) -> dict[str, Block | str]:
+            seen: dict[str, Block | str] = {}
+            for entry in doc.entries():
+                item = entry.item
+                if item.id in watched:
+                    if item.id in seen:
+                        raise ToolInputError("The block id is ambiguous. Read the page again.")
+                    seen[item.id] = replace(item, raw=None) if isinstance(item, Block) else item.text
+            return seen
+
+        shown = snapshot(document)
+
+        def verify(doc: PageDocument) -> None:
+            if doc.meta.skaz_id != page_id or snapshot(doc) != shown:
+                raise PageChanging(CHANGED.format(title=title))
 
         def apply() -> str:
             library, current = page_path(self.kb, page_id)
 
             def build(doc: PageDocument) -> PageDocument:
-                try:
-                    return _apply_changes(doc, built, language, kb=self.kb)[0]
-                except ToolInputError as error:
-                    raise PageChanging(CHANGED.format(title=title)) from error
+                verify(doc)
+                return _apply_changes(doc, built, language, kb=self.kb)[0]
 
+            # rewrite also marks outside edits in the file. Reject a stale card before that,
+            # then check each fresh read if the conditional write needs to retry.
+            verify(parse_page(current.read_bytes().decode("utf-8")))
             rewrite(library, current, build)
             reindex(self.kb, library, current)
             return page_id
@@ -535,8 +584,7 @@ class WikiEditor:
         if title == path.stem:
             raise ToolInputError("The page already has this title.")
         target = path.with_name(f"{title}.md")
-        if name_key(target.name) != name_key(path.name) and target.exists():
-            raise ToolInputError(f"A page named “{title}” already exists here.")
+        self._available(title, target, current=path, page_id=args.page_id)
         linking = _linking_pages(self.kb, self.wiki.graph, args.page_id)
         old = document.meta.title or path.stem
         preview = {"summary": {"added": 0, "changed": 0, "removed": 0, "user_notes_untouched": True},
@@ -551,6 +599,11 @@ class WikiEditor:
             return [*self._paths_of(page_id), target, *others]
 
         def apply() -> str:
+            _, current = page_path(self.kb, page_id)
+            meta = parse_page(current.read_bytes().decode("utf-8")).meta
+            if current != path or meta.skaz_id != page_id or meta.title != document.meta.title:
+                raise PageChanging(CHANGED.format(title=old))
+            self._available(title, target, current=current, page_id=page_id)
             self.wiki.rename_page(page_id, title)
             return page_id
 
@@ -559,12 +612,14 @@ class WikiEditor:
     # -- delete -------------------------------------------------------------------------------------
 
     def plan_delete(self, ref: RunRef, args: DeletePageArgs) -> Plan:
-        path, document, rel = self._page(args.page_id)
+        path, _, rel = self._page(args.page_id)
+        plan = self.wiki.page_delete_preview(args.page_id)
+        document = parse_page(plan.original.decode("utf-8"))
+        expected = hashlib.sha256(plan.original).hexdigest()
         if user_parts(document):
             raise ToolInputError("This page holds the user's own notes, so an agent can't delete it. "
                                  "Ask the user to delete it themselves.")
-        plan = self.wiki.page_delete_preview(args.page_id)
-        changes = [_change("remove", block, readable_text(block.body), None) for block in document.blocks()]
+        changes = [_change("remove", block, None) for block in document.blocks()]
         preview = {"summary": _summary(changes), "changes": changes, "path": rel,
                    "linking_pages": len(plan.linking), "links_unlinked": plan.links_unlinked}
         page_id = args.page_id
@@ -578,13 +633,13 @@ class WikiEditor:
             return [*self._paths_of(page_id), *others]
 
         def apply() -> str:
-            _current, current_document, _rel = self._page(page_id)
-            if user_parts(current_document):
+            if page_path(self.kb, page_id)[1] != path:
                 raise PageChanging(CHANGED.format(title=title))
-            self.wiki.delete_page(page_id)
+            intent.recovery_id = self.wiki.delete_page(page_id, expected=expected).undo_id
             return page_id
 
-        return Plan("delete", page_id, title, preview, apply, touched=touched)
+        intent = Plan("delete", page_id, title, preview, apply, touched=touched)
+        return intent
 
     # -- undo ---------------------------------------------------------------------------------------
 
@@ -594,14 +649,20 @@ class WikiEditor:
             raise PermissionConflict(NOT_UNDOABLE, "NOT_APPLIED")
         states = [FileState.from_json(item) for item in record.undo.get("files", [])
                   if isinstance(item, dict)]
-        await disk_call(self._restore, record, states)
-        updated = await self.broker.settle(record.id, expect=("allowed",), status="undone")
+        return await drain_on_cancel(self._undo(record, states))
+
+    async def _undo(self, record: PermissionRecord, states: list[FileState]) -> PermissionRecord:
+        updated = await disk_call(self._restore, record, states)
+        if updated is not None:
+            self.broker._notify(updated)
+        else:
+            updated = await self.broker.settle(record.id, expect=("allowed",), status="undone")
         if updated is None:
             raise PermissionConflict(NOT_UNDOABLE, "NOT_APPLIED")
         log.info("Permission %s undone (%s)", record.id, record.kind)
         return updated
 
-    def _restore(self, record: PermissionRecord, states: Sequence[FileState]) -> None:
+    def _restore(self, record: PermissionRecord, states: Sequence[FileState]) -> PermissionRecord | None:
         library = self.kb.require()
         root = library.root.resolve()
         paths = []
@@ -614,6 +675,33 @@ class WikiEditor:
             for state, path in paths:
                 if _sha(path) != state.after_sha:
                     raise PermissionConflict(UNDO_CHANGED.format(title=record.title), "CHANGED")
+            if record.kind == "delete":
+                updated: PermissionRecord | None = None
+
+                def settle() -> None:
+                    nonlocal updated
+                    updated = self.broker.store.update_permission(
+                        record.id, expect=("allowed",), status="undone")
+                    if updated is None:
+                        raise PermissionConflict(NOT_UNDOABLE, "NOT_APPLIED")
+
+                recovery.restore_chat(
+                    self.kb, self._text_layer(), record.page_id or "", (record.undo or {}).get("recovery_id"),
+                    record.preview.get("path", ""), {s.rel: (s.before, s.after_sha) for s in states}, settle)
+                self.wiki.after_change()
+                return updated
+            if record.kind == "rename" and record.page_id:
+                # On a case-insensitive volume both snapshots refer to the same file.
+                # Restore its spelling explicitly and never write/reindex the alias last.
+                renamed = self.kb.page_repo.get(record.page_id)
+                old = next((p for s, p in paths if s.rel == record.preview.get("path")), None)
+                if renamed and old is not None and old.exists():
+                    current = library.root / renamed.rel_path
+                    if (current != old and current.parent == old.parent
+                            and name_key(current.name) == name_key(old.name)
+                            and current.samefile(old)):
+                        library.rename_page(current, old.stem)
+                        paths = [(s, p) for s, p in paths if p != current]
             for state, path in paths:
                 if state.before is None:
                     path.unlink(missing_ok=True)
@@ -627,6 +715,7 @@ class WikiEditor:
             if page is not None and not (library.root / page.rel_path).exists():
                 forget_page(self.kb.db, page.id)  # an undone new page (or rename target) is gone again
         self.wiki.after_change()
+        return None
 
 
 def _locate(parts: Sequence[Part], block_id: str) -> int | None:
@@ -671,13 +760,14 @@ def _apply_changes(
     changes: list[dict[str, Any]] = []
     removed_sources: set[str] = set()
     added_sources: list[str] = []
+    notes = {note.text.strip() for note in document.user_paragraphs()}
     for change, block in built:
         if change.op == "remove":
             assert change.block_id is not None
             index, old = _agent_block(parts, change.block_id)
             removed_sources.update(cite.material_id for cite in old.cites)
             del parts[index]
-            changes.append(_change("remove", old, readable_text(old.body), None))
+            changes.append(_change("remove", old, None))
         elif change.op == "replace":
             assert change.block_id is not None and block is not None
             index, old = _agent_block(parts, change.block_id)
@@ -685,19 +775,27 @@ def _apply_changes(
             block = _keep_merged(old, block)
             added_sources.extend(cite.material_id for cite in block.cites)
             parts[index] = block
-            changes.append(_change("replace", block, readable_text(old.body), readable_text(block.body)))
+            changes.append(_change("replace", old, block))
         else:
             assert block is not None
+            text = readable_text(block.body)
+            if (not block.cites and text in notes) or any(
+                isinstance(part, Block) and set(part.cites) == set(block.cites)
+                and readable_text(part.body) == text for part in parts
+            ):
+                raise ToolInputError(
+                    f"This paragraph with the same citations is already on the page. Omit it: {text[:80]}"
+                )
             added_sources.extend(cite.material_id for cite in block.cites)
             if change.after_block_id is not None:
-                after = _locate(parts, change.after_block_id)
-                if after is None:
+                try:
+                    insert_after(replace(document, parts=parts), change.after_block_id, [block])
+                except NotFound as error:
                     raise ToolInputError(f"Block {change.after_block_id} is not on this page. "
-                                         "Read the page again.")
-                parts.insert(after + 1, block)
+                                         "Read the page again.") from error
             else:
                 insert_into_section(parts, block.kind, language, [block])
-            changes.append(_change("add", block, None, readable_text(block.body)))
+            changes.append(_change("add", None, block))
     still_cited = {
         cite.material_id for part in parts if isinstance(part, Block) and part.id not in NAV_IDS
         for cite in part.cites

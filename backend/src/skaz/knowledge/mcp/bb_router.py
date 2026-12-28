@@ -5,7 +5,7 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Annotated, ParamSpec, TypeVar, cast
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from ...native_io import disk_call
@@ -15,6 +15,7 @@ from ..api.schemas import KbCitation
 from ..api.schemas_chats import KbSavedAnalysis
 from ..chats.context import bb_instructions
 from ..chats.explore_prompt import explore_instructions
+from ..chats.turn_context import Addition, check_hint, cost, fit, unavailable
 from ..ingest.settings import read_settings
 from ..memory.switch import memory_enabled
 from ..skills.settings import is_enabled
@@ -28,7 +29,7 @@ from .bb_compose import Preview, compose, preview
 from .bb_deletions import deletion_action, pending_deletions
 from .bb_explore import explore_scope
 from .bb_files import chat_file_ids, file_store, forget_files, save_to_library, thumbnail
-from .bb_history import fill_history, history_enabled, keep_answer, open_chats, turn_memory
+from .bb_history import CHAT_HISTORY, fill_history, keep_answer, open_chats, turn_memory
 from .bb_models import (
     AllSources,
     BbActivate,
@@ -224,10 +225,12 @@ async def preview_turn(request: BbPreview, runtime: BbRuntime, app_request: Requ
 @router.post("/compose")
 async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Request) -> dict[str, object]:
     app = app_request.app.state.runtime
+    deliveries = runtime.bindings.deliveries
+    delivery = deliveries.begin(request)
     composed = await _control(
         compose, runtime.bindings, app.kb_study, app.kb_ingest.text_layer, request,
         review=app.kb_bb_wiki_fixes.existing_note if request.plan_change else app.kb_bb_wiki_fixes.note,
-        sources=app.kb_sources,
+        sources=app.kb_sources, granted=runtime._granted, delivery=delivery,
     )
     notes, counts = composed.text, composed.counts
     explore = await _control(explore_scope, runtime.bindings.kb, request.chat_id)
@@ -236,36 +239,72 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
     study = None if setup else await _control(prepare, runtime.bindings, request)
     evidence = None
     source_chars: Counter[ContextKind] = Counter()
-    original_size = len(notes)
+    parts = list(composed.additions)
+    question = study.question() if study else None
     if study is not None:
-        extra, evidence = await study.render(source_chars=source_chars)
+        if study.revision != composed.revision:
+            raise HTTPException(status_code=409, detail="BB_SCOPE_CHANGED")
+        extra, evidence = await study.render(source_chars=source_chars, delivery=delivery)
         if extra:
-            notes = "\n\n".join((notes, extra))
-    deferred = request.defer_profile and bool(request.request_id) and not request.plan_change
+            ids = ", ".join(study.evidence.read)
+            parts.append(Addition(extra, f"Local sources: {ids}." if ids else "", name="research"))
+    deferred = request.holds_profile
     me, epoch = (await _control(app.kb_bb_me.profile, request.chat_id, request.input)
-                 if app.kb_bb_me is not None and not request.plan_change and not deferred else (None, None))
+                 if app.kb_bb_me is not None and not request.plan_change else (None, None))
+    memory = "" if request.plan_change or setup else await _control(
+        turn_memory, runtime.bindings, app.kb_memory, request, me, delivery.memory_line)
+    topics = "" if explore is None or request.plan_change else await _control(
+        app.kb_explore_turns.block, request, delivery)
+    if topics:
+        topic_id = getattr(explore, "topic_id", None)
+        hint = f"Explore topic {topic_id}." if topic_id else "Read the current topics in Explore."
+        parts.append(Addition(topics, hint, name="topics"))
+    if memory:
+        parts.append(Addition(memory, name="memory"))
+    if not deferred:
+        parts.append(Addition(me or "", name="profile"))
+        parts.append(Addition(reply_check(explore or AllSources(kind="all"))))
+    if (not setup and request.available_tokens is not None
+            and request.input.pinned_bytes() > request.available_tokens):
+        raise HTTPException(status_code=409, detail="BB_CONTEXT_LIMIT")
+    room = max(0, request.context_room(question or request.input.text) - cost(notes))
+    usable = room
+    if deferred:
+        # Reserve addresses for both the initial excerpt and its possible replacement.
+        free = max(0, room - sum(cost(part.short) for part in parts))
+        reserve = sum(cost(unavailable(key)) for key in composed.opened)
+        check = cost(check_hint(free - reserve))
+        usable = max(0, room - check - min(reserve, max(0, free - check)))
+    # Even with no room for excerpts the agent needs the addresses of open sources.
+    addresses = sum(cost(part.short) for part in parts if not part.name)
+    fitted = fit(parts, max(usable, addresses))
+    for part, shown in zip(parts, fitted, strict=True):
+        if part.text != shown:
+            if part.name:
+                delivery.omit(part.name)
+            if part.name == "research":
+                source_chars.clear()
+                evidence = None
+            if part.name == "profile":
+                me = None
+        if part.kind != "skills":
+            source_chars[part.kind] += len(shown)
+    text = "\n\n".join(piece for piece in (notes, *fitted) if piece)
+    # Electron requires a non-empty release. Leave just the shortest reply hint on overflow.
+    release_bytes = max(cost(check_hint(0)) if deferred else 0, room - sum(map(cost, fitted)))
     await _control(remember_input, runtime.bindings, request, me, epoch,
-                   expected_revision=study.revision if study else None)
-    # An edit steers the same request. Keep the selected wiki sources and the user's own words.
+                   expected_revision=composed.revision,
+                   opened=composed.opened, release_bytes=release_bytes)
     if not request.plan_change:
         _clear_chat_refs(app_request, request.chat_id, keep_request_id=request.request_id)
-    memory = "" if request.plan_change or setup else await _control(
-        turn_memory, runtime.bindings, app.kb_memory, request, me)
-    topics = "" if explore is None or request.plan_change else await _control(
-        app.kb_explore_turns.block, request)
-    # The delivery check stays the last thing the agent reads, after every per-turn note.
-    check = reply_check(explore or AllSources(kind="all"))
-    text = "\n\n".join(part for part in (
-        notes, topics, memory, *(() if deferred else (me, check))) if part)
     if request.request_id:
-        # Measure the composed prompt once. The separate activity receipt is metadata,
-        # and instructions (including a no-match notice) are not source excerpts.
         counts.update(source_chars)
-        counts["skills"] += len(text) - original_size - source_chars.total()
+        counts["skills"] += len(text) - len(notes) - source_chars.total()
         await _control(runtime.prepare_context, request.chat_id, request.request_id, counts)
         await _control(runtime.prepare_evidence, request.chat_id, request.request_id, notes,
-                       study.evidence if study else None)
-    question = study.question() if study else None
+                       study.evidence if study and evidence else None)
+        if not request.plan_change:
+            deliveries.stage(request.chat_id, request.request_id, delivery)
     return {"text": text, **({"question": question} if question else {}),
             **({"evidence": evidence} if evidence else {}),
             **({"pictures": [str(path) for path in composed.pictures]} if composed.pictures else {})}
@@ -300,8 +339,9 @@ async def finish_turn(request: BbComplete, runtime: BbRuntime, later: Background
 
 
 @router.get("/history")
-async def chats_to_fill(runtime: BbRuntime) -> BbOpenChats:
-    return await _control(open_chats, runtime.bindings)
+async def chats_to_fill(runtime: BbRuntime,
+                        skip: Annotated[int, Query(ge=0, le=999_999_999)] = 0) -> BbOpenChats:
+    return await _control(open_chats, runtime.bindings, skip)
 
 
 @router.post("/history", status_code=204)
@@ -335,11 +375,11 @@ async def activate(
     settings = await _control(read_settings, runtime.bindings.kb.settings)
     has_browser = getattr(app_request.app.state.runtime, "kb_bb_browser", None) is not None
     has_me = getattr(app_request.app.state.runtime, "kb_bb_me", None) is not None
-    has_history = await _control(history_enabled, runtime.bindings.kb)
     has_memory = await _control(memory_enabled, runtime.bindings.kb)
 
     def instructions(bound: ResolvedBinding) -> str:
         library_wide = bound.sources is None
+        has_history = CHAT_HISTORY in runtime._granted(bound)
         language = settings.language if settings.language_chosen else None
         kind = bound.binding.scope.kind
         if kind == "topic" or kind == "explore":

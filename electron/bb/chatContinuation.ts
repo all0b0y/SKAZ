@@ -87,13 +87,38 @@ export function keptMessageText(message: BbChatMessage) {
   return ENVELOPE.test(text) ? '' : text.split('\n').map(line => CREDENTIAL.test(line) ? '…' : line).join('\n');
 }
 
-export function continuationPreview(binding: BbChatBinding, page: Snapshot) {
+function questionFiles(message: BbChatMessage) {
+  if (message.role !== 'user' || message.bbInputUnavailable || !Array.isArray(message.bbFiles)) {return [];}
+  return message.bbFiles.flatMap(file => {
+    if (typeof file?.id !== 'string' || !/^file-[0-9a-f]{32}$/u.test(file.id) || typeof file.name !== 'string') {return [];}
+    const name = file.name.replaceAll(/[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu, '').replaceAll(/\s+/gu,' ').trim();
+    const safe = name && !ENVELOPE.test(name) && !CREDENTIAL.test(name) && !CREDENTIAL.test(name.replaceAll('_',' ')) &&
+      !/(?:^|[^\p{L}\d])(?:secret|token|password|api[-_ ]?key)\s*[:=]/iu.test(name);
+    return ['File ' + file.id + ' · ' + (safe ? name : '…')];
+  });
+}
+
+/** A pre-update approval covered only the visible transcript. Match that
+ * exact version without retroactively authorizing any filenames. */
+export function continuationPreview(binding: BbChatBinding, page: Snapshot, approvedVersion?: string | null) {
+  const preview = buildPreview(binding, page, true);
+  if (approvedVersion && preview.version !== approvedVersion) {
+    const previous = buildPreview(binding, page, false);
+    if (previous.version === approvedVersion) {return previous;}
+  }
+  return preview;
+}
+
+function buildPreview(binding: BbChatBinding, page: Snapshot, includeFiles: boolean) {
   const lines: Array<string> = [];
   const included: Array<string> = [];
   let remaining = MAX_CONTEXT_CHARS;
   for (const message of [...page.chat.messages].reverse()) {
     if (message.role === 'system' || message.state !== 'done' || message.bbAssistant?.beforePartial) { continue; }
-    const body = shareableMessageText(message);
+    const words = shareableMessageText(message);
+    if (!words && visibleText(message)) {continue;}
+    const files = includeFiles ? questionFiles(message) : [];
+    const body = [words, ...files].filter(Boolean).join('\n');
     if (!body) { continue; }
     const prefix = message.role === 'user' ? 'User: ' : 'Assistant: ';
     const line = prefix + body;
@@ -105,7 +130,7 @@ export function continuationPreview(binding: BbChatBinding, page: Snapshot) {
   }
   const text = lines.join('\n\n');
   const version = createHash('sha256').update(JSON.stringify([
-    binding.library_id, binding.chat_id, binding.thread_id, binding.scope_revision, page.chat.cursor, included, text,
+    binding.library_id, binding.chat_id, binding.thread_id, binding.scope_revision, included, text,
   ])).digest('hex');
   return { kind: 'continuation' as const, text, version };
 }

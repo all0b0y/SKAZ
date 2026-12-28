@@ -54,6 +54,7 @@ from ..ids import utc_now
 from ..index.search import fts_query
 from ..ingest.checkpoints import fingerprint
 from ..ingest.checks import clean_text, without_numbers
+from ..ingest.decision_answers import model_key, selected
 from ..ingest.pages import insert_into_section, spaced
 from ..ingest.prompts import instructions_for
 from ..logsafe import error_note
@@ -333,7 +334,7 @@ class Connections:
             # Only active mentions on other concepts should consume the limit.
             # The agent doesn't need snippets, material results or title hits for this step.
             for name in dict.fromkeys((page.title, page.original or "", *page.aliases)):
-                expression = fts_query(name)
+                expression = fts_query(name.replace("ё", "е").replace("Ё", "Е"))
                 if expression is None:
                     continue
                 try:
@@ -461,6 +462,14 @@ class Connections:
             return sides[record.id]
 
         checks = self._checks()
+        # Older keys knew only the provider. The runtime also wrote "local" when off.
+        # Adopt a matching old refusal once, so a later switch really invalidates it.
+        legacy: tuple[str | None, ...] = ()
+        if decider == "off":
+            legacy = (None, "local")
+        elif decider and ":" in decider:
+            legacy = (decider.partition(":")[0],)
+        adopted: list[tuple[str, str, str, str]] = []
         seen: set[PairIds] = set()
         decided: dict[PairIds, str] = {}
         todo: list[Pair] = []
@@ -492,6 +501,12 @@ class Connections:
                     continue
                 key = pair_key(own, other, language=language, profile=profile, decider=decider)
                 attempts = 0
+                if (check is not None and check.key != key and check.outcome in ("none", "declined")
+                        and any(check.key == pair_key(own, other, language=language, profile=profile,
+                                                      decider=old) for old in legacy)):
+                    adopted.append((key, *ids, check.key))
+                    decided[ids] = "reused"
+                    continue
                 if check is not None and check.key == key:
                     if check.outcome in ("none", "declined"):
                         decided[ids] = "reused"
@@ -504,19 +519,28 @@ class Connections:
                 seen.add(ids)
                 todo.append(Pair(own, other, language, key, attempts))
                 slots += 1
+        if adopted:
+            with kb.db.write() as connection:
+                connection.executemany(
+                    "UPDATE wiki_connection_checks SET input_key=? WHERE page_a=? AND page_b=? "
+                    "AND input_key=? AND outcome IN ('none','declined')", adopted)
         kinds = list(decided.values())
         return Plan(scope, tuple(todo), reused=kinds.count("reused"), skipped=kinds.count("skipped"),
                     removed=kinds.count("removed"))
 
     # -- the run ------------------------------------------------------------------------------------
 
+    def _decision_key(self) -> str:
+        layer = self.ctx.decisions()
+        current = selected(layer) if layer is not None else None
+        return "off" if current is None else model_key(current) or f"{current.id}:default"
+
     async def find(
         self, page_ids: Sequence[str] | None, caller: AgentCaller, log: Log, count: Count, *,
         profile: object,
     ) -> Outcome:
         """Find connections around ``page_ids`` (``None``: the whole wiki) plus any pages left pending."""
-        layer = self.ctx.decisions()
-        decider = str(layer.id) if layer is not None else None
+        decider = self._decision_key()
         plan = await disk_call(self.plan, page_ids, profile=profile, decider=decider)
         await disk_call(self._add_pending, plan.pages)
         outcome = Outcome(pages=len(plan.pages), pairs=plan.total, reused=plan.reused,
@@ -526,7 +550,7 @@ class Connections:
             await log(f"{plan.skipped} connection pair(s) skipped: no answer in the expected format "
                       f"{MAX_ATTEMPTS} times; they are checked again when a page's statements change.")
         try:
-            unfinished = await self._run(plan, caller, log, count, outcome)
+            unfinished = await self._run(plan, caller, log, count, outcome, profile, decider)
         except Exception:
             await log(f"Checked {outcome.settled} of {outcome.pairs} candidate pair(s) before the agent "
                       "stopped; the rest will be checked on the next run.")
@@ -536,13 +560,19 @@ class Connections:
         return outcome
 
     async def _run(self, plan: Plan, caller: AgentCaller, log: Log, count: Count,
-                   outcome: Outcome) -> set[str]:
+                   outcome: Outcome, profile: object, planned: str) -> set[str]:
         """Screen, then check the batches one by one; returns the pages with pairs left unchecked."""
         to_ask: list[Pair] = []
         unfinished: set[str] = set()
         for item in plan.todo:
+            # Settings can change between two questions in the same run.
+            decider = self._decision_key()
+            if decider != planned:
+                key = pair_key(item.first, item.second, language=item.language, profile=profile,
+                               decider=decider)
+                item = replace(item, key=key, attempts=0)
             if max(len(item.first.statements), len(item.second.statements)) > MAX_SIDE:
-                unfinished |= await self._long_pair(item, caller, log, outcome)
+                unfinished |= await self._long_pair(item, caller, log, outcome, decider)
                 await count(outcome.counters())
             elif await self._screen(item):
                 to_ask.append(item)
@@ -570,11 +600,16 @@ class Connections:
         )
         return verdict.answer is not False
 
-    async def _long_pair(self, item: Pair, caller: AgentCaller, log: Log, outcome: Outcome) -> set[str]:
+    async def _long_pair(self, item: Pair, caller: AgentCaller, log: Log, outcome: Outcome,
+                         decider: str) -> set[str]:
         """Each window has its own statement numbers. Only the whole pair can be settled."""
         asked = False
         for first in _windows(item.first):
             for second in _windows(item.second):
+                if self._decision_key() != decider:
+                    # No one model decided the entire pair. Leave it pending for the next run.
+                    outcome.unchecked += 1
+                    return {item.first.page.id}
                 window = replace(item, first=first, second=second)
                 if not await self._screen(window):
                     continue

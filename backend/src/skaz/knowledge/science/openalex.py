@@ -14,6 +14,7 @@ from typing import Any
 
 from ..api.schemas_explore_common import KbPublicationDate
 from ..api.schemas_science import KbPaidAccess, KbScienceLocation, KbScienceSearch, KbScienceWork
+from .fulltext import is_pdf_url, is_real_abstract
 from .ids import (
     edition_keys,
     is_openalex_work,
@@ -132,19 +133,13 @@ def _arxiv_of(data: Mapping[str, Any], doi: str | None) -> tuple[str | None, str
     return paper, version
 
 
-def _is_pdf(url: str) -> bool:
-    return url.lower().split("?", 1)[0].endswith(".pdf")
-
-
 def locations_of(data: Mapping[str, Any], work_id: str, arxiv_id: str | None) -> list[KbScienceLocation]:
-    """Open locations, including PDFs reserved for the user's Add to materials action."""
-    found: list[KbScienceLocation] = []
-    seen: set[str] = set()
+    """Keep explicit PDF metadata so a search never has to probe the file."""
+    found: dict[str, KbScienceLocation] = {}
 
-    def add(url: str, kind: Any, open_access: bool) -> None:
-        if url and url not in seen and url.startswith(("https://", "http://")):
-            seen.add(url)
-            found.append(KbScienceLocation(url=url, kind=kind, open_access=open_access))
+    def add(url: str, kind: Any, open_access: bool, *, pdf: bool = False) -> None:
+        if url.startswith(("https://", "http://")) and (url not in found or pdf):
+            found[url] = KbScienceLocation(url=url, kind=kind, open_access=open_access, is_pdf=pdf)
 
     content = data.get("has_content")
     if isinstance(content, Mapping) and content.get("grobid_xml") is True:
@@ -160,13 +155,13 @@ def locations_of(data: Mapping[str, Any], work_id: str, arxiv_id: str | None) ->
             add(url, "open_page", True)
         pdf_url = location.get("pdf_url")
         if isinstance(pdf_url, str):
-            add(pdf_url, "open_page", True)
+            add(pdf_url, "open_page", True, pdf=True)
     primary = data.get("primary_location")
     if isinstance(primary, Mapping):
         url = primary.get("landing_page_url")
-        if isinstance(url, str) and not _is_pdf(url) and primary.get("is_oa") is not True:
+        if isinstance(url, str) and not is_pdf_url(url) and primary.get("is_oa") is not True:
             add(url, "publisher", False)
-    return found
+    return list(found.values())
 
 
 def _editions(work: KbScienceWork) -> frozenset[str]:
@@ -184,11 +179,28 @@ def _version_rank(work: KbScienceWork) -> tuple[int, int, int, int, int]:
     day = work.publication.date
     # Dates before citation counts: an older version has had more time to collect citations.
     published = day.toordinal() if day else date(work.publication.year or 1, 1, 1).toordinal()
-    abstract = work.abstract or ""
-    real = len(abstract.strip()) >= 80 and not abstract.casefold().startswith(
-        ("research article:", "preprint:", "article:")
-    )
+    real = is_real_abstract(work.abstract, work.title)
     return published, zenodo_number(work.doi), work.cited_by_count, int(real), len(work.locations)
+
+
+def with_edition_data(winner: KbScienceWork, other: KbScienceWork) -> KbScienceWork:
+    """Keep the selected record and fold in evidence from a second edition or catalogue."""
+    locations = {loc.url: loc for loc in winner.locations}
+    for loc in other.locations:
+        if loc.url not in locations or (loc.open_access and (
+            not locations[loc.url].open_access or loc.is_pdf
+        )):
+            locations[loc.url] = loc
+    abstract = winner.abstract
+    if not is_real_abstract(abstract, winner.title) and is_real_abstract(other.abstract, other.title):
+        abstract = other.abstract
+    return winner.model_copy(update={
+        "locations": list(locations.values()),
+        "abstract": abstract,
+        "is_retracted": True if other.is_retracted else winner.is_retracted,
+        "cited_by_count": max(winner.cited_by_count, other.cited_by_count),
+        "referenced_ids": list(dict.fromkeys([*winner.referenced_ids, *other.referenced_ids])),
+    })
 
 
 def deduplicate_works(works: Sequence[KbScienceWork]) -> list[KbScienceWork]:
@@ -207,13 +219,7 @@ def deduplicate_works(works: Sequence[KbScienceWork]) -> list[KbScienceWork]:
         winner, other = (
             (work, previous) if _version_rank(work) > _version_rank(previous) else (previous, work)
         )
-        locations = list(winner.locations)
-        seen = {loc.url for loc in locations}
-        for loc in other.locations:
-            if loc.url not in seen:
-                locations.append(loc)
-                seen.add(loc.url)
-        found[index] = winner.model_copy(update={"locations": locations})
+        found[index] = with_edition_data(winner, other)
     return found
 
 

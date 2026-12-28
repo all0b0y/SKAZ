@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
+import { useCanvasLanguage } from '../canvas/state'
+import { quantities } from '../numbers'
 import type { BlockProps } from './types'
 
 type Table = BlockProps<'data_table'>['block']
 type Sort = { index: number; ascending: boolean }
-const number = new Intl.NumberFormat('ru', { maximumSignificantDigits: 17 })
 const text = new Intl.Collator('ru', { numeric: true })
 
 // F3's time labels use different units. Only use a common scale if the entire
@@ -19,7 +20,7 @@ function orderedRows(rows: Table['rows'], sort: Sort | undefined) {
   const ordered = rows.map((cells, index) => ({ cells, index }))
   if (!sort) {return ordered}
   const values = rows.map(row => row[sort.index] ?? '')
-  const scores = values.map(value => typeof value === 'number' ? value : minutes(value))
+  const scores = quantities(values) ?? values.map(value => typeof value === 'number' ? value : minutes(value))
   const numeric = scores.every(Number.isFinite)
   return ordered.sort(({ index: a }, { index: b }) => {
     const order = numeric ? Number(scores[a]) - Number(scores[b]) : text.compare(String(values[a]), String(values[b]))
@@ -45,6 +46,9 @@ function downloadCsv(columns: Table['columns'], rows: Table['rows']) {
 }
 
 export default function DataTable({ block, refs }: BlockProps<'data_table'>) {
+  const labels = [block.title, ...block.columns.map(c => c.label)].join(' ')
+  const language = useCanvasLanguage(/\p{Script=Cyrillic}/u.test(labels) ? 'ru' : 'en')
+  const number = useMemo(() => new Intl.NumberFormat(language, { maximumSignificantDigits: 17 }), [language])
   const [sort, setSort] = useState<Sort>()
   const rows = useMemo(() => orderedRows(block.rows, sort), [block.rows, sort])
   return <>

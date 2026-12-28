@@ -7,15 +7,16 @@ import asyncio
 import hashlib
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ...native_io import disk_call
+from ...native_io import disk_call, drain_on_cancel
 from ..agents.tools import SkazTool, ToolContext, ToolInputError
 from ..api.chats import to_input
 from ..api.schemas_chats import KbMessageInput, KbSend
 from ..chats.model import MessageInput
+from ..errors import storage_failure
 from ..extensions.intent import setup_tool, tool_settings_intent
 from ..me import MeError, MeNotFound
 from ..me.experience import own_input, ranked
@@ -34,6 +35,7 @@ from ..permissions.broker import PermissionBroker
 from ..permissions.store import PermissionRecord, RunRef
 from .bb_setup_mode import is_setup
 
+MeEffect = tuple[str, GraphEdit]
 PREVIEW_KIND = "bb_me_source"
 NOT_AVAILABLE = "Me can save only from the user's own current message in this chat."
 SAVED_ALREADY = "This message already has a Me save."
@@ -162,6 +164,15 @@ class BbMeEdits:
             start, end = own_span(turn.text, args.text)
         except NotOwnWords as error:
             raise ToolInputError(str(error)) from error
+        proposal = _Proposal(turn.text[start:end], args.kind, _destination(turn.text))
+        try:
+            state = self.graph.open()
+        except MeError as error:
+            raise ToolInputError(ME_OFF) from error
+        scopes = {"all_chats": (None,), "this_chat": (ref.chat_id,), "choose": (None, ref.chat_id)}
+        if any(self.graph.contains(state, saved_text(proposal.quote), SAVED_AREAS[args.kind], scope)
+               for scope in scopes[proposal.scope]):
+            raise ToolInputError("This instruction or fact is already in Me.")
         with self._lock:
             if turn.source_id in self._previews:
                 raise ToolInputError(SAVED_ALREADY)
@@ -173,8 +184,6 @@ class BbMeEdits:
                 ).fetchone()
             if prior is not None:
                 raise ToolInputError(SAVED_ALREADY)
-            proposal = _Proposal(turn.text[start:end], args.kind, _destination(turn.text))
-            self._previews[turn.source_id] = proposal
             return turn, proposal
 
     def _write(self, ref: RunRef, turn: _Turn, text: str, area: Area, scoped: bool) -> str:
@@ -190,36 +199,41 @@ class BbMeEdits:
         if ref is None:
             raise ToolInputError(NOT_AVAILABLE)
         source, proposal = await disk_call(self._take, ref, args)
+        with self._lock:
+            if source.source_id in self._previews:
+                raise ToolInputError(SAVED_ALREADY)
+            self._previews[source.source_id] = proposal
         try:
             try:
-                async with asyncio.timeout(240):
+                async with asyncio.timeout(240) as deadline:
                     verdict = await self.broker.request(
                         ref, "mcp_call", page_id=None, title="Save in Me",
                         preview={PREVIEW_KIND: source.source_id}, honor_chat_grant=False,
+                        deadline=deadline,
                     )
             except TimeoutError:
-                return {"status": "cancelled"}
+                return {"status": "cancelled", "reason": "This approval expired."}
             if verdict.status != "allowed":
                 return {"status": verdict.status}
-            try:
-                if proposal.scope == "choose":
-                    raise ToolInputError(NOT_AVAILABLE)
-                text = saved_text(proposal.quote)
-                edit_id = await disk_call(self._write, ref, source, text, SAVED_AREAS[args.kind],
-                                          proposal.scope == "this_chat")
-            except asyncio.CancelledError:
-                await asyncio.shield(self.broker.settle(
-                    verdict.permission.id, status="cancelled", reason="The answer was stopped.",
-                ))
-                raise
-            except (MeError, ToolInputError):
-                await self.broker.settle(verdict.permission.id, reason="The Me change could not be applied.")
-                return {"status": "failed"}
-            await self.broker.settle(verdict.permission.id, applied=True, undo={"edit_id": edit_id})
-            return {"status": "saved", "saved": text}
+            return await drain_on_cancel(self._commit(verdict.permission, ref, source, proposal))
         finally:
             with self._lock:
                 self._previews.pop(source.source_id, None)
+
+    async def _commit(self, record: PermissionRecord, ref: RunRef, source: _Turn,
+                      proposal: _Proposal) -> dict[str, Any]:
+        try:
+            if proposal.scope == "choose":
+                raise ToolInputError(NOT_AVAILABLE)
+            text = saved_text(proposal.quote)
+            edit_id = await disk_call(self._write, ref, source, text, SAVED_AREAS[proposal.kind],
+                                      proposal.scope == "this_chat")
+        except (MeError, ToolInputError, OSError) as error:
+            reason = storage_failure(error) if isinstance(error, OSError) else str(error)
+            await self.broker.settle(record.id, reason=reason)
+            return {"status": "failed", "reason": reason}
+        await self.broker.settle(record.id, applied=True, undo={"edit_id": edit_id})
+        return {"status": "saved", "saved": text}
 
     def tool(self) -> SkazTool:
         return SkazTool(
@@ -252,27 +266,35 @@ class BbMeEdits:
             SearchExperienceArgs, run=self._search,
         )
 
-    def effect(self, record: PermissionRecord) -> tuple[str, GraphEdit] | None:
-        source_id = record.preview.get(PREVIEW_KIND)
-        if not isinstance(source_id, str) or record.status not in ("allowed", "undone"):
-            return None
+    def effects(self, records: Iterable[PermissionRecord]) -> dict[str, MeEffect]:
+        """Resolve a page of decisions against a single vault snapshot, without their Undo data."""
+        wanted = {
+            (record.chat_id, record.message_id, source): record.id
+            for record in records
+            if record.status in ("allowed", "undone")
+            and isinstance(source := record.preview.get(PREVIEW_KIND), str)
+        }
+        if not wanted:
+            return {}
         try:
             state = self.graph.open()
         except MeError:
-            return None
-        undo = record.undo.get("edit_id") if record.undo else None
-        if isinstance(undo, str) and (edit := state.edits.get(undo)) is not None:
-            if edit.chat_id == record.chat_id and edit.message_id == record.message_id:
-                return undo, edit
-            return None
+            return {}
         # The vault commits the effect and its edit together. Read it back if SKAZ stopped before
         # attaching the returned edit ID to the separate permission row.
+        result: dict[str, MeEffect] = {}
         for edit_id, edit in state.edits.items():
-            if edit.chat_id == record.chat_id and edit.message_id == record.message_id:
-                rows = state.entries.get(edit.entry_id, ())
-                if any(item.source_ref == source_id for item in rows):
-                    return edit_id, edit
-        return None
+            for item in state.entries.get(edit.entry_id, ()):
+                if not item.source_ref:
+                    continue
+                record_id = wanted.get((edit.chat_id, edit.message_id, item.source_ref))
+                if record_id is not None:
+                    result[record_id] = edit_id, edit
+                    break
+        return result
+
+    def effect(self, record: PermissionRecord) -> MeEffect | None:
+        return self.effects([record]).get(record.id)
 
     async def undo(self, record: PermissionRecord) -> None:
         effect = await disk_call(self.effect, record)

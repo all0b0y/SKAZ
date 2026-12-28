@@ -1,9 +1,10 @@
 import { isPageHidden } from '../shared/visibility';
+import { openLibrary } from '../shared/library'
 import { AnimalLoader } from '../shared/AnimalLoader'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject, TextareaHTMLAttributes } from 'react';
 import { get, go, Icon, mark, openReader, report, toast, useData, useLook, useRoute } from '../core'
-import type { BbChatSnapshot, KbFolder, KbMessageInput, KbPageRef, KbStudyPart, KbTextSelection } from '../types'
+import type { BbAnswerResult, BbChatSnapshot, KbFolder, KbMessageInput, KbPageRef, KbStudyPart, KbTextSelection } from '../types'
 import type { Material, Page } from '../materials/catalog'
 import { Animals } from './Animals'
 import './composer.css'
@@ -23,7 +24,7 @@ import { addFiles, failedFile, loadingFile } from './files'
 import { Usage } from './Usage'
 import { scramble, stopScramble, flyTitle, flyInto } from './reference.js';
 import type { Flight } from './reference.js';
-import { blank, insertCommand, populated, useDraft } from './drafts'
+import { blank, insertCommand, populated, textMessage, useDraft } from './drafts'
 import type { Content, DraftStore, Marked } from './drafts'
 import type { Draft } from '../chats/model'
 import { useBeside, useNewDraftKey, useOpenChat } from '../chats/beside'
@@ -33,7 +34,8 @@ import { GO, modes, modeOrder, moveMode } from './paper'
 import { findMention, reconcile, refItem } from './references';
 import type { Item } from './references';
 
-interface Props { home: boolean, chat?: BbChatSnapshot, adoptable?: boolean, busy: boolean, onSend: (draft: Draft) => Promise<void>, onStop: () => void, queue?: ReactNode }
+export type OpenQuestion = {id:string; answer:(text:string) => Promise<BbAnswerResult>}
+interface Props { home: boolean, chat?: BbChatSnapshot, adoptable?: boolean, busy: boolean, onSend: (draft: Draft) => Promise<void>, onStop: () => void, queue?: ReactNode, question?:OpenQuestion }
 declare global {
   interface WindowEventMap {
     'paper:prompt': CustomEvent<{text:string}>
@@ -194,14 +196,14 @@ const MessageField = memo(function MessageField({field,text,className,expanded,p
   useLayoutEffect(() => {
     (globalThis as typeof globalThis & {paperRenderCount?:()=>void}).paperRenderCount?.()
   })
-  return <textarea className={className} ref={field} rows={1} aria-label="Message" maxLength={100_000}
+  return <textarea className={className} ref={field} rows={1} aria-label="Message"
     onPointerDown={() => { void window.skazPaper.warmup().catch(() => undefined) }}
     onFocus={() => { void window.skazPaper.warmup().catch(() => undefined) }}
     aria-expanded={expanded} value={text} style={{fieldSizing:'content'}} placeholder={placeholder}
     onKeyDown={events.onKeyDown} onSelect={events.onSelect} onChange={events.onChange}/>
 })
 
-function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, warning }: Props & {store:DraftStore,warning:string}) {
+function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, store, warning }: Props & {store:DraftStore,warning:string}) {
   const route = useRoute()
   const beside = useBeside()
   const p = beside ? nowhere : route.p
@@ -265,16 +267,30 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
   const openStudy = (study?:Item) => study ? {open_study_id:study.id} : about && !about.selection ? {open_study_id:about.studyId} : {}
   const openNow = (study?:Item) => ({...beside?.context,...openStudy(study)})
   const hasSources = !!(parts.files.length || parts.references.length || parts.input.quotes.length)
+  const activeQuestion = useRef(question?.id)
+  useLayoutEffect(() => {activeQuestion.current = question?.id}, [question])
+  const answering = question && (!draft.replyTo || draft.replyTo === question.id) && !draft.retry &&
+    !plan.message && !parts.items.length && !draft.pin && !parts.input.selection &&
+    !!parts.input.text && !parts.input.text.startsWith('/') && !/\b(?:https?:\/\/|www\.)/iu.test(parts.input.text) &&
+    parts.input.text.length <= 4000 && Array.from(parts.input.text).length <= 2000 ? question : undefined
   const preview = useSourcePreview(hasSources && !parts.limit && contextReady ? {
     op:'previewSources',chatId:chat?.id,input:parts.input,context:openNow(parts.study),
     providerId:picker.providerId,model:picker.model,reasoning:picker.effort,
     ...(!chat && {scope:{kind:'all'},searchRules:focus.rules}),
-  } : undefined, hasSources && chat ? JSON.stringify(focus.rules) : '')
+  } : undefined, hasSources ? JSON.stringify([openLibrary(),chat && focus.rules]) : '')
+  // Even after the pending draft replaces the field, a slow disk write must
+  // not let a previously checked recipient, Focus or plan slip through.
+  const destination = JSON.stringify([chat?.id, contextReady, picker.providerId, picker.model, picker.effort,
+    focus.rules, beside?.context, about?.key, plan.message])
+  const activeDestination = useRef(destination)
+  useLayoutEffect(() => {activeDestination.current = destination}, [destination])
   const openPanel = (name:'focus'|'picker') => {
     const el = cmp.current?.querySelector<HTMLButtonElement>('[data-act='+name+']')
     if (el) {panel({name,anchor:el})}
   }
   const sourceIssue = sourceWarning(parts,preview)
+  const extra = preview.data?.pictures_over_limit
+  const [attempt, retryNotice] = useState(0)
   const reading = draft.refs.some(loadingFile)
   // Enter while a file is still being read sends the same draft as soon as it is ready.
   const [afterFiles,waitForFiles] = useState<string>()
@@ -396,6 +412,8 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     palette.current = undefined
     const startedAt = Date.now()
     if (inflight.current || store.read().pending || example) {return}
+    if (!quick) {retryNotice(n => n+1)}
+    if (quick || !value.text) {void store.flush()}
     const command = chat && !quick ? chatCommands.find(c => c.command === value.text.trim().toLowerCase()) : undefined
     if (command && (command.command === '/compact' ? !beside?.without?.includes('/compact') : command.command !== FIND && offered(command.command))) {run(command.command);return}
     const words = value.text.trim()
@@ -425,6 +443,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     }
     if (items.some(item => item.type !== 'file') && focus.focus.mode === 'agent') {return toast('Remove the references or choose a library focus.')}
     if (limit) {return toast(limit)}
+    const libraryId = openLibrary()
     const request: Draft = {
       providerId:picker.providerId, model:picker.model, reasoning:picker.effort, input,
       context:quick ? {...beside?.context} : openNow(study),
@@ -440,33 +459,60 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     close()
     try {
       if (advance && hasSources) {
-        const data = preview.data && !preview.problem ? preview.data : await preview.check()
-        if (!data || store.read().current !== value || !field.current?.isConnected) {return}
-        if (previewProblem(input,data)) {return}
+        const data = await preview.forSend(request.input.text)
+        if (!data || store.read().current !== value || !field.current?.isConnected ||
+            destination !== activeDestination.current || libraryId !== openLibrary()) {return}
+        if (previewProblem(request.input,data)) {return}
         if (data.revision) {request.input = {...request.input,sources_revision:data.revision}}
       }
-      const id = value.retry && JSON.stringify(value.retry.payload) === JSON.stringify(request) ? value.retry.id : crypto.randomUUID()
-      sent = {...value,retry:{id,payload:request}}
+      const sameReply = value.retry?.lateText && !includePlan && !items.length && !input.selection && !input.quotes.length &&
+        value.retry.payload.input.text === input.text
+      const retry = value.retry && (sameReply || JSON.stringify(value.retry.payload) === JSON.stringify(request)) ? value.retry : undefined
+      let id = retry?.id ?? crypto.randomUUID()
+      let lateText = retry?.lateText
+      const target = advance && value === draft ? answering : undefined
+      sent = target ? value : {...value,retry:retry ?? {id,payload:request}}
       if (advance) {
         const recording = store.start(sent)
         if (recording) {await recording}
         if (store.read().pending !== sent) {return}
+        if (destination !== activeDestination.current || libraryId !== openLibrary()) {
+          store.finish(sent,false,false)
+          return toast('The selection changed. Check it before sending again.')
+        }
       }
       if (includePlan && !combined) {
-        await onSend({...request,input:emptyInput(plan.message),context:{},mode:busy && !compacting ? 'steer' : 'auto',startedAt})
+        await onSend({...request,...(libraryId && {libraryId}),input:emptyInput(plan.message),context:{},mode:busy && !compacting ? 'steer' : 'auto',startedAt})
         plan.accepted()
       }
       if (message) {
-        await onSend({...request,requestId:id,startedAt})
+        if (target) {
+          if (activeQuestion.current === target.id) {
+            const result = await target.answer(input.text)
+            if (result.kind === 'ok') {store.finish(sent,true);return}
+            id = result.requestId ?? id
+            lateText = result.text
+          }
+          // The question closed during the draft write or the answer. Record
+          // the ordinary send before dispatch without replacing newer typing.
+          const redirected = {...value,retry:{id,payload:request,lateText}}
+          const recording = store.redirect(sent,redirected)
+          sent = redirected
+          if (recording) {await recording}
+          if (store.read().pending !== sent) {return}
+          if (libraryId !== openLibrary()) {throw new Error('The active library changed.')}
+        }
+        // Both the card and the composer must use the same payload for the same receipt.
+        const payload = lateText ? textMessage(lateText) : request
+        await onSend({...payload,...(libraryId && {libraryId}),requestId:id,startedAt})
         if (combined) {plan.accepted()}
         if (advance) {store.finish(sent,true)}
         else if (quick) {setDraft(old => old.pin === value.pin ? {...old,pin:undefined} : old)}
       }
     } catch (error) {
-      if (advance) {
-        const rejected = error && typeof error === 'object' && 'retain' in error && !error.retain
-        store.finish(sent,false,!rejected)
-      }
+      const rejected = error && typeof error === 'object' && 'retain' in error && !error.retain
+      if (advance) {store.finish(sent,false,!rejected)}
+      else if (quick && !selection) {store.offer(rejected ? value : sent)}
       if (hasSources) {void preview.check()}
       if (error instanceof Error && 'cancelled' in error && error.cancelled === true) {
         toast(document.documentElement.lang.startsWith('ru') ? 'Отправка отменена' : 'Send cancelled')
@@ -506,28 +552,31 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
   }
   // A question asked with a button of the page. The draft in the field stays as it is.
   const askNow = (text: string) => {
-    if (busy || sending || !contextReady) {setDraft(old => populated(old) ? old : {...blank,text});field.current?.focus();return}
+    if (busy || sending || inflight.current || store.read().pending || example || !contextReady ||
+        !field.current?.isConnected || text.length > 100_000 || !text.trim()) {
+      store.offer({...blank,text})
+      field.current?.focus()
+      return
+    }
     void send({...blank,text},true)
   }
   // Words said elsewhere are sent when the field is ready. When nothing can be sent, they wait in it.
   const hand = beside?.hand
   const handed = useRef<string>()
-  const settled = focus.ready && !focus.loading && !picker.loading && !picker.models.loading && !sending
-  const say = useRef((_text: string) => {})
-  useLayoutEffect(() => {
-    say.current = text => { if (contextReady) {void send({...blank,text},true)} else {setDraft(old => populated(old) ? old : {...blank,text})} }
-  })
+  const settled = busy || !!focus.error || !!picker.error || !!picker.models.error ||
+    (focus.ready && !focus.loading && !picker.loading && !picker.models.loading && !sending)
+  const quickText = useRef(askNow)
+  useLayoutEffect(() => {quickText.current = askNow})
   useEffect(() => {
     // The same words can be said again once the first were taken.
     if (!hand) {handed.current = undefined;return}
     if (!settled || handed.current === hand.key) {return}
     handed.current = hand.key
-    void hand.take().then(text => { if (text) {say.current(text)} }, report)
+    void hand.take().then(text => { if (text) {quickText.current(text)} }, report)
   }, [hand, settled])
   const quickAsk = useRef(ask)
-  const quickText = useRef(askNow)
   const closePopup = useRef(close)
-  useLayoutEffect(() => {quickAsk.current = ask;quickText.current = askNow;closePopup.current = close})
+  useLayoutEffect(() => {quickAsk.current = ask;closePopup.current = close})
   useEffect(() => {
     const signal = new AbortController()
     const opts = {signal:signal.signal}
@@ -581,7 +630,9 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     const candidate = next === undefined && text.slice(Math.max(0,pos-35),pos).includes('@') ? findMention(text,pos,tokens) : null
     setSlash(input && cmp.current && next !== undefined ? {q:next,input,anchor:cmp.current} : undefined)
     point(input && candidate ? {...candidate,input} : null)
-    setDraft({...draft,text,tokens,textOnly:tokens.length === draft.tokens.length && draft.textOnly})
+    // A new question must not take over a reply already being written.
+    const replyTo = text.trim() ? (draft.text.trim() && draft.replyTo) || question?.id : undefined
+    setDraft({...draft,text,tokens,replyTo,textOnly:tokens.length === draft.tokens.length && draft.textOnly})
   }
   const key = (e:KeyboardEvent<HTMLTextAreaElement>) => {
     keyTime.current = e.nativeEvent.timeStamp
@@ -609,7 +660,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
         return
       }
     }
-    if (e.key === 'Enter' && !e.shiftKey && !mention) {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       if (!e.repeat) {void send()}
     } else if (e.key === 'Escape' && !mention && slash === undefined && !open && draft.pin) {
@@ -657,6 +708,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     {!home && <>
       <div className="ch-dock__status" role="status">{plan.message ? <><Icon name="corner-down-left"/><span>
         {hasText ? 'Enter sends your message with the plan changes' : 'Enter sends the plan changes'}{compacting ? ' — the agent reads them after compacting' : busy ? ' — the agent reads them after its current step' : ''}.</span></>
+        : answering ? <><Icon name="corner-down-left"/><span>Enter sends your answer to the question.</span></>
         : busy && hasText && <><Icon name="corner-down-left"/><span>Enter queues it — the agent reads it after {compacting ? 'compacting' : 'this answer'}.</span></>}</div>
       {queue}
       {draft.pin && <Pinbar pin={draft.pin} clear={clear} ask={ask}/>}
@@ -664,7 +716,9 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
     {!home && auth}
     {afterFiles !== undefined && <p role="status" className="cmp-alert">Sends as soon as the files are read.</p>}
     <Notice text={warning}/>
-    <Notice text={sourceIssue}/>
+    <Notice key={attempt} text={sourceIssue}/>
+    {typeof extra === 'number' && Number.isSafeInteger(extra) && extra > 0 &&
+      <Notice text={'Up to 20 pictures fit in one message. ' + extra + ' will not be sent.'}/>}
     {hasSources && ((preview.data?.requires_visual && preview.data.can_text_only) || draft.textOnly) &&
       <label className="cmp-alert"><input type="checkbox" checked={!!draft.textOnly}
         onChange={e => setDraft({...draft,textOnly:e.currentTarget.checked})}/> Text only · no pictures or frames</label>}
@@ -699,7 +753,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, store, war
       <button type="button" className="btn line sm" disabled={draft.text.length+example.length+1>100_000} onClick={() => {setDraft({...draft,text:[draft.text,example].filter(Boolean).join('\n')});suggest(undefined);field.current?.focus()}}>Append and keep sources</button>
       <button type="button" className="btn ghost sm" onClick={() => suggest(undefined)}>Cancel</button>
     </div>}
-    <div ref={cmp} className={home ? 'cmp cmp--home' : 'cmp'} data-state={state} data-context-ready={contextReady}
+    <div ref={cmp} data-draft-key={store.key} className={home ? 'cmp cmp--home' : 'cmp'} data-state={state} data-context-ready={contextReady}
       onPaste={e => {
         const files = Array.from(e.clipboardData.files)
         // Office apps put a picture of the text beside the text itself. The words are what was copied.
@@ -761,6 +815,15 @@ export default memo(function Composer(props: Props) {
   const draftKey = useNewDraftKey()
   const p = draftKey === 'new' ? route.p : nowhere
   const {store,ready,warning} = useDraft(props.chat?.id ?? draftKey)
-  if (!ready) {return <div className="cmp" role="status"><AnimalLoader size="inline"/> Opening draft…</div>}
+  useLayoutEffect(() => {
+    if (ready) {return}
+    const offer = (event:WindowEventMap['paper:ask']) => {
+      const text = event.detail?.text
+      if (text) {void store.load().then(() => store.offer({...blank,text}))}
+    }
+    window.addEventListener('paper:ask', offer)
+    return () => window.removeEventListener('paper:ask', offer)
+  }, [ready,store])
+  if (!ready) {return <div className="cmp" data-draft-key={store.key} role="status"><AnimalLoader size="inline"/> Opening draft…</div>}
   return <Editor store={store} warning={warning} key={props.chat?.id ?? JSON.stringify([p.m,p.f,p.p,p.d,p.prompt,p.readerAnchor])} {...props}/>
 })

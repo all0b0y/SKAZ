@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ReadyCanvas } from '../chats/canvas';
 import { formatDate, Icon, report, toast } from '../core';
+import { SetAside, Trace } from '../shared/SetAside';
 import type { KbAsidePaper, KbFinding, KbTopicNight, KbTopicNote, KbTopicPage } from '../types';
 import { isAdded, isAside } from './decide';
 import { titleHead } from './names';
@@ -64,12 +65,10 @@ const pageName = (url: string) => {
   return arxiv ? 'arXiv ' + arxiv : 'Page of the paper';
 };
 /** What is left of a paper that was set aside: enough to know it again. */
-function Trace({ topicId, paper }: { topicId: string; paper: KbAsidePaper }) {
-  const [busy, wait] = useState(false);
-  return <li data-work={paper.work_id}><div><b>{paper.title}</b> <span className="mut">{[paper.author, paper.year].filter(Boolean).join(', ')}</span>
+function PaperTrace({ topicId, paper }: { topicId: string; paper: KbAsidePaper }) {
+  return <Trace work={paper.work_id} restore={() => returnPaper(topicId, paper)}><b>{paper.title}</b> <span className="mut">{[paper.author, paper.year].filter(Boolean).join(', ')}</span>
     {paper.url && <> · <button type="button" className="x-lnk" onClick={() => window.open(paper.url ?? '', '_blank', 'noopener,noreferrer')}>{pageName(paper.url)}</button></>}
-    {paper.gist && <small>{paper.gist}</small>}<small>{paper.reason ? 'Why: ' + paper.reason : 'You set it aside.'}</small></div>
-    <button type="button" className="btn ghost sm" data-act="x-return" disabled={busy} onClick={() => { wait(true); void returnPaper(topicId, paper).catch(report).finally(() => wait(false)); }}>Bring back</button></li>;
+    {paper.gist && <small>{paper.gist}</small>}<small>{paper.reason ? 'Why: ' + paper.reason : 'You set it aside.'}</small></Trace>;
 }
 
 const plural = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's');
@@ -122,9 +121,9 @@ export function DossierPane({ page, papers, open, close }: Props) {
       <h3>Papers <small>{kept.length}</small></h3>
       <ul className="x-rows">{kept.map(item => <li key={item.work.id}><button type="button" onClick={() => open(item.work.id)}>
         <Icon name={isAdded(item) ? 'check' : 'file-text'}/><span className="t">{item.work.title}</span><span className="n">{item.work.publication.year ?? ''}</span></button></li>)}</ul>
-      {!!aside.length && <details className="x-aside"><summary><Icon name="chevron-down"/>Set aside <small>{aside.length}</small></summary>
-        <p className="t-meta">They are not offered again, not even as another version.</p>
-        <ul className="x-trace">{aside.map(paper => <Trace key={paper.work_id} topicId={topic.id} paper={paper}/>)}</ul></details>}
+      <SetAside label="Set aside" count={aside.length} hint="They are not offered again, not even as another version.">
+        {aside.map(paper => <PaperTrace key={paper.work_id} topicId={topic.id} paper={paper}/>)}
+      </SetAside>
       <h3>Searches <small>{searches.length}</small></h3>
       <p className="t-meta">{sum(s => s.found)} found · {sum(s => s.fit)} on topic · {sum(s => s.new)} new to you</p>
     </div>

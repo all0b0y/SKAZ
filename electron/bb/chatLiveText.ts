@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
+import type { Hash } from 'node:crypto';
 import type { BbLiveAssistantText } from '../../frontend/src/api/bbChat';
 
-export const LIVE_TEXT_EVENTS = ['turn/started', 'turn/completed', 'turn/input/accepted', 'item/started', 'item/agentMessage/delta', 'item/completed',
+export const LIVE_TEXT_EVENTS = ['turn/started', 'turn/completed', 'turn/input/accepted', 'thread/compacted', 'item/started', 'item/agentMessage/delta', 'item/completed',
   'thread/tokenUsage/updated', 'thread/contextWindowUsage/updated'];
 const MAX_ITEMS = 12;
 const CHUNK = 32_768;
@@ -53,6 +55,7 @@ export function createLiveAssistantText(threadId: string) {
   let turnId: string | undefined;
   let lastTextAt: number | undefined;
   const items = new Map<string, ItemText | null>();
+  const prefixes = new Map<string, Hash>();
 
   function accept(value: unknown): boolean {
     const e = record(value);
@@ -64,7 +67,7 @@ export function createLiveAssistantText(threadId: string) {
       return false;
     }
     const data = record(e.data);
-    if (!data || hasParent(data)) {
+    if (!data || hasParent(e) || hasParent(data)) {
       if (turnId !== undefined) { cursor = sequence; }
       return false;
     }
@@ -73,12 +76,14 @@ export function createLiveAssistantText(threadId: string) {
       turnId = scope.turnId;
       lastTextAt = undefined;
       items.clear();
+      prefixes.clear();
       return false;
     }
     if (scope.turnId !== turnId) { return false; }
     if (e.type === 'turn/completed') {
       turnId = undefined;
       items.clear();
+      prefixes.clear();
       return false;
     }
     if (e.type === 'item/started' || e.type === 'item/completed') {
@@ -90,6 +95,7 @@ export function createLiveAssistantText(threadId: string) {
           const settled = [...items].find(([, entry]) => entry?.completedSeq !== undefined);
           if (!settled) { return false; }
           items.delete(settled[0]);
+          prefixes.delete(settled[0]);
         }
         items.set(item.id, null);
         return false;
@@ -108,10 +114,14 @@ export function createLiveAssistantText(threadId: string) {
       const final = { ...previous, completedSeq: sequence };
       if (typeof item.text === 'string' && item.text.length) {
         // A provider can correct earlier text. Its completed payload is absolute.
-        if (item.text !== previous.text && typeof e.createdAt === 'number' && Number.isFinite(e.createdAt)
+        const offset = previous.offset ?? 0;
+        const prefix = prefixes.get(item.id);
+        const same = offset === 0 || (prefix && item.text.length >= offset &&
+          createHash('sha256').update(item.text.slice(0, offset), 'utf16le').digest().equals(prefix.copy().digest()));
+        if (!same) {delete final.offset; prefixes.delete(item.id);}
+        final.text = same ? item.text.slice(offset) : item.text;
+        if ((!same || final.text !== previous.text) && typeof e.createdAt === 'number' && Number.isFinite(e.createdAt)
           && e.createdAt >= 0 && e.createdAt <= 8.64e15) {lastTextAt = e.createdAt;}
-        delete final.offset;
-        final.text = item.text;
       }
       items.set(item.id, final);
       return true;
@@ -133,10 +143,12 @@ export function createLiveAssistantText(threadId: string) {
     accept,
     published() {
       // This is called after all packets have been delivered to the sender.
-      // Retain short fragments for ordinary cumulative updates, only the
-      // position for long ones. Reconnect always replays an entire turn.
+      // A constant-size digest distinguishes a final correction from an
+      // absolute completion that merely repeats what the window already has.
       for (const [id, entry] of items) {
-        if (entry && entry.text.length >= CHUNK && entry.text.trim()) {
+        if (entry && entry.text.length && (entry.offset || entry.text.trim())) {
+          const hash = prefixes.get(id) ?? createHash('sha256');
+          prefixes.set(id, hash.update(entry.text, 'utf16le'));
           items.set(id, { ...entry, offset: (entry.offset ?? 0) + entry.text.length, text: '' });
         }
       }

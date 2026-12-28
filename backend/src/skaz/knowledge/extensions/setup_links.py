@@ -7,11 +7,13 @@ returned it. An address the agent changed or put together is refused, and nothin
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from .github import Entry, Place, place
+from ...native_io import disk_call
+from ..errors import NameRejected
+from .github import Place, TreeCache, place
 from .setup_page import Page
 
 MAX_LINKS = 4000
@@ -66,8 +68,14 @@ class SetupTurn:
     #: Text of the messages and pages, to check that a package name was really read somewhere.
     seen: str = ""
     pages: dict[str, Page] = field(default_factory=dict)
-    trees: dict[tuple[str, str], list[Entry]] = field(default_factory=dict)
+    trees: TreeCache = field(default_factory=TreeCache)
+    menus: dict[str, dict[int, str]] = field(default_factory=dict)
+    blocked: Callable[[str], bool] | None = None
     opened: int = 0
+
+    async def check_site(self, url: str) -> None:
+        if self.blocked is not None and await disk_call(self.blocked, url):
+            raise NameRejected("The user's website rules do not allow this site.")
 
     def learn(self, text: str, links: Iterable[str] = ()) -> None:
         if len(self.seen) < MAX_SEEN_TEXT:

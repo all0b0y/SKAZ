@@ -76,7 +76,7 @@ export async function aggregateLinks(infoByReceipt:ReadonlyMap<string,string>, b
   return found;
 }
 
-export function suppress(reply:BbChatMessage) {
+export function suppress(reply:BbChatMessage, denied = true) {
   // A user stop also discards private fragments. Keep its original stop notice.
   const missingSources=reply.state==='done'||reply.state==='streaming';
   reply.parts=[];
@@ -86,7 +86,7 @@ export function suppress(reply:BbChatMessage) {
   if (reply.bbAssistant) {
     const {turnId,requestId,inputSeq}=reply.bbAssistant;
     reply.bbAssistant={turnId,requestId,inputSeq,withheld:true,fragments:[]};
-    if (missingSources) {reply.bbAssistant.withheldReason='sources';}
+    if (missingSources && denied) {reply.bbAssistant.withheldReason='sources';}
   }
 }
 

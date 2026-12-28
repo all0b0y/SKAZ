@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import replace
 from typing import Any
 
 from ..errors import NotFound
 from ..ingest.pages import spaced
+from ..ingest.sources import ExclusionsUnreadable, read_exclusions
 from ..library.layout import STUDY_KINDS
-from ..markdown.page import Block, Heading, PageDocument, Part, RawText
+from ..markdown.page import Block, Cite, Heading, PageDocument, Part, RawText
 from ..service import KnowledgeService
 from ..store.wiki_history import manual_change, snapshots, versions
 from .graph import NAV_IDS
@@ -30,19 +31,27 @@ def history(kb: KnowledgeService, page_id: str) -> list[dict[str, Any]]:
         return items
 
 
-def _not_restored(kb: KnowledgeService, current: PageDocument, before: PageDocument) -> set[str]:
-    """Blocks of an old version that stay as they are now: the lists SKAZ writes itself, and what the
-    agent wrote from a material that is deleted by now, with the disagreements about it."""
-    here = {cite.material_id for block in current.blocks() for cite in block.cites}
-    known: dict[str, bool] = {}
+def unavailable_blocks(kb: KnowledgeService, blocks: Iterable[Block]) -> set[str]:
+    """Old versions and the pages that used to link here must respect today's exclusions."""
+    exclusions: dict[str, frozenset[int] | None] = {}
 
-    def gone(material_id: str) -> bool:
-        if material_id not in known:
-            known[material_id] = material_id in here or kb.material_repo.get(material_id) is not None
-        return not known[material_id]
+    def gone(cite: Cite) -> bool:
+        mid = cite.material_id
+        if mid not in exclusions:
+            record = kb.material_repo.get(mid)
+            try:
+                exclusions[mid] = read_exclusions(kb.require().root / record.rel_dir) if record else None
+            except ExclusionsUnreadable as error:
+                raise PageChanging("Could not check excluded fragments. Please retry later.") from error
+        hidden = exclusions[mid]
+        return hidden is None or cite.seg in hidden
 
-    left = {block.id for block in before.blocks() if block.owner == "agent"
-            and any(gone(cite.material_id) for cite in block.cites)}
+    return {block.id for block in blocks if block.owner == "agent"
+            and any(gone(cite) for cite in block.cites)}
+
+
+def _not_restored(kb: KnowledgeService, before: PageDocument) -> set[str]:
+    left = unavailable_blocks(kb, before.blocks())
     about = {block.id for block in before.blocks() if block.owner == "agent"
              and any(f"[[#^{key}|" in block.body for key in left)}
     return left | about | NAV_IDS
@@ -107,11 +116,11 @@ def restore(kb: KnowledgeService, page_id: str, version: int) -> None:
         if (current.meta.skaz_id != page_id or current.meta.kind != before.meta.kind
                 or current.meta.kind in STUDY_KINDS):
             raise PageChanging("The page changed. Open it again before restoring.")
-        skip = _not_restored(kb, current, before)
+        skip = _not_restored(kb, before)
         merged = _merge(current, before, after, skip)
         if merged.parts == current.parts and any(
                 block.id in skip - NAV_IDS and block not in after.blocks() for block in before.blocks()):
-            raise PageChanging("Everything this version would bring back came from a deleted material.")
+            raise PageChanging("This change only concerns a deleted material or excluded fragment.")
         return refresh_concept_nav(kb, merged) if merged.meta.kind == "concept" else merged
 
     with manual_change(f"Restored version {version}"):

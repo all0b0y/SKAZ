@@ -435,7 +435,8 @@ class JobRepository:
                                    (json.dumps(counters), job_id))
 
     def finish(self, job_id: str, state: JobState, *, error: str | None = None,
-               error_code: str | None = None, partial_wiki: tuple[PartialWikiBlock, ...] = ()) -> None:
+               error_code: str | None = None, partial_wiki: tuple[PartialWikiBlock, ...] = (),
+               omitted: frozenset[str] | None = None) -> None:
         with self.db.write() as connection:
             finished = connection.execute(
                 "UPDATE jobs SET state = ?, error = ?, "
@@ -451,6 +452,14 @@ class JobRepository:
                                                 (job_id,)).fetchone()
                     if record is not None and record["kind"] in QUEUED_KINDS:
                         material = record["target_id"]
+                        if state == "done" and omitted is not None:
+                            library = connection.execute(
+                                "SELECT library_id FROM library_state WHERE id=1").fetchone()[0]
+                            connection.execute(
+                                "DELETE FROM wiki_omitted WHERE library_id=? AND material_id=?",
+                                (library, material))
+                            connection.executemany("INSERT INTO wiki_omitted VALUES(?,?,?)",
+                                                   ((library, material, pid) for pid in omitted))
                         connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?",
                                            (material,))
                         if state == "failed" and partial_wiki:

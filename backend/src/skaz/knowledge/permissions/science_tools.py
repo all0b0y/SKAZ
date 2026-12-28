@@ -183,8 +183,8 @@ def science_search_tool(
                     "message": "Science catalogs are disabled in Settings. Nothing was sent."}
         query = WebQuery(SCIENCE_TOOL, f"{args.action} {term}")
         try:
-            async with asyncio.timeout(approval_timeout_s):
-                record = await broker.request(ref, query, science_host=host)
+            async with asyncio.timeout(approval_timeout_s) as deadline:
+                record = await broker.request(ref, query, science_host=host, deadline=deadline)
         except TimeoutError:
             return {"status": "cancelled", "message": "Search approval expired. Nothing was sent."}
         if record.status == "denied":

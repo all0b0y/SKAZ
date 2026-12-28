@@ -15,7 +15,29 @@
     [host === 'duckduckgo.com', 'a[data-testid="result-title-a"], a.result__a, article h2 a', true],
   ]
   const rule = rules.find(r => r[0])
-  const root = document.querySelector('main, [role="main"], article, .body, #content-main, #mw-content-text') || document.body
+  const hidden = 'script, style, noscript, template, [hidden], [aria-hidden="true"]'
+  const articles = document.querySelectorAll('article')
+  let root = document.body
+  let body = ''
+  for (const candidate of [
+    document.querySelector('main'),
+    articles.length === 1 && articles[0],
+    document.querySelector('[role="main"], .body, #content-main, #mw-content-text'),
+    document.body,
+  ]) {
+    if (!candidate || candidate.closest(hidden)) { continue }
+    let text = candidate.innerText
+    // An empty innerText is meaningful. Only fall back for DOMs without layout.
+    if (typeof text !== 'string') {
+      const copy = candidate.cloneNode(true)
+      for (const node of copy.querySelectorAll(hidden)) { node.remove() }
+      text = copy.textContent
+    }
+    if (!text?.trim()) { continue }
+    root = candidate
+    body = text
+    break
+  }
   const links = []
   const seen = new Set()
   const titleSearch = host === 'arxiv.org' && rule && new URL(location.href).searchParams.get('searchtype') === 'title'
@@ -39,16 +61,17 @@
       if (!wanted && links.length === 24) { break }
     } catch { /* Ignore malformed links. */ }
   }
-  const body = root?.innerText || root?.textContent || ''
+  // DuckDuckGo's human check replaces the results. SKAZ never answers it, so there is nothing to wait for.
+  const check = host === 'duckduckgo.com' && !links.length && Boolean(document.querySelector('[class*="anomaly-modal"]'))
   const meta = key => clean(document.querySelector('head meta[property="' + key + '"],head meta[name="' + key + '"]')?.getAttribute('content'))
   return {
     url: location.href, title: clean(document.title || document.querySelector('h1')?.textContent),
-    links: links.slice(0, 24), text: body.slice(0, 72_000), truncated: body.length > 72_000,
+    links: links.slice(0, 24), text: body.slice(0, 120 * 1024).replace(/[\uD800-\uDBFF]$/u, ''), truncated: body.length > 120 * 1024,
     published_at: meta('article:published_time') || meta('citation_publication_date'),
     modified_at: meta('article:modified_time'),
-    pending: Boolean(rule && rule[2] && !links.length && !/no results found|did not match any|no matching documents/i.test(body))
+    check, pending: Boolean(rule && rule[2] && !links.length && !check && !/no results found|did not match any|no matching documents/i.test(body))
   }
 })(
-  value => (value || '').replaceAll(/\s+/g, ' ').trim().slice(0, 190),
+  value => (value || '').replaceAll(/\s+/g, ' ').trim().slice(0, 190).replace(/[\uD800-\uDBFF]$/u, ''),
   text => (text || '').toLowerCase().replaceAll(/[^\p{L}\p{N}]+/gu, ' ').trim(),
 )

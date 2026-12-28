@@ -112,6 +112,7 @@ export function Mentions({ q, anchor, close, pick, field, chatId, chain }: {
   useLayoutEffect(() => {
     const selectKey = (e: KeyboardEvent) => {
       if (e.isComposing || !['ArrowUp','ArrowDown','Enter','Tab','Escape'].includes(e.key)) {return}
+      if (!rows.length && !found.loading && (e.key === 'Enter' || e.key === 'Tab')) {close();return}
       e.preventDefault()
       e.stopPropagation()
       if (e.key === 'Escape') {close()}
@@ -154,7 +155,7 @@ export function Mentions({ q, anchor, close, pick, field, chatId, chain }: {
           })}
         </Fragment>)}
         {!rows.length && <p className="m50__none">{found.error?.message ?? (found.loading
-          ? <span role="status"><AnimalLoader size="inline"/> Searching…</span> : !q ? 'Nothing here yet' : 'Nothing called «' + q + '». Try fewer letters, or Tab to another kind.')}</p>}
+          ? <span role="status"><AnimalLoader size="inline"/> Searching…</span> : !q ? 'Nothing here yet' : 'Nothing called «' + q + '». Try fewer letters.')}</p>}
       </div>
       <aside className="m50__pv" aria-live="polite"><Preview item={rows[current]}/></aside></div>
       <div className="m50__foot"><span><KeyHint label="Arrow up"/><KeyHint label="Arrow down"/> choose</span>

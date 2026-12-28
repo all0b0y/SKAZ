@@ -25,6 +25,8 @@ class Page:
     #: The skills found in a repository, as ``{"name", "url"}``.
     skills: tuple[dict[str, str], ...] = ()
     files: tuple[str, ...] = field(default=())
+    #: A repository page can combine a file listing and text from different hosts.
+    sources: tuple[str, ...] = ()
 
 
 class _Reader(HTMLParser):
@@ -102,8 +104,9 @@ _USEFUL = re.compile(r"mcp|skill|install|setup|set-up|config|connect|auth|token|
                      r"getting.?started|quick.?start|docs", re.I)
 
 
-def shown_links(page: Page, limit: int) -> list[dict[str, str]]:
-    """The links worth showing. All of them may be opened, a menu of two hundred only wastes tokens."""
-    useful = sorted(enumerate(page.links), key=lambda item: (
-        not _USEFUL.search(item[1][0] + " " + item[1][1]), item[0]))[:limit]
-    return [{"title": words, "url": url} for _, (words, url) in sorted(useful)]
+def shown_links(page: Page, find: str | None) -> list[tuple[str, str]]:
+    """Choose a display order before numbering, including a search in labels and addresses."""
+    needle = (find or "").casefold()
+    links = [(label, url) for label, url in page.links
+             if needle in (label + " " + url).casefold()]
+    return sorted(links, key=lambda pair: not _USEFUL.search(" ".join(pair)))

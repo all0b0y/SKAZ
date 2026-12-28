@@ -6,6 +6,7 @@ writes files or calls the network.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -125,12 +126,25 @@ def prepare_text(
 def decode_text_file(data: bytes) -> str:
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16")
-    for encoding in ("utf-8-sig", "cp1251"):
-        try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("latin-1")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    try:
+        east = data.decode("cp1251")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+    # The same bytes can be accented Latin letters or Cyrillic. A Latin word
+    # interrupted by isolated Cyrillic letters is usually a Western encoding.
+    try:
+        west = data.decode("cp1252")
+    except UnicodeDecodeError:
+        return east
+    if re.search(r"\b[а-яёіїєґ]{2,}\b", east, re.I):
+        return east
+    if re.search(r"[a-z]", east, re.I):
+        return west
+    return east if re.search(r"[а-яёіїєґ]", east, re.I) else west
 
 
 NOT_TEXT = "This isn't a text file. SKAZ reads .txt and .md files that hold text."

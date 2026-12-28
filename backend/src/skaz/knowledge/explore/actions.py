@@ -217,15 +217,21 @@ class AgentActions:
                 return await disk_call(self.calls.change, call.id, "waiting")
             if call.kind == "search" and call.details.get("act") == "next":
                 assert call.topic_id is not None
+                topic = await disk_call(self.desk.store.topic, call.topic_id)
                 went = await self.desk.next(call.topic_id)
+                archived = topic.id if topic.archived and went.did == "search" else None
                 # A search the user has started meanwhile is theirs: this step can't take it back.
                 return await disk_call(self.calls.change, call.id, "done", run_id=went.run_id, did=went.did,
+                                       archived_topic=archived,
                                        portion=went.portion, lasting=went.did == "running")
             if call.kind == "search":
-                before = {topic.id for topic in await disk_call(self.desk.store.topics)}
+                # Even without an explicit topic the same request can reopen an archived one.
+                before = {item.id: item.archived for item in await disk_call(self.desk.store.topics)}
                 run = await funnel.start(KbFunnelStart(query=call.text, channels=["search"],
                                                        topic_id=call.topic_id))
+                archived = run.topic_id if run.topic_id and before.get(run.topic_id) else None
                 return await disk_call(self.calls.change, call.id, "done", topic_id=run.topic_id,
+                                       archived_topic=archived,
                                        run_id=run.id, new_topic=run.topic_id not in before)
             material_id, fresh = await self.desk.add_paper(call.details["finding_id"])
             # Undo must not take away a copy that was there before.
@@ -279,6 +285,9 @@ class AgentActions:
             return
         with suppress(NotFound):  # the user may have deleted it on the screen
             await self.desk.funnel.delete_search(call.details["run_id"])
+            # Calls follow merges. Never put a different, surviving topic into the archive.
+            if call.topic_id is not None and call.details.get("archived_topic") == call.topic_id:
+                await disk_call(self.desk.store.update, call.topic_id, KbTopicUpdate(archived=True))
         if not call.details.get("new_topic") or call.topic_id is None:
             return
         with suppress(KnowledgeError):  # it may have gone with its only search

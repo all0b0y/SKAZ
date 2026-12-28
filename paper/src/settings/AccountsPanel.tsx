@@ -4,7 +4,7 @@ import { AccountForm, PickProvider, ProviderMark, Who } from './AccountForm';
 import { modelsFor } from './AccountModels';
 import type { Scope } from './AccountModels';
 import { AccountSignIn } from './AgentSetup';
-import { addAccount, agentLabels, agents, checkAccount, impact, removeAccount, toggleAccount, usedBy } from './accounts';
+import { accountState, addAccount, agentLabels, agents, checkAccount, impact, removeAccount, signInAgain, toggleAccount, usedBy } from './accounts';
 import type { Account, AccountList, Agent, Provider } from './accounts';
 import { useJob } from './controls';
 import type { useModels } from './providers';
@@ -52,6 +52,7 @@ function Detail({account,data,catalog,provider,models,close,replace,check,toggle
   const external=account.external_agent;
   const key=account.kind==='key';
   const signin=account.kind==='signin';
+  const retry=signInAgain(data,account);
   return <Dialog title={account.label} hideTitle onClose={close}>
     <div style={{display:'flex',alignItems:'center',gap:12}}>
       <span style={{width:22}}><ProviderMark id={account.provider}/></span>
@@ -73,7 +74,7 @@ function Detail({account,data,catalog,provider,models,close,replace,check,toggle
           onClick={()=>{close();models(scope);}}>Choose</button>}
       </dd>
     </dl>
-    {account.state==='refused' && <p role="alert">{summary(account,list.length)}</p>}
+    {(retry || account.state==='refused') && <p role="alert">{retry || summary(account,list.length)}</p>}
     <b style={{display:'block',marginBottom:8,fontSize:13}}>Used by</b>
     {provider && !signin && !external ?
       <Who provider={provider} selected={users} onToggle={toggle} busy={busy}/> :
@@ -94,7 +95,7 @@ function Cell({account,agent,provider,on,busy,toggle,signin,add}:{
 }) {
   const name=agentLabels[agent];
   const label=account.label+' in '+name;
-  if (on && (account.external_agent || account.kind==='signin')) {
+  if (on && (account.external_agent || (account.kind==='signin' && accountState(account,agent)!=='refused'))) {
     return <span className="p54-ck" role="img" aria-label={label} data-used=""><Icon name="check"/></span>;
   }
   if (!provider?.agents.includes(agent)) {return <span style={{fontSize:12.5,color:'var(--kb-muted)'}}>can’t</span>;}
@@ -142,12 +143,13 @@ export function Accounts({data,catalog,target,open,models}:Props) {
     {agents.flatMap(agent=>data.problems?.[agent] ? [<p key={agent} role="alert">{agentLabels[agent]}: {data.problems[agent]}</p>] : [])}
     {data.accounts.map(account=>{
       const option=providers.get(account.provider);
-      const bad=account.state==='refused';
+      const retry=signInAgain(data,account);
+      const bad=account.state==='refused' || !!retry;
       const count=account.kind==='local' ? matches(catalog,{account,agents:usedBy(data,account.id)}).length : 0;
       return <div key={account.id} className="p54-r">
         <ProviderMark id={account.provider}/>
         <button type="button" style={{textAlign:'left'}} onClick={()=>open(account.id)}><b>{account.label}</b>
-          <small className={bad?'bad':''}>{summary(account,count)}</small></button>
+          <small className={bad?'bad':''}>{retry || summary(account,count)}</small></button>
         <div className="a">
           {!account.external_agent && (bad && account.kind==='key' && option ?
             <button type="button" className="btn sm" onClick={()=>replace(account,option)}>Replace key</button> :
