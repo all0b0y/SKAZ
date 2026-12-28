@@ -7,8 +7,10 @@ import { renderKb, storedPrefs } from '../test/renderKb';
 import { CENTER_MIN, computeLayout, GUTTER, RAIL_W, resizeLimits, usedWidth } from './layout';
 import { unconfiguredWorld } from '../test/fakeBridge';
 
+const body = () => document.querySelector('.kb-side__body')!;
+
 describe('Window shell', () => {
-  it('shows title bar, narrow icon rail (v39) with named sections, search and settings, side panel, chat centre; no document panel', async () => {
+  it('[feature:shell.nav] shows title bar, narrow icon rail with named sections, search and settings, side panel, chat centre; no document panel', async () => {
     renderKb();
     const rail = await screen.findByRole('navigation', { name: 'Sections' });
     // Icons only (summary v39): names are accessible names and slide out on hover (v43 B); the graph lives under Wiki.
@@ -24,7 +26,7 @@ describe('Window shell', () => {
     // U3: "Record | Folder ▾" and "+ Material" work once the library is ready.
     expect(screen.getByTestId('record-capsule')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('add-material')).not.toHaveAttribute('aria-disabled'));
-    expect(within(screen.getByTestId('record-capsule')).getByRole('button', { name: 'Record' })).not.toHaveAttribute('aria-disabled');
+    expect(within(screen.getByTestId('record-capsule')).getByRole('button', { name: 'Start recording' })).not.toHaveAttribute('aria-disabled');
   });
 
   it('rail names slide out beside the icon (v43 B): after a short hover, then at once along the rail; focus at once', async () => {
@@ -82,11 +84,18 @@ describe('Window shell', () => {
     const user = userEvent.setup();
     renderKb();
     const toggle = await screen.findByRole('button', { name: 'Hide side panel' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    // 13/A: a Hide/Show command, not an on-state indicator — quiet at rest in both panel states.
+    // The accessible name, the glyph and the tooltip carry the state; there is no resting fill.
+    expect(toggle).not.toHaveAttribute('aria-pressed');
+    expect(toggle).not.toHaveClass('is-active');
+    expect(toggle).toHaveAttribute('aria-controls', 'kb-side');
+    expect(toggle.querySelector('[data-icon]')).toHaveAttribute('data-icon', 'sidebarClose');
     await user.click(toggle);
     expect(screen.queryByRole('region', { name: 'Chats' })).not.toBeInTheDocument();
     expect(storedPrefs().sideOpen).toBe(false);
-    expect(screen.getByRole('button', { name: 'Show side panel' })).toHaveAttribute('aria-pressed', 'false');
+    const reopen = screen.getByRole('button', { name: 'Show side panel' });
+    expect(reopen).not.toHaveAttribute('aria-pressed');
+    expect(reopen.querySelector('[data-icon]')).toHaveAttribute('data-icon', 'sidebarOpen');
     // The composer stays where it is.
     expect(screen.getByTestId('composer')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^Materials/ }));
@@ -95,7 +104,7 @@ describe('Window shell', () => {
     expect(storedPrefs()).toMatchObject({ sideOpen: true, section: 'materials' });
   });
 
-  it('quiet rail (decision 24): the active section is a soft tile with one sliding mark; no mark while the panel is closed', async () => {
+  it('[feature:shell.nav] moves the active tile between sections and clears it when collapsed', async () => {
     const user = userEvent.setup();
     renderKb();
     const rail = await screen.findByRole('navigation', { name: 'Sections' });
@@ -116,10 +125,10 @@ describe('Window shell', () => {
   });
 
   it('the rail mark re-measures when the items move without a section change (density, text size, window height; FIX1 R1)', async () => {
-    const observers: Array<{ cb: ResizeObserverCallback; els: Element[] }> = [];
+    const observers: Array<{ cb: ResizeObserverCallback; observer: ResizeObserver; els: Array<Element> }> = [];
     class FakeResizeObserver {
-      els: Element[] = [];
-      constructor(cb: ResizeObserverCallback) { observers.push({ cb, els: this.els }); }
+      els: Array<Element> = [];
+      constructor(cb: ResizeObserverCallback) { observers.push({ cb, observer: this, els: this.els }); }
       observe(el: Element) { this.els.push(el); }
       unobserve() {}
       disconnect() { this.els.length = 0; }
@@ -136,7 +145,7 @@ describe('Window shell', () => {
       Object.defineProperty(chats, 'offsetHeight', { configurable: true, value: 36 });
       const watching = observers.filter((o) => o.els.includes(list));
       expect(watching.length).toBeGreaterThan(0);
-      act(() => { for (const o of watching) o.cb([], {} as ResizeObserver); });
+      act(() => { for (const o of watching) { o.cb([], o.observer); } });
       expect(mark).toHaveAttribute('data-y', String(100 + (36 - 20) / 2));
     } finally {
       vi.unstubAllGlobals();
@@ -145,24 +154,25 @@ describe('Window shell', () => {
 
   it('a section switch crossfades the side panel body in 140 ms (opacity only); nothing at calm', async () => {
     const user = userEvent.setup();
-    const played: Array<{ el: Element; frames: Keyframe[]; opts: KeyframeAnimationOptions }> = [];
-    const proto = HTMLElement.prototype as unknown as { animate?: unknown };
-    proto.animate = function animate(this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+    const played: Array<{ el: Element; frames: Array<Keyframe>; opts: KeyframeAnimationOptions }> = [];
+    const proto = HTMLElement.prototype;
+    const animate = Object.getOwnPropertyDescriptor(proto, 'animate');
+    Object.defineProperty(proto, 'animate', { configurable: true, writable: true, value: function animate(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
       return { cancel() {}, finish() {}, onfinish: null };
-    };
+    } });
     try {
       renderKb();
       const rail = await screen.findByRole('navigation', { name: 'Sections' });
       await user.click(within(rail).getByRole('button', { name: /^Materials/ }));
-      const body = () => document.querySelector('.kb-side__body')!;
       const fades = () => played.filter((p) => p.el === body());
       expect(fades().map((p) => [p.frames, p.opts.duration])).toEqual([[[{ opacity: 0 }, { opacity: 1 }], 140]]);
       document.documentElement.dataset.motion = 'calm';
       await user.click(within(rail).getByRole('button', { name: /^Wiki/ }));
       expect(fades()).toHaveLength(1);
     } finally {
-      delete proto.animate;
+      if (animate) { Object.defineProperty(proto, 'animate', animate); }
+      else { Reflect.deleteProperty(proto, 'animate'); }
       delete document.documentElement.dataset.motion;
     }
   });
@@ -177,7 +187,8 @@ describe('Window shell', () => {
   it('opens a material on the right, expands it over the centre and closes it', async () => {
     const user = userEvent.setup();
     renderKb({ prefs: { section: 'materials' } });
-    await user.click(await screen.findByRole('button', { name: /Pasted text: problems/ }));
+    const side = await screen.findByRole('region', { name: 'Materials' });
+    await user.click(await within(side).findByRole('button', { name: /Pasted text: problems/ }));
     const doc = await screen.findByRole('complementary', { name: 'Document' });
     expect(await within(doc).findByRole('heading', { name: 'Pasted text: problems' })).toBeInTheDocument();
     expect(within(doc).getByText('First paragraph of the source.')).toBeInTheDocument();
@@ -251,7 +262,7 @@ describe('Window shell', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Create library' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Library' })).not.toBeInTheDocument());
     const side = screen.getByRole('region', { name: 'Materials' });
-    expect(await within(side).findByText('Inbox')).toBeInTheDocument();
+    expect(await within(side).findByRole('button', { name: /^Inbox/ })).toBeInTheDocument();
   });
 });
 
@@ -275,8 +286,10 @@ describe('Column layout', () => {
   });
 
   it('never overflows: any window from 820 (the board\'s narrowest screen) to 1800 px, any stored widths, panels open or closed', () => {
-    const widths: number[] = [];
-    for (let w = 820; w <= 1800; w += 37) widths.push(w);
+    const widths: Array<number> = [];
+    for (let w = 820; w <= 1800; w += 37) {
+      widths.push(w);
+    }
     widths.push(960, 1024); // the Electron minimum and the common small screen, exactly
     for (const windowWidth of widths) {
       for (const sideOpen of [true, false]) {
@@ -286,7 +299,9 @@ describe('Column layout', () => {
               const l = computeLayout({ windowWidth, sideOpen, sideWidth, docOpen, docExpanded, rightWidth });
               const tag = JSON.stringify({ windowWidth, sideOpen, docOpen, docExpanded, sideWidth, rightWidth });
               expect(usedWidth(l), tag).toBeLessThanOrEqual(windowWidth);
-              if (l.side > 0) expect(l.side, tag).toBeGreaterThanOrEqual(200);
+              if (l.side > 0) {
+                expect(l.side, tag).toBeGreaterThanOrEqual(200);
+              }
             }
           }
         }

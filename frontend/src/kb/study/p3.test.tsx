@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { KbMessage, KbStudyPart } from '../../api/kb/types.gen';
+import type { KbMessage } from '../../api/kb/types.gen';
 import { studyWorld } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 import { DISCUSS_UNCLEAR_TEXT, lastUnclearAnswer } from './Unclear';
@@ -78,14 +78,15 @@ describe('P3-b: Unclear', () => {
   it('Clear now under the agent’s answer that read the marks clears them — the user’s button, one or all', async () => {
     const world = studyWorld();
     const chat = world.chats.find((c) => c.title === 'Lecture 8 — test')!;
-    const testPart = chat.messages.flatMap((m) => m.parts).find((p) => p.type === 'study') as KbStudyPart;
+    const testPart = chat.messages.flatMap((m) => m.parts).find((p) => p.type === 'study');
+    if (!testPart) { throw new Error('Expected the study part'); }
     testPart.questions[0]!.unclear = true;
     testPart.questions[2]!.unclear = true;
     const answer = chat.messages.find((m) => m.role === 'assistant')!;
     chat.messages.push({
       ...structuredClone(answer), id: 'm-unclear', seq: answer.seq + 10,
       parts: [{ type: 'tool', name: 'skaz_study_unclear', label: 'Read what you marked unclear' }, { type: 'text', text: 'Let’s go one by one.' }],
-    } as KbMessage);
+    });
     const { user, fake } = await openChat(/Lecture 8 — test/, world);
     const row = await screen.findByRole('group', { name: 'Marked unclear' });
     await waitFor(() => expect(row.textContent).toContain('Marked unclear'));
@@ -105,7 +106,7 @@ describe('P3-c: Ask the agent', () => {
     const test = await screen.findByRole('region', { name: 'Test: Lecture 8 check' });
     for (let i = 0; i < 3; i += 1) {
       expect(within(test).getByRole('button', { name: 'Ask the agent' })).toBeInTheDocument();
-      if (i < 2) await user.click(within(test).getByRole('button', { name: 'Next question' }));
+      if (i < 2) { await user.click(within(test).getByRole('button', { name: 'Next question' })); }
     }
     await user.click(within(test).getByRole('button', { name: 'Previous question' }));
     await user.click(within(test).getByRole('button', { name: 'Previous question' }));
@@ -119,9 +120,9 @@ describe('P3-c: Ask the agent', () => {
     await user.click(field());
     await user.keyboard('{Enter}');
     await waitFor(() => expect(fake.calls.find((c) => c.method === 'POST' && c.path.endsWith('/messages'))).toBeDefined());
-    const body = fake.calls.find((c) => c.method === 'POST' && c.path.endsWith('/messages'))!.body as Record<string, unknown>;
-    expect(body.text).toBe(ASK_QUESTION_TEXT);
-    expect(body.selection).toEqual({ message_id: expect.any(String), block_id: 'st-test', kind: 'study', title: 'Lecture 8 check',
+    const body = fake.calls.find((c) => c.method === 'POST' && c.path.endsWith('/messages'))?.body;
+    expect(body).toHaveProperty('text', ASK_QUESTION_TEXT);
+    expect(body).toHaveProperty('selection', { message_id: expect.any(String), block_id: 'st-test', kind: 'study', title: 'Lecture 8 check',
       items: [{ id: 'q-1', label: 'question 1' }], intent: 'ask' });
     expect(await screen.findByRole('button', { name: 'Show the selection in the answer: question 1 · Lecture 8 check' })).toBeInTheDocument();
   });
@@ -144,7 +145,7 @@ describe('P3-a after the result (Q1 p3 M2)', () => {
     const report = within(test).getByLabelText('Full review');
     const said = within(report).getAllByRole('button', { name: 'I did say this' });
     expect(said.length).toBeGreaterThan(0);
-    for (const button of said) expect(button).toBeEnabled();
+    for (const button of said) { expect(button).toBeEnabled(); }
     await user.click(said[0]!);
     expect(within(report).getByRole('button', { name: 'Recheck' })).toBeEnabled();
     expect(fake.calls.filter((c) => c.path.endsWith('/recheck'))).toEqual([]);
@@ -154,13 +155,19 @@ describe('P3-a after the result (Q1 p3 M2)', () => {
 describe('Clear now row cost (Q1 p3 M6)', () => {
   it('the chat’s last answer that read the marks is found once per messages list, not once per message', () => {
     let reads = 0;
-    const message = (i: number, unclear = false) => {
-      const parts = unclear ? [{ type: 'tool', name: 'skaz_study_unclear', label: 'Read' }] : [{ type: 'text', text: `a${i}` }];
-      return { id: `m${i}`, role: 'assistant', get parts() { reads += 1; return parts; } } as unknown as KbMessage;
+    const message = (i: number, unclear = false): KbMessage => {
+      const parts: KbMessage['parts'] = unclear
+        ? [{ type: 'tool', name: 'skaz_study_unclear', label: 'Read' }]
+        : [{ type: 'text', text: `a${i}` }];
+      return {
+        id: `m${i}`, seq: i, role: 'assistant', created_at: '2026-01-01T00:00:00Z', engine: null,
+        model: null, state: 'done', failure: null, saved_page_id: null, input: null,
+        get parts() { reads += 1; return parts; },
+      };
     };
     const messages = [message(0, true), ...Array.from({ length: 199 }, (_, i) => message(i + 1))];
     // Every assistant message asks on every store change: 200 asks must not scan 200 × 200 parts lists.
-    for (let i = 0; i < 200; i += 1) expect(lastUnclearAnswer(messages)).toBe('m0');
+    for (let i = 0; i < 200; i += 1) { expect(lastUnclearAnswer(messages)).toBe('m0'); }
     expect(reads).toBe(200);
     const next = [...messages, message(200, true)]; // a new list (immutable update) is scanned again
     expect(lastUnclearAnswer(next)).toBe('m200');
@@ -214,7 +221,8 @@ describe('Discuss unclear after a tricky-ones retake (Q1 p3 L10)', () => {
   it('counts every question of the test the backend says is marked, not only those of this attempt', { timeout: 15_000 }, async () => {
     const world = studyWorld();
     const chat = world.chats.find((c) => c.title === 'Lecture 8 — test')!;
-    const testPart = chat.messages.flatMap((m) => m.parts).find((p) => p.type === 'study') as KbStudyPart;
+    const testPart = chat.messages.flatMap((m) => m.parts).find((p) => p.type === 'study');
+    if (!testPart) { throw new Error('Expected the study part'); }
     testPart.questions[0]!.unclear = true;
     testPart.unclear = 2; // one more is marked in a question this attempt leaves out
     const { user } = await openChat(/Lecture 8 — test/, world);

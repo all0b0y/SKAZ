@@ -13,6 +13,10 @@
 // preserves the running backend; quit reentry is blocked until the shutdown has
 // actually SETTLED (resolved or rejected); a rejected stop is handled explicitly
 // (reported, then the app still quits) with no unhandled rejection.
+//
+// Tray (decision 3f′): closing the window may only hide it, so a quit can start while the window is hidden. The
+// warning is therefore always preceded by showWindow: a dialog attached to a hidden window is invisible AND
+// blocks the main process, which would hang SKAZ unseen.
 
 export interface QuitDeps {
   /** Stop capture and await durable renderer/backend ACKs before shutdown. */
@@ -33,6 +37,8 @@ export interface QuitDeps {
   showWindow?: () => void;
   /** Start a fresh SKAZ once this process has exited (Electron's app.relaunch). */
   relaunch?: () => void;
+  /** Offer an idle window close to the tray. True when it was taken: the window hid and nothing quits. */
+  closeToTray?: () => boolean;
 }
 
 type Phase = 'idle' | 'saving' | 'draining' | 'settled';
@@ -66,22 +72,24 @@ export class QuitController {
 
   /** Wire to app 'before-quit'. Returns true when the caller must preventDefault. */
   onBeforeQuit(): boolean {
-    if (this.phase === 'settled') return false; // shutdown finished → let the real quit proceed
-    if (this.phase === 'saving' || this.phase === 'draining') return true;
+    if (this.phase === 'settled') { return false; } // shutdown finished → let the real quit proceed
+    if (this.phase === 'saving' || this.phase === 'draining') { return true; }
     if (this.deps.saveBeforeQuit) { this.beginSave(); return true; }
-    if (!this.decide()) return true; // cancelled or a dialog is open → block, stay alive
+    if (!this.decide()) { return true; } // cancelled or a dialog is open → block, stay alive
     this.beginShutdown();
     return true; // block this quit; we re-issue it once the shutdown settles
   }
 
   /** Wire to the main window 'close'. Returns true when the caller must preventDefault. */
   onWindowClose(): boolean {
-    if (this.phase === 'settled') return false;
-    if (this.phase === 'saving' || (this.phase === 'draining' && this.deps.saveBeforeQuit)) return true;
-    if (this.phase === 'draining') return false;
+    if (this.phase === 'settled') { return false; }
+    if (this.phase === 'saving' || (this.phase === 'draining' && this.deps.saveBeforeQuit)) { return true; }
+    if (this.phase === 'draining') { return false; }
+    // Only now: a close during a quit above is that quit's own, and must never become a hide.
+    if (this.deps.closeToTray?.()) { return true; }
     if (this.deps.saveBeforeQuit) { this.beginSave(); return true; }
-    if (!this.deps.hasUnsentAudio()) return false; // nothing to protect → allow
-    if (!this.decide()) return true; // cancelled → block, backend preserved
+    if (!this.deps.hasUnsentAudio()) { return false; } // nothing to protect → allow
+    if (!this.decide()) { return true; } // cancelled → block, backend preserved
     this.beginShutdown();
     return true;
   }
@@ -93,32 +101,34 @@ export class QuitController {
 
   // Synchronous authorization gate. Returns true only when quit is allowed.
   private decide(): boolean {
-    if (this.authorized) return true;
+    if (this.authorized) { return true; }
     if (this.deps.hasUnsentAudio()) {
-      if (this.deciding) return false; // a decision is already in progress → no duplicate dialog
+      if (this.deciding) { return false; } // a decision is already in progress → no duplicate dialog
       this.deciding = true;
+      this.deps.showWindow?.();
       let discard: boolean;
       try {
         discard = this.deps.confirmDiscard();
       } finally {
         this.deciding = false;
       }
-      if (!discard) return false; // user kept recording → backend stays running
+      if (!discard) { return false; } // user kept recording → backend stays running
     }
     this.authorized = true;
     return true;
   }
 
   private beginSave(): void {
-    if (this.phase !== 'idle') return;
+    if (this.phase !== 'idle') { return; }
     this.phase = 'saving';
     // Nothing at risk: the window leaves now; saving and stopping the backend finish unseen.
     const hidden = !this.deps.hasUnsentAudio();
-    if (hidden) this.deps.hideWindow?.();
+    // At risk it stays on screen as ever, or comes back from the tray for the same reason.
+    if (hidden) { this.deps.hideWindow?.(); } else { this.deps.showWindow?.(); }
     this.pending = (async () => {
       let saved = false;
-      try { saved = await this.deps.saveBeforeQuit!(); } catch { /* explicit discard gate below */ }
-      if (!saved && hidden) this.deps.showWindow?.();
+      try { saved = await this.deps.saveBeforeQuit?.() ?? false; } catch { /* explicit discard gate below */ }
+      if (!saved) { this.deps.showWindow?.(); }
       if (!saved && !this.deps.confirmDiscard()) {
         this.phase = 'idle';
         this.authorized = false;
@@ -133,7 +143,7 @@ export class QuitController {
   }
 
   private beginShutdown(): void {
-    if (this.phase !== 'idle') return;
+    if (this.phase !== 'idle') { return; }
     this.phase = 'draining';
     // Invoke stopBackend synchronously (so the drain truly starts now), but wrap
     // it so a synchronous throw becomes a rejection. The chained handler ensures
@@ -142,13 +152,13 @@ export class QuitController {
     let stopPromise: Promise<void>;
     try {
       stopPromise = Promise.resolve(this.deps.stopBackend());
-    } catch (err) {
-      stopPromise = Promise.reject(err);
+    } catch (error) {
+      stopPromise = Promise.reject(error);
     }
     this.pending = stopPromise.then(
       () => this.finishAndQuit(),
-      (err: unknown) => {
-        this.deps.onShutdownError?.(err);
+      (error: unknown) => {
+        this.deps.onShutdownError?.(error);
         this.finishAndQuit();
       },
     );
@@ -157,12 +167,12 @@ export class QuitController {
   private finishAndQuit(): void {
     this.phase = 'settled';
     // stopBackend has settled: the backend has exited (or was killed after its grace).
-    if (this.relaunchWanted) this.doRelaunch();
+    if (this.relaunchWanted) { this.doRelaunch(); }
     this.deps.quit();
   }
 
   private doRelaunch(): void {
-    if (this.relaunched) return;
+    if (this.relaunched) { return; }
     this.relaunched = true;
     this.deps.relaunch?.();
   }

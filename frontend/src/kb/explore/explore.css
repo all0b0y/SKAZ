@@ -1,0 +1,166 @@
+/*
+ * Explore — the pieces other screens still use. The Explore page itself (EX3: map, search page, reader,
+ * side list) is styled in explore-v2.css.
+ *   .kb-explore-btn / -cap / -link ... TopicLabelling (map footer), FunnelView, CheckProgress
+ *   .kb-explore-repeats-box*, .kb-explore-stop-box__text ... CheckProgress («Check older materials»)
+ *   .kb-explore-select, .kb-topic-destination ... topic dialogs (TopicDialog; MoveTopicDialog in Materials)
+ *   .kb-topic-labelling ... «N materials without a topic — Sort»
+ *   .kb-funnel* ... FunnelView
+ *   .kb-explore-spin ... the paper reader's reload icon
+ * Colours, sizes and spacing come from tokens.css (tokens.lint.test / styles.test keep it so).
+ */
+
+@keyframes kb-explore-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.kb-explore-spin {
+  animation: kb-explore-spin 1.1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-explore-spin {
+    animation: none;
+  }
+}
+
+.kb-explore-cap {
+  font-size: var(--t-sm);
+  color: var(--kb-muted);
+  padding: var(--kb-sp-6) 0 var(--kb-sp-4);
+}
+
+.kb-explore-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-size: var(--t-sm);
+  color: var(--kb-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.kb-explore-link:hover {
+  color: var(--kb-text);
+}
+
+.kb-explore-btn {
+  height: 28px;
+  padding: 0 var(--kb-sp-10);
+  border-radius: var(--kb-r-sm);
+  border: 1px solid var(--kb-line);
+  background: var(--kb-bg);
+  color: var(--kb-text);
+  font: inherit;
+  font-size: var(--t-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kb-sp-4);
+  cursor: pointer;
+}
+
+.kb-explore-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.kb-explore-repeats-box {
+  margin: var(--kb-sp-8) 0;
+  padding: var(--kb-sp-10) var(--kb-sp-12);
+  border: 1px solid var(--kb-line);
+  border-radius: var(--kb-r-sm);
+  background: var(--kb-bg);
+  font-size: var(--t-sm);
+}
+
+.kb-explore-repeats-box__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kb-sp-8);
+  margin-top: var(--kb-sp-6);
+  flex-wrap: wrap;
+}
+
+.kb-explore-repeats-box__title {
+  font-weight: 600;
+  color: var(--kb-text);
+  margin-bottom: var(--kb-sp-2);
+}
+
+.kb-explore-repeats-box__meta,
+.kb-explore-stop-box__text {
+  color: var(--kb-muted);
+  margin: var(--kb-sp-2) 0;
+}
+
+.kb-explore-select,
+.kb-funnel select {
+  border: 1px solid var(--kb-line);
+  background: var(--kb-pane);
+  color: var(--kb-text);
+  font: inherit;
+  padding: var(--kb-sp-4);
+  border-radius: var(--kb-r-sm);
+}
+
+.kb-topic-destination {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kb-sp-8);
+  color: var(--kb-text);
+  font-size: var(--t-base);
+}
+
+.kb-topic-labelling,
+.kb-funnel {
+  flex: none;
+  padding: var(--kb-sp-8) var(--kb-sp-16);
+  border-bottom: 1px solid var(--kb-line);
+}
+
+.kb-topic-labelling p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.kb-topic-labelling {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kb-sp-8);
+  align-items: center;
+  font-size: var(--t-sm);
+}
+
+.kb-topic-labelling progress {
+  accent-color: var(--kb-accent);
+}
+
+.kb-funnel__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kb-sp-12);
+  align-items: baseline;
+  font-size: var(--t-sm);
+}
+
+.kb-funnel__body {
+  max-height: 300px;
+  overflow: auto;
+  margin-top: var(--kb-sp-8);
+}
+
+.kb-funnel__candidate {
+  padding: var(--kb-sp-10) 0;
+  border-bottom: 1px solid var(--kb-line);
+  font-size: var(--t-base);
+  overflow-wrap: anywhere;
+}
+
+.kb-funnel__candidate summary {
+  cursor: pointer;
+  font-weight: 500;
+}

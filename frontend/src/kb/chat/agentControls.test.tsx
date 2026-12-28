@@ -1,21 +1,34 @@
-import { describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { KbChatEvent } from '../../api/kb/types.gen';
-import { serveFake, type FakeWorld } from '../test/fakeKb';
+import { serveFake } from '../test/fakeKb';
+import type { FakeWorld } from '../test/fakeKb';
 import { agentControlsWorld, chatWorld } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 import { openTarget } from '../state/document';
 import { applyEvents } from '../state/chats';
-import type { AnyMessagePart, KbChatEventP, KbChatSummaryP, KbPermissionPart } from '../api/permissions';
+import type { KbPermissionPart } from '../api/permissions';
 import { permissionPart } from '../test/fixtures';
+import { QuestionCard } from './QuestionBlock';
 
 const post = (w: FakeWorld, path: string, body?: unknown) => serveFake(w, { method: 'POST', path, body });
 const partIn = (w: FakeWorld, chatId: string, id: string) =>
-  w.chats.find((c) => c.id === chatId)!.messages.flatMap((m) => m.parts as AnyMessagePart[]).find((p) => 'id' in p && p.id === id);
-const listed = (w: FakeWorld, chatId: string) =>
-  ((serveFake(w, { method: 'GET', path: '/kb/chats' }) as { data: KbChatSummaryP[] }).data).find((c) => c.id === chatId)!;
-const events = (w: FakeWorld, chatId: string) => w.chatEvents[chatId] as unknown as KbChatEventP[];
+  w.chats.find((c) => c.id === chatId)!.messages.flatMap((m) => m.parts).find((p) => 'id' in p && p.id === id);
+function listed(w: FakeWorld, chatId: string) {
+  const res = serveFake(w, { method: 'GET', path: '/kb/chats' });
+  if (!res?.ok || !Array.isArray(res.data)) { throw new Error('Missing chat list fixture response'); }
+  const row: unknown = res.data.find((chat: unknown) => typeof chat === 'object' && chat !== null
+    && 'id' in chat && chat.id === chatId);
+  if (typeof row !== 'object' || row === null || !('waiting_for_user' in row)) {
+    throw new Error('Missing waiting flag in chat fixture response');
+  }
+  return row;
+}
+const events = (w: FakeWorld, chatId: string) => {
+  const events = w.chatEvents[chatId];
+  if (!events) { throw new Error('Missing fixture chat events'); }
+  return events;
+};
 
 describe('Fake backend: permission and question routes of the phase-P contract', () => {
   it('decide: allow applies once, a second decision is 409; the chat stops waiting; a part_update event carries the whole part', () => {
@@ -96,7 +109,7 @@ describe('Permission card in the chat', () => {
     expect(within(card).getByRole('button', { name: 'Allow in this chat' })).toBeInTheDocument();
   });
 
-  it('Allow sends the decision and the card becomes one line «Allowed» with Open (the page on the right)', async () => {
+  it('[feature:chat.permission] Allow sends the decision and the card becomes one line «Allowed» with Open (the page on the right)', async () => {
     const { user, fake, services } = await openChat(/Entropy — edit/);
     const card = await within(centre()).findByRole('region', { name: 'Codex wants to edit Entropy' });
     await user.click(within(card).getByRole('button', { name: 'Allow' }));
@@ -134,7 +147,7 @@ describe('Permission card in the chat', () => {
     expect(decides(fake).at(-1)).toEqual(['/kb/permissions/perm-edit/decide', { decision: 'allow_chat' }]);
   });
 
-  it('decided requests are one line: no question → Undo; denied with the reason; cancelled; Undo refused says why', async () => {
+  it('[feature:chat.permission] decided requests are one line: no question → Undo; denied with the reason; cancelled; Undo refused says why', async () => {
     const { user, fake } = await openChat(/Wiki tidy-up/);
     const auto = await within(centre()).findByRole('group', { name: 'Allowed in this chat · no question: Edited Cross-entropy' });
     expect(within(centre()).getByRole('group', { name: 'Denied: Entropy' })).toHaveTextContent('Only from the lecture, no comparisons');
@@ -166,9 +179,11 @@ describe('Chat events: part_update', () => {
     const w = agentControlsWorld();
     const chat = structuredClone(w.chats.find((c) => c.id === 'c8')!);
     const before = chat.messages[0];
-    const part = { ...(chat.messages[1]!.parts[1] as unknown as KbPermissionPart), status: 'allowed' as const };
-    const next = applyEvents(chat, [{ seq: 9, type: 'part_update', message_id: 'c8-a1', part } as unknown as KbChatEvent]);
-    expect((next.messages[1]!.parts as AnyMessagePart[]).map((p) => p.type)).toEqual(['text', 'permission']);
+    const prior = chat.messages[1]?.parts[1];
+    if (prior?.type !== 'permission') { throw new Error('Missing fixture permission'); }
+    const part: KbPermissionPart = { ...prior, status: 'allowed' };
+    const next = applyEvents(chat, [{ seq: 9, type: 'part_update', message_id: 'c8-a1', part }]);
+    expect((next.messages[1]!.parts).map((p) => p.type)).toEqual(['text', 'permission']);
     expect(next.messages[1]!.parts[1]).toMatchObject({ id: 'perm-edit', status: 'allowed' });
     expect(next.messages[0]).toBe(before);
     expect(next.cursor).toBe(9);
@@ -198,22 +213,45 @@ describe('Review beside the chat (book icon)', () => {
 });
 
 describe('«Waiting for you»: chat list and the Chats rail icon (nothing pops up)', () => {
-  it('marks the waiting chats in the side list and in All chats, in words; a dot on Chats', async () => {
+  it('marks waiting rows with a ring, a screen-reader label and a dot on Chats', async () => {
     const user = userEvent.setup();
     renderKb({ world: agentControlsWorld() });
     const row = (name: RegExp) => within(side()).findByRole('button', { name });
     expect(await row(/Entropy — edit/)).toHaveTextContent('Waiting for you');
     expect(await row(/Review lecture 8/)).toHaveTextContent('Waiting for you');
     expect(await row(/Wiki tidy-up/)).not.toHaveTextContent('Waiting for you');
-    // «Waiting for you» says more than «answering»: the still ring gives way to it.
-    expect(within(await row(/Entropy — edit/)).queryByRole('img', { name: 'answering' })).not.toBeInTheDocument();
-    const chatsIcon = screen.getByRole('button', { name: 'Chats, waiting for you' });
-    expect(within(chatsIcon).getByTestId('chats-waiting-dot')).toBeInTheDocument();
+    const waiting = await row(/Entropy — edit/);
+    expect(within(waiting).getByText('Waiting for you')).toHaveClass('sr53');
+    expect(waiting.querySelector('.sl53i[data-k="wait"] i')).toBeInTheDocument();
+    expect(waiting.querySelector('.sl53i[data-k="pulse"]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Chats' }).querySelector('.kb-wait')).toBeInTheDocument();
 
     await user.click(within(side()).getByRole('button', { name: /All chats/ }));
     const all = screen.getByRole('region', { name: 'All chats' });
-    const allRow = (await within(all).findByRole('button', { name: /^Entropy — edit/ })).closest('li')!;
-    expect(allRow).toHaveTextContent('Waiting for you');
+    const allButton = await within(all).findByRole('button', { name: 'Entropy — edit' });
+    expect(allButton).toHaveAccessibleDescription('Waiting for you');
+    expect(allButton.querySelector('.kb-allchats__title > .sl53i[data-k="wait"] i')).toBeInTheDocument();
+    expect(allButton.closest('li')?.querySelector('.sr53')).toHaveTextContent('Waiting for you');
+    expect(allButton.querySelector('.sl53i[data-k="pulse"]')).toBeNull();
+    expect(allButton.closest('li')?.querySelector('.kb-allchats__tags')).not.toHaveTextContent('Waiting for you');
+  });
+
+  it('All chats uses the sidebar work and unread icons without adding the status to the button name', async () => {
+    const user = userEvent.setup();
+    renderKb({ world: chatWorld() });
+    await user.click(await within(side()).findByRole('button', { name: /All chats/ }));
+    const all = within(screen.getByRole('region', { name: 'All chats' }));
+    const working = await all.findByRole('button', { name: /^What did I miss in lecture 8/ });
+    expect(working).toHaveAccessibleDescription('Working');
+    expect(working).not.toHaveAccessibleName(/Working/);
+    expect(working.querySelector('.kb-allchats__title > .sl53i[data-k="pulse"]')).toHaveAttribute('aria-hidden', 'true');
+    const unread = all.getByRole('button', { name: /^Compare regularisation/ });
+    expect(unread).toHaveAccessibleDescription('New answer');
+    expect(unread).not.toHaveAccessibleName(/New answer/);
+    expect(unread.querySelector('.kb-allchats__title > .sl53i[data-k="new"] svg + b')).toBeInTheDocument();
+    const read = all.getByRole('button', { name: /^Why is there a logarithm/ });
+    expect(read).not.toHaveAttribute('aria-describedby');
+    expect(read.querySelector('.sl53i')).toBeNull();
   });
 
   it('answering in the open chat clears its mark; the dot stays only for other waiting chats', async () => {
@@ -222,7 +260,7 @@ describe('«Waiting for you»: chat list and the Chats rail icon (nothing pops u
     await user.click(within(card).getByRole('button', { name: 'Delete page' }));
     await within(centre()).findByRole('group', { name: 'Allowed: Deleted Spike' });
     expect(within(side()).getByRole('button', { name: /Remove Spike/ })).not.toHaveTextContent('Waiting for you');
-    expect(screen.getByRole('button', { name: 'Chats, waiting for you' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chats' }).querySelector('.kb-wait')).toBeInTheDocument();
   });
 
   it('the open chat alone waiting: no dot (you are looking at it)', async () => {
@@ -232,8 +270,8 @@ describe('«Waiting for you»: chat list and the Chats rail icon (nothing pops u
     renderKb({ world });
     await user.click(await within(side()).findByRole('button', { name: /Entropy — edit/ }));
     await within(centre()).findByRole('region', { name: 'Codex wants to edit Entropy' });
-    expect(screen.getByRole('button', { name: 'Chats' })).toBeInTheDocument();
-    expect(screen.queryByTestId('chats-waiting-dot')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chats' }).querySelector('.kb-wait')).toBeNull();
+    expect(side().querySelector('.sd-row[aria-current="page"] .sl53i[data-k="wait"]')).toBeInTheDocument();
   });
 
   it('comes live with the chat list events', async () => {
@@ -244,9 +282,9 @@ describe('«Waiting for you»: chat list and the Chats rail icon (nothing pops u
     const { messages: _m, cursor: _c, ...summary } = c3;
     void _m; void _c;
     fake.world.listCursor += 1;
-    fake.world.listChanges.push({ seq: fake.world.listCursor, chat: { ...summary, waiting_for_user: true } as KbChatSummaryP });
+    fake.world.listChanges.push({ seq: fake.world.listCursor, chat: { ...summary, waiting_for_user: true } });
     await waitFor(() => expect(within(side()).getByRole('button', { name: /Compare regularisation/ })).toHaveTextContent('Waiting for you'), { timeout: 6000 });
-    expect(screen.getByRole('button', { name: 'Chats, waiting for you' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chats' }).querySelector('.kb-wait')).toBeInTheDocument();
   }, 10_000);
 });
 
@@ -256,15 +294,73 @@ const Q = 'Codex asks: Where shall we start reviewing “Lecture 8”?';
 const ASKED = 'Codex asked: Where shall we start reviewing “Lecture 8”?';
 
 describe('Agent question in the chat', () => {
-  it('rows 1–4 with descriptions, the recommended one first and marked; a click answers by the option’s own index', async () => {
+  const request = {
+    id: 'bb-q', kind: 'question' as const, messageId: 'answer', itemId: null,
+    questions: [{ id: 'mode', prompt: 'Which method?', required: true, allowFreeText: true, multiSelect: false,
+      options: [{ label: 'FSRS', value: 'fsrs' }, { label: 'SM-2', value: 'sm2' }] }],
+  };
+
+  it('a waiting native question sends the actual option value or typed text and shows the accepted answer', async () => {
+    const user = userEvent.setup();
+    const send = vi.fn();
+    const props = { part: request, busy: false, agentName: 'Codex', send };
+    const { rerender } = render(<QuestionCard {...props} />);
+    const form = screen.getByRole('form', { name: 'Agent question' });
+    const block = within(form).getByRole('region', { name: 'Codex asks: Which method?' });
+    expect(block).toHaveAttribute('data-live');
+    expect(block).toHaveTextContent('Codex is waiting for your answer');
+    await user.type(within(block).getByRole('textbox', { name: 'Other answer' }), 'Plan 2{Enter}');
+    expect(send).toHaveBeenCalledExactlyOnceWith([{ questionId: 'mode', selected: [], freeText: 'Plan 2' }]);
+    within(block).getByRole('textbox').blur();
+    await user.keyboard('2');
+    const answers = [{ questionId: 'mode', selected: ['sm2'] }];
+    expect(send).toHaveBeenLastCalledWith(answers);
+    rerender(<QuestionCard {...props} answers={answers} />);
+    const done = await screen.findByRole('group', { name: 'Codex asked: Which method?' });
+    expect(done).toHaveClass('call', 'q53-done');
+    expect(done).toHaveTextContent('You chose SM-2');
+  });
+
+  it('several native questions share one submission, with toggles and one check per selected item', async () => {
+    const user = userEvent.setup();
+    const send = vi.fn();
+    const questions = [{ ...request.questions[0]!, multiSelect: true },
+      { id: 'size', prompt: 'How many?', required: true, allowFreeText: true, multiSelect: false, options: [] }];
+    render(<QuestionCard agentName="Codex" part={{ ...request, questions }} busy={false} send={send} />);
+    const form = screen.getByRole('form', { name: 'Agent question' });
+    const [methods, size] = within(form).getAllByRole('region');
+    expect(methods).toHaveClass('q53');
+    expect(size).toHaveClass('q53');
+    const submit = within(form).getByRole('button', { name: 'Send answer' });
+    expect(submit).toHaveClass('btn', 'fill', 'sm');
+    const fsrs = within(methods!).getByRole('button', { name: 'FSRS' });
+    await user.click(fsrs);
+    expect(fsrs).toHaveAttribute('aria-pressed', 'true');
+    expect(fsrs.querySelector('.q53__n use')).toHaveAttribute('href', '#i-check');
+    await user.keyboard('21');
+    expect(fsrs).toHaveAttribute('aria-pressed', 'false');
+    expect(fsrs.querySelector('.q53__n')).toHaveTextContent('1');
+    expect(within(methods!).getByRole('button', { name: 'SM-2' })).toHaveAttribute('aria-pressed', 'true');
+    expect(submit).toBeDisabled();
+    await user.type(within(size!).getByRole('textbox', { name: 'Other answer' }), '42');
+    expect(send).not.toHaveBeenCalled();
+    await user.click(submit);
+    expect(send).toHaveBeenCalledExactlyOnceWith([
+      { questionId: 'mode', selected: ['sm2'] }, { questionId: 'size', selected: [], freeText: '42' },
+    ]);
+  });
+
+  it('[feature:chat.permission] rows 1–4 with descriptions, the recommended one first and marked; a click answers by the option’s own index', async () => {
     const world = agentControlsWorld();
-    const q = world.chats.find((c) => c.id === 'c9')!.messages[1]!.parts[0] as unknown as { options: Array<{ recommended: boolean }> };
+    const q = world.chats.find((c) => c.id === 'c9')?.messages[1]?.parts[0];
+    if (q?.type !== 'question') { throw new Error('Missing fixture question'); }
     q.options[0]!.recommended = false;
     q.options[2]!.recommended = true; // «Quick 10» is the agent's recommendation here
     const user = userEvent.setup();
     const { fake } = renderKb({ world });
     await user.click(await within(side()).findByRole('button', { name: /Review lecture 8/ }));
     const block = await within(centre()).findByRole('region', { name: Q });
+    expect(block).toHaveClass('q53');
     expect(block).toHaveTextContent('Codex asks · answer now or later — you can just type');
     const rows = within(within(block).getByRole('list', { name: 'Options' })).getAllByRole('button');
     expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual(['Quick 10, recommended', 'Hard cards first', 'Everything due today', 'All 12 cards']);
@@ -274,6 +370,7 @@ describe('Agent question in the chat', () => {
     await user.click(rows[0]!);
     expect(decides(fake)).toEqual([['/kb/questions/q1/answer', { option_index: 2 }]]);
     const done = await within(centre()).findByRole('group', { name: ASKED });
+    expect(done).toHaveClass('call', 'q53-done');
     expect(done).toHaveTextContent('You chose Quick 10');
   });
 
@@ -306,6 +403,7 @@ describe('Agent question in the chat', () => {
     await user.keyboard('{Enter}');
     expect(fake.calls.some((c) => c.method === 'POST' && c.path === '/kb/chats/c9/messages')).toBe(true);
     const wrote = await within(centre()).findByRole('group', { name: ASKED });
+    expect(wrote).toHaveClass('call', 'q53-done');
     expect(wrote).toHaveTextContent('You wrote your own message');
     await user.click(within(wrote).getByRole('button', { name: 'Pick an option' }));
     const block = within(centre()).getByRole('region', { name: /^Codex asked: / });
@@ -316,7 +414,8 @@ describe('Agent question in the chat', () => {
 
   it('a waiting permission lets you type but says the request waits; a cancelled question is one quiet line', async () => {
     const world = agentControlsWorld();
-    const q = world.chats.find((c) => c.id === 'c9')!.messages[1]!.parts[0] as unknown as { status: string };
+    const q = world.chats.find((c) => c.id === 'c9')?.messages[1]?.parts[0];
+    if (q?.type !== 'question') { throw new Error('Missing fixture question'); }
     q.status = 'cancelled';
     const user = userEvent.setup();
     renderKb({ world });
@@ -332,11 +431,11 @@ describe('Permission card uses what the backend tells beyond the first contract 
   it('shows the page path, the new title, real link counts, and no Undo when the change can no longer be undone', async () => {
     const user = userEvent.setup();
     const w = agentControlsWorld();
-    const parts = (id: string) => w.chats.find((c) => c.id === id)!.messages[1]!.parts as AnyMessagePart[];
-    parts('c8')[1] = permissionPart('perm-ren', { kind: 'rename', title: 'Spike', page_id: 'p-spike', path: 'Wiki/Concepts/Spike.md', new_title: 'Action potential', linking_pages: 3 }) as never;
+    const parts = (id: string) => w.chats.find((c) => c.id === id)!.messages[1]!.parts;
+    parts('c8')[1] = permissionPart('perm-ren', { kind: 'rename', title: 'Spike', page_id: 'p-spike', path: 'Wiki/Concepts/Spike.md', new_title: 'Action potential', linking_pages: 3 });
     Object.assign(parts('c11')[0]!, { linking_pages: 2, links_unlinked: 5 });
-    parts('c10')[0] = permissionPart('perm-auto', { status: 'allowed', auto: true, undoable: false, title: 'Cross-entropy', page_id: 'p-xent' }) as never;
-    parts('c10')[1] = permissionPart('perm-auto2', { status: 'allowed', auto: true, undoable: true, title: 'Boltzmann', page_id: 'p-boltz' }) as never;
+    parts('c10')[0] = permissionPart('perm-auto', { status: 'allowed', auto: true, undoable: false, title: 'Cross-entropy', page_id: 'p-xent' });
+    parts('c10')[1] = permissionPart('perm-auto2', { status: 'allowed', auto: true, undoable: true, title: 'Boltzmann', page_id: 'p-boltz' });
     renderKb({ world: w });
     await user.click(await within(side()).findByRole('button', { name: /Entropy — edit/ }));
     const card = await within(centre()).findByRole('region', { name: /Codex wants to rename/ });

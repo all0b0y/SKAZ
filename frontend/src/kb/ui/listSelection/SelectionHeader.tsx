@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import type { ComponentPropsWithoutRef, ReactNode } from 'react';
 
 interface HeaderTarget {
   host: HTMLDivElement | null;
@@ -14,9 +15,15 @@ export function SelectionHeaderProvider({ children }: { children: ReactNode }) {
   const [owners, setOwners] = useState<ReadonlySet<string>>(new Set());
   const setActive = useCallback((owner: string, active: boolean) => {
     setOwners((old) => {
-      if (old.has(owner) === active) return old;
+      if (old.has(owner) === active) {
+        return old;
+      }
       const next = new Set(old);
-      if (active) next.add(owner); else next.delete(owner);
+      if (active) {
+        next.add(owner);
+      } else {
+        next.delete(owner);
+      }
       return next;
     });
   }, []);
@@ -25,11 +32,12 @@ export function SelectionHeaderProvider({ children }: { children: ReactNode }) {
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
-export function SelectionHeader({ children, ...props }: ComponentPropsWithoutRef<'header'>) {
+export function SelectionHeader({ heading, children, ...props }: ComponentPropsWithoutRef<'header'> & { heading?: ReactNode }) {
   const target = useContext(Context);
   const active = target?.active ?? false;
   return (
     <header {...props} data-selection-active={active ? 'true' : undefined}>
+      {heading}
       <div className="kb-selection-header__normal" hidden={active} {...(active ? { inert: '' } : {})}>{children}</div>
       <div className="kb-selection-header__slot" ref={target?.setHost} />
     </header>

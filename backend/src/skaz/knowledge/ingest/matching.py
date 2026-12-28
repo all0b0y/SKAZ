@@ -1,25 +1,49 @@
 """Which existing Concept page (if any) a new concept belongs to.
 
-Candidates come from titles/aliases (normalised: NFC, case, ё = е) and the
-page-title search. The decision is asked from the decision layer (D1); when it
+Candidates come from a snapshot of concept titles/aliases (normalised: NFC, case,
+ё = е). The decision is asked from the decision layer (D1); when it
 is absent or ``Undecided``, the writing agent is asked instead — the undecided concepts of a
 material together, in batches (``agent_choices``) — and the job journal says so. Nothing is picked
 silently.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from ..agents.prompting import untrusted_block
+from ..decisions.ask import ask_layer
 from ..decisions.protocol import ChoiceAnswer, ChoiceQuestion, DecisionLayer, Undecided
 from ..service import KnowledgeService
-from ..store.records import PageRecord
 from .drafts import ConceptDraft
 from .pages import description, match_key
 
 MAX_CANDIDATES = 5
 NEW_PAGE_OPTION = "None of these: a different concept (new page)"
+
+_TOKEN_RE = re.compile(r"[0-9a-zа-яё]+")
+_RU_SUFFIXES = (
+    "ами", "ями", "ого", "его", "ому", "ему", "ыми", "ими", "тью", "тей",
+    "ах", "ях", "ов", "ев", "ей", "ой", "ий", "ый", "ая", "яя",
+    "ое", "ее", "ые", "ие", "ую", "юю", "ом", "ем", "ам", "ям",
+    "а", "я", "у", "ю", "е", "и", "ы", "о", "ь",
+)
+_EN_SUFFIXES = ("ement", "ment", "ing", "ed", "es", "s")
+
+
+def _stem(token: str) -> str:
+    if len(token) <= 4:
+        return token
+    suffixes = _RU_SUFFIXES if any("а" <= ch <= "я" or ch == "ё" for ch in token) else _EN_SUFFIXES
+    for suffix in suffixes:
+        if token.endswith(suffix) and len(token) - len(suffix) >= 4:
+            return token[: -len(suffix)]
+    return token
+
+
+def _stems(text: str) -> frozenset[str]:
+    return frozenset(_stem(tok) for tok in _TOKEN_RE.findall(text) if len(tok) >= 3)
 
 
 @dataclass(frozen=True)
@@ -34,38 +58,110 @@ class Candidate:
         return f"{self.title} (also: {names}): {self.summary}"
 
 
-def _related_names(keys: set[str], names: set[str]) -> bool:
-    """Same name, or one name inside the other (``энтропия`` / ``энтропия шеннона``)."""
-    if keys & names:
-        return True
-    return any(len(short) >= 3 and short in long
-               for key in keys for name in names
-               for short, long in ((key, name), (name, key)))
+class ConceptNames:
+    """One snapshot per material. Only the finalists need full records and statements."""
+
+    def __init__(self, kb: KnowledgeService) -> None:
+        self.by_name: dict[str, list[str]] = {}
+        self.titles: dict[str, list[str]] = {}
+        with kb.db.read() as connection:
+            redirects = connection.execute(
+                "SELECT DISTINCT name,page_id FROM wiki_merged_names WHERE "
+                "library_id=(SELECT library_id FROM library_state WHERE id=1)").fetchall()
+            rows = connection.execute(
+                "SELECT p.id, p.title, p.original, a.alias FROM pages p "
+                "LEFT JOIN aliases a ON a.page_id = p.id WHERE p.kind = 'concept' "
+                "ORDER BY p.title COLLATE NOCASE, p.id"
+            ).fetchall()
+        previous = None
+        for page_id, title, original, alias in rows:
+            if page_id != previous:
+                self.titles.setdefault(match_key(title), []).append(page_id)
+            names = (alias,) if page_id == previous else (title, original, alias)
+            for name in names:
+                if name:
+                    ids = self.by_name.setdefault(match_key(name), [])
+                    if not ids or ids[-1] != page_id:
+                        ids.append(page_id)
+            previous = page_id
+        # Only an explicit user merge can bypass the homonym question. A new owner
+        # of a name or an alias removed in an external editor ends that shortcut.
+        self.merged: dict[str, str] = {match_key(key): pid for key, pid in redirects
+                                       if self.by_name.get(match_key(key)) == [pid]}
+        self.name_stems: dict[str, frozenset[str]] = {name: _stems(name) for name in self.by_name}
+        self.by_stem: dict[str, list[str]] = {}
+        for name, stems in self.name_stems.items():
+            for tok in stems:
+                if len(tok) >= 4:
+                    self.by_stem.setdefault(tok, []).append(name)
+
+    def merged_page(self, draft: ConceptDraft) -> str | None:
+        primary = draft.primary_keys()
+        matches = {self.merged[key] for key in primary if key in self.merged}
+        if len(matches) != 1:
+            return None
+        page_id = matches.pop()
+        if any(other != page_id for key in primary for other in self.titles.get(key, ())):
+            return None
+        return page_id
+
+    def candidates(self, draft: ConceptDraft) -> list[str]:
+        # Keep the full title ahead of common aliases, even if more than five
+        # pages share one of those aliases. An alias is evidence, never a merge.
+        primary = [match_key(name) for name in (draft.display_title, draft.title, draft.original) if name]
+        keys = list(dict.fromkeys([*primary, *sorted(draft.keys())]))
+        found = dict.fromkeys(page_id for key in primary for page_id in self.titles.get(key, ()))
+        found.update(dict.fromkeys(page_id for key in keys for page_id in self.by_name.get(key, ())))
+        if len(found) < MAX_CANDIDATES:
+            for name, ids in self.by_name.items():
+                if any(((len(key) >= 3 or key in primary) and key in name)
+                       or (len(name) >= 3 and name in key) for key in keys):
+                    found.update(dict.fromkeys(ids))
+                    if len(found) >= MAX_CANDIDATES:
+                        break
+        if len(found) < MAX_CANDIDATES:
+            draft_stems = [_stems(key) for key in keys]
+            draft_stems = [s for s in draft_stems if s]
+            if draft_stems:
+                candidate_names = dict.fromkeys(
+                    name
+                    for target in draft_stems
+                    for tok in target
+                    if len(tok) >= 4
+                    for name in self.by_stem.get(tok, ())
+                )
+                scored: list[tuple[tuple[int, float], list[str]]] = []
+                for name in candidate_names:
+                    name_stems = self.name_stems[name]
+                    if not name_stems:
+                        continue
+                    best: tuple[int, float] | None = None
+                    for target in draft_stems:
+                        shared = target & name_stems
+                        if not shared or not any(len(tok) >= 4 for tok in shared):
+                            continue
+                        ratio = len(shared) / min(len(target), len(name_stems))
+                        if ratio >= 0.5:
+                            rank = (len(shared), ratio)
+                            if best is None or rank > best:
+                                best = rank
+                    if best is not None:
+                        scored.append((best, self.by_name[name]))
+                scored.sort(key=lambda item: item[0], reverse=True)
+                for _, ids in scored:
+                    found.update(dict.fromkeys(ids))
+                    if len(found) >= MAX_CANDIDATES:
+                        break
+        return list(found)[:MAX_CANDIDATES]
 
 
-def find_candidates(kb: KnowledgeService, draft: ConceptDraft) -> list[Candidate]:
-    """Exact name matches first, then containing names and title-search hits; at most ``MAX_CANDIDATES``."""
-    keys = draft.keys()
-    pages = kb.pages(kind="concept")
-
-    def names(page: PageRecord) -> set[str]:
-        return {match_key(name) for name in (page.title, page.original or "", *page.aliases) if name.strip()}
-
-    exact = [page for page in pages if keys & names(page)]
-    found = {page.id: page for page in exact}
-    for page in pages:
-        if page.id not in found and _related_names(keys, names(page)):
-            found[page.id] = page
-    for query in (draft.title, draft.original or ""):
-        if not query.strip():
-            continue
-        for hit in kb.search(query, limit=MAX_CANDIDATES).pages:
-            if hit.kind == "concept" and hit.id not in found:
-                record = next((page for page in pages if page.id == hit.id), None)
-                if record is not None:
-                    found[record.id] = record
+def find_candidates(kb: KnowledgeService, draft: ConceptDraft,
+                    names: ConceptNames | None = None) -> list[Candidate]:
     candidates = []
-    for record in list(found.values())[:MAX_CANDIDATES]:
+    ids = (names or ConceptNames(kb)).candidates(draft)
+    for record in kb.page_repo.get_many(ids):
+        if record.kind != "concept":
+            continue  # a page can change while a decision is being made
         blocks = kb.page_repo.blocks(record.id)
         first = next((block.text for block in blocks if block.kind == "from_source"), "")
         candidates.append(Candidate(record.id, record.title, record.aliases, description(first, 200)))
@@ -92,28 +188,46 @@ class AgentNeeded:
     reason: str
 
 
-async def decide_locally(draft: ConceptDraft, candidates: Sequence[Candidate],
-                         decisions: DecisionLayer | None) -> MatchDecision | AgentNeeded:
-    if not candidates:
-        return MatchDecision(None)
-    if decisions is None:
-        return AgentNeeded("no decision layer is set up")
-    options = [candidate.title for candidate in candidates] + [NEW_PAGE_OPTION]
+def _match_question(draft: ConceptDraft,
+                    candidates: Sequence[Candidate]) -> tuple[ChoiceQuestion, dict[str, str | None]]:
+    """The question about one concept, and the page each of its options stands for."""
+    titles = [candidate.title for candidate in candidates]
+    needs_suffix = len(set(titles)) < len(titles) or any(t == NEW_PAGE_OPTION for t in titles)
+    labels = [
+        f"{candidate.title} (#{i})" if needs_suffix else candidate.title
+        for i, candidate in enumerate(candidates, start=1)
+    ]
+    option_to_page_id: dict[str, str | None] = {
+        label: candidate.page_id for label, candidate in zip(labels, candidates, strict=True)
+    }
+    option_to_page_id[NEW_PAGE_OPTION] = None
+    described = [
+        f"{label}: {candidate.describe()}" if needs_suffix else candidate.describe()
+        for label, candidate in zip(labels, candidates, strict=True)
+    ]
     state = "\n".join([
         untrusted_block("new concept", concept_state(draft)),
-        untrusted_block("existing pages", "\n".join(candidate.describe() for candidate in candidates)),
+        untrusted_block("existing pages", "\n".join(described)),
     ])
-    question = ChoiceQuestion(state=state, options=options,
-                              question="Which existing wiki page is the same concept as the new one?")
-    try:
-        answer = await decisions.ask(question)
-    except Exception:  # an adapter failure is an explicit "undecided", never a guess
-        answer = Undecided("the decision layer failed")
-    if isinstance(answer, ChoiceAnswer) and answer.option in options:
-        index = options.index(answer.option)
-        return MatchDecision(candidates[index].page_id if index < len(candidates) else None)
-    return AgentNeeded(answer.reason if isinstance(answer, Undecided)
-                       else "the decision layer gave no usable answer")
+    return ChoiceQuestion(state=state, options=[*labels, NEW_PAGE_OPTION],
+                          question="Which existing wiki page is the same concept as the new one?"
+                          ), option_to_page_id
+
+
+async def decide_locally(items: Sequence[tuple[ConceptDraft, Sequence[Candidate]]],
+                         decisions: DecisionLayer | None) -> list[MatchDecision | AgentNeeded]:
+    """The decision layer's word for every concept, asked together. Without candidates it is a new page."""
+    asked = [(index, *_match_question(draft, candidates))
+             for index, (draft, candidates) in enumerate(items) if candidates]
+    decided: list[MatchDecision | AgentNeeded] = [MatchDecision(None) for _ in items]
+    answers = await ask_layer(decisions, [question for _index, question, _pages in asked])
+    for (index, _question, pages), answer in zip(asked, answers, strict=True):
+        if isinstance(answer, ChoiceAnswer) and answer.option in pages:
+            decided[index] = MatchDecision(pages[answer.option])
+        else:
+            decided[index] = AgentNeeded(answer.reason if isinstance(answer, Undecided)
+                                         else "the decision layer gave no usable answer")
+    return decided
 
 
 def agent_decision(draft: ConceptDraft, candidates: Sequence[Candidate], reason: str,
@@ -156,19 +270,23 @@ AskBatch = Callable[[Sequence[MatchItem]], Awaitable[dict[int, int] | None]]
 
 
 async def agent_choices(items: Sequence[MatchItem], ask: AskBatch) -> list[int | None]:
-    """The agent's choice per item, asked in batches; items a batch answer misses (or a whole unusable
-    answer) are asked again one by one, so a batch never costs an item more than asking it alone."""
+    """Keep every usable answer. Retry the gaps once in at most two smaller calls per batch."""
     choices: list[int | None] = [None] * len(items)
+
+    async def fill(indices: list[int]) -> None:
+        answered = await ask([items[index] for index in indices])
+        if answered is None:
+            return
+        for number, index in enumerate(indices, start=1):
+            choice = answered.get(number)
+            if choice is not None and 0 <= choice <= len(items[index][1]):
+                choices[index] = choice
+
     for batch in match_batches(items):
-        answered = await ask([items[index] for index in batch])
-        missing = []
-        for number, index in enumerate(batch, start=1):
-            if answered is not None and number in answered:
-                choices[index] = answered[number]
-            else:
-                missing.append(index)
+        await fill(batch)
         if len(batch) > 1:
-            for index in missing:
-                single = await ask([items[index]])
-                choices[index] = single.get(1) if single is not None else None
+            missing = [index for index in batch if choices[index] is None]
+            half = (len(batch) + 1) // 2
+            for start in range(0, len(missing), half):
+                await fill(missing[start:start + half])
     return choices

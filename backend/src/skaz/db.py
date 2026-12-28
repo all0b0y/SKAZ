@@ -250,6 +250,35 @@ CREATE TABLE IF NOT EXISTS verifications (
     detail      TEXT NOT NULL,
     PRIMARY KEY (provider, model, task)
 );
+
+-- Provider access belongs to the application profile, independent of its connected library.
+CREATE TABLE IF NOT EXISTS provider_accounts (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    label TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('key','local','signin')),
+    base_url TEXT,
+    key_last4 TEXT CHECK (length(key_last4) <= 4),
+    state TEXT NOT NULL CHECK (state IN ('unchecked','refused','ok')),
+    checked_at TEXT,
+    agent_states TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS direct_accounts (
+    provider TEXT PRIMARY KEY,
+    account_id TEXT REFERENCES provider_accounts(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS paused_account_routes (
+    agent TEXT NOT NULL CHECK (agent IN ('codex','hermes','opencode')),
+    slot TEXT NOT NULL,
+    PRIMARY KEY (agent, slot)
+);
+CREATE TABLE IF NOT EXISTS agent_accounts (
+    agent TEXT NOT NULL CHECK (agent IN ('codex','hermes','opencode')),
+    account_id TEXT NOT NULL REFERENCES provider_accounts(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    PRIMARY KEY (agent, account_id),
+    UNIQUE (agent, position)
+);
 """
 
 
@@ -269,6 +298,11 @@ class Database:
             self._connection.execute("PRAGMA foreign_keys=ON")
             self._connection.executescript(SCHEMA)
             self._migrate_session_mode()
+            accounts = self._connection.execute("PRAGMA table_info(provider_accounts)")
+            if "agent_states" not in {row["name"] for row in accounts}:
+                self._connection.execute(
+                    "ALTER TABLE provider_accounts ADD COLUMN agent_states TEXT NOT NULL DEFAULT '{}'"
+                )
             columns = {row["name"] for row in self._connection.execute("PRAGMA table_info(notes)")}
             if "revision" not in columns:
                 self._connection.execute("ALTER TABLE notes ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")

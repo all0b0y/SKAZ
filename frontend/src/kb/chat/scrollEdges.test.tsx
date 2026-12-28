@@ -56,15 +56,19 @@ describe('ScrollEdges', () => {
 
 /** A ResizeObserver the test drives: `resize(el)` delivers a resize of `el` to whoever observes it. */
 class FakeResizeObserver {
-  static all: FakeResizeObserver[] = [];
+  static all: Array<FakeResizeObserver> = [];
   targets = new Set<Element>();
   constructor(private readonly cb: ResizeObserverCallback) { FakeResizeObserver.all.push(this); }
   observe(el: Element) { this.targets.add(el); }
   unobserve(el: Element) { this.targets.delete(el); }
   disconnect() { this.targets.clear(); }
   static resize(el: Element) {
+    const entry: ResizeObserverEntry = {
+      target: el, contentRect: el.getBoundingClientRect(),
+      borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [],
+    };
     for (const ro of FakeResizeObserver.all) {
-      if (ro.targets.has(el)) ro.cb([{ target: el } as ResizeObserverEntry], ro as unknown as ResizeObserver);
+      if (ro.targets.has(el)) { ro.cb([entry], ro); }
     }
   }
 }
@@ -110,7 +114,7 @@ describe('FIX2 C-L4: ScrollEdges follows content growth and coalesces streamed m
   });
 
   it('a stream of token batches reads the layout once per frame, not once per batch', async () => {
-    const frames: FrameRequestCallback[] = [];
+    const frames: Array<FrameRequestCallback> = [];
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
     vi.stubGlobal('cancelAnimationFrame', () => {});
     render(<Thread />);
@@ -118,7 +122,10 @@ describe('FIX2 C-L4: ScrollEdges follows content growth and coalesces streamed m
     let reads = 0;
     Object.defineProperty(el, 'clientHeight', { value: 300, configurable: true });
     Object.defineProperty(el, 'scrollHeight', { get: () => { reads += 1; return 1000; }, configurable: true });
-    const textNode = el.querySelector('p')!.firstChild as Text;
+    const textNode = el.querySelector('p')?.firstChild;
+    if (!textNode || textNode.nodeType !== Node.TEXT_NODE || !('data' in textNode) || typeof textNode.data !== 'string') {
+      throw new Error('Missing first streamed text node');
+    }
     reads = 0;
     for (let i = 0; i < 5; i++) {
       textNode.data += ` token${i}`; // one streamed batch
@@ -130,24 +137,34 @@ describe('FIX2 C-L4: ScrollEdges follows content growth and coalesces streamed m
   });
 });
 
-describe('GradualBlur in the chat', () => {
-  const side = () => screen.getByRole('region', { name: 'Chats' });
-  const centre = () => screen.getByRole('region', { name: 'Chat' });
+const side = () => screen.getByRole('region', { name: 'Chats' });
 
-  it('a chat with messages has both edges over its thread, outside the conversation log; the empty view has none', async () => {
+const centre = () => screen.getByRole('region', { name: 'Chat' });
+
+describe('Paper chat scroll edges', () => {
+  it('keeps the header and composer outside the log and folds them according to the reading position', async () => {
     const user = userEvent.setup();
     renderKb({ world: chatWorld() });
     await within(side()).findByRole('button', { name: /Why is there a logarithm/ });
-    expect(centre().querySelector('.kb-edge')).toBeNull(); // new chat: the dither field, no edges
+    expect(centre().querySelector('.ch-dock')).toBeNull();
     await user.click(within(side()).getByRole('button', { name: /Why is there a logarithm/ }));
     await within(centre()).findByRole('article', { name: 'Answer' });
     const log = within(centre()).getByRole('log', { name: 'Conversation' });
-    const edges = centre().querySelectorAll('.kb-edge');
-    expect(edges).toHaveLength(2);
-    // Siblings of the scroller in the chat stage: they stay put while the thread scrolls under them.
-    for (const edge of edges) {
-      expect(log.contains(edge)).toBe(false);
-      expect(edge.parentElement).toBe(log.parentElement);
-    }
+    const header = centre().querySelector<HTMLElement>('.ch-head')!;
+    const dock = centre().querySelector<HTMLElement>('.ch-dock')!;
+    expect(centre().querySelector('.kb-edge')).toBeNull();
+    expect(header).toBeVisible();
+    expect(log).not.toContainElement(header);
+    expect(log).not.toContainElement(dock);
+    Object.defineProperties(log, { clientHeight: { value: 300 }, scrollHeight: { value: 1000 } });
+    fireEvent.wheel(log);
+    fireEvent.scroll(log, { target: { scrollTop: 350 } });
+    expect(centre()).toHaveAttribute('data-head', 'hidden');
+    expect(dock).toHaveAttribute('data-compact', 'true');
+    fireEvent.scroll(log, { target: { scrollTop: 0 } });
+    expect(centre()).toHaveAttribute('data-head', 'shown');
+    fireEvent.scroll(log, { target: { scrollTop: 700 } });
+    expect(dock).toHaveAttribute('data-compact', 'false');
+    expect(dock).toHaveAttribute('data-away', 'false');
   });
 });

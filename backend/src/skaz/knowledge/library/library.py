@@ -9,13 +9,15 @@ process between the check and the publish is refused by the kernel.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import shutil
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from time import time_ns
 from typing import Any
 from uuid import uuid4
 
@@ -29,7 +31,7 @@ from ..errors import (
     NotFound,
     ProtectedItem,
 )
-from ..ids import new_id, utc_now, utc_now_ms
+from ..ids import material_timestamp, new_id, utc_now
 from ..markdown.page import PageDocument, render_page
 from ..markdown.source import (
     Fragment,
@@ -66,6 +68,8 @@ from .layout import (
     MATERIALS_DIR,
     SERVICE_DIR,
     STAGING_PATH,
+    STUDY_DIR,
+    STUDY_SUBDIRS,
     WIKI_DIR,
     WIKI_SUBDIRS,
     FolderMarker,
@@ -74,8 +78,13 @@ from .layout import (
 )
 from .names import icloud_skips, numbered_name, validate_name
 
+BeforeMove = Callable[[Path, Path, str, str, bytes], None]
+
 INBOX_ID = "fld-inbox"
 INBOX_NAME = "Inbox"
+#: EX3 (UX-11): papers added from Explore land here, apart from the user's folders and Inbox.
+EXPLORE_FOLDER_ID = "fld-explore"
+EXPLORE_FOLDER_NAME = "From Explore"
 _RESERVED_FOLDER_NAMES = (INBOX_NAME,)
 #: ``material.json`` extra: byte length of the source Markdown as SKAZ last wrote it.
 SOURCE_SIZE_KEY = "source_size"
@@ -120,6 +129,28 @@ class MaterialFiles:
     directory: Path
     source_path: Path
     fragments: list[Fragment]
+    stamp: str | None = None
+    source_revision: str | None = None
+
+
+def file_stamp(path: Path) -> str:
+    info = path.stat()
+    return f'{info.st_dev:x}:{info.st_ino:x}:{info.st_size:x}:{info.st_mtime_ns:x}:{info.st_ctime_ns:x}'
+
+
+def material_stamp(directory: Path, source: Path) -> str:
+    return file_stamp(directory / MATERIAL_MANIFEST) + '/' + file_stamp(source)
+
+
+def source_stamp_is_recent(stamp: str) -> bool:
+    """Same-size writes during one filesystem clock tick can have identical timestamps.
+
+    Allow two seconds for coarse clocks. Keep a digest only until the first matching
+    read that starts outside this interval, even when the next scan is much later.
+    """
+    _, modified, changed = stamp.rsplit(":", 2)
+    now = time_ns()
+    return any(abs(now - int(t, 16)) <= 2_000_000_000 for t in (modified, changed))
 
 
 class Library:
@@ -169,6 +200,8 @@ class Library:
                 FolderMarker(id=INBOX_ID, system=True, created_at=marker.created_at).model_dump()))
             for subdir in WIKI_SUBDIRS.values():
                 (staging / WIKI_DIR / subdir).mkdir(parents=True)
+            for subdir in STUDY_SUBDIRS.values():
+                (staging / STUDY_DIR / subdir).mkdir(parents=True)
             write_atomic(staging / WIKI_DIR / "index.md", b"# Index\n")
             write_atomic(staging / WIKI_DIR / "log.md", b"# Log\n")
             # The marker is written last: a staging folder without it is never a library.
@@ -299,6 +332,18 @@ class Library:
             with contextlib.suppress(NameTaken):
                 self._make_folder(INBOX_NAME, INBOX_ID, system=True)
 
+    def ensure_explore_folder(self) -> FolderEntry:
+        """The «From Explore» folder, made on the first paper added from Explore. A user folder that
+        already has this name keeps it; SKAZ's own one is then «From Explore (SKAZ)»."""
+        with self._lock:
+            for entry in self.folders():
+                if entry.id == EXPLORE_FOLDER_ID:
+                    return entry
+            try:
+                return self._make_folder(EXPLORE_FOLDER_NAME, EXPLORE_FOLDER_ID, system=True)
+            except NameTaken:
+                return self._make_folder(f"{EXPLORE_FOLDER_NAME} (SKAZ)", EXPLORE_FOLDER_ID, system=True)
+
     def _make_folder(self, name: str, folder_id: str, *, system: bool) -> FolderEntry:
         self._assert_free(self.materials_dir, name)
         marker = FolderMarker(id=folder_id, system=system, created_at=utc_now())
@@ -314,7 +359,7 @@ class Library:
         with self._lock:
             return self._make_folder(clean, new_id("fld"), system=False)
 
-    def rename_folder(self, folder_id: str, name: str) -> FolderEntry:
+    def rename_folder(self, folder_id: str, name: str, *, before: BeforeMove | None = None) -> FolderEntry:
         if folder_id == INBOX_ID:
             raise ProtectedItem("Inbox can't be renamed.")
         clean = validate_name(name, reserved=_RESERVED_FOLDER_NAMES, directory=True)
@@ -324,6 +369,8 @@ class Library:
                 return entry
             self._assert_free(self.materials_dir, clean, allow=entry.path.name)
             target = self.materials_dir / clean
+            if before is not None:
+                before(entry.path, target, "", "", b"")
             if name_key(clean) == name_key(entry.name):
                 os.rename(entry.path, target)  # same entry, only case/normalisation changes
                 fsync_dir(self.materials_dir)
@@ -331,13 +378,19 @@ class Library:
                 self._publish(entry.path, target)
             return FolderEntry(entry.id, clean, entry.system, entry.created_at, target)
 
-    def delete_folder(self, folder_id: str) -> None:
+    def delete_folder(self, folder_id: str, *, stage: Callable[[Path], Path] | None = None) -> None:
         if folder_id == INBOX_ID:
             raise ProtectedItem("Inbox can't be deleted.")
         with self._lock:
             entry = self.folder(folder_id)
             if [name for name in visible_entries(entry.path) if name != SERVICE_DIR]:
                 raise FolderNotEmpty()
+            if stage is not None:
+                target = stage(entry.path)
+                rename_exclusive(entry.path, target)
+                fsync_dir(self.materials_dir)
+                fsync_dir(target.parent)
+                return
             area = self.root / STAGING_PATH
             area.mkdir(parents=True, exist_ok=True)
             doomed = area / f"delete-{uuid4().hex}"
@@ -362,7 +415,7 @@ class Library:
             manifest = MaterialManifest(
                 id=new_id("mat"), kind=kind, status=status, title=clean, folder=folder.id, origin=origin,
                 languages=list(languages), fragments=[FragmentMeta.of(item) for item in numbered],
-                created_at=utc_now_ms(),
+                created_at=material_timestamp(),
             )
             source = render_source(manifest.id, kind, numbered).encode()
             manifest = _with_extra(manifest, {SOURCE_SIZE_KEY: len(source)})
@@ -372,8 +425,11 @@ class Library:
                 write_atomic(staging / f"{clean}.md", source)
                 (staging / SERVICE_DIR).mkdir()
                 write_atomic(staging / MATERIAL_MANIFEST, dump_json(manifest.model_dump()))
+                stamp = material_stamp(staging, staging / f"{clean}.md")
+                revision = hashlib.sha256(source).hexdigest() if source_stamp_is_recent(stamp) else None
                 self._publish(staging, target)
-            return MaterialFiles(manifest, clean, folder.id, target, target / f"{clean}.md", numbered)
+            return MaterialFiles(manifest, clean, folder.id, target, target / f"{clean}.md",
+                                 numbered, stamp, revision)
 
     def material_directories(self) -> Iterator[tuple[FolderEntry, Path]]:
         """Material directories of the readable folders; an entry that can't be read is skipped."""
@@ -441,22 +497,38 @@ class Library:
                 return candidate
         raise NotFound("The material's source file is missing.")
 
-    def load_material(self, directory: Path, folder_id: str) -> MaterialFiles:
-        """Read one material directory; ``ValueError`` if its manifest is not valid."""
+    @staticmethod
+    def read_material_marker(directory: Path) -> MaterialManifest:
+        """Validate a known marker, preserving filesystem errors for the scanner."""
         try:
-            manifest = MaterialManifest.model_validate(read_json(directory / MATERIAL_MANIFEST))
+            return MaterialManifest.model_validate(read_json(directory / MATERIAL_MANIFEST))
         except (ValidationError, json.JSONDecodeError, UnicodeDecodeError) as error:
             raise ValueError("Unreadable material manifest.") from error
+
+    def load_material(self, directory: Path, folder_id: str) -> MaterialFiles:
+        """Read one material directory; ``ValueError`` if its manifest is not valid."""
+        marker = file_stamp(directory / MATERIAL_MANIFEST)
+        manifest = self.read_material_marker(directory)
         source = self.source_file(directory, manifest)
-        fragments = read_source(source.read_text(encoding="utf-8"), manifest.fragments)
-        return MaterialFiles(manifest, directory.name, folder_id, directory, source, fragments)
+        stamp = marker + '/' + file_stamp(source)
+        recent = source_stamp_is_recent(stamp)
+        data = source.read_bytes()
+        revision = hashlib.sha256(data).hexdigest() if recent else None
+        # Keep the universal newline handling of read_text while hashing the exact file bytes.
+        text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        del data
+        fragments = read_source(text, manifest.fragments)
+        if material_stamp(directory, source) != stamp or self.source_file(directory, manifest) != source:
+            raise OSError('Material changed while reading; keep the previous indexed revision.')
+        return MaterialFiles(manifest, directory.name, folder_id, directory, source, fragments,
+                             stamp, revision)
 
     def read_material(self, material_id: str, *, hint: str | None = None) -> MaterialFiles:
         folder_id, directory = self._find_material(material_id, hint)
         return self.load_material(directory, folder_id)
 
     def append_fragments(self, material_id: str, fragments: Sequence[FragmentInput], *,
-                         hint: str | None = None,
+                         hint: str | None = None, origin: Origin | None = None,
                          manifest_extra: Mapping[str, Any] | None = None) -> list[Fragment]:
         """Add fragments after the existing ones; existing ``seg`` ids never change.
 
@@ -490,6 +562,7 @@ class Library:
                 write_atomic(source, text)
                 new_size = len(text)
             updated = manifest.model_copy(update={
+                "origin": origin if origin is not None else manifest.origin,
                 "fragments": [*manifest.fragments, *(FragmentMeta.of(item) for item in added)],
                 "folder": folder_id,
             })
@@ -506,7 +579,7 @@ class Library:
             write_atomic(directory / MATERIAL_MANIFEST, dump_json(updated.model_dump()))
 
     def move_material(self, material_id: str, *, title: str | None = None, folder_id: str | None = None,
-                      hint: str | None = None) -> MaterialFiles:
+                      hint: str | None = None, before: BeforeMove | None = None) -> MaterialFiles:
         """Rename and/or move a material (W2): directory, source file and manifest, or nothing at all.
 
         A name the user typed that is taken in the target folder is refused
@@ -534,6 +607,21 @@ class Library:
             elif not same_entry:
                 self._assert_free(folder.path, clean)
             source = self.source_file(directory, manifest)
+            # A library can contain user files alongside its source. Never
+            # start a move that would collide inside the moved directory.
+            candidate = directory / f"{clean}.md"
+            if candidate.name != source.name and (
+                candidate.is_symlink() or (candidate.exists() and (
+                    name_key(candidate.name) != name_key(source.name) or not source.samefile(candidate)
+                ))
+            ):
+                raise NameTaken()
+            if same_entry and target.exists() and not directory.samefile(target):
+                raise NameTaken()
+            updated = manifest.model_copy(update={"title": clean, "folder": folder.id})
+            payload = dump_json_rows(updated.model_dump())
+            if before is not None:
+                before(directory, target, source.name, f"{clean}.md", payload)
             if same_entry:
                 os.rename(directory, target)  # only case/normalisation changes
             else:
@@ -549,9 +637,13 @@ class Library:
                     else:
                         rename_exclusive(moved_source, new_source)
                     renamed = True
-                updated = manifest.model_copy(update={"title": clean, "folder": folder.id})
-                write_atomic(target / MATERIAL_MANIFEST, dump_json_rows(updated.model_dump()))
+                write_atomic(target / MATERIAL_MANIFEST, payload)
+                fsync_dir(target)
             except BaseException:
+                if before is not None:
+                    # The caller's recovery record also contains the previous
+                    # manifest. An atomic write can fail after replacing it.
+                    raise
                 if renamed:
                     os.rename(new_source, moved_source)
                 os.rename(target, directory)
@@ -562,6 +654,8 @@ class Library:
     # -- pages --------------------------------------------------------------
 
     def page_directory(self, kind: str) -> Path:
+        if kind in STUDY_SUBDIRS:
+            return self.root / STUDY_DIR / STUDY_SUBDIRS[kind]
         return self.wiki_dir / WIKI_SUBDIRS[kind]
 
     def create_page(self, document: PageDocument) -> Path:

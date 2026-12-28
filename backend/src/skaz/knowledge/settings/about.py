@@ -5,7 +5,7 @@ import os
 from dataclasses import dataclass
 
 from ...version import app_version
-from ..decisions.local import LLAMA_SERVER, LOCAL_MODEL
+from ..decisions.local import LLAMA_SERVER, LOCAL_MODELS
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,7 @@ LICENSES: tuple[License, ...] = (
     License("readability-lxml", "Apache-2.0", "https://github.com/buriy/python-readability"),
     # Downloaded only when the user chooses the decision layer on this Mac (D1).
     License(f"llama.cpp {LLAMA_SERVER.build}", LLAMA_SERVER.license, "https://github.com/ggml-org/llama.cpp"),
-    License(LOCAL_MODEL.title, LOCAL_MODEL.license, LOCAL_MODEL.homepage),
+    *(License(model.title, model.license, model.homepage) for model in LOCAL_MODELS),
 )
 
 

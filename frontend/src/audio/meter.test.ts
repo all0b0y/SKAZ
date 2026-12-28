@@ -21,32 +21,32 @@ describe('SignalMeter — throttled ~10Hz emission independent of frame size', (
   it('emits on the first sample, then withholds until ~100ms have passed', () => {
     const clock = fakeClock();
     const meter = new SignalMeter(clock.now);
-    expect(meter.push(0.1, 0.1, 10, 1_000)).not.toBeNull();
+    expect(meter.push(0.1, 0.1, 10, 1000)).not.toBeNull();
 
     clock.advance(20);
-    expect(meter.push(0.1, 0.1, 10, 1_000)).toBeNull(); // still inside the throttle window
+    expect(meter.push(0.1, 0.1, 10, 1000)).toBeNull(); // still inside the throttle window
 
     clock.advance(50);
-    expect(meter.push(0.1, 0.1, 10, 1_000)).toBeNull(); // 70ms total, still under 100ms
+    expect(meter.push(0.1, 0.1, 10, 1000)).toBeNull(); // 70ms total, still under 100ms
 
     clock.advance(40);
-    expect(meter.push(0.1, 0.1, 10, 1_000)).not.toBeNull(); // 110ms total, throttle allows a new emission
+    expect(meter.push(0.1, 0.1, 10, 1000)).not.toBeNull(); // 110ms total, throttle allows a new emission
   });
 
   it('does not depend on how many frames land inside the window', () => {
     const clock = fakeClock();
     const manyTinyFrames = new SignalMeter(clock.now);
     for (let i = 0; i < 50; i += 1) {
-      manyTinyFrames.push(0.2, 0.2, 1, 1_000);
+      manyTinyFrames.push(0.2, 0.2, 1, 1000);
       clock.advance(1);
     }
     const fromManyFrames = manyTinyFrames.peekSnapshot();
 
     const clock2 = fakeClock();
     const fewFrames = new SignalMeter(clock2.now);
-    fewFrames.push(0.2, 0.2, 25, 1_000);
+    fewFrames.push(0.2, 0.2, 25, 1000);
     clock2.advance(25);
-    fewFrames.push(0.2, 0.2, 25, 1_000);
+    fewFrames.push(0.2, 0.2, 25, 1000);
     const fromFewFrames = fewFrames.peekSnapshot();
 
     expect(fromManyFrames.dbfs).toBeCloseTo(fromFewFrames.dbfs, 1);
@@ -54,17 +54,20 @@ describe('SignalMeter — throttled ~10Hz emission independent of frame size', (
 
   it('weights RMS energy by sample count when frame sizes differ', () => {
     const meter = new SignalMeter(() => 0);
-    meter.push(1, 1, 1, 1_000);
-    meter.push(0, 0, 3, 1_000);
+    for (const [level, samples] of [[1, 1], [0, 3]] as const) {
+      meter.push(level, level, samples, 1000);
+    }
 
     expect(meter.peekSnapshot().dbfs).toBeCloseTo(linearToDbfs(0.5), 5);
   });
 
   it('bounds buffered frames even when wall time does not advance', () => {
     const meter = new SignalMeter(() => 0);
-    for (let i = 0; i < 10_000; i += 1) meter.push(0.1, 0.1, 1, 48_000);
+    for (let i = 0; i < 10_000; i += 1) {
+      meter.push(0.1, 0.1, 1, 48_000);
+    }
 
-    expect(meter.bufferedFrameCount()).toBeLessThanOrEqual(2_048);
+    expect(meter.bufferedFrameCount()).toBeLessThanOrEqual(2048);
   });
 });
 
@@ -72,25 +75,25 @@ describe('SignalMeter — peak clipping', () => {
   it('flags real full-scale peaks and holds the flag briefly, then clears', () => {
     const clock = fakeClock();
     const meter = new SignalMeter(clock.now);
-    meter.push(0.1, 0.1, 10, 1_000);
+    meter.push(0.1, 0.1, 10, 1000);
     expect(meter.peekSnapshot().clipping).toBe(false);
 
-    meter.push(0.2, 0.99, 10, 1_000); // a genuine near-full-scale peak sample
+    meter.push(0.2, 0.99, 10, 1000); // a genuine near-full-scale peak sample
     expect(meter.peekSnapshot().clipping).toBe(true);
 
-    clock.advance(1_000);
-    meter.push(0.1, 0.1, 1_000, 1_000);
+    clock.advance(1000);
+    meter.push(0.1, 0.1, 1000, 1000);
     expect(meter.peekSnapshot().clipping).toBe(true); // still within the hold window
 
     clock.advance(600);
-    meter.push(0.1, 0.1, 600, 1_000); // 1600ms of audio since the clip, past the hold window
+    meter.push(0.1, 0.1, 600, 1000); // 1600ms of audio since the clip, past the hold window
     expect(meter.peekSnapshot().clipping).toBe(false);
   });
 
   it('does not advance the clipping hold during a wall-clock delivery stall', () => {
     const clock = fakeClock();
     const meter = new SignalMeter(clock.now);
-    meter.push(0.2, 0.99, 10, 1_000);
+    meter.push(0.2, 0.99, 10, 1000);
     clock.advance(10_000);
 
     expect(meter.peekSnapshot().clipping).toBe(true);
@@ -99,7 +102,7 @@ describe('SignalMeter — peak clipping', () => {
   it('never reports clipping for ordinary loud-but-unclipped audio', () => {
     const clock = fakeClock();
     const meter = new SignalMeter(clock.now);
-    meter.push(0.6, 0.85, 10, 1_000);
+    meter.push(0.6, 0.85, 10, 1000);
     expect(meter.peekSnapshot().clipping).toBe(false);
   });
 });
@@ -108,7 +111,7 @@ describe('SignalMeter — reset on lifecycle transitions', () => {
   it('clears the window on reset', () => {
     const clock = fakeClock();
     const meter = new SignalMeter(clock.now);
-    meter.push(0.9, 0.9, 10, 1_000);
+    meter.push(0.9, 0.9, 10, 1000);
     clock.advance(50);
     expect(meter.reset().dbfs).toBe(FLOOR_DBFS);
   });
@@ -116,7 +119,7 @@ describe('SignalMeter — reset on lifecycle transitions', () => {
   it('clears a recent clip flag on reset so lifecycle state cannot stay stale', () => {
     const clock = fakeClock();
     const meter = new SignalMeter(clock.now);
-    meter.push(0.9, 0.99, 10, 1_000); // clip right before pausing
+    meter.push(0.9, 0.99, 10, 1000); // clip right before pausing
     clock.advance(50);
 
     expect(meter.reset().clipping).toBe(false);

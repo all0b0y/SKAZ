@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { useRef } from 'react';
-import { ActiveTab, REACH_DELAY_MS, springEasing, TUCK_MS, type TabVariant } from './ActiveTab';
+import { ActiveTab, REACH_DELAY_MS, springEasing, TUCK_MS } from './ActiveTab';
+import type { TabVariant } from './ActiveTab';
 
-interface FakeAnimation { el: HTMLElement; frames: Keyframe[]; opts: KeyframeAnimationOptions; onfinish: (() => void) | null; cancel: () => void; finish: () => void }
+interface FakeAnimation { el: HTMLElement; frames: Array<Keyframe>; opts: KeyframeAnimationOptions; onfinish: (() => void) | null; cancel: ReturnType<typeof vi.fn<() => void>>; finish: () => void }
 
 /** jsdom has no Web Animations: record every animate() and let the test finish or cancel it. */
 function stubAnimate() {
-  const played: FakeAnimation[] = [];
-  const proto = HTMLElement.prototype as unknown as { animate?: unknown };
-  proto.animate = function animate(this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+  const played: Array<FakeAnimation> = [];
+  Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, writable: true, value: function animate(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
     const a: FakeAnimation = {
       el: this, frames, opts, onfinish: null,
       cancel: vi.fn(),
@@ -17,16 +17,16 @@ function stubAnimate() {
     };
     played.push(a);
     return a;
-  };
+  } });
   return played;
 }
 
 afterEach(() => {
-  delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate;
+  Reflect.deleteProperty(HTMLElement.prototype, 'animate');
   delete document.documentElement.dataset.motion;
 });
 
-function List({ open, variant = 'bridge', ids = ['a', 'b', 'c'] }: { open: string | null; variant?: TabVariant; ids?: string[] }) {
+function List({ open, variant = 'bridge', ids = ['a', 'b', 'c'] }: { open: string | null; variant?: TabVariant; ids?: Array<string> }) {
   const host = useRef<HTMLUListElement | null>(null);
   return (
     <ul ref={host} className="kb-tabhost" data-testid="host">
@@ -81,7 +81,7 @@ describe('ActiveTab (decisions 24–25)', () => {
     rerender(<List open="a" />);
     expect(ghosts()).toHaveLength(1);
     // Everything but the last pair was cancelled.
-    expect(played.slice(0, -2).every((a) => (a.cancel as ReturnType<typeof vi.fn>).mock.calls.length === 1)).toBe(true);
+    expect(played.slice(0, -2).every((a) => a.cancel.mock.calls.length === 1)).toBe(true);
     act(() => played.forEach((a) => a.finish()));
     expect(ghosts()).toHaveLength(0);
     expect(tab()).toHaveAttribute('data-tab-for', 'a');
@@ -125,10 +125,10 @@ describe('ActiveTab (decisions 24–25)', () => {
   });
 
   it('rows added after mount are observed too: when one of them changes size, the tab follows its row (FIX1 R3)', () => {
-    const observers: Array<{ cb: ResizeObserverCallback; els: Set<Element> }> = [];
+    const observers: Array<FakeResizeObserver> = [];
     class FakeResizeObserver {
       els = new Set<Element>();
-      constructor(cb: ResizeObserverCallback) { observers.push({ cb, els: this.els }); }
+      constructor(readonly cb: ResizeObserverCallback) { observers.push(this); }
       observe(el: Element) { this.els.add(el); }
       unobserve(el: Element) { this.els.delete(el); }
       disconnect() { this.els.clear(); }
@@ -143,8 +143,8 @@ describe('ActiveTab (decisions 24–25)', () => {
       expect(watching.length).toBeGreaterThan(0);
       // That row grows: the open row moves down with no React render at all.
       const open = document.querySelector<HTMLElement>('[data-tab-key="a"]')!;
-      open.getBoundingClientRect = () => ({ top: 50, left: 0, right: 100, bottom: 80, width: 100, height: 30, x: 0, y: 50, toJSON() {} }) as DOMRect;
-      act(() => { for (const o of watching) o.cb([], {} as ResizeObserver); });
+      open.getBoundingClientRect = () => ({ top: 50, left: 0, right: 100, bottom: 80, width: 100, height: 30, x: 0, y: 50, toJSON() {} });
+      act(() => { for (const o of watching) { o.cb([], o); } });
       expect(tab().style.top).toBe('50px');
       // A removed row is no longer watched.
       rerender(<List open="a" ids={['a']} />);

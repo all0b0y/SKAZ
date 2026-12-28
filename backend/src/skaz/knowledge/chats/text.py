@@ -9,7 +9,18 @@ from datetime import UTC, datetime
 
 from ..answer_blocks.part import BlockPart
 from ..answer_blocks.text import block_agent_text, block_plain
-from .model import CitePart, ConnectionPart, KnowledgePart, PagePart, Part, StudyPart, TextPart, ToolPart
+from .model import (
+    CitePart,
+    ConnectionPart,
+    KnowledgePart,
+    PagePart,
+    Part,
+    StudyPart,
+    TextOnlyPart,
+    TextPart,
+    ToolPart,
+    WebCitePart,
+)
 
 PREVIEW_CHARS = 140
 TITLE_CHARS = 60
@@ -56,7 +67,10 @@ def agent_text(parts: Sequence[Part]) -> str:
         if isinstance(part, TextPart):
             pieces.append(part.text)
         elif isinstance(part, CitePart):
-            pieces.append(f"⟦m:{part.material_id}:{part.seg}⟧")
+            pieces.append("[Source outside Focus]" if part.quote_status == "out_of_focus"
+                          else f"⟦m:{part.material_id}:{part.seg}⟧")
+        elif isinstance(part, WebCitePart):
+            pieces.append(f"⟦w:{part.id}⟧")
         elif isinstance(part, PagePart):
             pieces.append(f"⟦p:{part.page_id}#{part.block_id}⟧" if part.block_id else f"⟦p:{part.page_id}⟧")
         elif isinstance(part, ConnectionPart):
@@ -75,7 +89,7 @@ def agent_text(parts: Sequence[Part]) -> str:
             pieces.append(block_agent_text(part))
         elif isinstance(part, KnowledgePart):
             pieces.append("⟦knowledge⟧")
-        elif isinstance(part, ToolPart):
+        elif isinstance(part, (ToolPart, TextOnlyPart)):
             continue
     return "".join(pieces).strip()
 

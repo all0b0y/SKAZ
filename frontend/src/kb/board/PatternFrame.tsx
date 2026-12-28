@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { KbServicesProvider, type KbServices } from '../state/context';
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { KbServicesProvider } from '../state/context';
+import type { KbServices } from '../state/context';
 import { MotionProvider } from '../ui/motion';
 import { SelectionHeader, SelectionHeaderProvider } from '../ui/listSelection';
 import { boardWorld } from '../test/boardWorlds';
 import { boardServices, lookPrefs, markReady, settle, useOnce, useReportHeight, warmUp } from './live';
-import { patternById, type BoardPattern, type PatternCell } from './patterns';
+import { patternById } from './patterns';
+import type { BoardPattern, PatternCell } from './patterns';
 import type { BoardLook } from './route';
 
 /** One cell: its own stores, warmed up and prepared before the real component is shown. */
@@ -22,7 +25,7 @@ function Cell({ pattern, cell, look, onDone }: { pattern: BoardPattern; cell: Pa
 
   useOnce(ready, async () => {
     await settle();
-    if (root.current) await cell.act?.(root.current, live.services);
+    if (root.current) { await cell.act?.(root.current, live.services); }
     await settle();
   }, (error) => onDone(error ?? failed.current));
 
@@ -62,17 +65,17 @@ function Scope({ services, children }: { services: KbServices; children: ReactNo
 export function PatternFrame({ id, look }: { id: string; look: BoardLook }) {
   const pattern = patternById(id);
   const left = useRef(pattern?.cells.length ?? 0);
-  const errors = useRef<string[]>([]);
+  const errors = useRef<Array<string>>([]);
   useReportHeight(`pattern:${id}:${look.theme}-${look.size}`, Boolean(pattern?.fixedHeight));
-  useEffect(() => { if (!pattern) markReady([`Unknown pattern “${id}”`]); }, [pattern, id]);
+  useEffect(() => { if (!pattern) { markReady([`Unknown pattern “${id}”`]); } }, [pattern, id]);
 
   if (!pattern) {
     return <main className="kb-board"><p className="kb-board__warn">No pattern “{id}”.</p></main>;
   }
   const cellDone = (error?: string) => {
-    if (error) errors.current.push(error);
+    if (error) { errors.current.push(error); }
     left.current -= 1;
-    if (left.current === 0) markReady(errors.current);
+    if (left.current === 0) { markReady(errors.current); }
   };
   return (
     <MotionProvider>

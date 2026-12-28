@@ -9,7 +9,7 @@ import { syncSpeechConsent } from '../test/fakeKb';
 const openSettings = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  return screen.findByRole('dialog', { name: 'Settings' });
+  return screen.findByRole('region', { name: 'Settings' });
 };
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
 
@@ -20,11 +20,12 @@ describe('Live settings (package 2)', () => {
     expect(await screen.findByTestId('settings-dot')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Settings, needs attention' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^Settings/ }));
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    const dialog = await screen.findByRole('region', { name: 'Settings' });
     // The gear opens the section with the problem.
-    expect(within(dialog).getByRole('heading', { name: 'Accounts & keys', level: 3 })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 1 })).toBeInTheDocument();
     const titles = await within(dialog).findAllByText('Hermes Agent isn’t installed.');
-    const banner = titles.map((t) => t.closest('.kb-banner')).find(Boolean) as HTMLElement;
+    const banner = titles.map((t) => t.closest<HTMLElement>('.kb-banner')).find(Boolean);
+    if (!banner) { throw new Error('Health banner missing'); }
     expect(banner).toHaveTextContent('Still works: Codex and Claude Code keep working.');
     expect(banner).toHaveTextContent('Stopped: Chats can’t use Hermes.');
     await user.click(within(banner).getByRole('button', { name: 'Install' }));
@@ -32,11 +33,11 @@ describe('Live settings (package 2)', () => {
     await waitFor(() => expect(screen.queryByTestId('settings-dot')).not.toBeInTheDocument());
   });
 
-  it('Accounts & keys: real agent states; installing shows the log; a key is sent once and never shown', async () => {
+  it('Agents & models: real agent states; installing shows the log; a key is sent once and never shown', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const codex = row(dialog, 'Codex');
     expect(await within(codex).findByText(/Connected · 1\.0\.0/)).toBeInTheDocument();
     const hermes = row(dialog, 'Hermes Agent');
@@ -70,7 +71,7 @@ describe('Live settings (package 2)', () => {
     state.decisions.cloud_consent = false;
     const { fake } = renderKb({ world: state });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: 'Models' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Defaults' }));
     const def = row(dialog, 'Default agent');
     await waitFor(() => expect(within(def).getByRole('radio', { name: 'Claude Code' })).toBeChecked());
     await user.click(within(def).getByRole('radio', { name: 'Hermes Agent (not connected)' }));
@@ -95,23 +96,23 @@ describe('Live settings (package 2)', () => {
     expect(dialog).toHaveTextContent('never switches to another on its own');
   });
 
-  it('a key saved in Accounts & keys counts at once in Models — no reopening Settings (0.3.1 fix)', async () => {
+  it('a key saved in Agents & models counts at once in Models — no reopening Settings (0.3.1 fix)', async () => {
     const user = userEvent.setup();
     const world = chatWorld();
     world.keys.providers = world.keys.providers.map((p) => (p.id === 'openrouter' ? { ...p, configured: false, valid: null, checked_at: null } : p));
     world.decisions = { ...world.decisions, provider: 'off', cloud_consent: false, openrouter_key: false };
     renderKb({ world });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: 'Models' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Defaults' }));
     await user.click(await within(row(dialog, 'Wiki decisions')).findByRole('radio', { name: 'OpenRouter · Jev' }));
     expect(within(row(dialog, 'Wiki decisions')).getByRole('alert')).toHaveTextContent('Add an OpenRouter key');
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const keyRow = await within(dialog).findByRole('group', { name: 'OpenRouter' });
     await user.click(within(keyRow).getByRole('button', { name: 'Add key…' }));
     await user.type(within(keyRow).getByLabelText('OpenRouter key'), 'sk-or-test');
     await user.click(within(keyRow).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(within(keyRow).getByText('Key saved')).toBeInTheDocument());
-    await user.click(within(dialog).getByRole('button', { name: 'Models' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Defaults' }));
     await user.click(await within(row(dialog, 'Wiki decisions')).findByRole('radio', { name: 'OpenRouter · Jev' }));
     expect(await screen.findByRole('dialog', { name: 'Send decision questions to OpenRouter?' })).toBeInTheDocument();
   });
@@ -135,17 +136,17 @@ describe('Live settings (package 2)', () => {
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/settings/wiki', body: { auto_add_text: true } })));
     await user.click(within(row(dialog, 'Find connections in the background')).getByRole('switch'));
     const ask = await screen.findByRole('dialog', { name: 'Look for connections in the background?' });
-    expect(fake.calls.some((c) => (c.body as Record<string, unknown> | undefined)?.background_connections !== undefined)).toBe(false);
+    expect(fake.calls.some((c) => typeof c.body === 'object' && c.body !== null && 'background_connections' in c.body && c.body.background_connections !== undefined)).toBe(false);
     await user.click(within(ask).getByRole('button', { name: 'Allow' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ body: { background_connections: true } })));
     await user.click(within(row(dialog, 'Find connections now')).getByRole('button', { name: 'Find now' }));
     expect(await within(dialog).findByText(/Found connections arrive as notifications/)).toBeInTheDocument();
   });
 
-  it('"Find now" without a ready agent says so next to the button, starts nothing and leads to Accounts & keys (QA A13)', async () => {
+  it('"Find now" without a ready agent says so next to the button, starts nothing and leads to Agents & models (QA A13)', async () => {
     const user = userEvent.setup();
     const world = chatWorld();
-    for (const a of world.agents.agents) a.state = 'not_installed';
+    for (const a of world.agents.agents) { a.state = 'not_installed'; }
     const { fake } = renderKb({ world });
     const dialog = await openSettings();
     await user.click(within(dialog).getByRole('button', { name: 'Wiki' }));
@@ -154,8 +155,8 @@ describe('Live settings (package 2)', () => {
     expect(await within(findRow).findByRole('alert')).toHaveTextContent('Finding connections needs a connected agent.');
     expect(within(dialog).queryByText(/Started/)).not.toBeInTheDocument();
     expect(fake.world.jobs.some((j) => j.kind === 'connections')).toBe(false);
-    await user.click(within(findRow).getByRole('button', { name: 'Open Accounts & keys' }));
-    expect(within(dialog).getByRole('heading', { name: 'Accounts & keys', level: 3 })).toBeInTheDocument();
+    await user.click(within(findRow).getByRole('button', { name: 'Open Agents & models' }));
+    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 1 })).toBeInTheDocument();
   });
 
   it('sending audio to Soniox: allowed only by the user (plate or switch), shown with what goes where, revocable', async () => {
@@ -171,7 +172,8 @@ describe('Live settings (package 2)', () => {
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'));
     expect(consent).toHaveTextContent('Audio of recordings, imports and dictation → Soniox (cloud speech recognition)');
     // The plate offers the consent as an explicit action.
-    const plate = (await within(dialog).findByText('Sending audio to Soniox is off')).closest('.kb-banner') as HTMLElement;
+    const plate = (await within(dialog).findByText('Sending audio to Soniox is off')).closest<HTMLElement>('.kb-banner');
+    if (!plate) { throw new Error('Cloud consent banner missing'); }
     await user.click(within(plate).getByRole('button', { name: 'Allow sending audio to Soniox' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/settings/health/speech-soniox-consent/allow_soniox' })));
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'));
@@ -181,7 +183,7 @@ describe('Live settings (package 2)', () => {
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/settings/speech', body: { cloud_consent: false } })));
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'));
     expect(await within(dialog).findByText('Sending audio to Soniox is off')).toBeInTheDocument();
-    const puts = () => fake.calls.filter((c) => c.path === '/kb/settings/speech' && (c.body as Record<string, unknown> | undefined)?.cloud_consent === true);
+    const puts = () => fake.calls.filter((c) => c.path === '/kb/settings/speech' && typeof c.body === 'object' && c.body !== null && 'cloud_consent' in c.body && c.body.cloud_consent === true);
     await user.click(toggle);
     const ask = await screen.findByRole('dialog', { name: 'Send audio to Soniox?' });
     expect(ask).toHaveTextContent('Soniox');
@@ -213,7 +215,7 @@ describe('Live settings (package 2)', () => {
       reason: "SKAZ checks once that Hermes Agent runs with SKAZ's own Hermes folder before first use. Press Check when you're ready." });
     const { fake } = renderKb({ world });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const hermes = row(dialog, 'Hermes Agent');
     expect(hermes).not.toHaveTextContent(/GB|Prepar/);
     // One "Check" (the first check); "look again" makes no sense before it ran.
@@ -235,7 +237,7 @@ describe('Live settings (package 2)', () => {
       reason: "Hermes Agent has to set up its dependencies for SKAZ's own Hermes folder once (a download that can take a few minutes). Press Repair to start it." });
     const { fake } = renderKb({ world });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const hermes = row(dialog, 'Hermes Agent');
     expect(within(hermes).queryByRole('button', { name: 'Update' })).not.toBeInTheDocument();
     await user.click(within(hermes).getByRole('button', { name: 'Repair' }));
@@ -252,6 +254,7 @@ describe('First launch, step "Agent" (v21)', () => {
     Object.assign(state.agents.agents.find((a) => a.id === 'codex')!, { action: 'login', reason: 'Not signed in.' });
     const { fake } = renderKb({ world: state, prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
+    await user.click(within(dialog).getByRole('button', { name: 'Show me how' }));
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
     const cards = await within(dialog).findAllByRole('listitem');
     const byEngine = (e: string) => cards.find((c) => c.getAttribute('data-engine') === e)!;
@@ -270,10 +273,10 @@ describe('First launch, step "Agent" (v21)', () => {
     opened.mockRestore();
 
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    expect(within(dialog).getByRole('heading', { name: 'How should speech be recognised?' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Create library' }));
+    expect(await within(dialog).findByRole('heading', { name: 'How should speech be recognised?' })).toBeInTheDocument();
     await waitFor(() => expect(within(dialog).getByRole('radio', { name: 'Soniox' })).toBeChecked());
     await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
-    await user.click(within(dialog).getByRole('button', { name: 'Create library' }));
     await within(dialog).findByRole('heading', { name: 'Ready to start' });
     const rows = within(dialog).getAllByRole('listitem').filter((li) => li.hasAttribute('data-tone'));
     expect(rows.map((r) => [r.textContent, r.getAttribute('data-tone')])).toEqual([

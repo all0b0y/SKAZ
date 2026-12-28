@@ -1,0 +1,55 @@
+/* J4 shares the toolbar with sorting and the list/shelf switch. */
+.m50pg { container-type: inline-size; }
+.m50pg .m50t { flex-wrap: wrap; gap: 8px; }
+.m54-years { display: inline-flex; align-items: center; gap: 9px; font-size: 13.5px; }
+.m50t .dd50 { min-width: 104px; }
+@container (max-width: 500px) {
+  .m50t .sp { display: none; }
+  .m54-years { flex-basis: 100%; }
+}
+
+/* Catalog and inspector share the same neutral selection and compact labels. */
+.m50pg .mt-table, .mt50w[data-pane="1"] .m50pg .mt-table { min-width: min(520px, 100%); }
+.mt50w[data-pane="1"] .m50pg .mt-table :is(th,td):last-child { display: table-cell; }
+.m50pg .mt-material { min-width: 156px; }
+.m50pg .mt-sub, .m50pg .mt-name, .m50p__t, .m50p__by { overflow-wrap: anywhere; }
+.m50pg .mt-size { white-space: normal; }
+.m50pg .mt-table th, .m50p__in .m50p__h {
+  font: 550 11px/1.4 var(--kb-font-mono, monospace); text-transform: uppercase; letter-spacing: .05em;
+  color: var(--kb-muted-strong);
+}
+.m50pg .mt-table td { border-top-color: transparent; height: 58px; padding-block: 7px; }
+.m50pg .mt-table tr.row[aria-selected=true] td,
+.m50pg .mt-table tr.row[aria-selected=true]:hover td { background: var(--kb-raise); }
+.m50pg .mt-date .d, .m50p__dl .d { display: inline-flex; align-items: center; min-height: 28px; min-width: 68px;
+  padding: 2px 5px; margin-inline: -5px; font: inherit; font-variant-numeric: tabular-nums;
+  color: var(--kb-muted-strong); background: transparent; border: none; border-radius: 6px; text-align: left; }
+.m50pg .mt-date .d:is(:hover,:focus-visible), .m50p__dl .d:is(:hover,:focus-visible) { background: var(--kb-hover); }
+.m50pg .mt-date .d:empty:is(:hover,:focus-visible)::after { content: "Set date"; }
+.m50s .m50s__b { text-align: left; color: var(--kb-text); min-width: 0; width: 100%; }
+.m50s .m50s__m { display: block; margin-top: 4px; }
+.m50s .m50s__it[aria-selected=true] .m50c { outline-color: var(--kb-text); }
+.m50p__in .mt-retry { margin-bottom: 14px; }
+.m50pg .empty .lnk { display: block; margin: 8px auto; }
+.mt-outcomes { display: grid; gap: 4px; max-height: 20vh; overflow: auto; overflow-wrap: anywhere;
+  padding: 8px 0; margin: 0; list-style: none; font-size: 13px; }
+@container (max-width: 550px) {
+  .m50pg .mt-material { min-width: 100px; }
+  .m50pg .mt-kind { display: none; }
+  .m50pg .mt-table :is(td,th) { padding-inline: 5px; }
+  .m50pg .m50b__o { grid-template-columns: 24px minmax(0,1fr) 40px; }
+  .m50pg .m50b__bar { display: none; }
+  .m50pg .m50s { grid-template-columns: repeat(auto-fill,minmax(min(132px,100%),1fr)); }
+}
+@media (max-width: 1040px) {
+  .mt50w[data-pane="1"] { grid-template-columns: minmax(0,1fr) 256px; }
+  .mt50w .m50p__in { width: 256px; padding-inline: 14px; }
+}
+
+/* looking for the dates that are missing */
+.x54-job { display: flex; align-items: center; gap: 12px; padding: 12px 0; border: solid var(--kb-line); border-width: 1px 0; font-size: 14px; }
+.x54-job span { flex: 1; }
+.x54-job small { color: var(--kb-muted); font-size: 13px; }
+.x54-job progress { width: 120px; height: 3px; appearance: none; border: 0; background: var(--kb-line-strong); border-radius: 2px; overflow: hidden; }
+.x54-job progress::-webkit-progress-bar { background: transparent; }
+.x54-job progress::-webkit-progress-value { background: var(--kb-text); }

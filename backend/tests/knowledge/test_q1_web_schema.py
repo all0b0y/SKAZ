@@ -39,7 +39,7 @@ def test_a_half_done_upgrade_finishes_on_the_next_start() -> None:
     apply_schemas(connection, [module])  # and again: nothing to do
 
 
-@pytest.mark.parametrize("version", [3, 4])
+@pytest.mark.parametrize("version", [3, 4, 5])
 def test_older_searches_upgrade_to_unknown_without_inventing_success_or_time(version: int) -> None:
     connection = sqlite3.connect(":memory:")
     connection.executescript(V1)
@@ -47,8 +47,8 @@ def test_older_searches_upgrade_to_unknown_without_inventing_success_or_time(ver
                              "ALTER TABLE web_search_requests ADD COLUMN rules TEXT;"
                              "ALTER TABLE web_search_requests ADD COLUMN hidden TEXT NOT NULL DEFAULT '{}';")
     applied_versions(connection)
-    if version == 4:
-        module.UPGRADES[4](connection)
+    for step in range(4, version + 1):
+        module.UPGRADES[step](connection)
     connection.execute("INSERT INTO schema_versions(name, version) VALUES ('web_search', ?)", (version,))
     connection.execute(
         "INSERT INTO web_search_requests(id,chat_id,message_id,run_id,engine,query,status,created_at,links) "
@@ -63,4 +63,5 @@ def test_older_searches_upgrade_to_unknown_without_inventing_success_or_time(ver
     assert connection.execute("SELECT status, query FROM web_search_requests").fetchone() == (
         "allowed", "entropy")
     apply_schemas(connection, [module])
-    assert applied_versions(connection)["web_search"] == module.VERSION == 5
+    assert applied_versions(connection)["web_search"] == module.VERSION == 6
+    assert connection.execute("SELECT count(*) FROM web_citations").fetchone() == (0,)

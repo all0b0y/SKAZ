@@ -7,9 +7,11 @@ from typing import Any
 
 import httpx
 import pytest
+from PIL import Image, ImageDraw
 
 from skaz import media_tools
 from skaz.knowledge.library.library import INBOX_ID
+from skaz.knowledge.sources import local_ocr
 from skaz.knowledge.sources.fetch import SafeFetcher
 from tests.knowledge.pdf_fixtures import glyph_line, line, make_pdf
 from tests.knowledge.source_corpus import CLEAN_EN
@@ -98,7 +100,7 @@ async def test_add_file_and_failed_scan(kb_client: httpx.AsyncClient, tmp_path: 
         await kb_client.post("/kb/materials/file", json={"path": str(scan), "folder_id": INBOX_ID})
     ).json()
     assert failed["material"]["status"] == "failed"
-    assert failed["failure_reason"] == "This PDF has no text layer (scanned pages). OCR isn't supported yet."
+    assert failed["failure_reason"] == "The scanned pages are blank."
     # QA B5: reopening the material says why, not "the text appears here as soon as it is ready".
     reopened = (await kb_client.get(f"/kb/materials/{failed['material']['id']}")).json()
     assert reopened["failure_reason"] == failed["failure_reason"] and reopened["can_retry"] is False
@@ -107,6 +109,31 @@ async def test_add_file_and_failed_scan(kb_client: httpx.AsyncClient, tmp_path: 
 
     bad = await kb_client.post("/kb/materials/file", json={"path": "relative.pdf", "folder_id": INBOX_ID})
     assert bad.status_code == 422 and "absolute" in bad.json()["detail"]
+
+
+async def test_uncertain_scan_is_not_reported_as_blank(
+    kb_client: httpx.AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await kb_client.post("/kb/library", json={})
+    scan = tmp_path / "uncertain.pdf"
+    with Image.new("RGB", (420, 200), "white") as page:
+        ImageDraw.Draw(page).text((30, 30), "Unreadable receipt 719", fill="black")
+        page.save(scan)
+
+    def uncertain(image: Image.Image, *_: object) -> local_ocr.Reading:
+        # Keep the PDF renderer real, control only the engine's confidence.
+        extrema = image.convert("L").getextrema()
+        assert isinstance(extrema[0], int) and isinstance(extrema[1], int) and extrema[0] < extrema[1]
+        return local_ocr.Reading("tesseract", issue="low_confidence")
+
+    monkeypatch.setattr(local_ocr, "_attempt", uncertain)
+    response = await kb_client.post("/kb/materials/file", json={"path": str(scan), "folder_id": INBOX_ID})
+    assert response.status_code == 201
+    result = response.json()
+    assert result["material"]["status"] == "failed"
+    assert result["failure_reason"] == "Text recognition was uncertain. Check the original page and retry."
+    reopened = (await kb_client.get(f"/kb/materials/{result['material']['id']}")).json()
+    assert reopened["failure_reason"] == result["failure_reason"]
 
 
 async def test_unreadable_pdf_text_is_listed_by_page_never_in_the_text(

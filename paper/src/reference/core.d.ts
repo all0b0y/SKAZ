@@ -1,0 +1,14 @@
+export function $<T extends Element=HTMLElement>(s:string,r?:ParentNode):T|null;
+export function $$<T extends Element=HTMLElement>(s:string,r?:ParentNode):Array<T>;
+export function ic(name:string,cls?:string):string;
+export function mark(name:string,cls?:string):string;
+export function esc(s:unknown):string;
+export function clamp(v:number,a:number,b:number):number;
+export const num:Intl.NumberFormat;
+export function plural(n:number,one:string,many:string):string;
+export const MAT_KIND: Record<string,[string,string]>;
+export const WIKI_KIND: Record<string,[string,string,string]>;
+export const STUDY_KIND: Record<string,[string,string]>;
+export function matStatus(m:{status:string;progress?:number|null;attn?:string;fresh?:string}):string;
+export function place(el:HTMLElement,anchor:HTMLElement,where:string,gap:number):void;
+export function anim(el:HTMLElement,keyframes:Record<string,Array<number>>,opts?:{duration?:number}):Promise<void>;

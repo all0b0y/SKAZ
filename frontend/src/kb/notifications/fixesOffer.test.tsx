@@ -10,7 +10,7 @@ import { kindOf } from './kinds';
 const OFFER: KbNotification = {
   id: 'n-offer', kind: 'auto_fixes_offer', title: 'Turn on automatic fixes',
   body: 'Download a 2.7 GB local model so SKAZ can fix misheard words in recordings by itself.',
-  payload: { bytes: 2_740_937_888 }, requires_action: true, created_at: new Date().toISOString(),
+  payload: { bytes: 2_740_937_888 }, read_at: null, requires_action: true, created_at: new Date().toISOString(),
   dismissed_at: null, seq: 8, subject: null, resolved_at: null, resolution: null,
   actions: [
     { id: 'download', label: 'Download', primary: true, needs_text: false },
@@ -39,7 +39,8 @@ describe('Automatic fixes offer', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: offerWorld() });
     const feed = await openFeed(user);
-    const row = (await within(feed).findByText('Turn on automatic fixes')).closest('li') as HTMLElement;
+    const row = (await within(feed).findByText('Turn on automatic fixes')).closest('li');
+    if (!row) { throw new Error('Missing fixes offer row'); }
     expect(row).toHaveTextContent('2.7 GB');
     await user.click(within(row).getByRole('button', { name: 'Download' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({

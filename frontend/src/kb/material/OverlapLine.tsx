@@ -8,7 +8,9 @@ import { useUi } from '../state/context';
  */
 export function OverlapLine({ overlap }: { overlap: KbMaterialOverlap | null | undefined }) {
   const openDocument = useUi((s) => s.openDocument);
-  if (!overlap || overlap.repeated === 0) return null;
+  if (!overlap || overlap.repeated === 0) {
+    return null;
+  }
   return (
     <p className="kb-mat__note" data-testid="material-overlap">
       {`About ${overlap.percent}% of this is already in your wiki: `}

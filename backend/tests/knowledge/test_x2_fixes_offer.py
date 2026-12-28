@@ -116,7 +116,7 @@ async def test_the_offer_comes_once_at_the_first_recording_with_the_pinned_size(
     await offer.settle()
     [notice] = offers(ready)
     size = size_label(manager.model.asset.size)
-    assert size == "2.7 GB" and size in notice.body and notice.title == "Turn on automatic fixes"
+    assert size == "2.2 GB" and size in notice.body and notice.title == "Turn on automatic fixes"
     assert notice.requires_action
     assert [spec.id for spec in ready.notification_actions.actions(notice)] == ["download", "not_now"]
     assert ready.settings.get(OFFER_KEY) == "shown"

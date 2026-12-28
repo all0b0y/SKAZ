@@ -5,11 +5,11 @@ describe('renderer save handshake', () => {
   it('shares one bounded request, ignores stale acknowledgements and fails closed on timeout', async () => {
     vi.useFakeTimers();
     try {
-      const send = vi.fn();
+      const send = vi.fn<ConstructorParameters<typeof RendererSaveBarrier>[0]>();
       const barrier = new RendererSaveBarrier(send, 100);
       const first = barrier.request();
       expect(barrier.request()).toBe(first);
-      const id = send.mock.calls[0]![0] as number;
+      const id = send.mock.calls[0]![0];
       barrier.acknowledge(id + 1, true);
       await vi.advanceTimersByTimeAsync(100);
       await expect(first).resolves.toBe(false);

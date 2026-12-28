@@ -22,6 +22,8 @@ IGNORABLE_ENTRIES = frozenset({".DS_Store"})
 
 
 def fsync_dir(path: Path) -> None:
+    if sys.platform == "win32":
+        return
     descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(descriptor)
@@ -66,6 +68,9 @@ def create_exclusive(path: Path, data: bytes) -> None:
 
 
 def rename_exclusive(source: Path, target: Path) -> None:
+    if sys.platform == "win32":
+        os.rename(source, target)
+        return
     library = ctypes.CDLL(None, use_errno=True)
     if sys.platform == "darwin":
         function = getattr(library, "renameatx_np", None)

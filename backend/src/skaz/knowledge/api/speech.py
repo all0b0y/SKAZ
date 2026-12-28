@@ -14,13 +14,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from ...native_io import disk_call
 from ..errors import KnowledgeError
+from ..speech.playback import KbPlayback, playback
 from ..speech.service import ImportInput, SpeechService, SpeechView
 from ..store.database import MAX_DB_INT
+from .deps import kb_call
 from .schemas import KbFragment
 from .schemas_speech import (
     KbImportCreate,
     KbLiveMonologue,
     KbLivePartial,
+    KbMovedFile,
     KbRecordingCreate,
     KbRecordingLive,
     KbSpeechDefaults,
@@ -52,6 +55,16 @@ async def speech_call(work: Awaitable[T]) -> T:
 
 def material_view(view: SpeechView) -> KbSpeechMaterial:
     return KbSpeechMaterial.model_validate(view, from_attributes=True)
+
+
+@router.get("/kb/materials/{material_id}/playback")
+async def media_playback(material_id: str, speech: SpeechDep) -> KbPlayback:
+    return await kb_call(playback, speech, material_id)
+
+
+@router.put("/kb/materials/{material_id}/file")
+async def locate_media(material_id: str, body: KbMovedFile, speech: SpeechDep) -> KbPlayback:
+    return await kb_call(playback, speech, material_id, body.path)
 
 
 @router.get("/kb/recordings/defaults")

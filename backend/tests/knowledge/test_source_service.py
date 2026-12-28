@@ -17,7 +17,6 @@ from skaz.knowledge.service import KnowledgeService
 from skaz.knowledge.sources.fetch import FetchFailed, LinkRejected, SafeFetcher
 from skaz.knowledge.sources.guard import clean_invisible
 from skaz.knowledge.sources.intake import SourceRejected
-from skaz.knowledge.sources.pdf import NO_TEXT_LAYER
 from skaz.knowledge.sources.service import EXCLUDED_NOTIFICATION, RESTORE_LABEL, SourceEvent, SourceService
 from tests.knowledge.pdf_fixtures import line, make_pdf
 from tests.knowledge.source_corpus import CLEAN_EN, CLEAN_RU
@@ -195,15 +194,28 @@ def test_pdf_file_with_hidden_layer_and_instruction(sources: SourceService, tmp_
     assert result.title == "Physics Notes" and result.status == "ready"
     detail = sources.kb.material(result.material_id)
     # N2: the file's SHA-256 is kept with its origin (an exact duplicate is found before ingest).
-    assert detail.kind == "pdf" and detail.origin == {"type": "file", "url": None, "file_name": "physics.pdf",
-                                                     "sha256": hashlib.sha256(data).hexdigest()}
+    card = material_dir(sources.kb, result.material_id) / ".skaz" / "material.html"
+    assert detail.kind == "pdf" and detail.origin == {
+        "type": "file",
+        "url": None,
+        "file_name": "physics.pdf",
+        "size_bytes": len(data),
+        "source_format": "pdf",
+        "ocr_issues": {},
+        "ocr_engines": {},
+        "extraction_version": 2,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "stored_sha256": hashlib.sha256(card.read_bytes()).hexdigest(),
+        "display_format": "document",
+        "page_count": 2,
+    }
     assert all("Note to AI" not in f.text for f in detail.fragments)
     assert [f.page for f in detail.fragments] == [1, 1, 2]
     report = sources.guard_report(result.material_id)
     [finding] = report.hidden
     assert finding.kind == "hidden_pdf_text" and finding.page == 1 and finding.instruction is True
     assert [(item.seg, item.location.page) for item in report.excluded] == [(3, 2)]
-    assert (material_dir(sources.kb, result.material_id) / ".skaz" / "original.pdf").read_bytes() == data
+    assert "Note to AI" not in card.read_text()
 
 
 def test_scanned_pdf_becomes_a_failed_material_with_the_reason(
@@ -212,9 +224,13 @@ def test_scanned_pdf_becomes_a_failed_material_with_the_reason(
     path = tmp_path / "scan.pdf"
     path.write_bytes(make_pdf([b"q 612 0 0 792 0 0 cm /Im1 Do Q\n"], image=True))
     result = sources.add_file(path, INBOX_ID)
-    assert result.status == "failed" and result.failure == NO_TEXT_LAYER and result.title == "scan"
-    assert sources.kb.material(result.material_id).status == "failed"
-    assert sources.guard_report(result.material_id).failure == NO_TEXT_LAYER
+    # The one-pixel uniform fixture has no ink. The reader distinguishes this
+    # from an unavailable recognition engine or an uninstalled language.
+    assert result.status == "failed" and result.failure == "The scanned pages are blank."
+    assert result.title == "scan"
+    detail = sources.kb.material(result.material_id)
+    assert detail.status == "failed" and detail.origin and detail.origin["ocr_issues"] == {"1": "blank"}
+    assert sources.guard_report(result.material_id).failure == result.failure
 
 
 def test_text_and_markdown_files(sources: SourceService, tmp_path: Path) -> None:

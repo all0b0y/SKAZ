@@ -16,4 +16,4 @@ export function GlossaryBlock({ block }: { block: KbGlossaryBlock }) {
   );
 }
 
-export const glossaryItems = (block: KbGlossaryBlock): BlockItemData[] => block.terms;
+export const glossaryItems = (block: KbGlossaryBlock): Array<BlockItemData> => block.terms;

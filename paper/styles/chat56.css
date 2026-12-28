@@ -1,0 +1,44 @@
+/* ---------------------------------------------------------------- one text column; the field is centred on it and stands 20px wider on each side */
+.ch { container: chat / inline-size; --ch-max: 720px; }
+html[data-measure=narrow] .ch { --ch-max: 620px; }
+html[data-measure=wide] .ch { --ch-max: 860px; }
+.ch :is(.ch-col, .ch-dock) { --ch-w: min(100cqi - 96px, var(--ch-max)); }
+.ch .ch-col { width: var(--ch-w); max-width: none; padding: 52px 0 calc(var(--dock-h, 140px) + 36px); }
+.ch .ch-dock { --dock-w: calc(var(--ch-w) + 40px); grid-template-columns: minmax(0, 1fr); }
+.ch .ch-col :is(.kb-md, .s54, .b54, .x-note, .q) { max-width: 100%; }
+
+/* Leave the send button inside the field when a source narrows the chat. */
+.ch-dock :is(.pk-btn, .cmp-focus) { flex-shrink: 1; min-width: 0; }
+.ch-dock .pk-btn__m { min-width: 0; }
+
+/* ---------------------------------------------------------------- what an answer is made of: headings, lists, quotes, code, tables */
+.ch .kb-md { margin-top: 0; font-size: 15px; line-height: 1.62; }
+.ch .kb-md :is(h1, h2, h3, h4, h5, h6):where(:not(.b54 *)) { margin: 1.5em 0 .5em; font: 680 15px/1.35 var(--kb-font-display); letter-spacing: -.012em; text-wrap: balance; }
+.ch .kb-md h1:where(:not(.b54 *)) { font-size: 21px; font-weight: 740; letter-spacing: -.022em; }
+.ch .kb-md h2:where(:not(.b54 *)) { font-size: 18.5px; font-weight: 720; letter-spacing: -.018em; }
+.ch .kb-md h3:where(:not(.b54 *)) { font-size: 16.5px; }
+.ch .kb-md > :first-child { margin-top: 0; }
+.ch .kb-md > :last-child { margin-bottom: 0; }
+.ch .kb-md :is(ul, ol):where(:not(.b54 *)) { margin: 0 0 14px; padding-left: 24px; }
+.ch .kb-md li:where(:not(.b54 *)) { margin: 5px 0; padding-left: 2px; }
+.ch .kb-md li::marker { color: var(--kb-muted); font-variant-numeric: tabular-nums; }
+.ch .kb-md li > p { margin: 0 0 6px; }
+.ch .kb-md li > :last-child { margin-bottom: 0; }
+.ch .kb-md li > input { width: 14px; height: 14px; margin: 0 8px 0 -22px; vertical-align: -1px; accent-color: var(--kb-text); }
+.ch .kb-md li:has(> input) { list-style: none; }
+.ch .kb-md blockquote:where(:not(.b54 *)) { margin: 0 0 14px; padding: 2px 0 2px 16px; color: var(--kb-muted-strong); box-shadow: inset 2px 0 0 var(--kb-line-strong); }
+.ch .kb-md blockquote > :last-child { margin-bottom: 0; }
+.ch .kb-md hr:where(:not(.b54 *)) { margin: 24px 0; border: 0; height: 1px; background: var(--kb-line-strong); }
+.ch .kb-md code:where(:not(.b54 *)) { padding: 1px 5px; border-radius: 5px; background: var(--kb-raise); font: 500 .88em/1.5 var(--kb-font-mono); overflow-wrap: anywhere; }
+.ch .kb-md pre:where(:not(.b54 *)) { margin: 4px 0 16px; padding: 12px 14px; border-radius: 12px; background: var(--kb-raise); overflow-x: auto; }
+.ch .kb-md pre > code { padding: 0; background: none; font-size: 13px; line-height: 1.6; overflow-wrap: normal; }
+.ch .kb-md .paper-table { margin: 4px 0 18px; }
+.ch .kb-md .paper-table table { width: 100%; border-collapse: collapse; overflow-wrap: normal; font-size: 14px; line-height: 1.5; }
+.ch .kb-md .paper-table :is(th, td) { overflow-wrap: normal; min-width: 9ch; padding: 9px 18px 9px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--kb-line); }
+.ch .kb-md .paper-table th { color: var(--kb-muted); font-size: 13px; font-weight: 600; border-bottom-color: var(--kb-line-strong); }
+.ch .kb-md .paper-table tr > :last-child { padding-right: 0; }
+.ch .kb-md .paper-table tbody tr:last-child td { border-bottom: 0; }
+
+/* a source in the text is quiet until you point at it */
+.ch .kb-cite:not(.is-own, .is-gone) { min-width: 18px; height: 17px; margin: 0 1px 0 3px; background: var(--kb-raise); color: var(--kb-muted-strong); font: 600 10.5px/1 var(--kb-font); font-variant-numeric: tabular-nums; }
+.ch .kb-cite:not(.is-own, .is-gone):is(:hover, .is-active) { background: var(--kb-fill); color: var(--kb-on-fill); }

@@ -80,8 +80,64 @@ def test_ts_rendering_of_schema_shapes() -> None:
         }},
     }
     text = module.render(spec)
-    assert "tags?: (string | null)[];" in text
+    assert "tags?: Array<string | null>;" in text
     assert 'mode: "a";' in text and "map: Record<string, number>;" in text
     assert '"x-y": boolean;' in text
     assert "Unused" not in text and "/other" not in text
-    assert "response: Out[];" in text
+    assert "response: Array<Out>;" in text
+
+
+@pytest.mark.parametrize("qualifier_kind", ["object", "string"])
+def test_array_schema_does_not_shadow_the_mutable_array_type(tmp_path: Path, qualifier_kind: str) -> None:
+    tsc = REPO / "node_modules" / "typescript" / "bin" / "tsc"
+    if not tsc.is_file():
+        pytest.skip("Compile the generated contract with the project's TypeScript (run npm ci)")
+
+    array_ref = {"$ref": "#/components/schemas/Array"}
+    global_ref = {"$ref": "#/components/schemas/globalThis"}
+    nullable_array_ref = {"anyOf": [array_ref, {"type": "null"}]}
+    qualifier_schema = (
+        {"type": "object", "properties": {"token": {"type": "string"}}, "required": ["token"]}
+        if qualifier_kind == "object" else {"type": "string"}
+    )
+    spec = {
+        "paths": {"/kb/x": {"get": {
+            "parameters": [{"name": "names", "in": "query", "schema": {
+                "type": "array", "items": {"type": "string"},
+            }}],
+            "responses": {"200": {"content": {"application/json": {"schema": {
+                "type": "array", "items": array_ref,
+            }}}}},
+        }}},
+        "components": {"schemas": {
+            "Array": {"type": "object", "properties": {
+                "scope": global_ref,
+                "grid": {"type": "array", "items": {"type": "array", "items": nullable_array_ref}},
+                "maybe": {"anyOf": [{"type": "array", "items": array_ref}, {"type": "null"}]},
+            }, "required": ["scope", "grid", "maybe"]},
+            "globalThis": qualifier_schema,
+        }},
+    }
+    (tmp_path / "types.gen.ts").write_text(generator().render(spec), encoding="utf-8")
+    scope_type = "{ token: string }" if qualifier_kind == "object" else "string"
+    (tmp_path / "contract.ts").write_text(f"""\
+import type {{ Array as Schema, globalThis as Scope, KbEndpoints }} from './types.gen';
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+type Assert<T extends true> = T;
+type Endpoint = KbEndpoints['GET /kb/x'];
+type ScopeShape = Assert<Equal<Scope, {scope_type}>>;
+type ResponseShape = Assert<Equal<Endpoint['response'], Schema[]>>;
+type QueryShape = Assert<Equal<Endpoint['query'], {{ names?: string[] }}>>;
+type ElementScope = Assert<Equal<Schema['scope'], Scope>>;
+type NestedNullableElements = Assert<Equal<Schema['grid'], (Schema | null)[][]>>;
+type NullableArray = Assert<Equal<Schema['maybe'], Schema[] | null>>;
+declare const items: Endpoint['response'];
+declare const element: Schema;
+items.push(element);
+element.grid[0].push(null);
+""", encoding="utf-8")
+    result = subprocess.run(
+        ["node", str(tsc), "--ignoreConfig", "--noEmit", "--strict", "--pretty", "false", "contract.ts"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=45, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

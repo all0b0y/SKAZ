@@ -233,6 +233,29 @@ class SpeechService:
             return
         await disk_call(self.kb.set_material_status, material_id, status)
 
+    # -- another library ------------------------------------------------------
+
+    def work(self) -> list[str]:
+        """What keeps this library open, in plain words."""
+        lines = []
+        for session_id in sorted(self.legacy.live_sessions()):
+            carrier = self.carriers.by_session(session_id)
+            record = self.kb.material_repo.get(carrier.material_id) if carrier is not None else None
+            lines.append(f"Recording “{record.title}”" if record is not None else "Recording")
+        if count := self.legacy.imports_running():
+            lines.append("Importing a file" if count == 1 else f"Importing {count} files")
+        if not lines and self._tasks:
+            lines.append("Saving recognized speech")
+        return lines
+
+    def library_switched(self) -> None:
+        """Recordings of the library that is open now, settled as at the start of the app."""
+        with self._map_lock:
+            self._by_session = None
+        if self._loop is not None and not self._loop.is_closed():
+            with contextlib.suppress(RuntimeError):
+                self._loop.call_soon_threadsafe(lambda: self._spawn(self._reconcile_all()))
+
     # -- hooks called by the legacy code (cheap, never raise) ----------------
 
     def _on_event_saved(self, session_id: str) -> None:
@@ -311,7 +334,7 @@ class SpeechService:
         await self._project(carrier.material_id, carrier.session_id, final=True)
         await disk_call(self.projector.write_translation, carrier.material_id, carrier.session_id)
         # The whole material (also speech appended before a crash): ready only once it is checked.
-        await disk_call(self.guard.rescan, carrier.material_id)
+        report = await disk_call(self.guard.rescan, carrier.material_id)
         if set_error:
             await disk_call(self.carriers.set_error, carrier.material_id, reason)
         error = reason if set_error else carrier.attempt_error
@@ -319,6 +342,10 @@ class SpeechService:
         empty = record is None or record.fragment_count == 0
         status: MaterialStatus = "failed" if error and empty else "ready"
         await self._set_status(carrier.material_id, status)
+        if status == "ready" and not was_ready:
+            # Speech estimates stay local, and only guarded fragments may contribute.
+            await disk_call(self.guard.record_publication, carrier.material_id, report.excluded,
+                            catalogues=False)
         # Once per finish: an explicit Stop after the stream already settled changes nothing.
         if status == "ready" and not was_ready and \
                 await disk_call(self.legacy.recording_state, carrier.session_id) != "paused":
@@ -611,7 +638,7 @@ class SpeechService:
             await disk_call(self._assert_free, folder, clean)
         session_id = await disk_call(self.legacy.create_import_session, clean)
         try:
-            await self.legacy.start_import(ImportRequest(
+            admitted = await self.legacy.start_import(ImportRequest(
                 session_id=session_id, path=path, translate=request.translate, declared_duration_ms=None,
                 url=url, prepare_media=kind != "audio", allow_duplicate=request.allow_duplicate,
                 used_languages=(request.language,) if request.language else None, metadata=metadata,
@@ -623,6 +650,8 @@ class SpeechService:
             await self.legacy.delete_session(session_id)
             raise SpeechInvalid(str(error)) from error
         try:
+            if kind in ("video", "video_link") and admitted.chapters:
+                origin = origin.model_copy(update={"chapters": list(admitted.chapters)})
             material_id = await disk_call(
                 self._new_material, folder, clean, kind, "processing",
                 origin.model_copy(update={"session_id": session_id}),
@@ -761,6 +790,11 @@ class SpeechService:
         shutil.rmtree(doomed, ignore_errors=True)
         with self.kb.db.write() as connection:
             connection.execute("DELETE FROM materials WHERE id = ?", (material_id,))
+            # WR1: kept wiki answers don't cascade from the rebuilt index; they go with the material.
+            connection.execute("DELETE FROM wiki_checkpoints WHERE material_id = ?", (material_id,))
+            connection.execute("DELETE FROM recognition_answers WHERE material_id = ?", (material_id,))
+            connection.execute("DELETE FROM decision_answers WHERE material_id = ?", (material_id,))
+            connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?", (material_id,))
         self._forget_carrier(material_id)
 
     async def retry_import(self, material_id: str) -> SpeechView:

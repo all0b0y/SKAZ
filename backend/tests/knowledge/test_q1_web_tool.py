@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from skaz.knowledge.permissions.search_rules import ActiveRules
+
 from .chat_support import finished
 from .test_n7_search_rules import SEARCH_LINKS, set_settings
 from .test_w3b_web_tool import Env, payload
@@ -22,7 +24,11 @@ async def test_links_are_screened_even_when_the_card_could_not_record_them(env: 
     await set_settings(env, never=["pinterest.com"])
     env.codex_search.links = SEARCH_LINKS
 
-    async def lost(_search_id: str, _links: Any, *, is_error: bool = False) -> None:
+    checks: list[ActiveRules | None] = []
+
+    async def lost(_search_id: str, _links: Any, *, is_error: bool = False,
+                   live: ActiveRules | None = None) -> None:
+        checks.append(live)
         return None  # the card's row is gone (e.g. the chat was deleted while searching)
 
     env.runtime.kb_web.record_links = lost
@@ -38,6 +44,7 @@ async def test_links_are_screened_even_when_the_card_could_not_record_them(env: 
         for host in hosts
     )
     assert data["hidden_by_rules"] == 2
+    assert checks == [ActiveRules(never=("pinterest.com",))]
 
 
 async def test_a_denied_search_does_not_spend_search_everywhere_once(env: Env) -> None:

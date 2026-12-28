@@ -5,13 +5,25 @@ import { renderKb } from '../test/renderKb';
 import { docWorld } from '../test/fakeBridge';
 import { materialWiki } from '../test/fakeKb';
 import { addedLabel } from './AllMaterials';
-import { addedNote, fileItem, itemMeta, NOT_A_LINK, pasteItem, speechBlock, wikiDefault, type LinkItem } from './addItems';
-import type { KbKeys, KbSpeechSettings } from '../../api/kb/types.gen';
+import { addedNote, fileItem, isLocalVideo, itemMeta, LOCAL_VIDEO_AUDIO_ONLY_NOTICE, NOT_A_LINK, pasteItem, speechBlock, wikiDefault } from './addItems';
+import type { KbKeys, KbSpeechMaterial, KbSpeechSettings } from '../../api/kb/types.gen';
+
+function fakeMaterialData(data: unknown) {
+  if (!data || typeof data !== 'object' || !('material' in data) || !data.material || typeof data.material !== 'object') {
+    throw new Error('Expected a material in the fake response');
+  }
+  return { data, material: data.material };
+}
 
 async function ready() {
   const r = renderKb({ world: docWorld(), prefs: { section: 'materials' } });
   await waitFor(() => expect(screen.getByTestId('add-material')).not.toHaveAttribute('aria-disabled'));
   return r;
+}
+
+async function selectionActions(user: ReturnType<typeof userEvent.setup>, bar: HTMLElement) {
+  await user.click(within(bar).getByRole('button', { name: 'Actions' }));
+  return within(await screen.findByRole('menu', { name: 'Actions' }));
 }
 
 describe('All materials (v11, decision 25)', () => {
@@ -29,7 +41,7 @@ describe('All materials (v11, decision 25)', () => {
     const bar = within(center).getByRole('toolbar', { name: '1 selected' });
     expect(bar.closest('header')).toBe(center.querySelector('header'));
     expect(within(table).getByRole('button', { name: 'Lecture 8 — entropy' }).closest('tr')).toBe(before);
-    await user.click(within(bar).getByRole('button', { name: 'Clear selection' }));
+    await user.click(within(bar).getByRole('button', { name: 'Done' }));
     expect(within(table).getByRole('button', { name: 'Lecture 8 — entropy' }).closest('tr')).toBe(before);
   });
 
@@ -84,7 +96,7 @@ describe('All materials (v11, decision 25)', () => {
     expect(within(center).getAllByRole('row')).toHaveLength(4);
     await user.selectOptions(within(center).getByRole('combobox', { name: 'Sort' }), 'name');
     const names = within(center).getAllByRole('row').slice(1).map((r) => r.querySelector('.kb-amt__open')!.textContent);
-    expect(names).toEqual([...names].sort((a, b) => a!.localeCompare(b!)));
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
     await user.click(within(center).getByRole('radio', { name: 'Cards' }));
     expect(within(center).getByRole('grid', { name: 'Materials' })).toBeInTheDocument();
     await user.click(within(center).getByRole('button', { name: /Cross-entropy explained/ }));
@@ -120,18 +132,18 @@ describe('All materials (v11, decision 25)', () => {
     const row = (name: string) => within(grid).getByRole('button', { name }).closest('tr')!;
     await user.click(row('Lecture 8 — entropy').querySelector('[data-sel-box]')!);
     await user.click(row('Pasted text: problems').querySelector('[data-sel-box]')!);
-    await user.click(within(screen.getByRole('toolbar', { name: '2 selected' })).getByRole('button', { name: /Move to…/ }));
+    await user.click((await selectionActions(user, screen.getByRole('toolbar', { name: '2 selected' }))).getByRole('menuitem', { name: /^Move to/ }));
     await user.click(await screen.findByRole('menuitem', { name: /Machine learning/ }));
     await waitFor(() => expect(r.fake.calls.filter((c) => c.method === 'PATCH' && c.path.startsWith('/kb/materials/'))).toHaveLength(2));
     await waitFor(() => expect(row('Pasted text: problems')).toHaveAttribute('aria-selected', 'false'));
     await user.click(row('Lecture 8 — entropy').querySelector('[data-sel-box]')!);
     await user.click(row('Pasted text: problems').querySelector('[data-sel-box]')!);
-    await user.click(within(screen.getByRole('toolbar', { name: '2 selected' })).getByRole('button', { name: /Add to wiki · 1/ }));
+    await user.click((await selectionActions(user, screen.getByRole('toolbar', { name: '2 selected' }))).getByRole('menuitem', { name: /^Add to wiki · 1/ }));
     await waitFor(() => expect(r.fake.calls.filter((c) => c.method === 'POST' && /\/ingest$/.test(c.path))).toHaveLength(1));
     await waitFor(() => expect(row('Lecture 8 — entropy')).toHaveAttribute('aria-selected', 'false'));
     // The queued text is now processing; delete the other, selectable material.
     await user.click(row('Lecture 8 — entropy').querySelector('[data-sel-box]')!);
-    await user.click(within(screen.getByRole('toolbar', { name: '1 selected' })).getByRole('button', { name: /Delete/ }));
+    await user.click((await selectionActions(user, screen.getByRole('toolbar', { name: '1 selected' }))).getByRole('menuitem', { name: /^Delete/ }));
     const confirm = await screen.findByRole('dialog', { name: 'Delete 1 material?' });
     await user.click(await within(confirm).findByRole('button', { name: 'Delete 1' }));
     await waitFor(() => expect(r.fake.calls.some((c) => c.method === 'DELETE' && c.path === '/kb/materials/m-lec8')).toBe(true));
@@ -147,9 +159,9 @@ describe('All materials (v11, decision 25)', () => {
     const eligible = within(grid).getAllByRole('row').slice(1).filter((row) => !row.querySelector('.is-off-limits'));
     expect(within(center).getByRole('toolbar', { name: `${eligible.length} selected` })).toBeInTheDocument();
     expect(eligible.every((row) => row.getAttribute('aria-selected') === 'true')).toBe(true);
-    const pushed: unknown[] = [];
+    const pushed: Array<unknown> = [];
     const off = r.services.composer.subscribe((s) => pushed.push(s));
-    await user.click(within(center).getByRole('button', { name: /Ask in chat/ }));
+    await user.click((await selectionActions(user, within(center).getByRole('toolbar'))).getByRole('menuitem', { name: /^Ask in chat/ }));
     off();
     expect(pushed.length).toBeGreaterThan(0);
     await waitFor(() => expect(center.querySelector('[data-selecting]')).not.toBeInTheDocument());
@@ -158,8 +170,8 @@ describe('All materials (v11, decision 25)', () => {
   it('dropping material rows on a folder moves them there (FEAT-2)', async () => {
     const r = renderKb({ world: docWorld(), prefs: { section: 'materials' } });
     const folder = await screen.findByRole('button', { name: /^Physics/ });
-    const store: Record<string, string> = { 'application/x-skaz-items': JSON.stringify([{ type: 'material', id: 'm-txt', title: 'Pasted text: problems' }]) };
-    const dataTransfer = { types: Object.keys(store), getData: (t: string) => store[t] ?? '', setData: () => undefined, dropEffect: 'none' };
+    const store = new Map([['application/x-skaz-items', JSON.stringify([{ type: 'material', id: 'm-txt', title: 'Pasted text: problems' }])]]);
+    const dataTransfer = { types: [...store.keys()], getData: (t: string) => store.get(t) ?? '', setData: () => undefined, dropEffect: 'none' };
     fireEvent.dragOver(folder, { dataTransfer });
     expect(folder).toHaveClass('is-drop');
     fireEvent.drop(folder, { dataTransfer });
@@ -177,11 +189,12 @@ describe('All materials (v11, decision 25)', () => {
     await user.click(row('Pasted text: problems').querySelector('[data-sel-box]')!);
     await user.click(row('Cross-entropy explained').querySelector('[data-sel-box]')!);
     const bar = screen.getByRole('toolbar', { name: '2 selected' });
+    const menu = await selectionActions(user, bar);
     if (action === 'move') {
-      await user.click(within(bar).getByRole('button', { name: /Move to…/ }));
+      await user.click(menu.getByRole('menuitem', { name: /^Move to/ }));
       await user.click(await screen.findByRole('menuitem', { name: /Physics/ }));
     } else {
-      await user.click(within(bar).getByRole('button', { name: /Delete/ }));
+      await user.click(menu.getByRole('menuitem', { name: /^Delete/ }));
       const confirm = await screen.findByRole('dialog', { name: 'Delete 2 materials?' });
       await user.click(await within(confirm).findByRole('button', { name: 'Delete 2' }));
     }
@@ -198,12 +211,23 @@ describe('All materials (v11, decision 25)', () => {
   });
 });
 
+const keys = (soniox: boolean): KbKeys => ({ providers: [{ id: 'soniox', configured: soniox, checked_at: null, valid: null }] });
+
+const speech = (over: Partial<KbSpeechSettings>): KbSpeechSettings => ({
+  provider: 'soniox', languages: [], translate_by_default: false, translation_language: 'en', cloud_consent: true,
+  local_model: { model: 'small', state: 'ready', progress: null, reason: null, size_bytes: null }, ...over,
+});
+
 describe('+ Material (v11, decisions 15–16)', () => {
   it('decides link vs text and the wiki default without the UI', () => {
     expect(pasteItem('https://youtu.be/x')).toMatchObject({ type: 'link', classifying: true });
     expect(pasteItem('  some notes\nmore  ')).toMatchObject({ type: 'text', text: 'some notes\nmore' });
     expect(pasteItem('   ')).toBeNull();
     expect(fileItem('/a/b/lecture.MP4', 'lecture.MP4', 10)).toMatchObject({ kind: 'speech', video: true });
+    expect(isLocalVideo(fileItem('/a/b/lecture.MP4', 'lecture.MP4', 10))).toBe(true);
+    expect(isLocalVideo(fileItem('/a/b/talk.mp3', 'talk.mp3', 10))).toBe(false);
+    expect(isLocalVideo(fileItem('/a/b.pdf', 'b.pdf', 10))).toBe(false);
+    expect(LOCAL_VIDEO_AUDIO_ONLY_NOTICE).toBe('SKAZ transcribes the audio only. It doesn’t save the video or its frames.');
     expect(fileItem('/a/b.pdf', 'b.pdf', 10)).toMatchObject({ kind: 'document' });
     const text = pasteItem('notes')!;
     const link = pasteItem('https://example.org')!;
@@ -351,13 +375,19 @@ describe('+ Material (v11, decisions 15–16)', () => {
     expect(within(dialog).getByText(/^PDF · 1 B$/)).toBeInTheDocument();
     expect(within(dialog).getByRole('combobox', { name: 'Spoken language' })).toBeInTheDocument();
     const original = fake.bridge.request;
-    fake.bridge.request = (async (req) => (req.path === '/kb/materials/file'
-      ? { ok: false, status: 422, detail: 'This file type can’t be read.' }
-      : original(req))) as typeof original;
+    let finish!: () => void;
+    const conversion = new Promise<void>((resolve) => { finish = resolve; });
+    fake.bridge.request = (async (req) => {
+      if (req.path !== '/kb/materials/file') { return original(req); }
+      await conversion;
+      return { ok: false, status: 422, detail: 'This file type can’t be read.' };
+    });
     await user.click(within(dialog).getByRole('button', { name: 'Add 2' }));
-    expect(await within(dialog).findByText('This file type can’t be read.')).toBeInTheDocument();
-    expect(within(dialog).queryByText('lecture9.m4a')).not.toBeInTheDocument();
-    expect(within(dialog).getByText('notes.pdf')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add material' })).toBeNull());
+    await user.click(screen.getByTestId('all-materials'));
+    expect(await screen.findByRole('region', { name: 'All materials' })).toBeVisible();
+    finish();
+    expect(await screen.findByText(/notes.pdf: This file type can’t be read/)).toBeVisible();
   });
 
   it('a file already in the library is not added again: the row says so and opens it (N2)', async () => {
@@ -368,19 +398,18 @@ describe('+ Material (v11, decisions 15–16)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Add material' });
     fireEvent.drop(within(dialog).getByTestId('drop-zone'), { dataTransfer: { files: [new File(['y'], 'notes.pdf', { type: 'application/pdf' })], getData: () => '' } });
     const there = fake.world.materials.find((m) => m.title === 'Lecture 8 — entropy')!;
-    const original = fake.bridge.request;
-    fake.bridge.request = (async (req) => {
-      if (req.path !== '/kb/materials/file') return original(req);
+    const original = fake.requestMock.getMockImplementation();
+    if (!original) { throw new Error('Missing fake bridge implementation'); }
+    fake.requestMock.mockImplementation(async (req) => {
+      if (req.path !== '/kb/materials/file') { return original(req); }
       const res = await original(req);
-      if (!res.ok) return res;
-      const data = res.data as { material: { id: string; title: string } };
-      return { ...res, status: 200, data: { ...data, material: { ...data.material, id: there.id, title: there.title }, already_in_library: true } };
-    }) as typeof original;
+      if (!res.ok) { return res; }
+      const { data, material } = fakeMaterialData(res.data);
+      return { ...res, status: 200, data: { ...data, material: { ...material, id: there.id, title: there.title }, already_in_library: true } };
+    });
     await user.click(within(dialog).getByRole('button', { name: 'Add' }));
-    const note = await within(dialog).findByTestId('already-in-library');
-    expect(note).toHaveTextContent('This is already in your library · Open it');
-    expect(within(dialog).getByRole('button', { name: 'Add' })).toBeDisabled(); // nothing left to add
-    await user.click(within(note).getByRole('button', { name: 'Open it' }));
+    expect(await screen.findByText('This is already in your library')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Open it' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add material' })).not.toBeInTheDocument());
     expect(await screen.findByRole('heading', { level: 2, name: 'Lecture 8 — entropy' })).toBeInTheDocument();
   });
@@ -393,10 +422,16 @@ describe('+ Material (v11, decisions 15–16)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Add material' });
     fireEvent.drop(within(dialog).getByTestId('drop-zone'), { dataTransfer: { files: [new File(['x'], 'talk.m4a', { type: 'audio/mp4' })], getData: () => '' } });
     const there = fake.world.materials.find((m) => m.title === 'Lecture 8 — entropy')!;
-    const original = fake.bridge.request;
-    fake.bridge.request = (async (req) => (req.path === '/kb/imports'
-      ? { ok: true, status: 200, data: { material_id: there.id, session_id: 's-x', kind: 'audio', title: there.title, folder_id: 'inbox', status: 'ready', fragment_count: 3, created_at: '2026-10-01T10:00:00Z', recording_state: null, import_state: 'completed', import_stage: null, error: null, already_in_library: true } }
-      : original(req))) as typeof original;
+    const original = fake.requestMock.getMockImplementation();
+    if (!original) { throw new Error('Missing fake bridge implementation'); }
+    const imported: KbSpeechMaterial = {
+      material_id: there.id, session_id: 's-x', kind: 'audio', title: there.title, folder_id: 'inbox',
+      status: 'ready', fragment_count: 3, created_at: '2026-10-01T10:00:00Z', recording_state: null,
+      import_state: 'completed', import_stage: null, error: null, already_in_library: true,
+    };
+    fake.requestMock.mockImplementation(async (req) => req.path === '/kb/imports'
+      ? { ok: true, status: 200, data: imported }
+      : original(req));
     await user.click(within(dialog).getByRole('button', { name: 'Add' }));
     const note = await within(dialog).findByTestId('already-in-library');
     expect(note).toHaveTextContent('This is already in your library · Open it');
@@ -410,14 +445,15 @@ describe('+ Material (v11, decisions 15–16)', () => {
     await user.type(within(dialog).getByRole('textbox', { name: 'Link or any text' }), 'https://blog.example/embed{Enter}');
     await user.click(await within(dialog).findByRole('radio', { name: 'Both' }));
     const there = fake.world.materials.find((m) => m.title === 'Lecture 8 — entropy')!;
-    const original = fake.bridge.request;
-    fake.bridge.request = (async (req) => {
-      if (req.path !== '/kb/materials/link') return original(req);
+    const original = fake.requestMock.getMockImplementation();
+    if (!original) { throw new Error('Missing fake bridge implementation'); }
+    fake.requestMock.mockImplementation(async (req) => {
+      if (req.path !== '/kb/materials/link') { return original(req); }
       const res = await original(req);
-      if (!res.ok) return res;
-      const data = res.data as { material: { id: string; title: string } };
-      return { ...res, status: 200, data: { ...data, material: { ...data.material, id: there.id, title: there.title }, already_in_library: true, video: { ...data.material, title: 'Embedded talk' }, video_already_in_library: false } };
-    }) as typeof original;
+      if (!res.ok) { return res; }
+      const { data, material } = fakeMaterialData(res.data);
+      return { ...res, status: 200, data: { ...data, material: { ...material, id: there.id, title: there.title }, already_in_library: true, video: { ...material, title: 'Embedded talk' }, video_already_in_library: false } };
+    });
     await user.click(within(dialog).getByRole('button', { name: 'Add' }));
     const note = await within(dialog).findByTestId('already-in-library');
     expect(note).toHaveTextContent('The article is already in your library; the video was added · Open it');
@@ -434,8 +470,8 @@ describe('+ Material (v11, decisions 15–16)', () => {
     await user.type(within(dialog).getByRole('textbox', { name: 'Link or any text' }), 'https://www.youtube.com/watch?v=abc{Enter}');
     expect(await within(dialog).findByText('Seminar on entropy')).toBeInTheDocument();
     expect(within(dialog).getByRole('switch', { name: 'Add to wiki after processing' })).not.toBeChecked();
-    expect(within(dialog).getByTestId('add-wiki-no-agent')).toHaveTextContent('Connect an agent in Settings → Accounts & keys to add materials to the wiki.');
-    await user.click(within(dialog).getByRole('button', { name: 'Open Accounts & keys' }));
+    expect(within(dialog).getByTestId('add-wiki-no-agent')).toHaveTextContent('Connect an agent in Settings → Agents & models to add materials to the wiki.');
+    await user.click(within(dialog).getByRole('button', { name: 'Open Agents & models' }));
     expect(r.services.ui.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'conn' });
   });
 
@@ -461,13 +497,8 @@ describe('+ Material (v11, decisions 15–16)', () => {
   });
 
   it('names the setting each provider needs: key, consent, the model on this computer', () => {
-    const speech = (over: Partial<KbSpeechSettings>): KbSpeechSettings => ({
-      provider: 'soniox', languages: [], translate_by_default: false, translation_language: 'en', cloud_consent: true,
-      local_model: { model: 'small', state: 'ready', progress: null, reason: null, size_bytes: null }, ...over,
-    });
-    const keys = (soniox: boolean): KbKeys => ({ providers: [{ id: 'soniox', configured: soniox, checked_at: null, valid: null }] });
     expect(speechBlock(speech({}), keys(true))).toBeNull();
-    expect(speechBlock(speech({}), keys(false))).toMatchObject({ section: 'conn', action: 'Open Accounts & keys', reason: 'Soniox has no API key. Add one in Settings → Accounts & keys.' });
+    expect(speechBlock(speech({}), keys(false))).toMatchObject({ section: 'conn', action: 'Open Agents & models', reason: 'Soniox has no API key. Add one in Settings → Agents & models.' });
     expect(speechBlock(speech({ cloud_consent: false }), keys(true))?.section).toBe('rec');
     const local = speech({ provider: 'local_whisper', cloud_consent: false, local_model: { model: 'small', state: 'missing', progress: null, reason: null, size_bytes: 1 } });
     expect(speechBlock(local, keys(false))).toMatchObject({ section: 'rec', reason: expect.stringMatching(/isn’t downloaded yet\. Download it in Settings → Recording & speech/) });
@@ -492,7 +523,9 @@ describe('+ Material (v11, decisions 15–16)', () => {
     expect(pasteItem('https://exa mple.com')).toMatchObject({ type: 'link', error: NOT_A_LINK });
     expect(pasteItem('https://example.com is where I read it\nand more')).toMatchObject({ type: 'text' });
     expect(pasteItem('ftp://example.com/x.pdf')).toMatchObject({ type: 'link', classifying: false, error: NOT_A_LINK });
-    const yt = { ...pasteItem('https://youtu.be/x') as LinkItem, classifying: false };
+    const pasted = pasteItem('https://youtu.be/x');
+    if (pasted?.type !== 'link') { throw new Error('Expected a video link'); }
+    const yt = { ...pasted, classifying: false };
     expect(itemMeta({ ...yt, info: { kind: 'video', url: 'u', domain: 'youtube.com', label: 'YouTube · 0:19', platform: 'youtube', video_id: 'x', title: 'T', duration_ms: 19_000, supported: true, note: null, embedded_video: null } }))
       .toBe('YouTube · 0:19');
     const user = userEvent.setup();
@@ -507,7 +540,7 @@ describe('+ Material (v11, decisions 15–16)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Add to list' }));
     const original = fake.bridge.request;
     fake.bridge.request = (async (req) => (req.path === '/kb/materials/text'
-      ? { ok: false, status: 503, detail: 'The library is busy.' } : original(req))) as typeof original;
+      ? { ok: false, status: 503, detail: 'The library is busy.' } : original(req)));
     // The broken link is neither counted nor sent.
     await user.click(within(dialog).getByRole('button', { name: 'Add' }));
     expect(await within(dialog).findByText('None of these were added.')).toBeInTheDocument();
@@ -522,18 +555,55 @@ describe('+ Material (v11, decisions 15–16)', () => {
     expect(await screen.findByRole('dialog', { name: 'Add material' })).toBeInTheDocument();
     act(() => undefined);
   });
+
+  it('shows the pre-import audio-only notice for local video files, not for audio files or video links (01 decision 3)', async () => {
+    const user = userEvent.setup();
+    const { fake, services } = await ready();
+    services.bridge.droppedMediaFile = (file: File) => ({ path: `/Users/me/${file.name}`, name: file.name, url: `skaz-media://${file.name}` });
+    await user.click(screen.getByTestId('add-material'));
+    const dialog = await screen.findByRole('dialog', { name: 'Add material' });
+    const notice = 'SKAZ transcribes the audio only. It doesn’t save the video or its frames.';
+
+    // Audio file and video link alone do not show the local-video audio-only notice.
+    fireEvent.drop(within(dialog).getByTestId('drop-zone'), {
+      dataTransfer: { files: [new File(['x'], 'lecture9.m4a', { type: 'audio/mp4' })], getData: () => '' },
+    });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Link or any text' }), 'https://www.youtube.com/watch?v=abc{Enter}');
+    expect(await within(dialog).findByText('Seminar on entropy')).toBeInTheDocument();
+    expect(within(dialog).queryByText(notice)).not.toBeInTheDocument();
+
+    // Dropping a local video file shows the notice before import.
+    fireEvent.drop(within(dialog).getByTestId('drop-zone'), {
+      dataTransfer: { files: [new File(['v'], 'seminar.mp4', { type: 'video/mp4' })], getData: () => '' },
+    });
+    expect(within(dialog).getByTestId('local-video-audio-only')).toHaveTextContent(notice);
+
+    // Removing the local video file hides the notice again while keeping audio and video link.
+    await user.click(within(dialog).getByRole('button', { name: 'Remove seminar.mp4' }));
+    expect(within(dialog).queryByText(notice)).not.toBeInTheDocument();
+
+    // Re-adding the local video file and pressing Add imports it via speech import.
+    fireEvent.drop(within(dialog).getByTestId('drop-zone'), {
+      dataTransfer: { files: [new File(['v'], 'seminar.mp4', { type: 'video/mp4' })], getData: () => '' },
+    });
+    expect(within(dialog).getByText(notice)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Add 3' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add material' })).not.toBeInTheDocument());
+    expect(fake.calls.some((c) => c.path === '/kb/imports' && c.body && typeof c.body === 'object' && 'path' in c.body && c.body.path === '/Users/me/seminar.mp4')).toBe(true);
+  });
 });
 
+async function table() {
+  const user = userEvent.setup();
+  const r = await ready();
+  await user.click(screen.getByTestId('all-materials'));
+  const center = await screen.findByRole('region', { name: 'All materials' });
+  const grid = await within(center).findByRole('grid');
+  const rowOf = (name: string) => within(grid).getByRole('button', { name }).closest('tr')!;
+  return { ...r, user, center, grid, rowOf };
+}
+
 describe('Selecting several materials in the table (0.3.1 F2/F4/F5)', () => {
-  async function table() {
-    const user = userEvent.setup();
-    const r = await ready();
-    await user.click(screen.getByTestId('all-materials'));
-    const center = await screen.findByRole('region', { name: 'All materials' });
-    const grid = await within(center).findByRole('grid');
-    const rowOf = (name: string) => within(grid).getByRole('button', { name }).closest('tr')!;
-    return { ...r, user, center, grid, rowOf };
-  }
 
   it('⌘-click selects without opening; the bar moves them with Undo back to their old folders', async () => {
     const { user, center, rowOf, fake, services } = await table();
@@ -546,8 +616,9 @@ describe('Selecting several materials in the table (0.3.1 F2/F4/F5)', () => {
     expect(rowOf('Cross-entropy explained')).toHaveAttribute('aria-selected', 'true');
     expect(services.ui.getState().right).toBeNull();
     const bar = screen.getByRole('toolbar', { name: '2 selected' });
-    expect(within(bar).getByRole('button', { name: /Add to wiki · 1/ })).toBeInTheDocument();
-    await user.click(within(bar).getByRole('button', { name: /Move to…/ }));
+    const menu = await selectionActions(user, bar);
+    expect(menu.getByRole('menuitem', { name: /^Add to wiki · 1/ })).toBeInTheDocument();
+    await user.click(menu.getByRole('menuitem', { name: /^Move to/ }));
     await user.click(await screen.findByRole('menuitem', { name: /Physics/ }));
     expect(await screen.findByTestId('toast')).toHaveTextContent('Moved 2 materials to «Physics»');
     expect(fake.world.materials.find((m) => m.id === 'm-txt')!.folder_id).toBe('phys');
@@ -590,11 +661,11 @@ describe('Selecting several materials in the table (0.3.1 F2/F4/F5)', () => {
     const { user, rowOf, services } = await table();
     await user.click(rowOf('Pasted text: problems').querySelector('[data-sel-box]')!);
     await user.click(rowOf('Cross-entropy explained').querySelector('[data-sel-box]')!);
-    await user.click(within(screen.getByRole('toolbar', { name: '2 selected' })).getByRole('button', { name: /Ask in chat/ }));
+    await user.click((await selectionActions(user, screen.getByRole('toolbar', { name: '2 selected' }))).getByRole('menuitem', { name: /^Ask in chat/ }));
     expect(services.ui.getState().center).toBe('chat');
     const input = await screen.findByTestId('message-input');
     await waitFor(() => expect([...input.querySelectorAll('.kb-token--mention')].map((t) => t.textContent)).toEqual(
-      ['Cross-entropy explained', 'Pasted text: problems'].map((t) => expect.stringContaining(t)),
+      [expect.stringContaining('Cross-entropy explained'), expect.stringContaining('Pasted text: problems')],
     ));
   });
 
@@ -610,7 +681,7 @@ describe('Selecting several materials in the table (0.3.1 F2/F4/F5)', () => {
     await user.keyboard('{Escape}');
   });
 
-  it('⋯ Export .md writes the chosen materials into a folder from the chooser (POST /kb/export/items)', async () => {
+  it('Actions → Export .md writes the chosen materials into a folder from the chooser (POST /kb/export/items)', async () => {
     const user = userEvent.setup();
     const chooseExportFolder = vi.fn(async () => '/Users/me/Documents/Out');
     const { fake } = renderKb({ world: docWorld(), prefs: { section: 'materials' }, bridge: { chooseExportFolder } });
@@ -620,8 +691,7 @@ describe('Selecting several materials in the table (0.3.1 F2/F4/F5)', () => {
     const rowOf = (name: string) => within(grid).getByRole('button', { name }).closest('tr')!;
     await user.click(rowOf('Pasted text: problems').querySelector('[data-sel-box]')!);
     await user.click(rowOf('Cross-entropy explained').querySelector('[data-sel-box]')!);
-    await user.click(within(screen.getByRole('toolbar', { name: '2 selected' })).getByRole('button', { name: 'More actions' }));
-    await user.click(await screen.findByRole('menuitem', { name: /Export \.md/ }));
+    await user.click((await selectionActions(user, screen.getByRole('toolbar', { name: '2 selected' }))).getByRole('menuitem', { name: /Export \.md/ }));
     expect(await screen.findByTestId('toast')).toHaveTextContent('Exported 2 files to «Out»');
     expect(chooseExportFolder).toHaveBeenCalledTimes(1);
     expect(fake.calls.find((c) => c.method === 'POST' && c.path === '/kb/export/items')?.body).toEqual({
@@ -652,5 +722,185 @@ describe('addedNote (N2, Q1 n2 M1): what the Add list says after an add', () => 
     expect(addedNote([{ ...old, videoFailure: 'Private video.' }])).toEqual({ openId: 'a', text: 'The article is already in your library; the video wasn’t added: Private video.' });
     expect(addedNote([a, { ...v, existing: { title: 'V' } }])).toEqual({ openId: 'v', text: 'The article was added; the video is already in your library' });
     expect(addedNote([{ ...a, videoFailure: 'Private video.' }])).toEqual({ openId: 'a', text: 'The article was added; the video wasn’t added: Private video.' });
+  });
+});
+
+describe('DOCX and image materials in AllMaterials and AddMaterialModal', () => {
+  it('filters DOCX under Documents and image under Images, and excludes images from batch Add to wiki', async () => {
+    const user = userEvent.setup();
+    const world = docWorld();
+    const base = world.materials.find((m) => m.id === 'm-txt')!;
+    world.materials.unshift(
+      {
+        ...base,
+        id: 'm-docx',
+        title: 'KV Cache Notes',
+        kind: 'docx',
+        status: 'ready',
+        wiki: materialWiki('not_in_wiki'),
+        wiki_state: 'not_in_wiki',
+      },
+      {
+        ...base,
+        id: 'm-img',
+        title: 'Attention Diagram',
+        kind: 'image',
+        status: 'ready',
+        fragment_count: 0,
+        fragments: [],
+        wiki: materialWiki('not_in_wiki'),
+        wiki_state: 'not_in_wiki',
+      },
+    );
+    renderKb({ world, prefs: { section: 'materials' } });
+    await waitFor(() => expect(screen.getByTestId('add-material')).not.toHaveAttribute('aria-disabled'));
+    await user.click(screen.getByTestId('all-materials'));
+    const center = await screen.findByRole('region', { name: 'All materials' });
+    const table = await within(center).findByRole('grid');
+
+    expect(within(table).getByRole('img', { name: 'DOCX' })).toBeInTheDocument();
+    expect(within(table).getByRole('img', { name: 'Image' })).toBeInTheDocument();
+
+    // Documents filter includes DOCX and preserves PDF
+    await user.click(within(center).getByRole('radio', { name: 'Documents' }));
+    expect(within(center).getByRole('button', { name: 'KV Cache Notes' })).toBeInTheDocument();
+    expect(within(center).getByRole('button', { name: /Textbook/ })).toBeInTheDocument();
+    expect(within(center).queryByRole('button', { name: 'Attention Diagram' })).not.toBeInTheDocument();
+
+    // Images filter shows only image materials
+    await user.click(within(center).getByRole('radio', { name: 'Images' }));
+    expect(within(center).getByRole('button', { name: 'Attention Diagram' })).toBeInTheDocument();
+    expect(within(center).queryByRole('button', { name: 'KV Cache Notes' })).not.toBeInTheDocument();
+
+    // Cards layout also renders image and DOCX labels truthfully
+    await user.click(within(center).getByRole('radio', { name: 'All' }));
+    await user.click(within(center).getByRole('radio', { name: 'Cards' }));
+    const cards = within(center).getByRole('grid', { name: 'Materials' });
+    expect(within(cards).getByRole('img', { name: 'DOCX' })).toBeInTheDocument();
+    expect(within(cards).getByRole('img', { name: 'Image' })).toBeInTheDocument();
+
+    // Selecting both DOCX and image only counts DOCX for batch Add to wiki
+    await user.click(within(center).getByRole('radio', { name: 'Table' }));
+    const docxRow = within(center).getByRole('button', { name: 'KV Cache Notes' }).closest('tr')!;
+    const imgRow = within(center).getByRole('button', { name: 'Attention Diagram' }).closest('tr')!;
+    await user.click(docxRow.querySelector('[data-sel-box]')!);
+    await user.click(imgRow.querySelector('[data-sel-box]')!);
+    const bar = within(center).getByRole('toolbar', { name: '2 selected' });
+    expect((await selectionActions(user, bar)).getByRole('menuitem', { name: /^Add to wiki · 1/ })).toBeInTheDocument();
+  });
+
+  it('shows image icon for queued images and pdf icon for DOCX in AddMaterialModal', async () => {
+    const user = userEvent.setup();
+    const chooseMaterialFiles = vi.fn(async () => [
+      { path: '/tmp/notes.docx', name: 'notes.docx', size: 2048 },
+      { path: '/tmp/photo.heic', name: 'photo.heic', size: 4096 },
+    ]);
+    renderKb({ world: docWorld(), prefs: { section: 'materials' }, bridge: { chooseMaterialFiles } });
+    await waitFor(() => expect(screen.getByTestId('add-material')).not.toHaveAttribute('aria-disabled'));
+    await user.click(screen.getByTestId('add-material'));
+    const modal = await screen.findByRole('dialog', { name: 'Add material' });
+    await user.click(within(modal).getByRole('button', { name: 'choose on the computer' }));
+    const queue = await within(modal).findByRole('list', { name: 'To add' });
+    const rows = within(queue).getAllByRole('listitem');
+    expect(rows[0]!.querySelector('[data-icon]')?.getAttribute('data-icon')).toBe('pdf');
+    expect(rows[1]!.querySelector('[data-icon]')?.getAttribute('data-icon')).toBe('image');
+  });
+
+  it('uses nativeIntake selection tokens in AddMaterialModal, surfaces changed-file reselection errors, and replaces stale tokens on fresh selection', async () => {
+    const user = userEvent.setup();
+    const shaV1 = 'a'.repeat(64);
+    const shaV2 = 'b'.repeat(64);
+    let pickCount = 0;
+    const chooseMaterialFiles = vi.fn(async () => {
+      pickCount += 1;
+      const isFresh = pickCount > 1;
+      return {
+        accepted: [{
+          selectionId: isFresh ? 'sel-fresh' : 'sel-stale',
+          path: '/tmp/notes.docx',
+          name: 'notes.docx',
+          size: 2048,
+          sha256: isFresh ? shaV2 : shaV1,
+          ext: 'docx',
+          formatId: 'docx',
+          category: 'docx' as const,
+          route: 'document' as const,
+          mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          source: 'picker' as const,
+          nativePreviewable: false,
+        }],
+        rejected: [],
+      };
+    });
+    const importSelection = vi.fn(async (req: { selectionId: string; folderId: string }) => {
+      if (req.selectionId === 'sel-stale') {
+        return {
+          ok: false as const,
+          status: 422,
+          code: 'file_changed',
+          detail: 'The selected file changed after it was chosen. Choose the file again to preview or add it.',
+        };
+      }
+      return {
+        ok: true as const,
+        status: 201,
+        data: {
+          material: {
+            id: 'mat-fresh',
+            title: 'notes',
+            kind: 'docx',
+            status: 'ready',
+            folder_id: req.folderId,
+            languages: [],
+            fragment_count: 1,
+            created_at: '2026-11-19T00:00:00Z',
+            wiki_state: 'not_in_wiki',
+          },
+          excluded_count: 0,
+          hidden_count: 0,
+          failure_reason: null,
+          video: null,
+          video_failure_reason: null,
+          already_in_library: false,
+        },
+      };
+    });
+
+    renderKb({
+      world: docWorld(),
+      prefs: { section: 'materials' },
+      bridge: {
+        nativeIntake: {
+          chooseMaterialFiles,
+          droppedMaterialFiles: vi.fn(async () => ({ accepted: [], rejected: [] })),
+          validateClipboardImage: vi.fn(async () => ({ ok: false as const, reason: 'unused' })),
+          importSelection,
+          imagePreview: vi.fn(async () => ({ ok: false as const, status: 403, detail: 'unused' })),
+        },
+      },
+    });
+
+    await waitFor(() => expect(screen.getByTestId('add-material')).not.toHaveAttribute('aria-disabled'));
+    await user.click(screen.getByTestId('add-material'));
+    const modal = await screen.findByRole('dialog', { name: 'Add material' });
+    await user.click(within(modal).getByRole('button', { name: 'choose on the computer' }));
+    await within(modal).findByText('notes.docx');
+
+    // First submit with stale token shows clear changed-file message asking for reselection
+    await user.click(within(modal).getByRole('button', { name: 'Add' }));
+    expect(await within(modal).findByText('The selected file changed after it was chosen. Choose the file again to preview or add it.')).toBeInTheDocument();
+    expect(importSelection).toHaveBeenLastCalledWith(expect.objectContaining({ selectionId: 'sel-stale' }));
+
+    // Retrying without reselecting still uses the old token and stays rejected (never silently refreshed)
+    await user.click(within(modal).getByRole('button', { name: 'Add' }));
+    expect(importSelection).toHaveBeenCalledTimes(2);
+    expect(importSelection).toHaveBeenLastCalledWith(expect.objectContaining({ selectionId: 'sel-stale' }));
+
+    // Deliberate fresh selection replaces the stale token, clears the alert, and imports cleanly
+    await user.click(within(modal).getByRole('button', { name: 'choose on the computer' }));
+    await waitFor(() => expect(within(modal).queryByText(/changed after it was chosen/)).not.toBeInTheDocument());
+    await user.click(within(modal).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add material' })).not.toBeInTheDocument());
+    expect(importSelection).toHaveBeenLastCalledWith(expect.objectContaining({ selectionId: 'sel-fresh' }));
   });
 });

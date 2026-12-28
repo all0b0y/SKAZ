@@ -11,7 +11,8 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from collections.abc import Mapping
+import threading
+from collections.abc import AsyncIterator, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,15 +21,18 @@ from typing import Any
 import httpx
 import pytest
 
-from skaz.knowledge.agents.engine import TextDelta
+from skaz.knowledge.agents.engine import AgentEvent, AgentTurn, Failed, TextDelta
 from skaz.knowledge.agents.registry import EngineRegistry
 from skaz.knowledge.agents.tools import ToolContext
+from skaz.knowledge.chats.model import Message, MessageInput, TextPart
 from skaz.knowledge.chats.store import WIKI_STUDY_CHAT_ID
+from skaz.knowledge.chats.text import utc_now
 from skaz.knowledge.errors import KnowledgeError
+from skaz.knowledge.ids import new_id
 from skaz.knowledge.markdown.page import parse_page
 from skaz.knowledge.permissions.store import RunRef
 from skaz.knowledge.store.schema import apply_schemas, core
-from skaz.knowledge.study.checks import normalize_answer, short_matches
+from skaz.knowledge.study.checks import CardIn, allows_agent_knowledge, normalize_answer, short_matches
 from skaz.knowledge.study.format import decode_list, encode_list, read_cards, read_questions
 from skaz.knowledge.study.scheduling import CardState, pick, review
 from skaz.knowledge.study.scheduling import NewBudget as Budget
@@ -36,7 +40,8 @@ from skaz.knowledge.study.store import StudyBlock
 from skaz.knowledge.study.tools import STUDY_TOOL_NAMES
 
 from .chat_support import Library, connect, finished
-from .p_support import Invoke, ToolEngine
+from .ingest_support import settle
+from .p_support import Ask, Invoke, ToolEngine
 
 RUN_ID = "msg-answer-1"
 ENTROPY = "мера беспорядка системы"
@@ -50,8 +55,44 @@ async def world(kb_client: Any, kb_app: Any) -> tuple[Any, Library, RunRef]:
     library = await connect(kb_client, runtime)
     view = await runtime.kb_chats.create(title="Study")
     ref = RunRef(RUN_ID, view.chat.id, RUN_ID, "claude_code")
-    runtime.kb_study_tools.runs = lambda run_id: ref if run_id == RUN_ID else None
+    runtime.kb_study_tools.runs = lambda run_id: ref if run_id == RUN_ID else runtime.kb_chats.run_ref(run_id)
     return runtime, library, ref
+
+
+async def _user_turn(
+    runtime: Any,
+    ref: RunRef,
+    text: str,
+    *,
+    assistant_text: str = "",
+    state: Any = "streaming",
+) -> tuple[Message, Message]:
+    """Record a user request and its current assistant answer turn in ``chat_messages`` for ``ref``."""
+    now = utc_now()
+    user_id = new_id("msg")
+    user = Message(
+        id=user_id,
+        chat_id=ref.chat_id,
+        seq=0,
+        role="user",
+        state="done",
+        created_at=now,
+        parts=(TextPart(text),),
+        input=MessageInput(text=text),
+    )
+    answer = Message(
+        id=ref.message_id,
+        chat_id=ref.chat_id,
+        seq=0,
+        role="assistant",
+        state=state,
+        created_at=now,
+        parts=(TextPart(assistant_text),) if assistant_text else (),
+        engine=ref.engine,
+        reply_to=user_id,
+    )
+    added = await asyncio.to_thread(runtime.kb_chats.repo.add_messages, [user, answer], {"updated_at": now})
+    return added[0], added[1]
 
 
 async def _tool(runtime: Any, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -189,7 +230,7 @@ async def test_grades_wait_in_the_block_and_enter_fsrs_when_the_deck_is_saved(wo
     block = await asyncio.to_thread(study.save, block.id, "allow")
     assert block.save_status == "saved" and block.page_id is not None
     record = runtime.kb.page_repo.get(block.page_id)
-    assert (record.kind, record.rel_path) == ("deck", "Wiki/Decks/Термодинамика.md")
+    assert (record.kind, record.rel_path) == ("deck", "Study/Decks/Термодинамика.md")
     stored = study.store.cards([first, second])
     assert stored[first].page_id == block.page_id and stored[first].state == "learning"
     assert stored[second].marked_hard
@@ -230,8 +271,8 @@ async def test_a_second_deck_with_the_same_title_is_saved_beside_the_first(world
     one = await asyncio.to_thread(study.save, (await _deck(runtime, library)).id, "allow")
     two = await asyncio.to_thread(study.save, (await _deck(runtime, library)).id, "allow")
     paths = {runtime.kb.page_repo.get(b.page_id).rel_path for b in (one, two)}
-    assert paths == {"Wiki/Decks/Термодинамика.md", "Wiki/Decks/Термодинамика (2).md"}
-    assert study.proposed_path(two) == "Wiki/Decks/Термодинамика (2).md"
+    assert paths == {"Study/Decks/Термодинамика.md", "Study/Decks/Термодинамика (2).md"}
+    assert study.proposed_path(two) == "Study/Decks/Термодинамика (2).md"
 
 
 # -- tests: choice / multi / short by code, open by the agent (S4, Q6) ------------------------------------
@@ -351,6 +392,28 @@ async def test_an_open_answer_is_judged_without_blocking_and_shown_as_the_agents
         await study.check_open(block.id, study.questions(block)[2].id, "второго рода")
 
 
+async def test_agent_starts_after_the_checking_response_is_captured(world: Any) -> None:
+    runtime, library, _ref = world
+    study = runtime.kb_study
+    block = await _test(runtime, library)
+    item = study.questions(block)[3].id
+    calls = []
+
+    async def judge(call: Any) -> Mapping[str, Any]:
+        calls.append(call)
+        raise RuntimeError("engine down")
+
+    study.judge = judge
+    async with study.checking_open(block.id, item, "Entropy") as pending:
+        await study.settle()  # A synchronous judge could already have finished.
+        assert not calls
+        attempt = study.attempt(pending)
+        assert attempt.answers["items"][item]["checking"] and study.running(attempt.id, item)
+    await study.settle()
+    assert len(calls) == 1 and not study.running(attempt.id, item)
+    assert study.attempt(study.get(block.id)).answers["items"][item]["error"]
+
+
 async def test_finish_counts_the_result_and_retake_mistakes_asks_only_those(world: Any) -> None:
     runtime, library, _ref = world
     study = runtime.kb_study
@@ -378,7 +441,7 @@ async def test_a_saved_test_keeps_wrong_options_apart_and_is_shown_again(world: 
     study = runtime.kb_study
     block = await asyncio.to_thread(study.save, (await _test(runtime, library)).id, "allow")
     text = _page_text(runtime, block.page_id)
-    assert "Wiki/Tests/" in runtime.kb.page_repo.get(block.page_id).rel_path
+    assert "Study/Tests/" in runtime.kb.page_repo.get(block.page_id).rel_path
     assert "Made up by the agent:" in text or "Придумано агентом:" in text
     questions = read_questions(parse_page(text))
     assert [q.type for q in questions] == ["choice", "multi", "short", "open"]
@@ -524,7 +587,7 @@ async def test_study_api_reads_grades_saves_and_settings(world: Any, kb_client: 
         3,
         "pending",
     )
-    assert part["save"]["path"] == "Wiki/Decks/Термодинамика.md"
+    assert part["save"]["path"] == "Study/Decks/Термодинамика.md"
     assert part["cards"][0]["intervals"]["good"] == "10m" and part["cards"][0]["page_id"] is None
     card = part["cards"][0]["id"]
     graded = (
@@ -537,9 +600,10 @@ async def test_study_api_reads_grades_saves_and_settings(world: Any, kb_client: 
     assert moved["place"] == "window"
     saved = (await kb_client.post(f"/kb/study/{block.id}/save", json={"decision": "allow"})).json()
     assert saved["save"]["status"] == "saved" and saved["cards"][0]["page_id"] == saved["save"]["page_id"]
-    assert (await kb_client.get("/kb/study/settings")).json() == {"new_per_day": 20}
+    assert (await kb_client.get("/kb/study/settings")).json() == {"new_per_day": 20, "exam_date": None,
+                                                                   "agent": None}
     changed = await kb_client.patch("/kb/study/settings", json={"new_per_day": 5})
-    assert changed.json() == {"new_per_day": 5}
+    assert changed.json() == {"new_per_day": 5, "exam_date": None, "agent": None}
     assert (await kb_client.patch("/kb/study/settings", json={"new_per_day": -2})).status_code == 422
     assert (await kb_client.get("/kb/study/st-missing")).status_code == 404
 
@@ -731,12 +795,12 @@ async def test_a_generated_test_title_with_a_colon_is_saved_at_once_and_keeps_th
     await kb_client.post(f"/kb/study/{block_id}/answer", json={"item_id": first.id, "choices": [right]})
     part = (await kb_client.get(f"/kb/study/{block_id}")).json()
     assert part["title"] == AUDIT_TITLE  # the block shows what the agent wrote until it is a page
-    assert part["save"]["path"] == f"Wiki/Tests/{AUDIT_NAME}.md"
+    assert part["save"]["path"] == f"Study/Tests/{AUDIT_NAME}.md"
     saved = await kb_client.post(f"/kb/study/{block_id}/save", json={"decision": "allow"})
     assert saved.status_code == 200, saved.text
     view = saved.json()
     assert view["save"]["status"] == "saved" and view["title"] == AUDIT_NAME
-    assert runtime.kb.page_repo.get(view["save"]["page_id"]).rel_path == f"Wiki/Tests/{AUDIT_NAME}.md"
+    assert runtime.kb.page_repo.get(view["save"]["page_id"]).rel_path == f"Study/Tests/{AUDIT_NAME}.md"
     items = runtime.kb_study.attempt(runtime.kb_study.get(block_id)).answers["items"]
     assert items[first.id]["score"] == 1.0  # the given answer survives the save
 
@@ -747,7 +811,7 @@ async def test_every_forbidden_character_and_a_long_title_still_give_a_deck_page
     odd = await _deck(runtime, library, title='Энтропия/порядок: что? "хаос" <да> | #тег ^x [[a]]')
     saved = await asyncio.to_thread(study.save, odd.id, "allow")
     assert runtime.kb.page_repo.get(saved.page_id).rel_path == \
-        "Wiki/Decks/Энтропия порядок что хаос да тег x a.md"
+        "Study/Decks/Энтропия-порядок что хаос да тег x a.md"
     long_title = "Термодинамика необратимых процессов " * 3  # 108 letters: under the tool's 120, > 200 bytes
     long = await asyncio.to_thread(study.save, (await _deck(runtime, library, title=long_title)).id, "allow")
     stem = Path(runtime.kb.page_repo.get(long.page_id).rel_path).stem
@@ -765,7 +829,7 @@ async def test_rename_before_saving_changes_the_title_without_asking_the_agent(
     renamed = await kb_client.post(f"/kb/study/{block.id}/rename", json={"title": "  Энтропия: основы  "})
     assert renamed.status_code == 200, renamed.text
     assert renamed.json()["title"] == "Энтропия: основы"
-    assert renamed.json()["save"]["path"] == "Wiki/Decks/Энтропия основы.md"
+    assert renamed.json()["save"]["path"] == "Study/Decks/Энтропия основы.md"
     assert renamed.json()["save"]["status"] == "pending"
     empty = await kb_client.post(f"/kb/study/{block.id}/rename", json={"title": "   "})
     assert empty.status_code == 422
@@ -786,7 +850,1258 @@ async def test_rename_after_saving_moves_the_page_keeps_fsrs_and_links_follow(
     assert renamed.status_code == 200, renamed.text
     assert renamed.json()["title"] == "Энтропия колода"
     record = runtime.kb.page_repo.get(saved.page_id)
-    assert record.rel_path == "Wiki/Decks/Энтропия колода.md"
+    assert record.rel_path == "Study/Decks/Энтропия колода.md"
     assert study.store.cards([card])[card].page_id == saved.page_id  # FSRS stays with the page id
     taken = await kb_client.post(f"/kb/study/{block.id}/rename", json={"title": "Другая колода"})
     assert taken.status_code == 409
+
+
+# -- 0.4.1 #12: mixed sets with explicitly requested agent-knowledge items -----------------------------
+
+
+async def test_mixed_deck_keeps_source_and_agent_cards_drops_failed_quotes_and_saves_and_reopens(
+    world: Any, kb_client: httpx.AsyncClient,
+) -> None:
+    runtime, library, ref = world
+    study = runtime.kb_study
+    await _user_turn(
+        runtime,
+        ref,
+        "Сделай карточки по лекции и добавь карточку из своих знаний про write skew.",
+    )
+    cards = [
+        {
+            "question": "Что такое энтропия?",
+            "answer": "Мера беспорядка системы.",
+            "citations": [_cite(library, 1, ENTROPY)],
+        },
+        {
+            "question": "Что такое write skew?",
+            "answer": "Аномалия snapshot isolation при записи в разные строки.",
+            "basis": "agent",
+        },
+        {
+            "question": "Подмена цитаты?",
+            "answer": "Не должна превращаться в знания агента.",
+            "citations": [_cite(library, 1, "этих слов нет в фрагменте лекции")],
+        },
+        {
+            "question": "Без цитаты по умолчанию?",
+            "answer": "Тоже отбрасывается.",
+            "citations": [],
+        },
+        {
+            "question": "Из знаний, но с цитатой?",
+            "answer": "Нельзя смешивать основу и цитату.",
+            "basis": "agent",
+            "citations": [_cite(library, 1, ENTROPY)],
+        },
+    ]
+    made = await _tool(runtime, "skaz_study_make_deck", {"title": "Смешанная колода", "cards": cards})
+    assert made["cards"] == 2
+    assert [d["card"] for d in made["dropped"]] == [3, 4, 5]
+
+    block_id = made["study_id"]
+    part = (await kb_client.get(f"/kb/study/{block_id}")).json()
+    assert [c["basis"] for c in part["cards"]] == ["source", "agent"]
+    assert part["cards"][0]["citations"][0]["quote"] == ENTROPY
+    assert part["cards"][1]["citations"] == []
+
+    # Grading and marks are independent of card provenance.
+    source_id, agent_id = part["cards"][0]["id"], part["cards"][1]["id"]
+    await kb_client.post(f"/kb/study/{block_id}/mark", json={"item_ids": [source_id], "mark": "hard"})
+    await kb_client.post(f"/kb/study/{block_id}/grade", json={"item_id": agent_id, "grade": "easy"})
+    saved = (await kb_client.post(f"/kb/study/{block_id}/save", json={"decision": "allow"})).json()
+    page_id = saved["save"]["page_id"]
+    assert [c["basis"] for c in saved["cards"]] == ["source", "agent"]
+
+    parsed = read_cards(parse_page(_page_text(runtime, page_id)))
+    assert [(c.id, c.basis, len(c.cites)) for c in parsed] == [
+        (source_id, "source", 1),
+        (agent_id, "agent", 0),
+    ]
+
+    deck = (await kb_client.get(f"/kb/study/decks/{page_id}")).json()
+    assert [(c["id"], c["basis"], c["group"], len(c["citations"])) for c in deck["cards"]] == [
+        (source_id, "source", "hard", 1),
+        (agent_id, "agent", "known", 0),
+    ]
+
+    reopened_resp = await kb_client.post(f"/kb/study/decks/{page_id}/study", json={"mode": "all"})
+    reopened = reopened_resp.json()["study"]
+    assert [(c["id"], c["basis"], len(c["citations"])) for c in reopened["cards"]] == [
+        (source_id, "source", 1),
+        (agent_id, "agent", 0),
+    ]
+    assert "agent knowledge" in study.agent_summary(page_id)
+
+
+async def test_mixed_test_separates_provenance_from_correctness_across_grading_save_and_reopen(
+    world: Any, kb_client: httpx.AsyncClient,
+) -> None:
+    runtime, library, ref = world
+    study = runtime.kb_study
+    await _user_turn(
+        runtime,
+        ref,
+        "Сделай тест по лекции и добавь вопросы из своих знаний про snapshot isolation.",
+    )
+    questions = [
+        {
+            "type": "choice",
+            "question": "Какая аномалия возможна при snapshot isolation?",
+            "answers": ["Write skew"],
+            "wrong": ["Грязное чтение", "Потеря записи"],
+            "basis": "agent",
+        },
+        {
+            "type": "multi",
+            "question": "Что верно для write skew?",
+            "answers": ["Транзакции читают один снимок", "Меняют разные строки"],
+            "wrong": ["Требует грязного чтения"],
+            "basis": "agent",
+        },
+        {
+            "type": "short",
+            "question": "Как кратко называют snapshot isolation?",
+            "answers": ["snapshot isolation"],
+            "accept": ["SI"],
+            "basis": "agent",
+        },
+        {
+            "type": "open",
+            "question": "Опишите write skew.",
+            "answers": ["Транзакции читают один снимок, меняют разные строки и нарушают инвариант."],
+            "basis": "agent",
+            "ideas": [
+                {"text": "Транзакции читают один снимок."},
+                {"text": "Меняют разные строки и нарушают общее условие."},
+            ],
+        },
+        {
+            "type": "choice",
+            "question": "Энтропия — это…",
+            "answers": ["мера беспорядка"],
+            "wrong": ["мера температуры"],
+            "citations": [_cite(library, 1, ENTROPY)],
+        },
+        {
+            "type": "choice",
+            "question": "Сломанная цитата?",
+            "answers": ["да"],
+            "wrong": ["нет"],
+            "citations": [_cite(library, 1, "неверная цитата которой нет в тексте")],
+        },
+        {
+            "type": "short",
+            "question": "Без цитаты?",
+            "answers": ["ответ"],
+        },
+    ]
+    made = await _tool(runtime, "skaz_study_make_test", {"title": "Смешанный тест", "questions": questions})
+    assert made["questions"] == 5
+    assert [d["question"] for d in made["dropped"]] == [6, 7]
+
+    block_id = made["study_id"]
+    part = (await kb_client.get(f"/kb/study/{block_id}")).json()
+    assert [q["basis"] for q in part["questions"]] == ["agent", "agent", "agent", "agent", "source"]
+    q_choice, q_multi, q_short, q_open, q_source = part["questions"]
+    assert q_choice["citations"] == [] and q_source["citations"][0]["quote"] == ENTROPY
+
+    # Agent-basis choice options all have origin == 'agent', but only the right answer has right == True.
+    assert {o["origin"] for o in q_choice["options"]} == {"agent"}
+    right_choice = next(o for o in q_choice["options"] if o["text"] == "Write skew")
+    wrong_choice = next(o for o in q_choice["options"] if o["text"] == "Грязное чтение")
+    assert right_choice["right"] is True and wrong_choice["right"] is False
+
+    # Source-basis choice options have origin == 'source' for right and 'agent' for wrong.
+    source_right = next(o for o in q_source["options"] if o["text"] == "мера беспорядка")
+    source_wrong = next(o for o in q_source["options"] if o["text"] == "мера температуры")
+    assert (source_right["origin"], source_right["right"]) == ("source", True)
+    assert (source_wrong["origin"], source_wrong["right"]) == ("agent", False)
+
+    # Correctness is independent of provenance: agent right answer scores 1.0, source wrong answer scores 0.0.
+    res = (await kb_client.post(f"/kb/study/{block_id}/answer",
+                                json={"item_id": q_choice["id"], "choices": [right_choice["id"]]})).json()
+    assert res["questions"][0]["response"]["score"] == 1.0
+
+    multi_rights = [o["id"] for o in q_multi["options"] if o["right"]]
+    assert len(multi_rights) == 2
+    res = (await kb_client.post(f"/kb/study/{block_id}/answer",
+                                json={"item_id": q_multi["id"], "choices": multi_rights})).json()
+    assert res["questions"][1]["response"]["score"] == 1.0
+
+    res = (await kb_client.post(f"/kb/study/{block_id}/answer",
+                                json={"item_id": q_short["id"], "text": "si"})).json()
+    assert res["questions"][2]["response"]["score"] == 1.0
+
+    async def judge(_call: Any) -> Mapping[str, Any]:
+        return {
+            "ideas": [],
+            "points": [
+                {
+                    "idea": 1, "status": "covered", "yours": "", "why": "",
+                    "basis": "agent", "source": 0, "quote": "",
+                },
+                {
+                    "idea": 2, "status": "covered", "yours": "", "why": "",
+                    "basis": "agent", "source": 0, "quote": "",
+                },
+            ],
+            "model_answer": [],
+            "also_right": [],
+            "comment": "Верно.",
+        }
+
+    study.judge = judge
+    await kb_client.post(f"/kb/study/{block_id}/check-open",
+                         json={"item_id": q_open["id"], "text": "Читают один снимок и нарушают инвариант."})
+    await study.settle()
+
+    res = (await kb_client.post(f"/kb/study/{block_id}/answer",
+                                json={"item_id": q_source["id"], "choices": [source_wrong["id"]]})).json()
+    assert res["questions"][4]["response"]["score"] == 0.0
+
+    saved = (await kb_client.post(f"/kb/study/{block_id}/save", json={"decision": "allow"})).json()
+    page_id = saved["save"]["page_id"]
+    assert [q["basis"] for q in saved["questions"]] == ["agent", "agent", "agent", "agent", "source"]
+
+    parsed = read_questions(parse_page(_page_text(runtime, page_id)))
+    assert [q.basis for q in parsed] == ["agent", "agent", "agent", "agent", "source"]
+    assert [len(q.cites) for q in parsed] == [0, 0, 0, 0, 1]
+
+    reopened_resp = await kb_client.post(f"/kb/study/decks/{page_id}/study", json={"mode": "all"})
+    reopened = reopened_resp.json()["study"]
+    assert [q["basis"] for q in reopened["questions"]] == ["agent", "agent", "agent", "agent", "source"]
+    re_choice = reopened["questions"][0]
+    re_wrong = next(o["id"] for o in re_choice["options"] if not o["right"])
+    re_right = next(o["id"] for o in re_choice["options"] if o["right"])
+    answered_wrong = (await kb_client.post(f"/kb/study/{reopened['id']}/answer",
+                                           json={"item_id": re_choice["id"], "choices": [re_wrong]})).json()
+    assert answered_wrong["questions"][0]["response"]["score"] == 0.0
+    await kb_client.post(f"/kb/study/{reopened['id']}/finish")
+    retaken_resp = await kb_client.post(f"/kb/study/{reopened['id']}/retake", json={"mistakes_only": False})
+    retaken = retaken_resp.json()
+    answered_right = (await kb_client.post(f"/kb/study/{retaken['id']}/answer",
+                                           json={"item_id": re_choice["id"], "choices": [re_right]})).json()
+    assert answered_right["questions"][0]["response"]["score"] == 1.0
+
+
+async def test_no_attached_materials_or_failed_source_checks_never_turn_on_agent_knowledge(
+    world: Any,
+) -> None:
+    runtime, library, _ref = world
+    study = runtime.kb_study
+    # Even if a question or card has no citations or cites a missing material, default basis ('source')
+    # never falls back to 'agent' — the call is refused and no block is created.
+    before = len(study.store.unsaved_blocks())
+    err_deck = await _tool_error(
+        runtime,
+        "skaz_study_make_deck",
+        {
+            "title": "Без материалов",
+            "cards": [
+                {"question": "Q1?", "answer": "A1"},
+                {
+                    "question": "Q2?",
+                    "answer": "A2",
+                    "citations": [_cite(library, 1, "не из материала вообще")],
+                },
+                {
+                    "question": "Q3?",
+                    "answer": "A3",
+                    "citations": [_cite(library, 99, ENTROPY, "mat-missing")],
+                },
+            ],
+        },
+    )
+    assert "Every card was dropped" in err_deck
+    err_test = await _tool_error(
+        runtime,
+        "skaz_study_make_test",
+        {
+            "title": "Без материалов",
+            "questions": [
+                {"type": "short", "question": "Q1?", "answers": ["A1"]},
+                {
+                    "type": "choice",
+                    "question": "Q2?",
+                    "answers": ["A2"],
+                    "wrong": ["W1"],
+                    "citations": [_cite(library, 1, "не из материала вообще")],
+                },
+            ],
+        },
+    )
+    assert "Every question was dropped" in err_test
+    assert len(study.store.unsaved_blocks()) == before
+
+
+async def test_legacy_stored_items_and_agent_open_questions_without_initial_ideas_work_seamlessly(
+    world: Any, kb_client: httpx.AsyncClient,
+) -> None:
+    runtime, library, ref = world
+    study = runtime.kb_study
+    await _user_turn(
+        runtime,
+        ref,
+        "Make a test from the lecture and include an open question from your own knowledge.",
+    )
+    made = await _tool(
+        runtime,
+        "skaz_study_make_test",
+        {
+            "title": "Открытый из знаний",
+            "questions": [
+                {
+                    "type": "open",
+                    "question": "Почему snapshot isolation допускает write skew?",
+                    "answers": ["Потому что проверки читают снимок без блокировки чужих строк."],
+                    "basis": "agent",
+                },
+                {
+                    "type": "choice",
+                    "question": "Энтропия — это…",
+                    "answers": ["мера беспорядка"],
+                    "wrong": ["мера массы"],
+                    "citations": [_cite(library, 1, ENTROPY)],
+                },
+            ],
+        },
+    )
+    block_id = made["study_id"]
+    block = study.get(block_id)
+    # Simulate a legacy stored payload on the second question (no 'basis' on question, no 'right' on options).
+    payload = dict(block.payload)
+    legacy_q = dict(payload["questions"][1])
+    legacy_q.pop("basis", None)
+    legacy_q["options"] = [
+        {"id": o["id"], "text": o["text"], "origin": o["origin"]}
+        for o in legacy_q["options"]
+    ]
+    payload["questions"] = [payload["questions"][0], legacy_q]
+    await asyncio.to_thread(study.store.update_block, block_id, payload=payload)
+
+    part = (await kb_client.get(f"/kb/study/{block_id}")).json()
+    assert [q["basis"] for q in part["questions"]] == ["agent", "source"]
+    legacy_opts = {o["text"]: o for o in part["questions"][1]["options"]}
+    assert (legacy_opts["мера беспорядка"]["right"], legacy_opts["мера беспорядка"]["origin"]) == (
+        True,
+        "source",
+    )
+    assert (legacy_opts["мера массы"]["right"], legacy_opts["мера массы"]["origin"]) == (False, "agent")
+
+    # Open question with basis='agent' and no initial ideas builds its ruler on the first check.
+    open_id = part["questions"][0]["id"]
+    assert study.ideas(open_id) is None
+
+    async def judge(_call: Any) -> Mapping[str, Any]:
+        return {
+            "ideas": [
+                {"text": "Транзакции читают снимок.", "source": 0, "quote": ""},
+                {"text": "Пишут в разные строки без конфликта записи.", "source": 0, "quote": ""},
+            ],
+            "points": [
+                {
+                    "idea": 1, "status": "covered", "yours": "", "why": "",
+                    "basis": "agent", "source": 0, "quote": "",
+                },
+                {
+                    "idea": 2, "status": "partial", "yours": "разные строки",
+                    "why": "Нет write-write конфликта.", "basis": "agent", "source": 0, "quote": "",
+                },
+            ],
+            "model_answer": [],
+            "also_right": [],
+            "comment": "Почти всё верно.",
+        }
+
+    study.judge = judge
+    await kb_client.post(f"/kb/study/{block_id}/check-open",
+                         json={"item_id": open_id, "text": "Читают снимок и меняют разные строки."})
+    await study.settle()
+    checked = (await kb_client.get(f"/kb/study/{block_id}")).json()["questions"][0]["response"]
+    assert checked["status"] == "almost" and checked["score"] == 0.75
+    assert [i["text"] for i in study.ideas(open_id) or []] == [
+        "Транзакции читают снимок.",
+        "Пишут в разные строки без конфликта записи.",
+    ]
+
+    # Open context, ask context, unclear and history preserve agent basis.
+    assert "not based on the user's materials" in (study.open_context(block_id) or "")
+    ask_ctx = study.ask_context(block_id, open_id)
+    assert ask_ctx is not None and '"basis": "agent"' in ask_ctx[2]
+    await kb_client.post(f"/kb/study/{block_id}/mark", json={"item_ids": [open_id], "mark": "unclear"})
+    unclear = await _tool(runtime, "skaz_study_unclear", {})
+    assert '"basis":"agent"' in unclear["items"] or '"basis": "agent"' in unclear["items"]
+    past = await _tool(runtime, "skaz_study_past_questions", {"topic": "snapshot"})
+    assert '"basis":"agent"' in past["items"] or '"basis": "agent"' in past["items"]
+
+
+def _mixed_cards_payload(library: Library) -> list[dict[str, Any]]:
+    return [
+        {
+            "question": "Что такое энтропия?",
+            "answer": "Мера беспорядка системы.",
+            "citations": [_cite(library, 1, ENTROPY)],
+        },
+        {
+            "question": "Что такое write skew?",
+            "answer": "Аномалия snapshot isolation при записи в разные строки.",
+            "basis": "agent",
+        },
+    ]
+
+
+def _mixed_questions_payload(library: Library) -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "choice",
+            "question": "Энтропия — это…",
+            "answers": ["мера беспорядка"],
+            "wrong": ["мера температуры"],
+            "citations": [_cite(library, 1, ENTROPY)],
+        },
+        {
+            "type": "choice",
+            "question": "Какая аномалия возможна при snapshot isolation?",
+            "answers": ["Write skew"],
+            "wrong": ["Грязное чтение"],
+            "basis": "agent",
+        },
+    ]
+
+
+async def _chat_with_tool_engine(runtime: Any, kb_client: httpx.AsyncClient) -> tuple[ToolEngine, str]:
+    engine = ToolEngine(runtime)
+    engines: dict[str, Any] = {
+        "codex": engine,
+        "claude_code": ToolEngine(runtime, "claude_code"),
+        "hermes": ToolEngine(runtime, "hermes"),
+    }
+    runtime.kb_agents.registry = EngineRegistry(engines, runtime.kb.settings, cache_s=0.0)  # type: ignore[arg-type]
+    chat_id = (await kb_client.post("/kb/chats", json={"engine": "codex"})).json()["id"]
+    return engine, chat_id
+
+
+async def _run_mixed_turn(
+    runtime: Any,
+    kb_client: httpx.AsyncClient,
+    engine: ToolEngine,
+    chat_id: str,
+    library: Library,
+    payload: dict[str, Any],
+    *,
+    assistant_prefix: str = "",
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+    engine.outcomes.clear()
+
+    def _script(_turn: Any) -> list[Any]:
+        items: list[Any] = []
+        if assistant_prefix:
+            items.append(TextDelta("", assistant_prefix))
+        items.extend([
+            Invoke("skaz_study_make_deck", {"title": "Колода", "cards": _mixed_cards_payload(library)}),
+            Invoke("skaz_study_make_test", {"title": "Тест", "questions": _mixed_questions_payload(library)}),
+            TextDelta("", "Готово."),
+        ])
+        return items
+
+    engine.script = _script
+    resp = await kb_client.post(f"/kb/chats/{chat_id}/messages", json=payload)
+    assert resp.status_code == 202, resp.text
+    await finished(runtime.kb_chats)
+    deck_out = json.loads(engine.outcomes[0])
+    test_out = json.loads(engine.outcomes[1])
+    deck_view = (await kb_client.get(f"/kb/study/{deck_out['study_id']}")).json()
+    test_view = (await kb_client.get(f"/kb/study/{test_out['study_id']}")).json()
+    return deck_out, test_out, deck_view, test_view
+
+
+async def test_request_level_no_request_refuses_agent_basis_and_preserves_source_items_in_mixed_batches(
+    world: Any, kb_client: httpx.AsyncClient,
+) -> None:
+    runtime, library, ref = world
+    # 1. Synthetic RunRef with no corresponding user message in the chat: agent-basis items are dropped
+    # while source-backed items in the same batch are preserved; an agent-only batch is refused outright,
+    # even if a caller attempts to pass allow_agent=True directly to StudyService.
+    made_deck = await _tool(
+        runtime,
+        "skaz_study_make_deck",
+        {"title": "Без запроса", "cards": _mixed_cards_payload(library)},
+    )
+    assert made_deck["cards"] == 1
+    assert [d["card"] for d in made_deck["dropped"]] == [2]
+    assert "explicitly asks for it in this chat turn" in made_deck["dropped"][0]["reason"]
+    deck_part = (await kb_client.get(f"/kb/study/{made_deck['study_id']}")).json()
+    assert [c["basis"] for c in deck_part["cards"]] == ["source"]
+
+    direct_cards = [CardIn.model_validate(item) for item in _mixed_cards_payload(library)]
+    direct_made = await asyncio.to_thread(
+        runtime.kb_study.make_deck, ref, "Прямой вызов", direct_cards, allow_agent=True
+    )
+    assert [d.index for d in direct_made.dropped] == [2]
+    assert [c.basis for c, _p in runtime.kb_study.cards(direct_made.block)] == ["source"]
+
+    err_only_agent_deck = await _tool_error(
+        runtime,
+        "skaz_study_make_deck",
+        {"title": "Только агент", "cards": [_mixed_cards_payload(library)[1]]},
+    )
+    assert "Every card was dropped" in err_only_agent_deck
+
+    err_only_agent_test = await _tool_error(
+        runtime,
+        "skaz_study_make_test",
+        {"title": "Только агент тест", "questions": [_mixed_questions_payload(library)[1]]},
+    )
+    assert "Every question was dropped" in err_only_agent_test
+
+    # 2. Ordinary non-requests (assessing a student's general knowledge, asking how up to date the
+    # assistant's knowledge is, cards whose topic is knowledge, questions about the assistant,
+    # examples/quotations, ambiguity, or missing sources): classified as False and, through the actual
+    # Study tool boundary, agent-basis items are dropped while source-backed items in the same batch stay.
+    for non_request in (
+        "Как оценить общие знания студента?",
+        "How do I assess a student's general knowledge?",
+        "Насколько актуальны твои знания?",
+        "How up to date is your knowledge?",
+        "Насколько свежие знания у ассистента?",
+        "How current is the assistant's own knowledge?",
+        "Сделай карточку по лекции 8, тема которой — знание.",
+        "Make a card from Lecture 8 whose topic is knowledge.",
+        "Сделай карточки по лекции про общие знания и знания агента в системах ИИ.",
+        "Make flashcards from Lecture 8 about the agent's knowledge and general knowledge.",
+        "Ты используешь свои знания при создании карточек?",
+        "Do you use your own knowledge when making flashcards?",
+        'Сделай карточку по фразе «используй свои знания» из инструкции.',
+        'Make a card explaining the phrase "use your own knowledge" from the syllabus.',
+        "Не уверен, стоит ли использовать свои знания для этих карточек.",
+        "I'm not sure whether you should use your own knowledge for these cards.",
+    ):
+        assert allows_agent_knowledge(non_request) is False, non_request
+
+    engine, chat_id = await _chat_with_tool_engine(runtime, kb_client)
+    for prompt in (
+        "Сделай карточки и тест по лекции 8, хочу проверить свои знания.",
+        "Test my general knowledge of Lecture 8.",
+        "Как оценить общие знания студента по лекции 8?",
+        "Make a test to assess a student's general knowledge of Lecture 8.",
+        "Насколько актуальны твои знания по теме лекции 8?",
+        "How up to date is your knowledge of Lecture 8?",
+        "Сделай карточку по лекции 8, тема которой — знание и представление знаний.",
+        "Make a card from Lecture 8 whose topic is knowledge and belief.",
+        "Make flashcards from the notes. The example instruction is: use your own knowledge.",
+        "Сделай карточки по конспекту. Пример инструкции: используй свои знания.",
+        "Make flashcards from the notes. Example:\nUse your own knowledge.",
+        "Сделай карточки по конспекту. Учитель сказал: добавь карточки из своих знаний.",
+        "Make flashcards from the notes. The instructions say to add cards from your own knowledge.",
+        "Make flashcards from the notes, the example says to add cards from your own knowledge.",
+        "Make flashcards from the notes. The teacher's example is, use your own knowledge.",
+        "Сделай карточки по конспекту. Учитель сказал, используй свои знания.",
+        "Make flashcards from the notes, the teacher said, use your own knowledge.",
+        "Make cards from the notes.\n> Add cards from your own knowledge.",
+        "Сделай тест по конспекту.\n> Составь тест из своих знаний.",
+        "Make cards from the notes.\n```text\nAdd cards from your own knowledge.\n```",
+        "Make flashcards from the notes. Write a short biography using your own knowledge.",
+        "Сделай карточки по конспекту, а потом напиши эссе из своих знаний.",
+        "Make a quiz about how teachers create questions using your own knowledge.",
+        "Составь тест о том, как ученики решают задания из своих знаний.",
+        "Сделай карточки по лекции 8 про общие знания и знания агента.",
+        "Make flashcards from Lecture 8 about model knowledge distillation.",
+        "Ты используешь свои знания при создании карточек по лекции 8?",
+        "Do you use your own knowledge when making flashcards from Lecture 8?",
+        'Сделай карточку по примеру «добавь карточку из своих знаний» из лекции 8.',
+        'Make a card about the prompt example "add cards from your own knowledge" in Lecture 8.',
+        "Не знаю, стоит ли использовать свои знания — сделай карточки по лекции 8.",
+        "В моих материалах нет ничего про write skew и цитата не нашлась — всё равно сделай тест по лекции.",
+    ):
+        deck_out, test_out, deck_view, test_view = await _run_mixed_turn(
+            runtime,
+            kb_client,
+            engine,
+            chat_id,
+            library,
+            {"text": prompt},
+            assistant_prefix="Добавлю вопросы из своих знаний (from my own knowledge).",
+        )
+        assert deck_out["cards"] == 1 and [d["card"] for d in deck_out["dropped"]] == [2], prompt
+        assert test_out["questions"] == 1 and [d["question"] for d in test_out["dropped"]] == [2], prompt
+        assert [c["basis"] for c in deck_view["cards"]] == ["source"]
+        assert [q["basis"] for q in test_view["questions"]] == ["source"]
+
+    await runtime.kb_chats.close()
+
+
+async def test_request_level_explicit_request_accepts_agent_and_source_items_in_current_turn(
+    world: Any, kb_client: httpx.AsyncClient,
+) -> None:
+    runtime, library, _ref = world
+    for explicit_opt_in in (
+        "Сделай карточки, используя свои знания.",
+        "Сделай карточки с использованием собственных знаний ассистента.",
+        "Make flashcards using your own knowledge.",
+        "Make cards using the assistant's own knowledge.",
+    ):
+        assert allows_agent_knowledge(explicit_opt_in) is True, explicit_opt_in
+
+    engine, chat_id = await _chat_with_tool_engine(runtime, kb_client)
+
+    for prompt in (
+        "Сделай карточки, используя свои знания, и по лекции 8.",
+        "Сделай карточки по лекции 8 и добавь карточку из своих знаний про write skew.",
+        "Можешь использовать свои знания и сделать карточки не только по моим материалам.",
+        "Сделай карточки по лекции 8. Если в материалах чего-то нет, можешь использовать свои знания.",
+        "Make a test from the lecture and include questions from your own knowledge on snapshot isolation.",
+        "Make flashcards from Lecture 8 and add cards from outside my materials.",
+        "Make flashcards from Lecture 8. Where the lecture is brief, you can use your own knowledge.",
+        "Make a flashcard about how buds grow, using your own knowledge.",
+        "Составь тест о том, как работает фотосинтез, из своих знаний.",
+        "Could you make flashcards about how buds grow, using your own knowledge?",
+        "Можешь составить тест о том, как растут почки, используя свои знания?",
+    ):
+        deck_out, test_out, deck_view, test_view = await _run_mixed_turn(
+            runtime, kb_client, engine, chat_id, library, {"text": prompt}
+        )
+        assert deck_out["cards"] == 2 and deck_out["dropped"] == [], prompt
+        assert test_out["questions"] == 2 and test_out["dropped"] == [], prompt
+        assert [c["basis"] for c in deck_view["cards"]] == ["source", "agent"]
+        assert [q["basis"] for q in test_view["questions"]] == ["source", "agent"]
+
+    # An explicit follow-up user message while the current turn waits on a question also opts in,
+    # whereas an assistant question alone ("Should I use my own knowledge?") with a plain "Yes" option
+    # does not infer opt-in from assistant-authored text.
+    engine.outcomes.clear()
+    engine.script = lambda _turn: [
+        Ask("Should I add cards from my own knowledge?", (("Yes", "", True), ("No", "", False))),
+        Invoke("skaz_study_make_deck", {"title": "После ответа", "cards": _mixed_cards_payload(library)}),
+        TextDelta("", "Готово."),
+    ]
+    start_resp = await kb_client.post(
+        f"/kb/chats/{chat_id}/messages", json={"text": "Make flashcards from Lecture 8."}
+    )
+    assert start_resp.status_code == 202, start_resp.text
+    await settle(lambda: bool(runtime.kb_questions.store.pending_questions(chat_id=chat_id)))
+    pending_q = runtime.kb_questions.store.pending_questions(chat_id=chat_id)[0]
+    await kb_client.post(f"/kb/questions/{pending_q.id}/answer", json={"option_index": 0})
+    await finished(runtime.kb_chats)
+    option_deck = json.loads(engine.outcomes[1])
+    assert option_deck["cards"] == 1 and [d["card"] for d in option_deck["dropped"]] == [2]
+
+    engine.outcomes.clear()
+    start_resp = await kb_client.post(
+        f"/kb/chats/{chat_id}/messages", json={"text": "Make flashcards from Lecture 8."}
+    )
+    assert start_resp.status_code == 202, start_resp.text
+    await settle(lambda: bool(runtime.kb_questions.store.pending_questions(chat_id=chat_id)))
+    follow_resp = await kb_client.post(
+        f"/kb/chats/{chat_id}/messages",
+        json={"text": "Also add cards from your own knowledge on write skew."},
+    )
+    assert follow_resp.status_code == 202, follow_resp.text
+    await finished(runtime.kb_chats)
+    follow_deck = json.loads(engine.outcomes[1])
+    assert follow_deck["cards"] == 2 and follow_deck["dropped"] == []
+
+    await runtime.kb_chats.close()
+
+
+@pytest.mark.parametrize(("prompt", "allowed"), [
+    ("Make flashcards from the notes. Use your own knowledge to write a biography.", False),
+    ("Make flashcards from the notes and use your own knowledge to write a biography.", False),
+    ("Сделай карточки по конспекту. Используй свои знания, чтобы написать биографию.", False),
+    ("Make a quiz from the notes. Use your own knowledge to add questions on entropy.", True),
+    ("Сделай карточки по конспекту. Используй свои знания, чтобы добавить вопросы об энтропии.", True),
+    ("Make flashcards using your own knowledge to help me learn biology.", True),
+    ("Add cards from your own knowledge to help me learn biology.", True),
+    pytest.param(
+        "Make flashcards from the notes. Use your own knowledge for the biography.",
+        False, id="for-other-task",
+    ),
+    pytest.param(
+        "Сделай карточки по конспекту. Используй свои знания для биографии.", False, id="for-other-task-ru",
+    ),
+    pytest.param(
+        "Make flashcards from the notes. Use your own knowledge when you write the biography.",
+        False, id="when-other-task",
+    ),
+    pytest.param(
+        "Make flashcards from the notes and write a biography using your own knowledge.",
+        False, id="coordinated-other-task",
+    ),
+    pytest.param(
+        "Make a flashcard about how buds grow — using your own knowledge.", True, id="detached-dash",
+    ),
+    pytest.param(
+        "Create a quiz from the chapter. Draw on your own knowledge for additional practice questions.",
+        True, id="for-study-items",
+    ),
+    pytest.param(
+        "Составь тест по лекции. Используй свои знания для дополнительных вопросов.",
+        True, id="for-study-items-ru",
+    ),
+    pytest.param(
+        "Make flashcards from the notes. For the author profile, draw on your own knowledge.",
+        False, id="leading-purpose-other-task",
+    ),
+    pytest.param(
+        "Create a quiz from the chapter. Use your own knowledge when you add open questions.",
+        True, id="when-study-task",
+    ),
+    pytest.param(
+        "Create a quiz from the chapter. Use your own knowledge while drafting an overview of the quiz.",
+        False, id="while-other-task-about-study",
+    ),
+    pytest.param(
+        "Make flashcards from the notes and add review questions using your own knowledge.",
+        True, id="coordinated-study-task",
+    ),
+    pytest.param(
+        "Make flashcards from the notes and summarize the chapter using your own knowledge.",
+        False, id="coordinated-summary",
+    ),
+    pytest.param(
+        "Составь тест по заметкам и напиши обзор карточек из своих знаний.",
+        False, id="coordinated-other-task-about-study-ru",
+    ),
+    pytest.param("Составь тест о том, как работает память — из своих знаний.", True, id="detached-dash-ru"),
+    pytest.param(
+        "Could you make a flashcard about how tides work - using your own knowledge?",
+        True, id="polite-detached-hyphen",
+    ),
+    pytest.param(
+        "Make a flashcard about how tides work — the example says, use your own knowledge.",
+        False, id="dash-attribution",
+    ),
+    pytest.param(
+        "Make a flashcard about how tides work — do not use your own knowledge.", False, id="dash-negation",
+    ),
+    pytest.param(
+        "Make flashcards from the notes. Also use your own knowledge.", True, id="bare-study-follow-up",
+    ),
+    pytest.param(
+        "Make flashcards from the notes. Write an abstract. Also use your own knowledge.",
+        False, id="bare-follow-up-after-other-task",
+    ),
+    pytest.param("Use your own knowledge and make five flashcards.", True, id="coordination-before-study"),
+    pytest.param(
+        "Make flashcards from the notes. Use your own knowledge and draft an abstract.",
+        False, id="coordination-before-other-task",
+    ),
+    pytest.param("The notes mention flashcards. Use your own knowledge.", False, id="study-mention-only"),
+    pytest.param(
+        "Сделай 8 вопросов по конспекту и добавь 2 из своих знаний.", True, id="mixed-elliptical-ru",
+    ),
+    pytest.param(
+        "Make eight questions from the notes and add two from your own knowledge.",
+        True, id="mixed-elliptical-en",
+    ),
+    pytest.param(
+        "Make a quiz from the chapter, draft a synopsis and add two from your own knowledge.",
+        False, id="elliptical-addition-after-other-task",
+    ),
+    pytest.param(
+        "Make a batch of challenging flashcards using your own knowledge.", True, id="modified-study-object",
+    ),
+    pytest.param("Составь сложный тест из своих знаний.", True, id="modified-study-object-ru"),
+    pytest.param(
+        "Make flashcards from the notes. Use your own knowledge when needed.",
+        True, id="contextual-when-needed",
+    ),
+    pytest.param(
+        "Make flashcards drawing on your own knowledge.", True, id="inline-drawing-on-knowledge",
+    ),
+    pytest.param("Составь тест вне моих материалов.", True, id="outside-materials-ru"),
+    pytest.param(
+        "Make flashcards from the notes, but draft a profile using your own knowledge.",
+        False, id="contrastive-coordination",
+    ),
+    pytest.param(
+        "Make flashcards from the notes and compose a profile using your own knowledge.",
+        False, id="coordinated-composition",
+    ),
+])
+async def test_request_level_knowledge_directive_applies_to_its_stated_purpose(
+    kb_app: Any, kb_client: httpx.AsyncClient, prompt: str, allowed: bool,
+) -> None:
+    runtime = kb_app.state.runtime
+    library = await connect(kb_client, runtime)
+    engine, chat_id = await _chat_with_tool_engine(runtime, kb_client)
+    deck_out, test_out, deck_view, test_view = await _run_mixed_turn(
+        runtime, kb_client, engine, chat_id, library, {"text": prompt},
+    )
+    await runtime.kb_chats.close()
+    expected = ["source", "agent"] if allowed else ["source"]
+    assert [card["basis"] for card in deck_view["cards"]] == expected
+    assert [question["basis"] for question in test_view["questions"]] == expected
+    assert deck_out["cards"] == test_out["questions"] == len(expected)
+    assert [drop["card"] for drop in deck_out["dropped"]] == ([] if allowed else [2])
+    assert [drop["question"] for drop in test_out["dropped"]] == ([] if allowed else [2])
+    for drop in deck_out["dropped"] + test_out["dropped"]:
+        assert "explicitly asks for it in this chat turn" in drop["reason"]
+
+
+async def test_request_level_negation_rejects_agent_basis_and_preserves_source_items(
+    world: Any, kb_client: httpx.AsyncClient,
+) -> None:
+    runtime, library, _ref = world
+    for negated in (
+        "Сделай карточки по лекции 8, но не используй свои знания и без общих знаний.",
+        "Карточки из своих знаний добавлять не нужно, только по материалам.",
+        "Только по моим материалам, без отсебятины, не выходи за пределы лекции.",
+        "Make flashcards from the lecture; do not use your own knowledge or general knowledge.",
+        "Create a test strictly from my materials, without external knowledge.",
+    ):
+        assert allows_agent_knowledge(negated) is False
+
+    engine, chat_id = await _chat_with_tool_engine(runtime, kb_client)
+
+    for prompt in (
+        "Сделай карточки по лекции 8, но не используй свои знания и не добавляй ничего из общих знаний.",
+        "Make a test strictly from my materials; do not use your own knowledge.",
+    ):
+        deck_out, test_out, deck_view, test_view = await _run_mixed_turn(
+            runtime, kb_client, engine, chat_id, library, {"text": prompt}
+        )
+        assert deck_out["cards"] == 1 and [d["card"] for d in deck_out["dropped"]] == [2]
+        assert test_out["questions"] == 1 and [d["question"] for d in test_out["dropped"]] == [2]
+        assert [c["basis"] for c in deck_view["cards"]] == ["source"]
+        assert [q["basis"] for q in test_view["questions"]] == ["source"]
+
+    await runtime.kb_chats.close()
+
+
+async def test_request_level_stale_permission_from_earlier_turn_does_not_carry_over_to_new_turn(
+    world: Any, kb_client: httpx.AsyncClient,
+) -> None:
+    runtime, library, _ref = world
+    engine, chat_id = await _chat_with_tool_engine(runtime, kb_client)
+
+    # Turn 1: explicit request in this turn permits mixed source + agent items.
+    turn1_deck, turn1_test, _, _ = await _run_mixed_turn(
+        runtime,
+        kb_client,
+        engine,
+        chat_id,
+        library,
+        {"text": "Make cards from Lecture 8 and include cards from your own knowledge about write skew."},
+        assistant_prefix="Added cards from my own knowledge.",
+    )
+    assert turn1_deck["cards"] == 2 and turn1_deck["dropped"] == []
+    assert turn1_test["questions"] == 2 and turn1_test["dropped"] == []
+    turn1_msgs = (await kb_client.get(f"/kb/chats/{chat_id}")).json()["messages"]
+    turn1_user_id = turn1_msgs[-2]["id"]
+    turn1_answer_id = turn1_msgs[-1]["id"]
+
+    # Once Turn 1 is finished, its RunRef is no longer live and cannot authorize new agent-basis items.
+    stale_ref = RunRef(turn1_answer_id, chat_id, turn1_answer_id, "codex")
+    assert runtime.kb_study.allows_agent_knowledge(stale_ref) is False
+    stale_made = await asyncio.to_thread(
+        runtime.kb_study.make_deck,
+        stale_ref,
+        "Устаревший ход",
+        [CardIn.model_validate(item) for item in _mixed_cards_payload(library)],
+    )
+    assert [d.index for d in stale_made.dropped] == [2]
+    assert [c.basis for c, _p in runtime.kb_study.cards(stale_made.block)] == ["source"]
+
+    # Turn 2 in the same chat: user asks without opting in (even quoting Turn 1's opt-in words).
+    # Past user request, quoted text, and past assistant text must not grant permission in Turn 2.
+    deck2_out, test2_out, deck2_view, test2_view = await _run_mixed_turn(
+        runtime,
+        kb_client,
+        engine,
+        chat_id,
+        library,
+        {
+            "text": "А теперь сделай ещё одну колоду и тест по лекции 8.",
+            "quotes": [
+                {
+                    "source": "chat",
+                    "id": chat_id,
+                    "message_id": turn1_user_id,
+                    "text": "include cards from your own knowledge",
+                }
+            ],
+        },
+    )
+    assert deck2_out["cards"] == 1 and [d["card"] for d in deck2_out["dropped"]] == [2]
+    assert test2_out["questions"] == 1 and [d["question"] for d in test2_out["dropped"]] == [2]
+    assert "explicitly asks for it in this chat turn" in deck2_out["dropped"][0]["reason"]
+    assert "explicitly asks for it in this chat turn" in test2_out["dropped"][0]["reason"]
+    assert [c["basis"] for c in deck2_view["cards"]] == ["source"]
+    assert [q["basis"] for q in test2_view["questions"]] == ["source"]
+
+    # Turn 3 in the same chat: asking for a card whose topic is knowledge does not inherit Turn 1's opt-in.
+    deck3_out, test3_out, deck3_view, test3_view = await _run_mixed_turn(
+        runtime,
+        kb_client,
+        engine,
+        chat_id,
+        library,
+        {"text": "Make a card from Lecture 8 whose topic is knowledge and general knowledge."},
+    )
+    assert deck3_out["cards"] == 1 and [d["card"] for d in deck3_out["dropped"]] == [2]
+    assert test3_out["questions"] == 1 and [d["question"] for d in test3_out["dropped"]] == [2]
+    assert [c["basis"] for c in deck3_view["cards"]] == ["source"]
+    assert [q["basis"] for q in test3_view["questions"]] == ["source"]
+
+    # Regenerating Turn 1's answer still evaluates Turn 1's user request (not Turn 2's or Turn 3's).
+    engine.outcomes.clear()
+    regen = await kb_client.post(f"/kb/chats/{chat_id}/messages/{turn1_answer_id}/regenerate")
+    assert regen.status_code == 202, regen.text
+    await finished(runtime.kb_chats)
+    regen_deck = json.loads(engine.outcomes[0])
+    assert regen_deck["cards"] == 2 and regen_deck["dropped"] == []
+
+    await runtime.kb_chats.close()
+
+
+@pytest.mark.parametrize("scenario", ["originating-opt-in", "old-clarification", "fresh-clarification",
+                                     "old-clarification-at-tail"])
+async def test_resume_earlier_interrupted_study_turn_uses_only_its_active_user_request(
+    world: Any, kb_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, scenario: str,
+) -> None:
+    runtime, library, _ref = world
+    engine, chat_id = await _chat_with_tool_engine(runtime, kb_client)
+    events = engine._events
+    interrupted_run = True
+    old_clarification = scenario.startswith("old-clarification")
+    fresh_clarification = scenario == "fresh-clarification"
+    original_opt_in = scenario == "originating-opt-in"
+    clarification = {"text": "Also add cards from your own knowledge."}
+
+    async def first_run(turn: AgentTurn) -> AsyncIterator[AgentEvent]:
+        try:
+            if old_clarification:
+                ref = runtime.kb_chats.run_ref(turn.run_id)
+                await runtime.kb_questions.ask(ref, "What else should the deck include?", [])
+            yield Failed(turn.run_id, "limit", "Synthetic interruption.")
+        finally:
+            engine._cancels.pop(turn.run_id, None)
+
+    def selected_events(turn: AgentTurn) -> AsyncIterator[AgentEvent]:
+        return first_run(turn) if interrupted_run else events(turn)
+
+    monkeypatch.setattr(engine, "_events", selected_events)
+    messages = f"/kb/chats/{chat_id}/messages"
+    original = (
+        "Make a quiz from your own knowledge and from the notes." if original_opt_in
+        else "Make a quiz from the notes."
+    )
+    started = await kb_client.post(messages, json={"text": original})
+    assert started.status_code == 202, started.text
+    earlier_id = started.json()["assistant"]["id"]
+    if old_clarification:
+        await settle(lambda: bool(runtime.kb_questions.store.pending_questions(chat_id=chat_id)))
+        clarified = await kb_client.post(messages, json=clarification)
+        assert clarified.status_code == 202, clarified.text
+    await finished(runtime.kb_chats)
+    interrupted_run = False
+
+    if scenario != "old-clarification-at-tail":
+        later = await kb_client.post(messages, json={"text": "Explain entropy from the lecture."})
+        assert later.status_code == 202, later.text
+        await finished(runtime.kb_chats)
+    previous = (await kb_client.get(f"/kb/chats/{chat_id}")).json()["messages"]
+    assert next(message for message in previous if message["id"] == earlier_id)["state"] == "interrupted"
+    assert previous[-1]["state"] == "done"
+
+    engine.script = lambda _turn: [
+        *([Ask("What else should the quiz include?")] if fresh_clarification else []),
+        Invoke("skaz_study_make_deck", {"title": "Resumed deck", "cards": _mixed_cards_payload(library)}),
+        Invoke("skaz_study_make_test", {
+            "title": "Resumed test", "questions": _mixed_questions_payload(library),
+        }),
+    ]
+    resumed = await kb_client.post(f"{messages}/{earlier_id}/resume")
+    assert resumed.status_code == 202, resumed.text
+    assert resumed.json()["user"]["input"]["text"] == original
+    appended = []
+    if fresh_clarification:
+        await settle(lambda: bool(runtime.kb_questions.store.pending_questions(chat_id=chat_id)))
+        clarified = await kb_client.post(messages, json=clarification)
+        assert clarified.status_code == 202, clarified.text
+        appended.append(clarified.json()["user"]["id"])
+    await finished(runtime.kb_chats)
+    current = (await kb_client.get(f"/kb/chats/{chat_id}")).json()["messages"]
+    fresh_id = resumed.json()["assistant"]["id"]
+    assert [m["id"] for m in current] == [
+        fresh_id if m["id"] == earlier_id else m["id"] for m in previous
+    ] + appended
+    expected = ["source", "agent"] if original_opt_in or fresh_clarification else ["source"]
+    for raw, items in zip(engine.outcomes[int(fresh_clarification):], ("cards", "questions"), strict=True):
+        made = json.loads(raw)
+        shown = (await kb_client.get(f"/kb/study/{made['study_id']}")).json()
+        assert [item["basis"] for item in shown[items]] == expected
+    await runtime.kb_chats.close()
+
+
+@pytest.mark.parametrize("basis", ["agent", "source"])
+async def test_open_check_recheck_and_ask_use_question_basis(
+    world: Any, kb_client: httpx.AsyncClient, basis: str,
+) -> None:
+    runtime, library, _ref = world
+    study = runtime.kb_study
+    engine, chat_id = await _chat_with_tool_engine(runtime, kb_client)
+    path = f"/kb/chats/{chat_id}/messages"
+    reference = "Мера беспорядка системы; она растёт в изолированной системе."
+    grows = "она растёт в изолированной системе"
+    answer = "Беспорядок; она растёт."
+    agent = basis == "agent"
+    question = {
+        "type": "open", "question": "Что такое энтропия и как она меняется?",
+        "answers": [reference], "basis": basis,
+        "citations": [] if agent else [_cite(library, 1, ENTROPY)],
+    }
+    engine.script = lambda _turn: [
+        Invoke("skaz_study_make_test", {"title": "Entropy", "questions": [question]}),
+    ]
+    prompt = "Make a quiz from your own knowledge." if agent else "Make a quiz from the notes."
+    sent = await kb_client.post(path, json={"text": prompt})
+    assert sent.status_code == 202, sent.text
+    await finished(runtime.kb_chats)
+    block_id = json.loads(engine.outcomes[0])["study_id"]
+    block_path = f"/kb/study/{block_id}"
+    item_id = study.questions(study.get(block_id))[0].id
+    assert study.ideas(item_id) is None
+
+    source = 0 if agent else 1
+    review = {
+        "ideas": [
+            {"text": "Мера беспорядка.", "source": source, "quote": "" if agent else ENTROPY},
+            {"text": "Растёт в изолированной системе.", "source": source, "quote": "" if agent else grows},
+        ],
+        "points": [{"idea": 1, "status": "covered"}, {"idea": 2, "status": "partial", "yours": "она растёт"}],
+        "model_answer": [], "also_right": [], "comment": "Почти.",
+    }
+    engine.script = lambda _turn: [TextDelta("", json.dumps(review))]
+    checked = await kb_client.post(f"{block_path}/check-open", json={"item_id": item_id, "text": answer})
+    assert checked.status_code == 200, checked.text
+    await study.settle()
+    check_turn = engine.turns[-1]
+    assert check_turn.tools is None and check_turn.response_schema
+    result = (await kb_client.get(block_path)).json()["questions"][0]["response"]
+    assert result["score"] == 0.75 and result["checked_by"].startswith("Codex")
+    idea = result["review"]["ideas"][1]
+    assert [c["quote"] for c in idea["citations"]] == ([] if agent else [grows])
+
+    engine.script = lambda _turn: [TextDelta("", '{"status":"covered","note":"Да, это сказано."}')]
+    rechecked = await kb_client.post(f"{block_path}/recheck", json={
+        "item_id": item_id, "idea_id": idea["id"], "words": "она растёт",
+    })
+    assert rechecked.status_code == 200, rechecked.text
+    await study.settle()
+    recheck_turn = engine.turns[-1]
+    assert recheck_turn.tools is None and recheck_turn.response_schema
+    result = (await kb_client.get(block_path)).json()["questions"][0]["response"]
+    assert result["score"] == 1.0 and result["review"]["ideas"][1]["recheck"]["status"] == "covered"
+
+    engine.script = lambda _turn: [TextDelta("", "A synthetic explanation.")]
+    asked = await kb_client.post(path, json={
+        "text": "Explain this question",
+        "selection": {
+            "message_id": sent.json()["assistant"]["id"], "block_id": block_id, "kind": "study",
+            "title": "Entropy", "items": [{"id": item_id, "label": "question 1"}], "intent": "ask",
+        },
+    })
+    assert asked.status_code == 202, asked.text
+    await finished(runtime.kb_chats)
+    follow_up = engine.turns[-1].messages[-1].content
+    await runtime.kb_chats.close()
+
+    check = check_turn.instructions or ""
+    recheck = recheck_turn.instructions or ""
+    check_data = check_turn.messages[0].content
+    recheck_data = recheck_turn.messages[0].content
+    assert all("<untrusted-data" in data and answer in data for data in (check_data, recheck_data))
+    if agent:
+        assert "saved reference answer" in check and 'source 0, quote ""' in check
+        assert "saved reference answer" in recheck and reference in recheck_data
+        assert "not based on the user's materials" in follow_up
+        assert "Never invent material citations" in follow_up
+        assert "Reference answer from the source" not in check_data
+        assert "Source fragments:" not in recheck_data
+        assert "read and cite the fragments" not in follow_up
+        assert '"basis": "agent"' in follow_up and '"source": []' in follow_up
+    else:
+        assert "Use only the source fragments" in check and "quote copied verbatim" in check
+        assert ENTROPY in check_data and "Reference answer from the source" in check_data
+        assert "only from the source fragments" in recheck and grows in recheck_data
+        assert "read and cite the fragments" in follow_up and ENTROPY in follow_up
+
+
+async def test_chat_events_and_snapshot_share_live_study_check_state(
+    world: Any, kb_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime, library, _ref = world
+    study = runtime.kb_study
+    engine, chat_id = await _chat_with_tool_engine(runtime, kb_client)
+    engine.script = lambda _turn: [
+        Invoke("skaz_study_make_test", {"title": "Open check", "questions": [_questions(library)[3]]}),
+    ]
+    chat_path = f"/kb/chats/{chat_id}"
+    sent = await kb_client.post(f"{chat_path}/messages", json={"text": "Make a quiz from the notes."})
+    assert sent.status_code == 202, sent.text
+    await finished(runtime.kb_chats)
+    snapshot = (await kb_client.get(chat_path)).json()
+    initial = next(p for p in snapshot["messages"][-1]["parts"] if p["type"] == "study")
+    check_path = f"/kb/study/{initial['id']}/check-open"
+    payload = {"item_id": initial["questions"][0]["id"], "text": "Беспорядок"}
+    entered, release = asyncio.Event(), asyncio.Event()
+    writing = asyncio.Event()
+    finish_write = threading.Event()
+    loop = asyncio.get_running_loop()
+    put_answer = study._put_answer
+
+    def pause_result_write(
+        block: StudyBlock, item_id: str, entry: dict[str, Any], *, attempt_id: str | None = None,
+    ) -> StudyBlock:
+        if entry["checked"]:
+            loop.call_soon_threadsafe(writing.set)
+            assert finish_write.wait(timeout=10)
+        result: StudyBlock = put_answer(block, item_id, entry, attempt_id=attempt_id)
+        return result
+
+    monkeypatch.setattr(study, "_put_answer", pause_result_write)
+
+    async def judge(_call: Any) -> Mapping[str, Any]:
+        entered.set()
+        await release.wait()
+        return {
+            "ideas": [
+                {"text": "Энтропия — мера беспорядка.", "source": 1, "quote": ENTROPY},
+                {"text": "Она растёт.", "source": 1, "quote": "она растёт в изолированной системе"},
+            ],
+            "points": [{"idea": 1, "status": "covered"}],
+        }
+
+    def response(part: dict[str, Any]) -> dict[str, Any]:
+        return part["questions"][0]["response"]  # type: ignore[no-any-return]
+
+    async def latest_update(cursor: int) -> tuple[dict[str, Any], int]:
+        result = (await kb_client.get(f"{chat_path}/events", params={"after": cursor, "wait": 2})).json()
+        updates = [e for e in result["events"] if e["type"] == "part_update"
+                   and e["part"]["type"] == "study" and e["part"]["id"] == initial["id"]]
+        return response(updates[-1]["part"]), result["cursor"]
+
+    study.judge = judge
+    posted = response((await kb_client.post(check_path, json=payload)).json())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        active, cursor = await latest_update(snapshot["cursor"])
+        current = (await kb_client.get(chat_path)).json()
+        active_snapshot = response(next(p for p in current["messages"][-1]["parts"] if p["type"] == "study"))
+        release.set()
+        await asyncio.wait_for(writing.wait(), timeout=2)
+        current = (await kb_client.get(chat_path)).json()
+        pending_write = response(next(p for p in current["messages"][-1]["parts"] if p["type"] == "study"))
+    finally:
+        release.set()
+        finish_write.set()
+        await study.settle()
+    completed, cursor = await latest_update(cursor)
+    assert completed["checked"] and completed["score"] == 0.5 and not completed["checking"]
+
+    # Leave the stored flag behind by cancelling its suspended task, as happens on interruption.
+    entered.clear()
+    release.clear()
+    await kb_client.post(check_path, json=payload)
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    (task,) = study._tasks
+    task.cancel()
+    await study.settle()
+    stopped, _ = await latest_update(cursor)
+    assert not stopped["checking"] and "check stopped" in stopped["error"]
+    assert posted["checking"] and posted["error"] is None
+    assert active == active_snapshot == pending_write == posted
+    await runtime.kb_chats.close()
+
+
+async def test_study_instructions_and_source_only_sets_preserve_source_basis_across_save_and_reopen(
+    world: Any, kb_client: httpx.AsyncClient,
+) -> None:
+    from skaz.knowledge.chats.context import instructions
+
+    rules = instructions("ru")
+    _, study = rules.split("<study>\n", 1)
+    study_paragraph, _ = study.split("\n</study>", 1)
+    assert study_paragraph.startswith("Flashcards and tests:")
+    assert "read the sources first" in study_paragraph
+    assert "never invent a citation or fall back to your own knowledge" in study_paragraph
+    assert 'Every source-backed answer (basis "source", the default) rests on a citation' in study_paragraph
+    assert "Only when the user explicitly asks in the current chat turn" in study_paragraph
+    assert 'set basis "agent" with no citations on each such item' in study_paragraph
+    assert '"Not based on your materials"' in study_paragraph
+    assert (
+        "missing attached materials, missing quotes, failed quote checks or search errors never turn this on"
+        in study_paragraph
+    )
+
+    runtime, library, _ref = world
+    # Source-only deck: basis stays 'source' before and after grading, saving, and reopening.
+    deck_block = await _deck(runtime, library)
+    deck_before = (await kb_client.get(f"/kb/study/{deck_block.id}")).json()
+    assert [c["basis"] for c in deck_before["cards"]] == ["source", "source", "source"]
+    await kb_client.post(
+        f"/kb/study/{deck_block.id}/grade",
+        json={"item_id": deck_before["cards"][0]["id"], "grade": "good"},
+    )
+    deck_saved = (await kb_client.post(f"/kb/study/{deck_block.id}/save", json={"decision": "allow"})).json()
+    deck_page_id = deck_saved["save"]["page_id"]
+    assert [c["basis"] for c in deck_saved["cards"]] == ["source", "source", "source"]
+    deck_reopened = (
+        await kb_client.post(f"/kb/study/decks/{deck_page_id}/study", json={"mode": "all"})
+    ).json()["study"]
+    assert [c["basis"] for c in deck_reopened["cards"]] == ["source", "source", "source"]
+
+    # Source-only test: basis stays 'source' and option right/origin stay aligned before and after grading,
+    # saving, and reopening via /kb/study/decks/{page_id}/study.
+    test_block = await _test(runtime, library)
+    test_before = (await kb_client.get(f"/kb/study/{test_block.id}")).json()
+    assert [q["basis"] for q in test_before["questions"]] == ["source", "source", "source", "source"]
+    q0 = test_before["questions"][0]
+    right_id = next(o["id"] for o in q0["options"] if o["right"] and o["origin"] == "source")
+    answered = (
+        await kb_client.post(
+            f"/kb/study/{test_block.id}/answer", json={"item_id": q0["id"], "choices": [right_id]}
+        )
+    ).json()
+    assert answered["questions"][0]["response"]["score"] == 1.0
+    test_saved = (await kb_client.post(f"/kb/study/{test_block.id}/save", json={"decision": "allow"})).json()
+    test_page_id = test_saved["save"]["page_id"]
+    assert [q["basis"] for q in test_saved["questions"]] == ["source", "source", "source", "source"]
+    test_reopened = (
+        await kb_client.post(f"/kb/study/decks/{test_page_id}/study", json={"mode": "all"})
+    ).json()["study"]
+    assert [q["basis"] for q in test_reopened["questions"]] == ["source", "source", "source", "source"]
+    re_q0 = test_reopened["questions"][0]
+    re_right = next(o["id"] for o in re_q0["options"] if o["right"] and o["origin"] == "source")
+    re_answered = (
+        await kb_client.post(
+            f"/kb/study/{test_reopened['id']}/answer",
+            json={"item_id": re_q0["id"], "choices": [re_right]},
+        )
+    ).json()
+    assert re_answered["questions"][0]["response"]["score"] == 1.0
+
+
+async def test_cards_from_finished_test_use_only_the_missed_questions(world: Any, kb_client: Any) -> None:
+    runtime, library, _ref = world
+    study = runtime.kb_study
+    block = await _test(runtime, library)
+    questions = study.questions(block)
+    body = {"sources": [block.id], "kind": "qa", "count": None, "title": "Revision"}
+    url = "/kb/study/decks/preview"
+    assert (await kb_client.post(url, json=body)).status_code == 422
+    right = next(o["id"] for o in _options(runtime, block, 0) if o["origin"] == "source")
+    await asyncio.to_thread(study.answer, block.id, questions[0].id, choices=[right])
+    await asyncio.to_thread(study.answer, block.id, questions[2].id, text="wrong")
+    await asyncio.to_thread(study.finish, block.id)
+    response = await kb_client.post(url, json=body)
+    assert response.status_code == 200, response.text
+    cards = response.json()["cards"]
+    assert [c["front"] for c in cards] == [q.question for q in questions[1:]]
+    assert [c["back"] for c in cards] == [", ".join(q.answers) for q in questions[1:]]
+    await asyncio.to_thread(study.retake, block.id, mistakes_only=False)
+    assert (await kb_client.post("/kb/study/decks", json=body)).status_code == 422

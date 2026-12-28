@@ -26,8 +26,12 @@ class Pass:
     #: Skipped cards, the last one last (← brings it back).
     thrown: list[str] = field(default_factory=list)
 
+    #: Finished with an explicit Again. The schedule owns the next review.
+    reviewed_again: list[str] = field(default_factory=list)
+
     def to_json(self) -> dict[str, Any]:
-        return {"queue": self.queue, "again": self.again, "known": self.known, "thrown": self.thrown}
+        return {"queue": self.queue, "again": self.again, "known": self.known, "thrown": self.thrown,
+                "reviewed_again": self.reviewed_again}
 
 
 def read_pass(state: Mapping[str, Any], ids: Sequence[str], position: int) -> Pass:
@@ -42,9 +46,10 @@ def read_pass(state: Mapping[str, Any], ids: Sequence[str], position: int) -> Pa
         return [str(i) for i in stored.get(key) or [] if str(i) in alive]
 
     queue, known = kept("queue"), kept("known")
-    seen = {*queue, *known}
+    reviewed_again = kept("reviewed_again")
+    seen = {*queue, *known, *reviewed_again}
     queue += [i for i in ids if i not in seen]  # cards added to the deck meanwhile join the pile (L6)
-    return Pass(queue, kept("again"), known, kept("thrown"))
+    return Pass(queue, kept("again"), known, kept("thrown"), reviewed_again)
 
 
 def fresh_pass(ids: Sequence[str]) -> Pass:
@@ -61,17 +66,17 @@ def apply(current: Pass, action: PassAction, card_id: str | None, ids: Sequence[
         if thrown:
             last = thrown.pop()
             queue = [last, *(i for i in queue if i != last)]
-        return Pass(queue, again, known, thrown), False
+        return Pass(queue, again, known, thrown, list(current.reviewed_again)), False
     if card_id is None or card_id not in queue:
         raise ValueError("This card is not on the pile.")
     queue.remove(card_id)
     if action == "know":
         known.append(card_id)
         thrown = [i for i in thrown if i != card_id]
-        return Pass(queue, again, known, thrown), False
+        return Pass(queue, again, known, thrown, list(current.reviewed_again)), False
     first = card_id not in again
     if first:
         again.append(card_id)
     queue.append(card_id)  # under the pile: it comes back in this pass
     thrown.append(card_id)
-    return Pass(queue, again, known, thrown), first
+    return Pass(queue, again, known, thrown, list(current.reviewed_again)), first

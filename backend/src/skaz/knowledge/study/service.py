@@ -1,8 +1,8 @@
-"""Decks and tests in chats, FSRS reviews and saving to the wiki (0.3.1 S1–S12, W2, A-2…A-4; Q5–Q9, Q14).
+"""Decks and tests in chats, FSRS reviews and saving to Study (0.3.1 S1–S12, W2, A-2…A-4; Q5–Q9, Q14).
 
 The agent makes a deck or a test with one tool call (A-3); SKAZ checks every right answer against its
 source (S3), shows the block in the chat at once and lets the agent go on talking (S5). The block's
-last row asks "Save to wiki" (S6, decided whenever the user wants — Q5); until then the cards live in
+last row asks "Save to Study" (S6, decided whenever the user wants — Q5); until then the cards live in
 the block and their grades wait to enter FSRS. Saved decks are shown again by the agent or from the
 deck page in a mode (S8, S12). Everything here runs in worker threads (``disk_call``) except the open
 answer check, which waits for an agent.
@@ -15,16 +15,18 @@ import contextlib
 import functools
 import hashlib
 import logging
-import unicodedata
-from collections import Counter
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections import Counter, OrderedDict
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Concatenate, Literal, ParamSpec, TypeVar
+from weakref import WeakValueDictionary
 
 from ...native_io import disk_call
 from ..chats.resolve import MaterialReader
+from ..chats.store import WIKI_STUDY_CHAT_ID, ChatRepository
+from ..chats.text import plain_text
 from ..errors import KnowledgeError, NameRejected, NotFound
 from ..ids import new_id
 from ..ids import utc_now as _now
@@ -32,13 +34,17 @@ from ..ingest.drafts import file_name
 from ..ingest.pages import spaced
 from ..ingest.protocols import IdentityTextLayer, TextLayer
 from ..keyed_locks import KeyedThreadLocks
-from ..library.names import MAX_NAME_BYTES, numbered_name, validate_name
+from ..library.layout import STUDY_DIR, STUDY_SUBDIRS
+from ..library.names import fitting_name, numbered_name, validate_name
 from ..markdown.page import Cite, PageDocument, PageMeta, parse_page
 from ..markdown.text import name_key
 from ..permissions.store import RunRef
 from ..service import KnowledgeService
+from ..store.records import PageRecord
 from ..wiki.pages_io import page_path
 from ..wiki.service import WikiService
+from .activity import CaptureStudyActivity
+from .bb_choice import confirmed
 from .checks import (
     CardIn,
     CheckedCard,
@@ -46,26 +52,46 @@ from .checks import (
     Dropped,
     QuestionIn,
     Refused,
+    allows_agent_knowledge,
     check_all,
     check_card,
     check_question,
     clean_study_title,
     short_matches,
 )
+from .deck_agent import generate, generate_test, plan_test
 from .format import (
     Card,
     DraftCard,
     DraftQuestion,
     Question,
+    StudyBasis,
     deck_parts,
     read_cards,
     read_questions,
     test_parts,
 )
+from .generate import (
+    DeckKind,
+    DeckRequest,
+    GeneratedQuestion,
+    InvalidDeck,
+    Preview,
+    PreviewMismatch,
+    Selection,
+    StalePreview,
+    StudyMake,
+    deck_title,
+    missed_cards,
+    selection,
+)
 from .items import StudyItems
+from .overview import Deck, overview
 from .passes import Pass, PassAction, read_pass
 from .passes import apply as apply_pass
+from .plan import ApprovedPlan, TestPlan, planned
 from .review import (
+    NO_AGENT_IDEAS,
     NO_IDEAS,
     NOT_IN_ANSWER,
     Judge,
@@ -88,17 +114,20 @@ from .scheduling import (
     Grade,
     Mode,
     NewBudget,
+    Pick,
     group_of,
     now_utc,
     pick,
     preview,
     review,
 )
+from .shelf import StudyShelf
 from .store import Attempt, BlockKind, Place, Review, Side, StudyBlock, StudyStore
 
 log = logging.getLogger(__name__)
 
 NEW_PER_DAY_KEY = "study.new_per_day"
+EXAM_DATE_KEY = "study.exam_date"
 Mark = Literal["hard", "known", "hide", "unhide", "unhard", "unclear", "clear"]
 #: P3-b: the «Unclear» mark and its removal — on the item, never FSRS.
 UNCLEAR_MARKS = ("unclear", "clear")
@@ -116,10 +145,7 @@ class StudyError(KnowledgeError):
 def page_file_name(title: str, kind: BlockKind) -> str:
     """The page's file name for a deck/test title (U3): characters a file can't hold become spaces and
     a long title is cut to fit, as concept pages do; the agent's title is never refused for its name."""
-    name = file_name(title)
-    while name and len(unicodedata.normalize("NFD", name).encode("utf-8")) > MAX_NAME_BYTES:
-        name = name[:-1].rstrip()
-    return name or ("Deck" if kind == "deck" else "Test")
+    return fitting_name(file_name(title)) or ("Deck" if kind == "deck" else "Test")
 
 
 @dataclass(frozen=True)
@@ -134,6 +160,12 @@ def _cite_json(cite: Cite) -> dict[str, Any]:
 
 def _cite_of(data: Mapping[str, Any]) -> Cite:
     return Cite(str(data["material_id"]), int(data["seg"]), data.get("quote"))
+
+
+def _item_basis(item: Mapping[str, Any]) -> StudyBasis:
+    if item.get("basis") in ("source", "agent"):
+        return "agent" if item["basis"] == "agent" else "source"
+    return "source" if item.get("cites") else "agent"
 
 
 def _order(seed: str, items: Sequence[str]) -> list[str]:
@@ -189,6 +221,7 @@ class StudyService:
         local_day: Callable[[datetime], str] | None = None,
     ) -> None:
         self.kb = kb
+        self.capture_activity: CaptureStudyActivity | None = None
         self.wiki = wiki
         self.store = StudyStore(kb.db)
         #: P3: key ideas and «Unclear» marks, kept on the item across attempts.
@@ -201,12 +234,31 @@ class StudyService:
         self.listeners: list[Callable[[StudyBlock], None]] = []
         #: Judges open answers with the chat's agent (wired by the app; ``None`` in tests without one).
         self.judge: Judge | None = None
+        #: A BB chat's turn lives in BB, not in this library's messages: the user's own words of the
+        #: message a BB run answers (wired by the app; ``None`` for any other run).
+        self.bb_requests: Callable[[RunRef], str | None] | None = None
         self._judging: set[tuple[str, ...]] = set()
         self._tasks: set[asyncio.Task[None]] = set()
         #: The app's event loop: blocks change in worker threads, listeners run on the loop.
         self._loop: asyncio.AbstractEventLoop | None = None
         #: One change at a time per block (C-04); see ``_one_at_a_time``.
         self._block_locks = KeyedThreadLocks()
+        # The two deck endpoints share the same request shape. Identical concurrent
+        # requests must see one checked answer, even across windows or a rename.
+        self._deck_locks: WeakValueDictionary[DeckRequest, asyncio.Lock] = WeakValueDictionary()
+        self._deck_previews: OrderedDict[DeckRequest, Preview] = OrderedDict()
+        self._expired_previews: OrderedDict[DeckRequest, None] = OrderedDict()
+        #: N4-8: when decks and tests were last opened; archive rules.
+        self.shelf = StudyShelf(self, lambda: self._clock())
+        if wiki is not None:  # the app's own service (the API's read-only one has no wiki)
+            kb.after_scan.append(self._sweep_shelf)
+            wiki.page_deleted.append(self.store.forget_page_history)
+
+    def _sweep_shelf(self) -> None:
+        try:
+            self.shelf.sweep()
+        except Exception as error:  # the scan itself succeeded; the shelf sweeps again when it is read
+            log.warning("Study shelf sweep failed: %s", type(error).__name__)
 
     # -- helpers ------------------------------------------------------------------------------------
 
@@ -251,6 +303,13 @@ class StudyService:
         self.kb.settings.set(NEW_PER_DAY_KEY, value)
         return value
 
+    def exam_date(self) -> date | None:
+        value = self.kb.settings.get(EXAM_DATE_KEY)
+        return date.fromisoformat(value) if isinstance(value, str) else None
+
+    def set_exam_date(self, value: date | None) -> None:
+        self.kb.settings.set(EXAM_DATE_KEY, value.isoformat() if value else None)
+
     def _majority_folder(self, cites: Sequence[Cite]) -> str | None:
         folders: Counter[str] = Counter()
         for cite in cites:
@@ -270,10 +329,66 @@ class StudyService:
 
     # -- the agent makes a deck or a test (S3, S5, A-3) --------------------------------------------
 
-    def make_deck(self, ref: RunRef, title: str, cards: Sequence[CardIn]) -> Made:
+    def turn_user_request(self, ref: RunRef) -> str | None:
+        """The user's own request text for the current chat turn ``ref`` answers, or ``None`` when ``ref``
+        has no corresponding live user request in this turn (never inferred from assistant text or earlier
+        turns)."""
+        if not ref.run_id or not ref.chat_id or not ref.message_id or ref.chat_id == WIKI_STUDY_CHAT_ID:
+            return None
+        if self.bb_requests is not None and (bb := self.bb_requests(ref)) is not None:
+            return bb.strip() or None
+        messages = ChatRepository(self.kb.db).messages(ref.chat_id)
+        if not messages:
+            return None
+        by_id = {m.id: m for m in messages}
+        answer = by_id.get(ref.message_id)
+        if answer is None or answer.role != "assistant" or answer.state != "streaming" or not answer.reply_to:
+            return None
+        question = by_id.get(answer.reply_to)
+        if question is None or question.role != "user" or question.seq >= answer.seq:
+            return None
+        texts = [question.input.text if question.input is not None else plain_text(question.parts)]
+        # Resume can put the active answer before newer history. Only this run's absorbed messages count.
+        for message_id in ref.clarification_message_ids:
+            clarification = by_id.get(message_id)
+            if clarification is not None and clarification.role == "user":
+                texts.append(
+                    clarification.input.text if clarification.input is not None
+                    else plain_text(clarification.parts)
+                )
+        combined = "\n".join(t.strip() for t in texts if t and t.strip())
+        return combined or None
+
+    def allows_agent_knowledge(self, ref: RunRef) -> bool:
+        """Whether the actual user's request in the current chat turn explicitly asks for agent-knowledge
+        study items without negating that permission."""
+        return allows_agent_knowledge(self.turn_user_request(ref))
+
+    def _agent_allowed(self, ref: RunRef, allow_agent: bool | None, kind: BlockKind) -> bool:
+        if allow_agent is False:
+            return False
+        if kind == "test" and self.bb_requests is not None and self.bb_requests(ref) is not None:
+            # The BB path must consume a single-use approval. No text, including a short
+            # confirmation in a follow-up turn, can replace the click.
+            return False
+        return self.allows_agent_knowledge(ref) or (
+            self.bb_requests is not None and confirmed(self.kb.db, ref, kind)
+        )
+
+    def make_deck(
+        self,
+        ref: RunRef,
+        title: str,
+        cards: Sequence[CardIn | Dropped],
+        *,
+        allow_agent: bool | None = None,
+        bb_consent: bool = False,
+        call_key: str | None = None,
+    ) -> Made:
         clean = clean_study_title(title)
         reader = self._reader()
-        kept, dropped = check_all(cards, lambda card: check_card(reader, card))
+        permitted = bb_consent or self._agent_allowed(ref, allow_agent, "deck")
+        kept, dropped = check_all(cards, lambda card: check_card(reader, card, allow_agent=permitted))
         if not kept:
             raise StudyError(NOTHING_LEFT + " " + "; ".join(f"card {d.index}: {d.reason}" for d in dropped))
         checked: list[CheckedCard] = kept
@@ -282,6 +397,7 @@ class StudyService:
                 "id": new_id("c"),
                 "question": c.question,
                 "answer": c.answer,
+                "basis": c.basis,
                 "cites": [_cite_json(cite) for cite in c.cites],
                 "links": list(c.links),
                 "explanation": c.explanation,
@@ -293,7 +409,10 @@ class StudyService:
             ref,
             "deck",
             clean,
-            {"cards": items, "order": [i["id"] for i in items]},
+            {"cards": items, "order": [i["id"] for i in items],
+             "dropped": [{"card": d.index, "reason": d.reason} for d in dropped]},
+            call_key=call_key,
+            consent=bb_consent and any(c.basis == "agent" for c in checked),
             folder=self._majority_folder(cites),
             mode="new",
             save="pending",
@@ -301,10 +420,21 @@ class StudyService:
         log.info("Study deck %s shown in chat (%d cards, %d dropped)", block.id, len(items), len(dropped))
         return Made(block, tuple(dropped))
 
-    def make_test(self, ref: RunRef, title: str, questions: Sequence[QuestionIn]) -> Made:
+    def make_test(
+        self,
+        ref: RunRef,
+        title: str,
+        questions: Sequence[QuestionIn | Dropped],
+        *,
+        allow_agent: bool | None = None,
+        bb_consent: bool = False,
+        call_key: str | None = None,
+        plan: ApprovedPlan | None = None,
+    ) -> Made:
         clean = clean_study_title(title)
         reader = self._reader()
-        kept, dropped = check_all(questions, lambda q: check_question(reader, q))
+        permitted = bb_consent or self._agent_allowed(ref, allow_agent, "test")
+        kept, dropped = check_all(questions, lambda q: check_question(reader, q, allow_agent=permitted))
         if not kept:
             raise StudyError(
                 NOTHING_LEFT.replace("card", "question")
@@ -321,9 +451,15 @@ class StudyService:
                     {"id": f"k{n}", "text": text, "cites": [cite_json(cite) for cite in cites]}
                     for n, (text, cites) in enumerate(q.ideas, start=1)
                 ]
-            options = [{"id": f"r{n}", "text": text, "origin": "source"} for n, text in enumerate(q.answers)]
-            options += [{"id": f"w{n}", "text": text, "origin": "agent"} for n, text in enumerate(q.wrong)]
-            by_id = {option["id"]: option for option in options}
+            options: list[dict[str, Any]] = [
+                {"id": f"r{n}", "text": text, "origin": q.basis, "right": True}
+                for n, text in enumerate(q.answers)
+            ]
+            options += [
+                {"id": f"w{n}", "text": text, "origin": "agent", "right": False}
+                for n, text in enumerate(q.wrong)
+            ]
+            by_id = {str(option["id"]): option for option in options}
             ordered = (
                 [by_id[key] for key in _order(item_id, list(by_id))] if q.type in ("choice", "multi") else []
             )
@@ -332,6 +468,7 @@ class StudyService:
                     "id": item_id,
                     "type": q.type,
                     "question": q.question,
+                    "basis": q.basis,
                     "answers": list(q.answers),
                     "wrong": list(q.wrong),
                     "accept": list(q.accept),
@@ -346,7 +483,11 @@ class StudyService:
             ref,
             "test",
             clean,
-            {"questions": items, "order": [i["id"] for i in items]},
+            {"questions": items, "order": [i["id"] for i in items],
+             "dropped": [{"question": d.index, "reason": d.reason} for d in dropped]},
+            call_key=call_key,
+            plan=plan,
+            consent=bb_consent and any(q.basis == "agent" for q in checked),
             folder=self._majority_folder(cites),
             mode="all",
             save="pending",
@@ -360,24 +501,36 @@ class StudyService:
     def show_saved(
         self,
         ref: RunRef,
-        page_ids: Sequence[str],
+        page_ids: Sequence[str] | None,
         mode: Mode,
         card_ids: Sequence[str] | None = None,
         title: str | None = None,
         *,
         notify: bool = True,
+        decks_only: bool = False,
+        limit: int | None = None,
     ) -> StudyBlock:
         """Saved decks (or one test) shown again in the chat in a mode (S12): the same block.
 
         ``notify=False``: the caller puts the block's message in the chat itself (the deck page's "Study").
         """
-        pages = [self.kb.page_repo.get(page_id) for page_id in dict.fromkeys(page_ids)]
-        if not pages or any(page is None for page in pages):
-            raise NotFound("Page not found. Use skaz_search or the deck's id from the context.")
-        kinds = {page.kind for page in pages if page is not None}
+        if page_ids is None:
+            pages = self._active_decks()
+            if not pages:
+                raise NotFound("There are no decks to review.")
+        else:
+            requested = list(dict.fromkeys(page_ids))
+            pages = self.kb.page_repo.get_many(requested)
+            if len(pages) != len(requested) or not pages:
+                raise NotFound(
+                    "Page not found. Use skaz_study_past_questions or the deck's id from the context."
+                )
+        kinds = {page.kind for page in pages}
+        if decks_only and kinds != {"deck"}:
+            raise NotFound(NOT_A_DECK)
         if kinds == {"test"} and len(pages) == 1:
             page = pages[0]
-            assert page is not None
+            self.shelf.opened(page.id)
             questions = read_questions(self._document(page.id))
             order = [q.id for q in questions]
             block = self._new_block(
@@ -398,35 +551,63 @@ class StudyService:
             raise StudyError("Show decks together, or one test on its own.")
         if mode not in MODES:
             raise StudyError(f"Unknown mode. Use one of: {', '.join(MODES)}.")
-        order = self._pick(list(page_ids), mode, card_ids)
-        names = [page.title for page in pages if page is not None]
-        label = title or (names[0] if len(names) == 1 else f"{len(names)} decks")
+        decks = self._decks(pages, card_ids)
+        picked = self._pick(decks, mode, self._clock())
+        selected = picked.card_ids[:limit]
+        opened = [page.id for page in pages]
+        if decks_only:
+            active = set(selected)
+            opened = [deck.page_id for deck in decks if any(s.card_id in active for s in deck.states)]
+        self.shelf.opened_many(opened)
+        label = title or (pages[0].title if len(pages) == 1 else f"{len(pages)} decks")
+        payload: dict[str, Any] = {"order": selected, "source_pages": opened, "held_back": picked.held_back}
+        if limit is not None:
+            payload["review_limit"] = limit
         return self._new_block(
             ref,
             "deck",
             label,
-            {"order": order.card_ids, "source_pages": list(page_ids), "held_back": order.held_back},
+            payload,
             folder=None,
             mode=mode,
             save="saved",
-            page_id=page_ids[0] if len(page_ids) == 1 else None,
+            page_id=pages[0].id if len(pages) == 1 else None,
             origin="show",
             notify=notify,
         )
 
-    def _pick(self, page_ids: Sequence[str], mode: Mode, card_ids: Sequence[str] | None) -> Any:
-        pairs: list[tuple[CardState, str]] = []
-        for page_id in page_ids:
-            cards = read_cards(self._document(page_id))
-            states = self.store.cards([card.id for card in cards])
-            folder = self._page_folder(page_id)
-            for card in cards:
-                if card_ids is not None and card.id not in card_ids:
-                    continue
-                pairs.append((states.get(card.id) or CardState(card.id, page_id), folder))
-        moment = self._clock()
+    def _active_decks(self) -> list[PageRecord]:
+        archived = self.shelf.stored_archived_ids()
+        return [page for page in self.kb.page_repo.list_all(kind="deck") if page.id not in archived]
+
+    def _decks(self, pages: Sequence[PageRecord], card_ids: Sequence[str] | None = None) -> list[Deck]:
+        allowed = set(card_ids) if card_ids is not None else None
+        by_page = {}
+        sources = {}
+        for page in pages:
+            cards = read_cards(self._document(page.id))
+            by_page[page.id] = [c.id for c in cards if allowed is None or c.id in allowed]
+            sources[page.id] = tuple(dict.fromkeys(cite.material_id for c in cards for cite in c.cites))
+        states = self.store.cards([key for keys in by_page.values() for key in keys])
+        return [
+            Deck(page.id, page.folders[0] if page.folders else "",
+                 [states.get(key) or CardState(key, page.id) for key in by_page[page.id]], sources[page.id])
+            for page in pages
+        ]
+
+    def _pick(self, decks: Sequence[Deck], mode: Mode, moment: datetime) -> Pick:
+        pairs = [(state, deck.folder) for deck in decks for state in deck.states]
         budget = NewBudget(self.new_per_day(), dict(self.store.new_today(self._local_day(moment))))
         return pick(pairs, mode, budget, moment)
+
+    def overview(self) -> dict[str, Any]:
+        decks = self._decks(self._active_decks())
+        moment = self._clock()
+        today = date.fromisoformat(self._local_day(moment))
+        order = self._pick(decks, "due", moment)
+        history = self.store.review_days(today - timedelta(days=83), today)
+        titles = self.kb.material_repo.titles(list({key for deck in decks for key in deck.sources}))
+        return overview(decks, order, today, self._local_day, history, titles)
 
     def _new_block(
         self,
@@ -441,8 +622,15 @@ class StudyService:
         page_id: str | None = None,
         origin: Literal["agent", "show"] = "agent",
         notify: bool = True,
+        call_key: str | None = None,
+        consent: bool = False,
+        plan: ApprovedPlan | None = None,
     ) -> StudyBlock:
         now = _now()
+        if call_key:
+            payload["call_key"] = call_key
+        if plan:
+            payload["planned"] = plan.count
         block = StudyBlock(
             id=new_id("st"),
             chat_id=ref.chat_id,
@@ -464,7 +652,22 @@ class StudyService:
             created_at=now,
             updated_at=now,
         )
-        self.store.add_block(block)
+        if consent or plan:
+            from .bb_consent import consume
+
+            # Both decisions are spent with the first durable block, never on rejected input.
+            with self.kb.db.transaction() as connection:
+                if consent and not consume(self.kb.db, ref, deck=kind == "deck"):
+                    raise StudyError("This approval has expired or was already used.")
+                if plan and (planned(self.kb.db, ref) != plan or not connection.execute(
+                    "UPDATE agent_questions SET detail=json_set(detail, '$.used', 1) "
+                    "WHERE id=? AND chat_id=? AND COALESCE(json_extract(detail, '$.used'), 0)=0",
+                    (plan.id, ref.chat_id),
+                ).rowcount):
+                    raise StudyError("This plan was already used.")
+                self.store.add_block(block)
+        else:
+            self.store.add_block(block)
         if notify:
             self._notify(block)
         return block
@@ -482,6 +685,7 @@ class StudyService:
                         item["answer"],
                         tuple(_cite_of(c) for c in item.get("cites", [])),
                         item.get("explanation"),
+                        basis=_item_basis(item),
                     ),
                     None,
                 )
@@ -495,7 +699,7 @@ class StudyService:
                     found[card.id] = (card, page_id)
             except (NotFound, OSError, ValueError, UnicodeDecodeError):
                 continue
-        order = list(block.payload.get("order") or found)
+        order = list(block.payload.get("order", found))
         return [found[card_id] for card_id in order if card_id in found]
 
     def questions(self, block: StudyBlock) -> list[Question]:
@@ -510,6 +714,7 @@ class StudyService:
                     tuple(item.get("wrong", [])),
                     tuple(item.get("accept", [])),
                     item.get("explanation"),
+                    basis=_item_basis(item),
                 )
                 for item in block.payload.get("questions", [])
             ]
@@ -518,7 +723,7 @@ class StudyService:
         except (NotFound, OSError, ValueError, UnicodeDecodeError):
             return []
 
-    def options(self, block: StudyBlock, question: Question) -> list[dict[str, str]]:
+    def options(self, block: StudyBlock, question: Question) -> list[dict[str, Any]]:
         if question.type not in ("choice", "multi"):
             return []
         stored = next(
@@ -530,15 +735,30 @@ class StudyService:
             None,
         )
         if stored:
-            return [dict(option) for option in stored]
-        options = [
-            {"id": f"r{n}", "text": text, "origin": "source"} for n, text in enumerate(question.answers)
+            return [
+                {
+                    **dict(option),
+                    "origin": "agent"
+                    if question.basis == "agent" or option.get("origin") == "agent"
+                    else "source",
+                    "right": bool(option["right"])
+                    if "right" in option
+                    else (str(option.get("id", "")).startswith("r") or option.get("origin") == "source"),
+                }
+                for option in stored
+            ]
+        options: list[dict[str, Any]] = [
+            {"id": f"r{n}", "text": text, "origin": question.basis, "right": True}
+            for n, text in enumerate(question.answers)
         ]
-        options += [{"id": f"w{n}", "text": text, "origin": "agent"} for n, text in enumerate(question.wrong)]
-        by_id = {option["id"]: option for option in options}
+        options += [
+            {"id": f"w{n}", "text": text, "origin": "agent", "right": False}
+            for n, text in enumerate(question.wrong)
+        ]
+        by_id = {str(option["id"]): option for option in options}
         return [by_id[key] for key in _order(question.id, list(by_id))]
 
-    def states(self, block: StudyBlock, card_ids: Sequence[str]) -> dict[str, CardState]:
+    def states(self, block: StudyBlock, pages: Mapping[str, str | None]) -> dict[str, CardState]:
         """FSRS state per card: saved cards from the database, unsaved ones from the block."""
         if block.page_id is None and block.origin == "agent":
             pending = block.state.get("pending") or {}
@@ -552,16 +772,17 @@ class StudyService:
                     bool(pending.get(card_id, {}).get("suspended", False)),
                     bool(pending.get(card_id, {}).get("marked_hard", False)),
                 )
-                for card_id in card_ids
+                for card_id in pages
             }
-        stored = self.store.cards(list(card_ids))
+        stored = self.store.cards(list(pages))
         return {
-            card_id: stored.get(card_id) or CardState(card_id, block.page_id or "") for card_id in card_ids
+            card_id: stored.get(card_id) or CardState(card_id, page_id or "")
+            for card_id, page_id in pages.items()
         }
 
     def card_view(self, block: StudyBlock) -> list[dict[str, Any]]:
         cards = self.cards(block)
-        states = self.states(block, [card.id for card, _page in cards])
+        states = self.states(block, {card.id: page for card, page in cards})
         mode: Mode = block.mode if block.mode in MODES else "due"
         moment = self._clock()
         grades = block.state.get("grades") or {}
@@ -575,6 +796,7 @@ class StudyService:
                     "page_id": page_id,
                     "question": card.question,
                     "answer": card.answer,
+                    "basis": card.basis,
                     "cites": card.cites,
                     "explanation": card.explanation,
                     "group": group_of(state),
@@ -632,23 +854,37 @@ class StudyService:
             raise StudyError("Only cards are graded.")
         if grade not in RATING:
             raise StudyError("Grade with again, hard, good or easy.")
-        ids = [card.id for card, _page in self.cards(block)]
-        if card_id not in ids:
+        pages = {card.id: page for card, page in self.cards(block)}
+        ids = list(pages)
+        if card_id not in pages:
             raise NotFound("This card is not in the block.")
-        new_state = self._record(block, card_id, grade)
-        # The next card; ``len(ids)`` = past the last one ("Done").
+        new_state = self._record(block, card_id, pages[card_id], grade)
+        # Manual ratings finish the card in this pass, including after a skip or a restart.
+        # A rating of Again schedules the next review. A swipe still means revisit this pass.
+        current = read_pass(block.state, ids, block.position)
+        if card_id in current.queue:
+            current.queue.remove(card_id)
+            current.thrown = [item for item in current.thrown if item != card_id]
+            if grade == "again":
+                current.reviewed_again.append(card_id)
+                if card_id not in current.again:
+                    current.again.append(card_id)
+            else:
+                current.known.append(card_id)
+        new_state["pass"] = current.to_json()
+        position = ids.index(current.queue[0]) if current.queue else len(ids)
         updated = self.store.update_block(
-            block.id, state=new_state, position=ids.index(card_id) + 1, side="question", updated_at=_now()
+            block.id, state=new_state, position=position, side="question", updated_at=_now()
         )
         assert updated is not None
         self._notify(updated)
         return updated
 
-    def _record(self, block: StudyBlock, card_id: str, grade: Grade) -> dict[str, Any]:
+    def _record(self, block: StudyBlock, card_id: str, page_id: str | None, grade: Grade) -> dict[str, Any]:
         """A grade into FSRS (a saved deck) or into the block until it is saved (S6); the new state."""
         mode: Mode = block.mode if block.mode in MODES else "due"
         moment = self._clock()
-        state = self.states(block, [card_id])[card_id]
+        state = self.states(block, {card_id: page_id})[card_id]
         after, scheduled = review(state, grade, mode=mode, at=moment)
         grades = {**(block.state.get("grades") or {}), card_id: grade}
         new_state: dict[str, Any] = {**block.state, "grades": grades}
@@ -695,16 +931,17 @@ class StudyService:
         block = self.get(block_id)
         if block.kind != "deck":
             raise StudyError("Only cards are studied in a pass.")
-        ids = [card.id for card, _page in self.cards(block)]
+        pages = {card.id: page for card, page in self.cards(block)}
+        ids = list(pages)
         try:
             after, again = apply_pass(read_pass(block.state, ids, block.position), action, card_id, ids)
         except ValueError as error:
             raise NotFound(str(error)) from error
         state: dict[str, Any] = dict(block.state)
         if action == "know" and card_id is not None:
-            state = self._record(block, card_id, "good")
+            state = self._record(block, card_id, pages[card_id], "good")
         elif again and card_id is not None:
-            state = self._record(block, card_id, "again")
+            state = self._record(block, card_id, pages[card_id], "again")
         if action == "restart":
             state["grades"] = {}
         state["pass"] = after.to_json()
@@ -777,7 +1014,7 @@ class StudyService:
                             state.page_id,
                             self._page_folder(state.page_id),
                             4,
-                            "due",
+                            "mark",
                             True,
                             state.reps <= 1,
                             moment.isoformat(timespec="seconds"),
@@ -921,12 +1158,12 @@ class StudyService:
         question = self._question(block, item_id)
         if question.type in ("choice", "multi"):
             picked = list(dict.fromkeys(choices or []))
-            options = {option["id"]: option for option in self.options(block, question)}
+            options = {str(option["id"]): option for option in self.options(block, question)}
             if not picked or any(choice not in options for choice in picked):
                 raise StudyError("Choose one of the options.")
             if question.type == "choice" and len(picked) != 1:
                 raise StudyError("Choose one option.")
-            right = {key for key, option in options.items() if option["origin"] == "source"}
+            right = {key for key, option in options.items() if option.get("right")}
             correct = set(picked) == right
             return self._put_answer(
                 block, item_id, {"choices": picked, "checked": True, "score": 1.0 if correct else 0.0}
@@ -947,6 +1184,12 @@ class StudyService:
         Returns at once with the answer marked "checking"; the review arrives as a block update, so
         neither the request nor the chat waits for the agent.
         """
+        async with self.checking_open(block_id, item_id, text) as block:
+            return block
+
+    @contextlib.asynccontextmanager
+    async def checking_open(self, block_id: str, item_id: str, text: str) -> AsyncIterator[StudyBlock]:
+        """Let the caller capture the pending response before a fast judge can replace it."""
         self.remember_loop()
         block = await disk_call(self.answer, block_id, item_id, text=text)
         question = await disk_call(self._question, block, item_id)
@@ -960,7 +1203,8 @@ class StudyService:
         # Keyed by the attempt: a retake checks its own answer, the old check's result is dropped (M7).
         key = ("check", attempt.id, item_id)
         if key in self._judging:
-            return block
+            yield block
+            return
         self._judging.add(key)
         given = text.strip()
         try:
@@ -974,8 +1218,10 @@ class StudyService:
         except BaseException:
             self._judging.discard(key)
             raise
-        self._spawn(self._judge(block, question, given, attempt.id), f"study-judge-{block_id}")
-        return block
+        try:
+            yield block
+        finally:
+            self._spawn(self._judge(block, question, given, attempt.id), f"study-judge-{block_id}", key)
 
     def running(self, attempt_id: str, item_id: str, idea_id: str | None = None) -> bool:
         """The agent checks this answer (or rechecks this key idea) of this attempt right now.
@@ -986,10 +1232,19 @@ class StudyService:
         key = ("check", attempt_id, item_id) if idea_id is None else ("recheck", attempt_id, item_id, idea_id)
         return key in self._judging
 
-    def _spawn(self, work: Coroutine[Any, Any, None], name: str) -> None:
+    @property
+    def checking(self) -> bool:
+        return bool(self._tasks)
+
+    def _spawn(self, work: Coroutine[Any, Any, None], name: str, key: tuple[str, ...]) -> None:
+        def finished(task: asyncio.Task[None]) -> None:
+            # The check stays live until its result has been stored, including the final disk write.
+            self._judging.discard(key)
+            self._tasks.discard(task)
+
         task = asyncio.create_task(work, name=name)
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(finished)
 
     def ideas(self, item_id: str) -> list[dict[str, Any]] | None:
         """An open question's key ideas (P3-a decision 7); ``None`` until made or built."""
@@ -1008,9 +1263,9 @@ class StudyService:
         reader = self._reader()
         sources = sources_of(reader, question, ideas)
         if ideas is None:
-            built = built_ideas(raw, reader, sources)
+            built = built_ideas(raw, reader, sources, basis=question.basis)
             if not built:
-                raise StudyError(NO_IDEAS)
+                raise StudyError(NO_AGENT_IDEAS if question.basis == "agent" else NO_IDEAS)
             stored = self.items.put_ideas_once(question.id, built, now=_now(), block_id=block.id,
                                                page_id=block.page_id)
             if [dict(idea) for idea in stored] != [dict(idea) for idea in built]:
@@ -1021,7 +1276,6 @@ class StudyService:
         return scored({"text": given, "review": review, "checked_by": checked_by})
 
     async def _judge(self, block: StudyBlock, question: Question, given: str, attempt_id: str) -> None:
-        key = ("check", attempt_id, question.id)
         assert self.judge is not None
         try:
             ideas = await disk_call(self.ideas, question.id)
@@ -1034,8 +1288,6 @@ class StudyService:
             log.warning("Open answer check failed for %s: %s", block.id, type(error).__name__)
             entry = {"text": given, "checked": False, "score": None,
                      "error": "The agent couldn't check the answer. Try again."}
-        finally:
-            self._judging.discard(key)
         try:
             await disk_call(self._put_answer, await disk_call(self.get, block.id), question.id, entry,
                             attempt_id=attempt_id)
@@ -1090,6 +1342,13 @@ class StudyService:
         Agreed → the idea's status and the share change; not agreed → a short note, and the user may
         still count it themselves.
         """
+        async with self.rechecking_idea(block_id, item_id, idea_id, fragment) as block:
+            return block
+
+    @contextlib.asynccontextmanager
+    async def rechecking_idea(self, block_id: str, item_id: str, idea_id: str,
+                              fragment: str) -> AsyncIterator[StudyBlock]:
+        """Expose the pending idea before launching its background recheck."""
         self.remember_loop()
         if self.judge is None:
             raise StudyError("No agent can check answers right now.")
@@ -1107,7 +1366,8 @@ class StudyService:
         assert attempt is not None  # the review above is of this attempt
         key = ("recheck", attempt.id, item_id, idea_id)
         if key in self._judging:
-            return block
+            yield block
+            return
         self._judging.add(key)
         try:
             block = await disk_call(self._change_answer, block_id, item_id,
@@ -1116,9 +1376,13 @@ class StudyService:
         except BaseException:
             self._judging.discard(key)
             raise
-        self._spawn(self._recheck(block, question, dict(idea), str(entry.get("text") or ""), words,
-                                  attempt.id), f"study-recheck-{block_id}")
-        return block
+        try:
+            yield block
+        finally:
+            self._spawn(
+                self._recheck(block, question, dict(idea), str(entry.get("text") or ""), words, attempt.id),
+                f"study-recheck-{block_id}", key,
+            )
 
     async def _recheck(self, block: StudyBlock, question: Question, idea: dict[str, Any], answer: str,
                        words: str, attempt_id: str) -> None:
@@ -1137,8 +1401,6 @@ class StudyService:
             log.warning("Key idea recheck failed for %s: %s", block.id, type(error).__name__)
             failed = {"status": None, "note": "The agent couldn't recheck it. Try again.", "words": words}
             fields = {"rechecking": False, "recheck": failed}
-        finally:
-            self._judging.discard(("recheck", attempt_id, question.id, str(idea["id"])))
         try:
             await disk_call(self._change_answer, block.id, question.id,
                             lambda e: self._with_idea(e, str(idea["id"]), **fields), attempt_id=attempt_id)
@@ -1206,7 +1468,7 @@ class StudyService:
                           or (row["status"] is None and row["score"] == 0.5)),
         }
 
-    # -- saving to the wiki (S6, Q5) --------------------------------------------------------------------
+    # -- saving to Study (S6, Q5) -----------------------------------------------------------------------
 
     @_one_at_a_time
     def save(self, block_id: str, decision: Literal["allow", "deny"]) -> StudyBlock:
@@ -1214,7 +1476,7 @@ class StudyService:
         if block.origin != "agent":
             raise StudyError("This block shows saved pages already.")
         if block.save_status == "saved":
-            raise StudyError("Already saved to the wiki.")
+            raise StudyError("Already saved to Study.")
         if decision == "deny":
             updated = self.store.update_block(block.id, save_status="denied", updated_at=_now())
             assert updated is not None
@@ -1258,7 +1520,7 @@ class StudyService:
         updated = self.store.update_block(block.id, save_status="saved", page_id=page_id, title=title,
                                           updated_at=_now())
         assert updated is not None
-        log.info("Study block %s saved to the wiki (%s)", block.id, block.kind)
+        log.info("Study block %s saved to Study (%s)", block.id, block.kind)
         self._notify(updated)
         return updated
 
@@ -1267,7 +1529,7 @@ class StudyService:
         """Rename a deck or test without a new agent run (U3-a); a saved one renames its page too."""
         block = self.get(block_id)
         if block.origin != "agent":
-            raise StudyError("Rename this deck from its wiki page.")
+            raise StudyError("Rename this deck from its page.")
         try:
             cleaned = clean_study_title(title)
         except Refused as error:
@@ -1276,7 +1538,7 @@ class StudyService:
             raise NameRejected("The name is empty. Choose another name.")
         if block.page_id is not None:
             if self.wiki is None:
-                raise StudyError("Renaming a wiki page isn't available here.")
+                raise StudyError("Renaming a saved page isn't available here.")
             self.wiki.rename_page(block.page_id, page_file_name(cleaned, block.kind))
             record = self.kb.page_repo.get(block.page_id)
             cleaned = Path(record.rel_path).stem if record is not None else cleaned
@@ -1291,8 +1553,7 @@ class StudyService:
             record = self.kb.page_repo.get(block.page_id)
             if record is not None:
                 return record.rel_path
-        directory = "Wiki/Decks" if block.kind == "deck" else "Wiki/Tests"
-        return f"{directory}/{page_file_name(block.title, block.kind)}.md"
+        return f"{STUDY_DIR}/{STUDY_SUBDIRS[block.kind]}/{page_file_name(block.title, block.kind)}.md"
 
     def _free_title(self, kind: BlockKind, title: str) -> str:
         library = self.kb.require()
@@ -1311,7 +1572,7 @@ class StudyService:
 
     def _write_page(self, block: StudyBlock) -> str:
         if self.wiki is None:
-            raise StudyError("Saving to the wiki isn't available here.")
+            raise StudyError("Saving to Study isn't available here.")
         language = self._language()
         with self.wiki.write_lock:
             title = self._free_title(block.kind, block.title)
@@ -1330,6 +1591,7 @@ class StudyService:
                                 cites,
                                 tuple(item.get("links", [])),
                                 item.get("explanation"),
+                                basis=_item_basis(item),
                             ),
                         )
                     )
@@ -1352,6 +1614,7 @@ class StudyService:
                                 tuple(item.get("wrong", [])),
                                 tuple(item.get("accept", [])),
                                 item.get("explanation"),
+                                basis=_item_basis(item),
                             ),
                         )
                     )
@@ -1379,6 +1642,159 @@ class StudyService:
 
     # -- deck pages (S12) -------------------------------------------------------------------------------
 
+    def _deck_selection(self, reader: MaterialReader, request: DeckRequest) -> Selection:
+        # A finished test already has checked answers. Never send a user's failed
+        # attempts to the agent or invent replacements for them.
+        block = (self.store.block(request.sources[0])
+                 if len(request.sources) == 1 and request.make == "deck" else None)
+        if not block or block.kind != "test":
+            # Read the library, excerpts and destinations together. The lock
+            # is released before splitting passages or calling the model.
+            with self.kb.writing():
+                return selection(reader, request)
+        result = self.result(block)
+        attempt = self.attempt(block)
+        if not result or not attempt or request.kind != "qa":
+            raise InvalidDeck("Finish the test before making question cards from the misses.")
+        missed = [row["id"] for row in result["rows"] if is_mistake(row)]
+        questions = {q.id: q for q in self.questions(block)}
+        wrong = [questions[k] for k in missed if k in questions]
+        cards = missed_cards(reader, block.id, wrong, request.count)
+        version = hashlib.sha256(repr((attempt.id, cards)).encode()).digest()
+        return Selection(block.title, version, mistakes=cards)
+
+    def _check_deck_version(self, plan: Preview) -> None:
+        try:
+            current = self._deck_selection(self._reader(), plan.request)
+        except (NotFound, InvalidDeck) as error:
+            raise StalePreview() from error
+        if current.version != plan.version:
+            raise StalePreview()
+
+    def _remember_preview(self, key: DeckRequest, plan: Preview) -> None:
+        self._deck_previews[key] = plan
+        self._deck_previews.move_to_end(key)
+        self._expired_previews.pop(key, None)
+        if len(self._deck_previews) > 16:
+            expired, _ = self._deck_previews.popitem(last=False)
+            # Remember recent evictions without retaining the user's text.
+            self._expired_previews[expired] = None
+            if len(self._expired_previews) > 256:
+                self._expired_previews.popitem(last=False)
+
+    async def preview_deck(
+        self, sources: list[str], count: int | None, kind: DeckKind, title: str | None,
+        *, make: StudyMake = "deck", instruction: str | None = None, outline: TestPlan | None = None,
+        create: bool = False, if_match: str | None = None,
+    ) -> Preview:
+        # The approved plan carries the number of questions the user settled on.
+        request = DeckRequest(tuple(dict.fromkeys(sources)), outline.count if outline else count, kind, make,
+                              (instruction or "").strip(), outline)
+        key = replace(request, sources=tuple(sorted(request.sources)))
+        async with self._deck_locks.setdefault(key, asyncio.Lock()):
+            cached = self._deck_previews.get(key)
+            # A different window may have previewed a newer version, or this
+            # service may have restarted. Never regenerate for a conditional save.
+            if if_match is not None and (not cached or if_match != cached.etag):
+                raise PreviewMismatch()
+            if create and key in self._expired_previews:
+                raise StalePreview()
+            reader = await disk_call(self._reader)
+            try:
+                selected = await disk_call(self._deck_selection, reader, request)
+            except (InvalidDeck, NotFound) as error:
+                if if_match is not None:
+                    raise PreviewMismatch() from error
+                if create and cached and not await disk_call(self.store.block, request.sources[0]):
+                    raise StalePreview() from error
+                raise
+            if create and cached and cached.version != selected.version:
+                raise PreviewMismatch() if if_match is not None else StalePreview()
+            name = deck_title((title or "").strip() or selected.title)
+            name = await disk_call(self._free_title, request.make, name)
+            if cached and cached.version == selected.version:
+                self._remember_preview(key, cached)
+                return replace(cached, title=name)
+            cards = selected.mistakes
+            questions: tuple[GeneratedQuestion, ...] = ()
+            if not cards:
+                if self.wiki is None:
+                    raise StudyError("Creating decks and tests isn't available here.")
+                if request.make == "test":
+                    questions = await generate_test(self.wiki.ingest, reader, selected, request)
+                else:
+                    cards = await generate(self.wiki.ingest, reader, selected, request)
+            plan = Preview(name, cards, request, selected.version, questions)
+            # Never return a stale answer if the user edited a source during generation.
+            await disk_call(self._check_deck_version, plan)
+            self._remember_preview(key, plan)
+            return plan
+
+    async def plan_test(self, sources: list[str], count: int | None,
+                        instruction: str | None = None) -> tuple[str, TestPlan]:
+        """The title and the plan the New dialog shows before a test is written."""
+        request = DeckRequest(tuple(dict.fromkeys(sources)), count, "qa", "test", (instruction or "").strip())
+        reader = await disk_call(self._reader)
+        selected = await disk_call(self._deck_selection, reader, request)
+        if self.wiki is None:
+            raise StudyError("Creating decks and tests isn't available here.")
+        plan = await plan_test(self.wiki.ingest, selected, request)
+        return await disk_call(self._free_title, "test", deck_title(selected.title)), plan
+
+    def publish_deck(self, preview: Preview, page_id: str) -> None:
+        """Save the previewed cards as a deck page, or the previewed questions as a test page."""
+        with self.kb.writing():
+            # A page or material may change after the job was queued.
+            self._check_deck_version(preview)
+            language = self._language()
+            test = preview.request.make == "test"
+            cites = ([c for q in preview.questions for c in q.item.cites] if test
+                     else [c for card in preview.cards for c in card.draft.cites])
+            sources = dict.fromkeys(c.material_id for c in cites)
+            folders: dict[str, None] = {}
+            for source in sources:
+                material = self.kb.material_repo.get(source)
+                if not material:
+                    raise NotFound("A source was removed. Preview again.")
+                folders[material.folder_id] = None
+            picked = ([q.source for q in preview.questions] if test
+                      else [card.source for card in preview.cards])
+            for key in dict.fromkeys(picked):
+                page = self.kb.page_repo.get(key)
+                if page:
+                    folders.update(dict.fromkeys(page.folders))
+            meta = PageMeta(skaz_id=page_id, kind="test" if test else "deck", title=preview.title,
+                            language=language, sources=tuple(sources), folders=tuple(folders))
+            if not test:
+                drafts = [(new_id("c"), card.draft) for card in preview.cards]
+                self.kb.create_page(PageDocument(meta, spaced(deck_parts(drafts, language, new_id))))
+                return
+            questions = [(new_id("c"), q.item) for q in preview.questions]
+            self.kb.create_page(PageDocument(meta, spaced(test_parts([
+                (item_id, DraftQuestion(q.type, q.question, q.answers, q.cites, q.links, q.wrong, q.accept,
+                                        q.explanation, basis=q.basis))
+                for item_id, q in questions
+            ], language, new_id))))
+            for item_id, q in questions:
+                if q.ideas:  # made with the test, like a chat-made one (P3-a)
+                    self.items.put_ideas(item_id, [
+                        {"id": f"k{n}", "text": text, "cites": [cite_json(cite) for cite in idea_cites]}
+                        for n, (text, idea_cites) in enumerate(q.ideas, start=1)
+                    ], now=_now(), block_id=None, page_id=page_id)
+
+    def made_in(self, block: StudyBlock) -> tuple[str, str] | None:
+        """The chat that made this deck or test, ``(id, title)``, while that chat still exists."""
+        chat_id: str | None = block.chat_id if block.origin == "agent" else None
+        if chat_id is None and block.page_id is not None:
+            try:
+                chat_id = self._document(block.page_id).meta.extra.get("skaz_chat")
+            except (OSError, UnicodeDecodeError, ValueError, KnowledgeError):
+                return None
+        if not isinstance(chat_id, str) or not chat_id or chat_id == WIKI_STUDY_CHAT_ID:
+            return None
+        chat = ChatRepository(self.kb.db).get(chat_id)
+        return (chat.id, chat.title) if chat is not None else None
+
     def deck(self, page_id: str) -> dict[str, Any]:
         record = self.kb.page_repo.get(page_id)
         if record is None or record.kind != "deck":
@@ -1396,6 +1812,7 @@ class StudyService:
                     "page_id": page_id,
                     "question": card.question,
                     "answer": card.answer,
+                    "basis": card.basis,
                     "cites": card.cites,
                     "explanation": card.explanation,
                     "group": group_of(state),
@@ -1433,7 +1850,11 @@ class StudyService:
         if record.kind == "test":
             questions = read_questions(self._document(page_id))
             lines = [f"Test “{record.title}” (id {page_id}), {len(questions)} questions:"]
-            lines += [f"[{q.id} · {q.type}] {q.question} → {' / '.join(q.answers)}" for q in questions]
+            lines += [
+                f"[{q.id} · {q.type}{' · agent knowledge' if q.basis == 'agent' else ''}] "
+                f"{q.question} → {' / '.join(q.answers)}"
+                for q in questions
+            ]
             return "\n".join(lines)
         if record.kind != "deck":
             raise StudyError("This page is neither a deck nor a test.")
@@ -1446,7 +1867,10 @@ class StudyService:
         for row in view["cards"]:
             due = f", due {row['due']}" if row["due"] else ""
             hidden = ", hidden from reviews" if row["suspended"] else ""
-            lines.append(f"[{row['id']} · {row['group']}{due}{hidden}] {row['question']} :: {row['answer']}")
+            basis = " · agent knowledge" if row.get("basis") == "agent" else ""
+            lines.append(
+                f"[{row['id']} · {row['group']}{basis}{due}{hidden}] {row['question']} :: {row['answer']}"
+            )
         return "\n".join(lines)
 
     def start_from_deck(
@@ -1462,6 +1886,8 @@ class StudyService:
 
     def open_context(self, block_id: str) -> str | None:
         """What the agent is told is open (W2 "Agent sees"): the block, where it is, the current item."""
+        from .ask import results_context
+
         block = self.store.block(block_id)
         if block is None:
             return None
@@ -1475,6 +1901,8 @@ class StudyService:
             index = min(block.position, len(cards) - 1)
             card, _page = cards[index]
             side = "answer side" if block.side == "answer" else "question side (the answer is not shown yet)"
+            if card.basis == "agent":
+                side += "; not based on the user's materials"
             if card.id in self.unclear_of([card.id]):
                 side += "; the user marked it Unclear"
             body = (
@@ -1487,12 +1915,17 @@ class StudyService:
         questions = self.questions(block)
         if not questions:
             return None
+        finished = results_context(self, block)
+        if finished is not None:
+            return finished
         attempt = self.attempt(block)
         order = list((attempt.answers.get("order") if attempt else None) or [q.id for q in questions])
         index = min(block.position, len(order) - 1)
         question = next((q for q in questions if q.id == order[index]), questions[0])
         answered = bool(attempt and (attempt.answers.get("items") or {}).get(question.id, {}).get("checked"))
         state = "answered" if answered else "not answered yet — don't give the answer away unless asked"
+        if question.basis == "agent":
+            state += "; not based on the user's materials"
         if question.id in self.unclear_of([question.id]):
             state += "; the user marked it Unclear"
         return (

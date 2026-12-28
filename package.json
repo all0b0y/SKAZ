@@ -1,25 +1,35 @@
 {
   "name": "skaz",
-  "version": "0.3.2",
+  "version": "0.5.0",
   "private": true,
   "description": "Desktop assistant that listens along, transcribes with timestamps, answers about the moment, and keeps notes.",
   "author": "all0b0y",
   "main": "dist/main/main.js",
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "dev:legacy": "SKAZ_RENDERER=legacy node scripts/dev.mjs",
     "dev:vite": "electron-vite dev",
     "build": "electron-vite build",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p electron/tsconfig.json",
-    "test": "vitest run",
+    "lint": "node scripts/lint.mjs product",
+    "lint:legacy": "node scripts/lint.mjs legacy",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p electron/tsconfig.json && tsc --noEmit -p paper/tsconfig.json",
+    "test": "vitest run --project product",
+    "test:legacy": "vitest run --project legacy --reporter=./scripts/legacy-reporter.mjs",
     "test:watch": "vitest",
-    "smoke": "electron-vite build && playwright test",
+    "smoke": "electron-vite build --mode test && playwright test -c paper/playwright.config.ts",
+    "perf:paper": "node paper/perf/run.mjs",
+    "smoke:legacy": "SKAZ_RENDERER=legacy electron-vite build && playwright test",
     "preview": "electron-vite preview",
     "icon": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/make-icon.mts",
-    "build:backend": "backend/.venv/bin/pyinstaller --noconfirm --clean --distpath backend/dist --workpath backend/build/pyinstaller backend/skaz-backend.spec",
+    "icon:tray": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/make-tray-icon.mts",
+    "build:backend": "backend/.venv/bin/pyinstaller --noconfirm --clean --distpath backend/dist --workpath backend/build/pyinstaller backend/skaz-backend.spec && backend/dist/skaz-backend/skaz-backend --help",
     "build:media": "backend/.venv/bin/python scripts/prepare-media-tools.py",
-    "dist:mac": "npm run icon && npm run build:media && npm run build:backend && npm run build && electron-builder --mac --config electron-builder.yml"
+    "build:bb": "node scripts/prepare-bb-runtime.mjs",
+    "dist:mac": "npm run icon && npm run build:media && npm run build:backend && npm run build:bb && npm run build && electron-builder --mac --config electron-builder.yml"
   },
   "dependencies": {
+    "@a2ui/react": "^0.17.1",
+    "@a2ui/web_core": "^0.18.0",
     "@animateicons/react": "0.12.1",
     "@lezer/markdown": "^1.8.0",
     "katex": "^0.19.0",
@@ -29,9 +39,11 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "ws": "^8.22.0",
+    "zod": "^3.25.76",
     "zustand": "^5.0.15"
   },
   "devDependencies": {
+    "@cloudflare/oxlint-config": "0.2.0",
     "@playwright/test": "^1.64.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^6.5.0",
@@ -46,9 +58,19 @@
     "electron-builder": "^26.0.12",
     "electron-vite": "^5.0.0",
     "jsdom": "^30.1.2",
+    "oxlint": "1.95.0",
     "playwright": "^1.63.0",
+    "tsrs": "7.1.0-beta.tsrs5",
     "typescript": "^7.0.2",
-    "vite": "^7.3.6",
+    "vite": "^7.3.8",
     "vitest": "^5.0.4"
+  },
+  "overrides": {
+    "@electron/universal@2.0.3": {
+      "minimatch@^9.0.3": "^11.0.1"
+    },
+    "app-builder-lib@26.15.3": {
+      "minimatch@^10.2.5": "^11.0.1"
+    }
   }
 }

@@ -45,6 +45,7 @@ def notification_view(record: NotificationRecord, actions: NotificationActions) 
         payload=record.payload,
         requires_action=record.requires_action,
         created_at=record.created_at,
+        read_at=record.read_at,
         dismissed_at=record.dismissed_at,
         seq=record.seq,
         actions=[
@@ -82,6 +83,13 @@ async def list_notifications(
 async def mark_read(body: KbNotificationsRead, feed: FeedDep) -> Response:
     """Everything up to ``up_to_seq`` is read (the bell counter)."""
     await kb_call(feed.mark_read, body.up_to_seq)
+    return Response(status_code=204)
+
+
+@router.post("/{notification_id}/read", status_code=204)
+async def mark_one_read(notification_id: str, feed: FeedDep) -> Response:
+    """EX2: only this notification is read (e.g. the finished Research task the user just opened)."""
+    await kb_call(feed.mark_one_read, notification_id)
     return Response(status_code=204)
 
 

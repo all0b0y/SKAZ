@@ -1,0 +1,7 @@
+.x-title { display: inline-flex; align-items: center; gap: 7px; }
+.x-title h1 { display: contents; }
+.x-title button { display: grid; place-items: center; height: 28px; padding: 0 2px; color: var(--kb-text); border-radius: 8px; }
+.x-title button:hover { opacity: .72; }
+.x-title .fc { margin-top: -2px; }
+.x-word { display: block; width: 83.7px; height: 14px; overflow: visible; }
+.x-word rect { fill: currentColor; }

@@ -1,0 +1,14 @@
+{
+  "name": "skaz-bb-sdk-smoke",
+  "version": "0.0.0",
+  "private": true,
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.252",
+    "@tailwindcss/node": "4.3.0",
+    "@tailwindcss/oxide": "4.3.0",
+    "@types/node": "26.6.5",
+    "bb-app": "0.51.1-nightly.48446888482.1",
+    "esbuild": "0.28.2",
+    "tailwindcss": "4.3.0"
+  }
+}

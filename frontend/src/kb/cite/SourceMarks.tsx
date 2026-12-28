@@ -1,12 +1,15 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isNode } from '../../lib/isDom';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import type { KbCitation } from '../../api/kb/types.gen';
 import { Icon, Popover } from '../ui';
 import { clock } from '../ui/time';
 import { citationRef, useOpenDocument } from '../state/document';
-import { useFold } from '../state/context';
+import { useFold, useServices } from '../state/context';
 import { ChipStipple } from '../fx/stipple';
 import { useFragmentText } from './fragments';
-import { claimSources, indexSources, type SourceEntry, type SourceIndex } from './sources';
+import { claimSources, indexSources } from './sources';
+import type { SourceEntry, SourceIndex } from './sources';
 
 /** The numbering of one answer / one wiki page; marks outside a provider number themselves. */
 const SourcesContext = createContext<SourceIndex | null>(null);
@@ -16,12 +19,19 @@ export function SourcesProvider({ index, children }: { index: SourceIndex; child
 }
 
 const CLOSE_DELAY_MS = 160;
+const CloseCitation = createContext<() => void>(() => {});
 
 function where(c: KbCitation): string | null {
-  if (c.start_ms !== null) return clock(c.start_ms);
-  if (c.page !== null) return `p. ${c.page}`;
+  if (c.start_ms !== null) {
+    return clock(c.start_ms);
+  }
+  if (c.page !== null) {
+    return `p. ${c.page}`;
+  }
   // An article or a pasted text: the paragraph, as the .md label says (QA C13).
-  if (typeof c.index === 'number') return `¶ ${c.index}`;
+  if (typeof c.index === 'number') {
+    return `¶ ${c.index}`;
+  }
   return null;
 }
 
@@ -58,10 +68,12 @@ function QuoteItem({ citation: c, onOpen }: { citation: KbCitation; onOpen: (c: 
 
 function SourcePopup({ entry, quotes, titleId, onOpen }: {
   entry: SourceEntry;
-  quotes: KbCitation[];
+  quotes: Array<KbCitation>;
   titleId: string;
   onOpen: (c: KbCitation) => void;
 }) {
+  const close = useContext(CloseCitation);
+  const show = (citation: KbCitation) => { close(); onOpen(citation); };
   return (
     <div className="kb-srcpop">
       <div className="kb-srcpop__title">
@@ -70,7 +82,7 @@ function SourcePopup({ entry, quotes, titleId, onOpen }: {
       </div>
       {!entry.available ? (
         <p className="kb-srcpop__gone"><Icon name="error" size={12} />This source is no longer available.</p>
-      ) : quotes.map((c) => <QuoteItem key={`${c.seg}:${c.quote ?? ''}`} citation={c} onOpen={onOpen} />)}
+      ) : quotes.map((c) => <QuoteItem key={`${c.seg}:${c.quote ?? ''}`} citation={c} onOpen={show} />)}
     </div>
   );
 }
@@ -80,11 +92,21 @@ function SourcePopup({ entry, quotes, titleId, onOpen }: {
  * Hover or keyboard focus shows the popup; a click pins it (focus moves in); Escape or an outside
  * click closes it and focus comes back to the trigger.
  */
-function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quotes: KbCitation[]; row?: boolean }) {
-  const open = useOpenDocument();
-  const ref = useRef<HTMLButtonElement | null>(null);
+export function CitationTrigger({ title, label, className, number, readerKey, scope, onHover, children, preview, triggerRef }: {
+  title: string;
+  label: string;
+  className: string;
+  number?: number;
+  readerKey?: string;
+  scope?: 'pane' | 'window';
+  onHover?: (active: boolean) => void;
+  children: ReactNode;
+  triggerRef?: RefObject<HTMLButtonElement>;
+  preview: ReactNode;
+}) {
+  const localRef = useRef<HTMLButtonElement | null>(null);
+  const ref = triggerRef ?? localRef;
   const popRef = useRef<HTMLDivElement | null>(null);
-  const titleId = useId();
   const [state, setState] = useState<'closed' | 'peek' | 'pinned'>('closed');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Focus coming back to the trigger after a close must not peek the popup open again.
@@ -102,50 +124,88 @@ function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quo
     setTimeout(() => { quiet.current = false; }, 0);
     setState('closed');
   };
-  const inside = (node: EventTarget | null) => node instanceof Node && !!popRef.current?.parentElement?.contains(node);
-  const label = `Source ${entry.n}: ${entry.title}${entry.available ? '' : ' (no longer available)'}`;
+  const inside = (node: EventTarget | null) => isNode(node) && !!popRef.current?.parentElement?.contains(node);
   return (
     <>
       <button
         ref={ref}
         type="button"
-        className={`${row ? 'kb-srcs__item' : 'kb-cn'}${entry.available ? '' : ' is-gone'}${state !== 'closed' ? ' is-on' : ''}`}
+        className={`${className}${state !== 'closed' ? ' is-on' : ''}`}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={state !== 'closed'}
-        data-source={entry.n}
-        onMouseEnter={peek}
-        onMouseLeave={leave}
-        onFocus={() => { if (!quiet.current) peek(); }}
-        onBlur={(e) => { if (state === 'peek' && !inside(e.relatedTarget)) close(); }}
+        data-source={number}
+        onMouseEnter={() => { onHover?.(true); peek(); }}
+        onMouseLeave={() => { onHover?.(false); leave(); }}
+        data-reader-citation={readerKey}
+        onFocus={(event) => {
+          onHover?.(true);
+          if (!quiet.current && !event.currentTarget.hasAttribute('data-reader-restoring-focus')) {
+            peek();
+          }
+        }}
+        onBlur={(e) => {
+          onHover?.(false);
+          if (state === 'peek' && !inside(e.relatedTarget)) { close(); }
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Escape' && state !== 'closed') { e.preventDefault(); e.stopPropagation(); close(); }
         }}
         onClick={() => { cancel(); setState((s) => (s === 'pinned' ? 'closed' : 'pinned')); }}
       >
-        {row ? (
-          <>
-            <b className="kb-srcs__n">{entry.n}</b>
-            <Icon name={entry.recording ? 'play' : 'pdf'} size={12} />
-            <span className="kb-srcs__title">{entry.title}</span>
-          </>
-        ) : entry.n}
+        {children}
         {/* Decorative dots behind the chip while it is hovered or focused (aria-hidden, no text). */}
         <ChipStipple on={state !== 'closed'} />
       </button>
-      <Popover open={state !== 'closed'} onClose={close} anchorRef={ref} label={entry.title}
-        autoFocus={state === 'pinned'} className="kb-srcpop-wrap">
+      <Popover open={state !== 'closed'} onClose={close} anchorRef={ref} label={title} scope={scope}
+        autoFocus={state === 'pinned'} className="kb-srcpop-wrap kb-reader-citation-preview">
         <div
           ref={popRef}
           onMouseEnter={peek}
-          onMouseLeave={() => { if (state === 'peek') leave(); }}
-          onBlur={(e) => { if (state === 'pinned' && !inside(e.relatedTarget) && e.relatedTarget !== ref.current && e.relatedTarget) close(); }}
+          onMouseLeave={() => { if (state === 'peek') { leave(); } }}
+          onBlur={(e) => { if (state === 'pinned' && !inside(e.relatedTarget) && e.relatedTarget !== ref.current && e.relatedTarget) { close(); } }}
         >
-          <SourcePopup entry={entry} quotes={quotes} titleId={titleId}
-            onOpen={(c) => { close(); open(citationRef(c)); }} />
+          <CloseCitation.Provider value={close}>{preview}</CloseCitation.Provider>
         </div>
       </Popover>
     </>
+  );
+}
+
+function SourceTrigger({ entry, quotes, row = false, chat = false }: { entry: SourceEntry; quotes: Array<KbCitation>; row?: boolean; chat?: boolean }) {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const open = useOpenDocument();
+  const { chats } = useServices();
+  const titleId = useId();
+  const label = `Source ${entry.n}: ${entry.title}${entry.available ? '' : ' (no longer available)'}`;
+  return (
+    <CitationTrigger title={entry.title} label={label} number={entry.n} readerKey={entry.key}
+      className={`${chat ? 'src' : row ? 'kb-srcs__item' : 'kb-cite'}${entry.available ? '' : ' is-gone'}`}
+      triggerRef={ref}
+      preview={(
+        <SourcePopup entry={entry} quotes={quotes} titleId={titleId} onOpen={(c) => {
+          const trigger = ref.current;
+          const blockId = row ? null : trigger?.closest<HTMLElement>('[data-block-id]')?.dataset.blockId;
+          const fromPage = trigger?.closest('#kb-doc[data-view="page"]');
+          const fromChat = trigger?.closest('[data-pane="center"][aria-label="Chat"]');
+          const chatId = fromChat ? chats.getState().currentId : null;
+          const origin = document.activeElement;
+          open(citationRef(c), {
+            destination: 'target',
+            returnFocus: fromPage && blockId !== undefined ? { blockId, materialId: entry.key } : undefined,
+            closeFocus: trigger && chatId ? { trigger, chatId } : undefined,
+            origin,
+          });
+        }} />
+      )}>
+      {chat ? <><b>{entry.n}</b><span>{entry.title}</span><span className="m">{quotes[0] && where(quotes[0])}</span></> : row ? (
+        <>
+          <b className="kb-srcs__n">{entry.n}</b>
+          <Icon name={entry.recording ? 'play' : 'pdf'} size={12} />
+          <span className="kb-srcs__title">{entry.title}</span>
+        </>
+      ) : entry.n}
+    </CitationTrigger>
   );
 }
 
@@ -154,7 +214,9 @@ export function SourceMarks({ citations }: { citations: ReadonlyArray<KbCitation
   const outer = useContext(SourcesContext);
   const index = useMemo(() => outer ?? indexSources(citations), [outer, citations]);
   const marks = claimSources(citations, index);
-  if (marks.length === 0) return null;
+  if (marks.length === 0) {
+    return null;
+  }
   return (
     <span className="kb-cns">
       {marks.map(({ entry, quotes }) => <SourceTrigger key={entry.key} entry={entry} quotes={quotes} />)}
@@ -164,9 +226,11 @@ export function SourceMarks({ citations }: { citations: ReadonlyArray<KbCitation
 
 /** "Sources 1 [doc] Title …" at the end of a page. */
 export function SourcesRow({ index }: { index: SourceIndex }) {
-  if (index.list.length === 0) return null;
+  if (index.list.length === 0) {
+    return null;
+  }
   return (
-    <div className="kb-srcs" role="group" aria-label="Sources">
+    <div className="kb-srcs" role="group" aria-label="Sources" data-reader-sources="">
       <span className="kb-srcs__head" aria-hidden="true">Sources</span>
       {index.list.map((entry) => <SourceTrigger key={entry.key} entry={entry} quotes={entry.quotes} row />)}
     </div>
@@ -180,7 +244,9 @@ export function SourcesRow({ index }: { index: SourceIndex }) {
 export function FoldedSourcesRow({ index, foldKey }: { index: SourceIndex; foldKey: string }) {
   const [folded, setFolded] = useFold(foldKey, true);
   const listId = useId();
-  if (index.list.length === 0) return null;
+  if (index.list.length === 0) {
+    return null;
+  }
   return (
     <div className="kb-srcs-fold" data-folded={folded || undefined}>
       <button type="button" className="kb-srcs__toggle" aria-expanded={!folded} aria-controls={listId}
@@ -195,4 +261,10 @@ export function FoldedSourcesRow({ index, foldKey }: { index: SourceIndex; foldK
       )}
     </div>
   );
+}
+
+export function ChatSources({ index }: { index: SourceIndex }) {
+  return index.list.length ? <div className="srcs" role="group" aria-label="Sources">
+    {index.list.map(entry => <SourceTrigger key={entry.key} entry={entry} quotes={entry.quotes} row chat />)}
+  </div> : null;
 }

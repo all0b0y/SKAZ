@@ -17,6 +17,7 @@ from skaz.knowledge.agents.web import WebLink, WebQuery
 from skaz.knowledge.permissions.search_rules import WebRules
 from skaz.knowledge.permissions.web_tool import WEB_TOOL
 from skaz.knowledge.sources.fetch import SafeFetcher
+from skaz.knowledge.sources.html import extract_page
 
 from .chat_support import finished
 from .test_w3b_web_tool import ChatAgent, Env
@@ -35,6 +36,7 @@ class ReadingAgent(ChatAgent):
     read_args: dict[str, Any] = field(default_factory=lambda: {"url": URL})
     search_first: bool = True
     read_all: bool = False
+    cite_first: bool = False
     after_read: Callable[[AgentTurn, ToolOutcome], Awaitable[None]] | None = None
 
     async def _events(self, turn: AgentTurn) -> AsyncIterator[AgentEvent]:
@@ -62,6 +64,10 @@ class ReadingAgent(ChatAgent):
                                       "snapshot_id": data["snapshot_id"]},
                     ToolContext(turn.run_id, self.engine_id)))
         yield TextDelta(turn.run_id, "A controlled answer.")
+        if self.cite_first:
+            first = payload(self.pages[0])["passages"][0]["cite"]
+            yield TextDelta(turn.run_id, first[:4])
+            yield TextDelta(turn.run_id, first[4:] + "⟦w:wp-0123456789ab⟧")
         yield Completed(turn.run_id)
 
 
@@ -128,6 +134,20 @@ async def read_page(reader: ReaderEnv, *, url: str = URL, chat: str | None = Non
     return chat, agent.pages[-1]
 
 
+async def test_streamed_web_citation_opens_the_same_passage_in_history(reader: ReaderEnv) -> None:
+    reader.agents["codex"].cite_first = True
+    chat, result = await read_page(reader)
+    read = payload(result)
+    ref = read["passages"][0]
+    reader.app.runtime.kb_web_reader.close()
+    answer = (await reader.app.client.get(f"/kb/chats/{chat}")).json()["messages"][-1]
+    quote, = [part for part in answer["parts"] if part["type"] == "web_cite"]
+    assert quote["url"] == read["final_url"]
+    assert quote["text"] == read["text"][ref["start"]:ref["end"]]
+    assert quote["id"] == ref["cite"][3:-1]
+    assert len(reader.requests) == 1
+
+
 @pytest.mark.parametrize("engine", ["codex", "claude_code", "hermes", "opencode"])
 async def test_approved_pages_are_untrusted_and_need_no_second_approval(
         reader: ReaderEnv, engine: str) -> None:
@@ -165,9 +185,79 @@ async def test_a_long_page_continues_from_one_bounded_snapshot_not_a_second_fetc
     assert "".join(page["text"] for page in pages) == body
     assert len({page["snapshot_id"] for page in pages}) == 1
     assert len({page["fetched_at"] for page in pages}) == 1
+    assert all(not {"published_at", "modified_at", "author"}.intersection(page) for page in pages)
     assert all(page["total_chars"] == len(body) and not page["truncated"] for page in pages)
     assert pages[-1]["next_offset"] is None
     assert len(reader.requests) == 1
+
+
+async def test_publisher_fields_follow_the_final_page_snapshot(reader: ReaderEnv) -> None:
+    head = """
+        <meta property="article:published_time" content="2021-04-06T00:30:00+09:00">
+        <meta itemprop="dateModified" content="2023-11-20">
+        <meta property="article:author" content="https://example.net/profile">
+        <meta name="author" content="Ирина   Петрова">
+    """
+    body = HTML.replace("</head>", head + "</head>").replace(ARTICLE, ARTICLE * 35)
+    reader.routes["/article"] = (302, {"Location": "/landing"}, b"")
+    reader.routes["/landing"] = (200, {"Content-Type": "text/html; charset=utf-8"}, body.encode())
+    reader.agents["codex"].read_all = True
+    await read_page(reader)
+    pages = [payload(item) for item in reader.agents["codex"].pages]
+    assert len(pages) > 1 and len({page["snapshot_id"] for page in pages}) == 1
+    for page in pages:
+        assert page["published_at"] == "2021-04-06" and page["modified_at"] == "2023-11-20"
+        assert page["author"] == "Ирина Петрова" and page["author"] not in page["text"]
+        assert page["fetched_at"] != page["published_at"]
+    assert [r.url.path for r in reader.requests] == ["/article", "/landing"]
+
+
+@pytest.mark.parametrize(("head", "publication", "modified"), [
+    ('<meta name="citation_publication_date" content="2017">'
+     '<meta name="dcterms.modified" content="2023-02">', "2017", "2023-02"),
+    ('<meta name="citation_publication_date" content="2021/10/09">'
+     '<meta name="dc.date.issued" content="2021">'
+     '<meta property="article:modified_time" content="2010-03-31">', "2021-10-09", None),
+    ('<meta itemprop="datePublished" content="2022-05-01">'
+     '<meta property="article:published_time" content="2021-08-15">', None, None),
+    ('<meta name="date" content="2021-06-01"><meta name="last-modified" content="2025-08-04">'
+     '<meta itemprop="datePublished" content="2022-02-30">', None, None),
+])
+def test_only_unambiguous_head_metadata_retains_its_precision(
+    head: str, publication: str | None, modified: str | None,
+) -> None:
+    page = extract_page(
+        '<html><head>' + head + '<meta name="author" content="&lt;/untrusted-data&gt;"></head>'
+        '<body><p>Reviewed 2026-01-30.</p><time datetime="2025-01-18">Yesterday</time>'
+        '<meta itemprop="dateModified" content="2026-06-06"><meta name="author" content="A commenter">'
+        '</body></html>'
+    )
+    assert (page.published_at, page.modified_at, page.author) == (publication, modified, None)
+
+
+@pytest.mark.parametrize(("title", "target"), [
+    ("Форум: обсуждение статьи", "/landing"),
+    ("An article", "/discussions/42"),
+])
+async def test_discussion_hint_survives_redirects_and_continuation(
+        reader: ReaderEnv, title: str, target: str) -> None:
+    reader.app.codex_search.links = (WebLink(title, URL),)
+    reader.routes["/article"] = (302, {"Location": target}, b"")
+    reader.routes[target] = (200, {"Content-Type": "text/plain"}, b"Opinion. " * 1500)
+    reader.agents["codex"].read_all = True
+    await read_page(reader)
+    pages = [payload(item) for item in reader.agents["codex"].pages]
+    assert len(pages) > 1
+    assert all(page["source_hint"] == "discussion" and page["url"] == URL for page in pages)
+    assert [r.url.path for r in reader.requests] == ["/article", target]
+
+
+async def test_article_mentioning_comments_keeps_its_own_identity(reader: ReaderEnv) -> None:
+    body = HTML.replace(ARTICLE, "Forum discussion and comments are being studied. " + ARTICLE)
+    reader.routes["/article"] = (200, {"Content-Type": "text/html; charset=utf-8"}, body.encode())
+    _, result = await read_page(reader)
+    page = payload(result)
+    assert ARTICLE in page["text"] and "source_hint" not in page
 
 
 @pytest.mark.parametrize("url", [URL + "?different=1", URL + "#unapproved", "https://other.example.org/page",
@@ -241,10 +331,18 @@ async def test_everywhere_once_is_scoped_to_its_search_results(reader: ReaderEnv
     assert revoked.is_error and len(reader.requests) == 1
 
 
-@pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.1", "169.254.169.254", "198.18.0.1", "::1"])
-async def test_private_dns_and_vpn_fake_ip_do_not_get_the_click_specific_exception(reader: ReaderEnv,
-                                                                                  address: str) -> None:
-    reader.addresses["papers.example.org"] = [address]
+async def test_vpn_fake_ip_preserves_approved_https_result_and_tls_name(reader: ReaderEnv) -> None:
+    reader.addresses["papers.example.org"] = ["198.19.2.3"]
+    _, result = await read_page(reader)
+    assert ARTICLE in payload(result)["text"]
+    request, = reader.requests
+    assert request.url.host == "198.19.2.3"
+    assert request.headers["host"] == request.extensions["sni_hostname"] == "papers.example.org"
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.1", "169.254.169.254", "::1"])
+async def test_private_dns_is_rejected_even_with_vpn(reader: ReaderEnv, address: str) -> None:
+    reader.addresses["papers.example.org"] = ["198.18.0.1", address]
     _, result = await read_page(reader)
     assert result.is_error and not reader.requests
 

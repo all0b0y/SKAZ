@@ -33,9 +33,10 @@ from lxml.cssselect import CSSSelector  # type: ignore[import-untyped]
 from readability import Document  # type: ignore[import-untyped]
 
 from ..errors import KnowledgeError
+from ..freshness.iso import partial_iso_date
 from ..markdown.source import FragmentRole
 from .fragments import Paragraph, sanitize_title
-from .guard import Finding, clean_invisible
+from .guard import Finding, clean_invisible, detect_instruction
 from .guard.findings import visible_repr
 
 REMOVED_TAGS = frozenset(
@@ -157,6 +158,10 @@ class ArticleExtraction:
     scripts: int = 0
     #: Password fields in the raw page (a sign-in form instead of the page).
     password_fields: int = 0
+    #: Publisher claims from the document head, separate from visible text and fetch time.
+    published_at: str | None = None
+    modified_at: str | None = None
+    author: str | None = None
 
 
 # -- CSS -------------------------------------------------------------------
@@ -615,7 +620,7 @@ def code_text(text: str) -> str:
     return "\n".join(lines).strip("\n")
 
 
-def _block_texts(root: Any) -> list[Block]:
+def _block_texts(root: Any, *, chat: bool = False, frame: bool = True) -> list[Block]:
     paragraphs: list[Block] = []
     buffer: list[str] = []
     roles: list[tuple[FragmentRole, int | None]] = []
@@ -634,6 +639,18 @@ def _block_texts(root: Any) -> list[Block]:
             return
         tag = node.tag.lower()
         if tag in REMOVED_TAGS:
+            if node.tail:
+                buffer.append(node.tail)
+            return
+        if not frame and _site_frame(node, tag):
+            if node.tail:
+                buffer.append(node.tail)
+            return
+        if chat and tag == "tr":
+            flush()
+            for cell in node.xpath("./td | ./th"):
+                buffer.append(" ".join(cell.itertext()) + " ")
+            flush()
             if node.tail:
                 buffer.append(node.tail)
             return
@@ -676,6 +693,58 @@ def _meta(document: Any, *names: str) -> str | None:
     return None
 
 
+_PUBLISHED = frozenset({
+    "article:published_time", "og:article:published_time", "datepublished", "publication_date",
+    "citation_publication_date", "citation_date", "prism.publicationdate", "pubdate", "publishdate",
+    "dc.date.issued", "dcterms.issued", "parsely-pub-date",
+})
+_MODIFIED = frozenset({
+    "article:modified_time", "og:article:modified_time", "datemodified", "dc.date.modified",
+    "dcterms.modified",
+})
+_AUTHORS = frozenset({"author", "article:author", "citation_author", "dc.creator", "dcterms.creator"})
+
+
+def _declared_date(values: set[str]) -> str | None:
+    # citation_publication_date often uses YYYY/MM/DD.
+    dates = {day for value in values if (day := partial_iso_date(value.replace("/", "-")))}
+    # A month and its day agree. Incompatible claims cannot establish a single date.
+    best = max(dates, key=len, default="")
+    return best if best and all(best.startswith(day) for day in dates) else None
+
+
+def _page_metadata(document: Any) -> tuple[str | None, str | None, str | None]:
+    """Only explicit head metadata. Ignore dates of comments, links, footers and embedded scripts."""
+    head = document.find("head")
+    if head is None:
+        return None, None, None
+    published: set[str] = set()
+    modified: set[str] = set()
+    authors: list[str] = []
+    for index, tag in enumerate(head.iterchildren("meta")):
+        if index >= 256:
+            break
+        key = (tag.get("property") or tag.get("name") or tag.get("itemprop") or "").strip().lower()
+        value = (tag.get("content") or "").strip()
+        if not value or len(value) > 256:
+            continue
+        if key in _PUBLISHED:
+            published.add(value)
+        elif key in _MODIFIED:
+            modified.add(value)
+        elif key in _AUTHORS and len(authors) < 3:
+            # article:author can be a profile URL. Do not introduce unapproved links as names.
+            if any(c in value for c in "<>@\\/") or detect_instruction(value):
+                continue
+            name = sanitize_title(value, max_chars=120)
+            if name and name not in authors:
+                authors.append(name)
+    publication, update = _declared_date(published), _declared_date(modified)
+    if update and publication and update < publication and not publication.startswith(update):
+        update = None
+    return publication, update, sanitize_title(", ".join(authors), max_chars=120)
+
+
 def decode_html(body: bytes, charset: str | None) -> str:
     candidates = [charset] if charset else []
     head = body[:4096].decode("ascii", errors="ignore")
@@ -704,6 +773,7 @@ class _Pruned:
     h1: str | None
     scripts: int
     password_fields: int
+    metadata: tuple[str | None, str | None, str | None]
 
 
 class HtmlReader(Protocol):
@@ -720,7 +790,7 @@ def _pruned(html: str | HtmlReader, check: Callable[[], None] | None = None) -> 
             # The web reader streams canonical UTF-8 into a private file; no giant Python HTML copy.
             # Other import callers keep their original parser and byte limits. No external fetches.
             document = lxml.html.parse(
-                html, parser=lxml.html.HTMLParser(encoding="utf-8", huge_tree=True, no_network=True),
+                html, parser=lxml.html.HTMLParser(encoding="utf-8", no_network=True),
             ).getroot()
     except (etree.ParserError, ValueError) as error:
         raise ArticleRejected("SKAZ can't read this page.") from error
@@ -728,6 +798,7 @@ def _pruned(html: str | HtmlReader, check: Callable[[], None] | None = None) -> 
     page_title = title_tag.text_content() if title_tag is not None else None
     og_title = _meta(document, "og:title", "twitter:title")
     site_name = _meta(document, "og:site_name")
+    metadata = _page_metadata(document)
     scripts = sum(1 for _ in document.iter("script"))
     password_fields = sum(
         1 for item in document.iter("input") if (item.get("type") or "").lower() == "password"
@@ -740,7 +811,7 @@ def _pruned(html: str | HtmlReader, check: Callable[[], None] | None = None) -> 
             del element.attrib["style"]  # judged already; readability must not re-judge a visible child
     h1 = document.find(".//h1")  # after pruning: a hidden heading never names the material
     return _Pruned(document, body, list(pruner.findings), page_title, og_title, site_name,
-                   h1.text_content() if h1 is not None else None, scripts, password_fields)
+                   h1.text_content() if h1 is not None else None, scripts, password_fields, metadata)
 
 
 def _extraction(pruned: _Pruned, texts: list[Block], short_title: str | None = None) -> ArticleExtraction:
@@ -759,7 +830,8 @@ def _extraction(pruned: _Pruned, texts: list[Block], short_title: str | None = N
         or (sanitize_title(pruned.h1) if pruned.h1 is not None else None)
     )
     site_name = sanitize_title(pruned.site_name) if pruned.site_name else None
-    return ArticleExtraction(title, paragraphs, findings, site_name, pruned.scripts, pruned.password_fields)
+    return ArticleExtraction(title, paragraphs, findings, site_name, pruned.scripts, pruned.password_fields,
+                             *pruned.metadata)
 
 
 def extract_article(html: str) -> ArticleExtraction:
@@ -786,7 +858,20 @@ def extract_article(html: str) -> ArticleExtraction:
 _MENUS = "//nav | //*[@role='navigation']"
 
 
-def extract_page(html: str | HtmlReader, *,
+_COOKIES = re.compile(r"(?:cookie[s]?[-_ ]?(?:banner|bar|notice|consent|popup|dialog|policy|box)"
+                      r"|(?:consent|onetrust)[-_ ]?(?:banner|bar|notice|popup|dialog|sdk))", re.I)
+
+
+def _site_frame(node: Any, tag: str) -> bool:
+    if tag in {"header", "footer"}:
+        return next(node.iterancestors("article"), None) is None
+    if tag == "aside" or node.get("role") in ("banner", "contentinfo", "complementary"):
+        return True
+    label = " ".join(node.get(attr, "") for attr in ("class", "id", "aria-label"))
+    return bool(_COOKIES.search(label))
+
+
+def extract_page(html: str | HtmlReader, *, chat: bool = False,
                  check: Callable[[], None] | None = None) -> ArticleExtraction:
     """The whole visible page as text (W-3 "Add to wiki" snapshot), not readability's article guess.
 
@@ -797,7 +882,11 @@ def extract_page(html: str | HtmlReader, *,
     root = pruned.body if pruned.body is not None else pruned.document
     for menu in root.xpath(_MENUS):
         _Pruner._drop(menu)
-    return _extraction(pruned, _block_texts(root))
+    if chat:
+        main = _block_texts(root, chat=True, frame=False)
+        if main:
+            return _extraction(pruned, main)
+    return _extraction(pruned, _block_texts(root, chat=chat))
 
 
 def _escape(text: str) -> str:

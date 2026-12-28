@@ -2,10 +2,9 @@ import { EmptyState, Icon } from '../ui';
 import { useChats } from '../state/context';
 import { useOpenDocument } from '../state/document';
 import { PanelFrameButtons } from '../document/parts';
-import { partsOf, type KbPermissionPart } from '../api/permissions';
-import { ChangeList, DecisionBar, KindNote, PermissionOutcome, agentName, summaryPills } from './permission';
-
-const VERB: Record<KbPermissionPart['kind'], string> = { create: 'create', edit: 'edit', rename: 'rename', delete: 'delete' };
+import { partsOf } from '../api/permissions';
+import type { KbPermissionPart } from '../api/permissions';
+import { ChangeList, DecisionBar, KindNote, PermissionOutcome, VERB, agentName, summaryPills } from './permission';
 
 /** The request as the chat has it now (live: a decision in the card shows here at once). */
 function usePermissionPart(chatId: string, partId: string): KbPermissionPart | null {
@@ -13,7 +12,7 @@ function usePermissionPart(chatId: string, partId: string): KbPermissionPart | n
     const chat = s.chats[chatId]?.chat;
     for (const m of chat?.messages ?? []) {
       const part = partsOf(m).find((p) => p.type === 'permission' && p.id === partId);
-      if (part) return part as KbPermissionPart;
+      if (part?.type === 'permission') { return part; }
     }
     return null;
   });

@@ -28,7 +28,7 @@ async def test_kb_routes_require_the_token(kb_app: Any) -> None:
 async def test_library_lifecycle_and_folders(kb_client: httpx.AsyncClient, documents: Path) -> None:
     library = (await kb_client.get("/kb/library")).json()
     assert library == {"state": "not_configured", "root": None, "suggested_root": str(documents / "SKAZ"),
-                       "reason": None, "library_id": None, "indexing": False}
+                       "reason": None, "library_id": None, "indexing": False, "name": None}
     assert (await kb_client.post("/kb/folders", json={"name": "Физика"})).status_code == 503
 
     connected = (await kb_client.post("/kb/library", json={})).json()
@@ -94,6 +94,7 @@ async def test_materials_pages_search_notifications(kb_app: Any, kb_client: http
         "material_id": material_id, "seg": 1, "available": True, "material_title": "Лекция 8",
         "start_ms": 0, "end_ms": 4_000, "page": None, "quote": None,  # a hand-made marker has no quote
         "index": None,  # a recording: time, no paragraph number
+        "by": None, "created_at": None, "deleted_at": None, "site": None, "year": None,
     }
     assert block["citations"][1]["available"] is False
 

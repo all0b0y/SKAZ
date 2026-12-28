@@ -1,7 +1,8 @@
 // Wires the updater (updates.ts) to Electron: real fetch, files in the app cache, hdiutil/codesign,
 // install.sh, a native notification, and the IPC the About row uses. Started by main.ts.
 
-import { app, ipcMain, Notification, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { app, ipcMain, Notification } from 'electron';
+import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,7 +12,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { CHANNELS } from './channels';
-import { CHECK_EVERY_MS, Updater, installerLaunch, signatureCommands, updateChecksEnabled, type UpdaterStore } from './updates';
+import { CHECK_EVERY_MS, Updater, installerLaunch, signatureCommands, updateChecksEnabled } from './updates';
 
 const run = promisify(execFile);
 const FIRST_CHECK_DELAY_MS = 10_000;
@@ -25,9 +26,9 @@ async function writeStream(file: string, chunks: AsyncIterable<Uint8Array>, onBy
     for await (const chunk of chunks) {
       total += chunk.byteLength;
       onBytes(chunk.byteLength);
-      if (!out.write(chunk)) await new Promise<void>((resolve) => out.once('drain', () => resolve()));
+      if (!out.write(chunk)) { await new Promise<void>((resolve) => { out.once('drain', () => resolve()); }); }
     }
-    await new Promise<void>((resolve, reject) => out.end((err?: Error | null) => (err ? reject(err) : resolve())));
+    await new Promise<void>((resolve, reject) => { out.end((err?: Error | null) => (err ? reject(err) : resolve())); });
     renameSync(part, file);
     return total;
   } catch (error) {
@@ -45,21 +46,21 @@ function sha256(file: string): Promise<string> {
 }
 
 async function verifySignature(dmg: string): Promise<string | null> {
-  if (process.platform !== 'darwin') return 'The signature can only be checked on macOS. Not installing.';
+  if (process.platform !== 'darwin') { return 'The signature can only be checked on macOS. Not installing.'; }
   const mount = mkdtempSync(path.join(os.tmpdir(), 'skaz-update-'));
   const [attach, verify] = signatureCommands(dmg, mount);
   let attached = false;
   try {
-    await run(attach!.command, attach!.args, { timeout: 120_000 });
+    await run(attach.command, attach.args, { timeout: 120_000 });
     attached = true;
-    await run(verify!.command, verify!.args, { timeout: 120_000 });
+    await run(verify.command, verify.args, { timeout: 120_000 });
     return null;
   } catch {
     return attached
       ? 'SKAZ.app in the download is not signed with SKAZ’s certificate. Not installing.'
       : 'The downloaded DMG couldn’t be opened. Not installing.';
   } finally {
-    if (attached) await run('/usr/bin/hdiutil', ['detach', mount, '-quiet'], { timeout: 60_000 }).catch(() => undefined);
+    if (attached) { await run('/usr/bin/hdiutil', ['detach', mount, '-quiet'], { timeout: 60_000 }).catch(() => undefined); }
     rmSync(mount, { recursive: true, force: true });
   }
 }
@@ -80,7 +81,17 @@ export function registerUpdates(window: () => BrowserWindow | null, trusted: (ev
     fetch: (input, init) => fetch(input, init),
     now: () => new Date(),
     load: () => {
-      try { return JSON.parse(readFileSync(storeFile, 'utf8')) as UpdaterStore; } catch { return { etag: null, release: null, notified: null }; }
+      try {
+        const value: unknown = JSON.parse(readFileSync(storeFile, 'utf8'));
+        if (value && typeof value === 'object') {
+          return {
+            etag: 'etag' in value && typeof value.etag === 'string' ? value.etag : null,
+            release: 'release' in value ? value.release : null,
+            notified: 'notified' in value && typeof value.notified === 'string' ? value.notified : null,
+          };
+        }
+      } catch { /* a missing or invalid cache can be refreshed */ }
+      return { etag: null, release: null, notified: null };
     },
     save: (store) => writeFileSync(storeFile, JSON.stringify(store), { encoding: 'utf8', mode: 0o600 }),
     downloadDir: (version) => path.join(cache, version),
@@ -90,7 +101,7 @@ export function registerUpdates(window: () => BrowserWindow | null, trusted: (ev
     verifySignature,
     runInstaller: async (version, folder) => {
       const script = path.join(process.resourcesPath, 'install.sh');
-      if (!existsSync(script)) return false;
+      if (!existsSync(script)) { return false; }
       const launch = installerLaunch({ script, version, folderUrl: pathToFileURL(folder).href, installDir: installDir(), home: app.getPath('home') });
       try {
         const log = openSync(path.join(app.getPath('logs'), 'update-install.log'), 'a', 0o600);
@@ -103,14 +114,14 @@ export function registerUpdates(window: () => BrowserWindow | null, trusted: (ev
     },
     quit: () => app.quit(),
     notify: (version) => {
-      if (!Notification.isSupported()) return;
+      if (!Notification.isSupported()) { return; }
       const note = new Notification({ title: `SKAZ ${version} is available`, body: 'Open Settings → About to update.' });
       note.on('click', () => { const w = window(); if (w) { w.show(); w.focus(); } });
       note.show();
     },
     emit: (state) => {
       const w = window();
-      if (w && !w.webContents.isDestroyed()) w.webContents.send(CHANNELS.updateState, state);
+      if (w && !w.webContents.isDestroyed()) { w.webContents.send(CHANNELS.updateState, state); }
     },
   });
 

@@ -21,6 +21,7 @@ import pytest
 from skaz.knowledge.agents.engine import AgentTurn, Completed, Failed, TextDelta
 from skaz.knowledge.agents.fake import Gate, ScriptItem
 from skaz.knowledge.decisions.protocol import Answer, Question, YesNoAnswer
+from skaz.knowledge.index import indexer
 from skaz.knowledge.ingest import prompts
 from skaz.knowledge.markdown.page import Block, parse_page, render_page
 from skaz.knowledge.markdown.source import FragmentInput
@@ -30,6 +31,7 @@ from skaz.knowledge.store.schema import MODULES
 from skaz.knowledge.wiki import connections as connections_module
 
 from .ingest_support import ScriptedWiki, add_material, block, cite, concept, concepts, match_answer, notes
+from .test_index_scale import synthetic_scan
 from .wiki_support import CONNECTIONS, LECTURE_NOTES, Batch, ingest_done, settle_wiki, wired
 
 ENTROPY, TEMPERATURE, PARTICLES, GAS = "Энтропия", "Температура", "Частицы", "Газ"
@@ -63,7 +65,8 @@ class AuthoredWiki(ScriptedWiki):
     def __init__(self, author: Author | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.author: Author = author or (lambda _batch: [])
-        #: Connection turn numbers (1-based) that end with an authored model limit.
+        #: Connection turn numbers (1-based) that end with an authored stop (sign-in expired; since 0.4.0
+        #: WR5 a quota pauses the engine's queue instead of ending the job).
         self.fail_on: set[int] = set()
         self.connection_calls = 0
         #: Holds every connection answer until set (a connection run kept busy).
@@ -77,7 +80,7 @@ class AuthoredWiki(ScriptedWiki):
             return super()._answer(turn)
         self.connection_calls += 1
         if self.connection_calls in self.fail_on:
-            return [Failed("", "limit", "Authored fixture: the model limit was reached.")]
+            return [Failed("", "auth", "Authored fixture: the sign-in expired.")]
         if self.garbled:  # an answer that is not the expected JSON (the repair turn gets the same)
             return [TextDelta("", "Sorry, here are my thoughts instead of JSON."), Completed("")]
         found = self.author(Batch.read(turn.messages[0].content))
@@ -147,6 +150,22 @@ async def run(service: Any, ingest: Any, titles: list[str] | None) -> Any:
     job = await service.find_connections(scope)
     await service.jobs.wait(job.id)
     return ingest.job(job.id)
+
+
+def test_retired_mentions_do_not_crowd_out_active_concepts(ready: KnowledgeService) -> None:
+    _, service = wired(ready, ScriptedWiki())
+    scan = synthetic_scan(3, 1, 3, blocks=20)
+    own, stale, active = scan.pages
+    scan.pages[0] = replace(own, title="Entropy")
+    scan.pages[1] = replace(stale, blocks=tuple(
+        replace(b, text="Entropy", kind="from_source", retired=True, owner="user_edited")
+        for b in stale.blocks
+    ))
+    scan.pages[2] = replace(active, blocks=(replace(active.blocks[0], text="A longer mention of entropy."),))
+    indexer.replace_index(ready.db, scan)
+    page = ready.page_repo.get("pg-0")
+    assert page is not None
+    assert [p.id for p in service.connections.candidates(page)] == ["pg-2"]
 
 
 # -- (1) one material: its pairs in one batch, not one call per page ----------------------------------
@@ -297,6 +316,29 @@ async def test_deleting_a_source_takes_its_connections_down_and_its_checks_are_r
 # -- (6) batches are bounded by size; nothing is dropped -------------------------------------------
 
 
+async def test_long_pair_checks_every_window_once_and_reuses_the_whole_result(
+        ready: KnowledgeService, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(connections_module, "MAX_SIDE", 1)
+    left, right = ("Первое наблюдение.", "Второе наблюдение."), ("Первый вывод.", "Второй вывод.")
+    facts = concepts(
+        concept(ENTROPY, None, [block("from_source", t, cite(n, t)) for n, t in enumerate(left, 1)]),
+        concept(TEMPERATURE, None, [block("from_source", t, cite(n, t)) for n, t in enumerate(right, 3)]),
+    )
+    wiki = AuthoredWiki(concepts=[facts])
+    ingest, service = wired(ready, wiki)
+    ready.settings.set("write_notes_automatically", False)
+    fragments = [FragmentInput(text=t) for t in (*left, *right)]
+    await added(ingest, service, add_material(ready, "Физика", "Лекция", fragments))
+    batches = wiki.batches()
+    assert len(batches) == 4 and all(len(b.statements) == 2 for b in batches)
+    for a in left:
+        for b in right:
+            assert sum(a in batch.prompt and b in batch.prompt for batch in batches) == 1
+    record = await run(service, ingest, None)
+    assert record.counters["connection_pairs_reused"] == 1
+    assert len(wiki.batches()) == 4
+
+
 async def test_a_batch_over_the_size_bound_is_split_without_losing_a_pair(
         ready: KnowledgeService, monkeypatch: pytest.MonkeyPatch) -> None:
     # A bound smaller than any single pair: every pair goes alone, none is dropped.
@@ -336,7 +378,7 @@ async def test_a_model_failure_keeps_finished_batches_and_the_rest_continues(
     await added(ingest, service, add_material(ready, "Физика", "Лекция 8"))
     [job] = connection_jobs(ingest)
     assert job.state == "failed"
-    assert job.error == "The agent stopped: Authored fixture: the model limit was reached."
+    assert job.error == "The agent stopped: Authored fixture: the sign-in expired."
     assert any("1 of 3" in entry.message for entry in job.journal)  # said plainly, not hidden
     assert len(wiki.turns(CONNECTIONS)) == 2  # it stopped at the failure: no third call, no other model
     first = asked(wiki)[0]
@@ -460,6 +502,32 @@ def holder_of_link(kb: KnowledgeService) -> tuple[str, str]:
         for item in kb.page(page_id).entries if item.id.startswith("c-link-")
     ]
     return title, block_id
+
+
+@pytest.mark.parametrize("renamed", [True, False])
+async def test_a_page_renamed_or_deleted_during_the_answer_gets_no_dead_link(
+        ready: KnowledgeService, renamed: bool) -> None:
+    wiki, ingest, service, _material = await lecture(ready)
+    with ready.db.write() as connection:
+        connection.execute("DELETE FROM wiki_connection_checks")
+    first, second = ids(ready)[ENTROPY], ids(ready)[TEMPERATURE]
+
+    def author(batch: Batch) -> list[dict[str, Any]]:
+        if pair(ENTROPY, TEMPERATURE) not in batch.unordered():
+            return []
+        for page in (first, second):
+            title = next(name for name, key in ids(ready).items() if key == page)
+            if renamed:
+                service.rename_page(page, f"{title} газа")
+            elif page == second:
+                service.delete_page(page)
+        return entropy_temperature(batch)
+
+    wiki.author = author
+    await run(service, ingest, None)
+    written = [body for title in ids(ready) for body in links(ready, title)]
+    assert len(written) == (1 if renamed else 0)
+    assert all(" газа|" in body for body in written)
 
 
 async def test_a_connection_the_user_deleted_is_never_suggested_again(ready: KnowledgeService) -> None:
@@ -588,3 +656,86 @@ def test_a_v1_database_keeps_its_checks_and_gains_attempts_and_removed_pairs(tmp
     assert version is not None and version[0] == 2
     assert [tuple(row) for row in kept] == [("p-a", "p-b", "k1", "none", 0)]
     assert [row[0] for row in pending] == ["p-a"]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_connection_refusals_follow_the_local_model_and_keep_legacy_checks(
+    ready: KnowledgeService, legacy: bool,
+) -> None:
+    from skaz.knowledge.decisions.local import LOCAL_MODELS, LocalDecider
+    from skaz.knowledge.wiring import CurrentDecisions
+
+    wiki, ingest, service, _ = await lecture(ready)
+    calls: list[str] = []
+
+    class Refusing(LocalDecider):
+        def __init__(self) -> None:
+            self.manager = cast(Any, SimpleNamespace(model=LOCAL_MODELS[0]))
+
+        async def ask(self, question: Question) -> Answer:
+            calls.append(self.manager.model.id)
+            return YesNoAnswer(0.01)
+
+    layer = Refusing()
+    chosen: Refusing | None = layer
+    ingest.decisions = CurrentDecisions(lambda: chosen)
+    if legacy:
+        profile = ingest.profile()
+        old = service.connections.plan(None, profile={"engine": profile.engine, "model": profile.model,
+                                                      "effort": profile.effort}, decider="local")
+        assert len(old.todo) == 3
+        service.connections._remember(old.todo, "declined")
+    first = await run(service, ingest, None)
+    assert first.counters["connection_pairs_reused"] == (3 if legacy else 0)
+    assert len(calls) == (0 if legacy else 3)
+    layer.manager.model = LOCAL_MODELS[1]
+    again = await run(service, ingest, None)
+    assert again.counters["connection_pairs_declined"] == 3
+    assert calls.count(LOCAL_MODELS[1].id) == 3
+    assert (await run(service, ingest, None)).counters["connection_pairs_reused"] == 3
+    assert len(wiki.batches()) == 1
+    chosen = None
+    assert (await run(service, ingest, None)).counters["connection_pairs_checked"] == 3
+    assert len(wiki.batches()) == 2
+    assert (await run(service, ingest, None)).counters["connection_pairs_reused"] == 3
+
+
+async def test_deleted_connections_stay_deleted_when_decisions_change(ready: KnowledgeService) -> None:
+    from skaz.knowledge.wiring import CurrentDecisions
+
+    wiki, ingest, service, _ = await lecture(ready, entropy_temperature)
+    holder, block_id = holder_of_link(ready)
+    service.delete_note(ids(ready)[holder], block_id)
+    ingest.decisions = CurrentDecisions(lambda: None)
+    record = await run(service, ingest, None)
+    assert record.counters["connection_pairs_removed"] == 1
+    assert pair(ENTROPY, TEMPERATURE) not in asked(wiki, since=1)
+    assert not links(ready, holder)
+
+
+async def test_a_model_switch_during_screening_keeps_each_refusal_with_its_model(
+    ready: KnowledgeService,
+) -> None:
+    from skaz.knowledge.decisions.local import LOCAL_MODELS, LocalDecider
+    from skaz.knowledge.wiring import CurrentDecisions
+
+    _, ingest, service, _ = await lecture(ready)
+    calls: list[str] = []
+
+    class Switching(LocalDecider):
+        def __init__(self) -> None:
+            self.manager = cast(Any, SimpleNamespace(model=LOCAL_MODELS[0]))
+
+        async def ask(self, question: Question) -> Answer:
+            calls.append(self.manager.model.id)
+            if len(calls) == 1:
+                self.manager.model = LOCAL_MODELS[1]
+            return YesNoAnswer(0.01)
+
+    layer = Switching()
+    ingest.decisions = CurrentDecisions(lambda: layer)
+    await run(service, ingest, None)
+    assert calls == [LOCAL_MODELS[0].id, LOCAL_MODELS[1].id, LOCAL_MODELS[1].id]
+    again = await run(service, ingest, None)
+    assert again.counters["connection_pairs_reused"] == 2
+    assert len(calls) == 4

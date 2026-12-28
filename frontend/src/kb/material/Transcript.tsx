@@ -5,9 +5,14 @@ import { Button, Icon, Popover } from '../ui';
 import { formatTime } from '../library/materialMeta';
 import { plural } from '../document/text';
 import { useServices } from '../state/context';
-import { byPage, monologues, segmentText, speakerTone, translationBySeg, type TextPiece } from './segments';
+import { byPage, monologues, segmentText, speakerTone, translationBySeg } from './segments';
+import type { TextPiece } from './segments';
 import { quoteAttrs } from '../ui/Selection';
-import { FragmentBlocks, type FragmentAttrs } from './FragmentBlocks';
+import { FragmentBlocks } from './FragmentBlocks';
+import { MarkedText } from './Annotations';
+import type { FragmentAttrs } from './FragmentBlocks';
+import { isFolded, RepeatFolded, RepeatLabel } from './RepeatMarks';
+import type { RepeatView } from './RepeatMarks';
 
 export type TranscriptView = 'original' | 'translation' | 'both';
 
@@ -41,8 +46,8 @@ function CorrectionCard({ fix, onChanged, close }: {
     try {
       onChanged(await client.call(CORRECTION_ROUTE[action], { path: { correction_id: fix.id } }));
       close();
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(null);
     }
@@ -94,12 +99,16 @@ function FixMark({ piece, onChanged }: { piece: TextPiece & { fix: KbCorrection 
   );
 }
 
-function Pieces({ pieces, onChanged }: { pieces: TextPiece[]; onChanged: (c: KbCorrectionChange) => void }) {
+function Pieces({ pieces, onChanged }: { pieces: Array<TextPiece>; onChanged: (c: KbCorrectionChange) => void }) {
   return (
     <>
       {pieces.map((p, i) => {
-        if (p.fix) return <FixMark key={i} piece={p as TextPiece & { fix: KbCorrection }} onChanged={onChanged} />;
-        if (p.quote) return <mark key={i} className="kb-quote">{p.text}</mark>;
+        if (p.fix) {
+          return <FixMark key={i} piece={{ ...p, fix: p.fix }} onChanged={onChanged} />;
+        }
+        if (p.quote) {
+          return <mark key={i} className="kb-quote">{p.text}</mark>;
+        }
         return <span key={i}>{p.text}</span>;
       })}
     </>
@@ -108,7 +117,7 @@ function Pieces({ pieces, onChanged }: { pieces: TextPiece[]; onChanged: (c: KbC
 
 export interface TranscriptProps {
   material: KbMaterial;
-  corrections: KbCorrection[];
+  corrections: Array<KbCorrection>;
   view: TranscriptView;
   /** Both side by side (only in the expanded panel). */
   sideBySide: boolean;
@@ -116,6 +125,8 @@ export interface TranscriptProps {
   onCorrectionChanged: (change: KbCorrectionChange) => void;
   /** Segments the guard left out as instructions to an AI (decision 41): shown in place, marked. */
   excluded?: ReadonlySet<number>;
+  /** N3: passages the wiki already has (marked, and foldable with "Hide what you've read"). Not for speech. */
+  repeats?: RepeatView | null;
   /**
    * Live panel: speech after the fragments — final words of monologues not in the material yet
    * (stable, but not quotable: they have no fragment yet) and the words still being recognised (grey).
@@ -128,7 +139,8 @@ export interface LiveSpeech {
   partial: { speaker: string | null; text: string } | null;
 }
 
-interface LiveBlock { key: string; speaker: string | null; startMs: number | null; final: string[]; partial: string }
+interface LiveBlock { key: string; speaker: string | null; startMs: number | null; final: Array<string>; partial: string }
+interface LiveBlocks { last: LiveBlock; blocks: Array<LiveBlock> }
 
 /**
  * Live speech laid out like the material lays out fragments (`monologues`): words of the speaker of
@@ -137,20 +149,30 @@ interface LiveBlock { key: string; speaker: string | null; startMs: number | nul
  * starts a block of its own, as undiarised fragments do; grey words without a speaker yet continue
  * the last block.
  */
-function liveBlocks(live: LiveSpeech | undefined, lastSpeaker: string | null | undefined): { last: LiveBlock; blocks: LiveBlock[] } {
+function liveBlocks(live: LiveSpeech | undefined, lastSpeaker: string | null | undefined): LiveBlocks {
   const last: LiveBlock = { key: 'last', speaker: lastSpeaker ?? null, startMs: null, final: [], partial: '' };
-  const blocks: LiveBlock[] = [];
-  if (!live) return { last, blocks };
-  const current = () => blocks[blocks.length - 1] ?? (lastSpeaker !== undefined ? last : null);
+  const blocks: Array<LiveBlock> = [];
+  if (!live) {
+    return { last, blocks };
+  }
+  const current = () => blocks.at(-1) ?? (lastSpeaker !== undefined ? last : null);
   for (const m of live.monologues) {
     const block = current();
-    if (block && m.speaker !== null && block.speaker === m.speaker) block.final.push(m.text);
-    else blocks.push({ key: `live-${m.start_ms}`, speaker: m.speaker, startMs: m.start_ms, final: [m.text], partial: '' });
+    if (block && m.speaker !== null && block.speaker === m.speaker) {
+      block.final.push(m.text);
+    }
+    else {
+      blocks.push({ key: `live-${m.start_ms}`, speaker: m.speaker, startMs: m.start_ms, final: [m.text], partial: '' });
+    }
   }
   if (live.partial) {
     const block = current();
-    if (block && (live.partial.speaker === null || block.speaker === live.partial.speaker)) block.partial = live.partial.text;
-    else blocks.push({ key: 'live-partial', speaker: live.partial.speaker, startMs: null, final: [], partial: live.partial.text });
+    if (block && (live.partial.speaker === null || block.speaker === live.partial.speaker)) {
+      block.partial = live.partial.text;
+    }
+    else {
+      blocks.push({ key: 'live-partial', speaker: live.partial.speaker, startMs: null, final: [], partial: live.partial.text });
+    }
   }
   return { last, blocks };
 }
@@ -183,10 +205,12 @@ const isExcluded = (props: TranscriptProps, seg: number) => props.excluded?.has(
 function FragmentText({ fragment, props }: { fragment: KbFragment; props: TranscriptProps }) {
   const fixes = props.corrections.filter((c) => fragment.corrections.includes(c.id) || c.seg === fragment.seg);
   const quote = props.target.seg === fragment.seg ? props.target.quote : null;
-  return <Pieces pieces={segmentText(fragment.text, quote, fixes)} onChanged={props.onCorrectionChanged} />;
+  const content = <Pieces pieces={segmentText(fragment.text, quote, fixes)} onChanged={props.onCorrectionChanged} />;
+  if (isExcluded(props, fragment.seg) || fixes.length) { return content; }
+  return <MarkedText fragment={fragment}>{content}</MarkedText>;
 }
 
-function FragmentSpan({ fragment, props, translation }: { fragment: KbFragment; props: TranscriptProps; translation: Map<number, string> | null }) {
+export function FragmentSpan({ fragment, props, translation }: { fragment: KbFragment; props: TranscriptProps; translation: Map<number, string> | null }) {
   const translated = translation?.get(fragment.seg);
   const showOriginal = props.view !== 'translation' || !translation;
   const showTranslation = props.view !== 'original' && translation !== null;
@@ -218,7 +242,7 @@ function SpeechText(props: TranscriptProps) {
   const paragraphs = material.translation && !translation ? material.translation.fragments : null;
   const groups = monologues(material.fragments);
   const paragraphMode = paragraphs !== null && view !== 'original';
-  const live = liveBlocks(props.live, groups.length ? groups[groups.length - 1]!.speaker : undefined);
+  const live = liveBlocks(props.live, groups.at(-1)?.speaker);
 
   const originalColumn = (
     <div className="kb-spk-list">
@@ -258,11 +282,13 @@ function SpeechText(props: TranscriptProps) {
 
   if (paragraphMode) {
     const translated = (
-      <div className="kb-tr-paras" lang={material.translation!.language ?? undefined}>
+      <div className="kb-tr-paras" lang={material.translation?.language ?? undefined}>
         {paragraphs.map((p, i) => <p key={i} className="kb-spk__text">{p.text}</p>)}
       </div>
     );
-    if (view === 'translation') return translated;
+    if (view === 'translation') {
+      return translated;
+    }
     return (
       <div className={sideBySide ? 'kb-two' : 'kb-stack'}>
         <div><h3 className="kb-colhead">Original</h3>{originalColumn}</div>
@@ -293,6 +319,8 @@ function SpeechText(props: TranscriptProps) {
   return originalColumn;
 }
 
+interface RepeatDataAttributes { 'data-repeat'?: string; 'data-repeat-hidden'?: string }
+
 /**
  * One fragment's element attributes: target, seg, role, quote source — the element itself depends on
  * the role. An excluded fragment keeps its place, marked, and is not a quote source.
@@ -301,16 +329,36 @@ function fragmentAttrs(props: TranscriptProps) {
   return (f: KbFragment): FragmentAttrs => {
     const target = props.target.seg === f.seg ? ' is-target' : '';
     const base = { 'data-seg': f.seg, 'data-target-key': `seg-${f.seg}`, 'data-role': f.role ?? undefined };
-    if (isExcluded(props, f.seg)) return { className: `kb-mtext__p kb-excluded${target}`, ...base, 'data-excluded': '' };
-    return { className: `kb-mtext__p${target}`, ...base, ...quoteAttrs({ source: 'material', id: props.material.id, seg: f.seg }) };
+    if (isExcluded(props, f.seg)) {
+      return { className: `kb-mtext__p kb-excluded${target}`, ...base, 'data-excluded': '' };
+    }
+    const spot = props.repeats?.bySeg.get(f.seg);
+    const folded = spot && props.repeats ? isFolded(props.repeats, spot, props.target.seg) : false;
+    const rep: RepeatDataAttributes = {};
+    if (spot) {
+      rep['data-repeat'] = spot.paragraph.paragraph_id;
+      if (folded && !spot.first) { rep['data-repeat-hidden'] = ''; }
+    }
+    return { className: `kb-mtext__p${spot ? ' kb-rep' : ''}${target}`, ...base, ...rep, ...quoteAttrs({ source: 'material', id: props.material.id, seg: f.seg }) };
   };
 }
 
 /** A fragment's text; an excluded one is preceded by its tag. */
 function fragmentText(props: TranscriptProps) {
-  return (f: KbFragment) => (isExcluded(props, f.seg)
-    ? <><ExcludedTag /><FragmentText fragment={f} props={props} /></>
-    : <FragmentText fragment={f} props={props} />);
+  return (f: KbFragment) => {
+    if (isExcluded(props, f.seg)) {
+      return <><ExcludedTag /><FragmentText fragment={f} props={props} /></>;
+    }
+    const repeats = props.repeats;
+    const spot = repeats?.bySeg.get(f.seg);
+    if (!spot || !repeats || !spot.first) {
+      return <FragmentText fragment={f} props={props} />;
+    }
+    if (isFolded(repeats, spot, props.target.seg)) {
+      return <RepeatFolded spot={spot} onShow={() => repeats.show(spot.paragraph.paragraph_id)} />;
+    }
+    return <><RepeatLabel spot={spot} /><FragmentText fragment={f} props={props} /></>;
+  };
 }
 
 function PlainText(props: TranscriptProps) {
@@ -340,13 +388,36 @@ function PdfPages(props: TranscriptProps) {
 
 const SPEECH = new Set(['recording', 'audio', 'video', 'video_link']);
 
-export function Transcript(props: TranscriptProps) {
-  if (SPEECH.has(props.material.kind)) return <SpeechText {...props} />;
-  if (props.material.kind === 'pdf' || props.material.kind === 'book') return <PdfPages {...props} />;
+export function hasSpeechTranscript(material: KbMaterial): boolean {
+  return SPEECH.has(material.kind) && material.fragments.length > 0;
+}
+
+export function Transcript(props: TranscriptProps & { paper?: 'paper' | 'book' }) {
+  if (props.paper) {
+    return <>{byPage(props.material.fragments).map((page, i) => {
+      const text = <div className="rdr-b" data-mark={page.page === null ? undefined : 'p. ' + page.page}>
+        {page.page !== null && <span className="rdr-mark">p. {page.page}</span>}
+        <FragmentBlocks fragments={page.fragments} attrs={fragmentAttrs(props)}>{fragmentText(props)}</FragmentBlocks>
+      </div>;
+      return props.paper === 'book' ? <section key={i}>{text}</section> :
+        <section className="r50p__sheet" key={i} data-reader-page={page.page ?? undefined}>
+          <div className="r50p__txt">{i === 0 && <header className="rdr-head"><h1>{props.material.title}</h1></header>}{text}</div>
+          <footer>{page.page !== null && 'p. ' + page.page}</footer>
+        </section>;
+    })}</>;
+  }
+  if (SPEECH.has(props.material.kind)) {
+    return <SpeechText {...props} />;
+  }
+  if (props.material.kind === 'pdf' || props.material.kind === 'book') {
+    return <PdfPages {...props} />;
+  }
   return <PlainText {...props} />;
 }
 
 export function changeNote(change: KbCorrectionChange): string {
-  if (change.affected_blocks === 0) return 'Saved. No wiki statement relied on these words.';
+  if (change.affected_blocks === 0) {
+    return 'Saved. No wiki statement relied on these words.';
+  }
   return `Saved. ${plural(change.affected_blocks, 'wiki statement')} updated${change.job ? '; the rest is being refreshed' : ''}.`;
 }

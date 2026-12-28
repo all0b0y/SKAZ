@@ -62,6 +62,20 @@ class KnowledgeRuntime(Protocol):
     def kb_decisions(self) -> _AsyncCloses: ...
     @property
     def kb_agents(self) -> _AsyncCloses: ...
+    @property
+    def kb_explore(self) -> _AsyncCloses: ...
+    @property
+    def kb_watcher(self) -> _AsyncCloses: ...
+    @property
+    def kb_calls(self) -> _AsyncCloses: ...
+    @property
+    def kb_repeats(self) -> _AsyncCloses: ...
+    @property
+    def kb_freshness(self) -> _AsyncCloses: ...
+    @property
+    def kb_maintenance(self) -> _AsyncCloses: ...
+    @property
+    def kb_memory(self) -> _AsyncCloses: ...
 
 
 def _still_running(runtime: KnowledgeRuntime) -> list[str]:
@@ -86,6 +100,17 @@ async def close_knowledge(runtime: KnowledgeRuntime, *, deadline_s: float = DEAD
         ("wiki", runtime.kb_wiki.close), ("chats", runtime.kb_chats.close),
         ("ingest", runtime.kb_ingest.close), ("codex", runtime.kb_codex.close),
         ("decisions", runtime.kb_decisions.aclose), ("agents", runtime.kb_agents.aclose),
+        # Before the runs it waits for: it must not begin the next one.
+        ("watching", runtime.kb_watcher.aclose),
+        # Papers that were not added to Materials yet go on waiting in their topic.
+        ("sorting", runtime.kb_calls.aclose),
+        # 0.4.0: running Explore runs pause with ``app_exit``; repeat checks stop their background task.
+        ("explore", runtime.kb_explore.aclose), ("repeats", runtime.kb_repeats.aclose),
+        ("freshness", runtime.kb_freshness.aclose),
+        # 0.4.0 B6: the weekly timer stops; a running weekly check pauses with ``app_exit``.
+        ("maintenance", runtime.kb_maintenance.aclose),
+        # An unfinished reading is not written: the chats are read again next time.
+        ("memory", runtime.kb_memory.aclose),
     ]
 
     async def close(name: str, closer: Callable[[], Awaitable[None]]) -> None:
@@ -109,7 +134,7 @@ async def close_knowledge(runtime: KnowledgeRuntime, *, deadline_s: float = DEAD
                 task.cancel()
             await asyncio.wait(pending, timeout=0.2)
     finally:
-        killed = children.signal_all(signal.SIGKILL)
+        killed = children.signal_all(getattr(signal, "SIGKILL", signal.SIGTERM))
         if signalled or killed:
             logger.info("knowledge shutdown: %d child process(es) signalled, %d needed SIGKILL",
                         signalled, killed)

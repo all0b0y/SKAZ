@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
+from ..knowledge.agents.runtime_mode import bb_desktop_mode
 from .codex_locate import CodexLocation, locate_codex
 from .codex_rpc import CodexRpc
 from .codex_session import DISABLED_FEATURES
@@ -100,6 +101,10 @@ class CodexConnection:
         self._login_waiter: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
 
+    def locate(self) -> CodexLocation | None:
+        """Re-read the active profile's permission even if the last check succeeded."""
+        return locate_codex(data_dir=self.root.parent.parent) if bb_desktop_mode() else locate_codex()
+
     # A successful sign-in records consent, so an expired sign-in can be renewed
     # in one click. An explicit sign-out removes it and consent is asked again.
     def _consent_marker(self) -> Path:
@@ -117,30 +122,47 @@ class CodexConnection:
             marker.unlink(missing_ok=True)
         self.view["relogin_available"] = value
 
-    def environment(self) -> dict[str, str]:
+    def _using_key(self) -> bool:
+        auth = self.root / "key-profile" / "auth.json"
+        if auth.parent.is_symlink() or auth.is_symlink():
+            raise OSError("Redirected Codex account settings.")
+        return auth.is_file()
+
+    def environment(self, *, browser: bool = False) -> dict[str, str]:
         for name in ("home", "profile", "work", "tmp"):
             (self.root / name).mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.location.child_path() if self.location else "/usr/bin:/bin"
+        profile = "key-profile" if not browser and self._using_key() else "profile"
         return {
-            "HOME": str(self.root / "home"), "CODEX_HOME": str(self.root / "profile"),
+            "HOME": str(self.root / "home"), "CODEX_HOME": str(self.root / profile),
             "TMPDIR": str(self.root / "tmp"), "LANG": "en_US.UTF-8", "PATH": path,
         }
 
     def rpc(self, *, max_message_bytes: int = 1024 * 1024,
-            web_search: Literal["disabled", "live"] = "disabled") -> CodexRpc:
+            web_search: Literal["disabled", "live"] = "disabled", browser: bool = False) -> CodexRpc:
         """``web_search="live"`` only for W-3b's clean search run (``knowledge/agents/web_runner.py``):
         a process of its own whose one thread holds nothing but the approved query."""
         if self.binary is None:
             raise ValueError("Check the Codex connection first")
+        if bb_desktop_mode():
+            current = self.locate()
+            if current is None or current.binary != self.binary:
+                raise ValueError("The selected Codex installation changed. Check it again in Settings.")
         if web_search not in ("disabled", "live"):
             raise ValueError("Unknown Codex web search mode")
+        env = self.environment(browser=browser)
+        method = "api" if env["CODEX_HOME"] == str(self.root / "key-profile") else "chatgpt"
         command = [self.binary, "app-server", "--listen", "stdio://",
                    "-c", 'cli_auth_credentials_store="file"',
-                   "-c", 'forced_login_method="chatgpt"', "-c", f'web_search="{web_search}"']
+                   "-c", f'forced_login_method="{method}"', "-c", f'web_search="{web_search}"']
         for feature in DISABLED_FEATURES:
             command.extend(("-c", f"features.{feature}=false"))
-        env = self.environment()
         return CodexRpc(tuple(command), cwd=self.cwd, env=env, max_message_bytes=max_message_bytes)
+
+    def _browser_rpc(self) -> CodexRpc:
+        # Login and logout belong exclusively to the ChatGPT profile, even when an API
+        # key is first in the queue.
+        return self.rpc(browser=True) if self._using_key() else self.rpc()
 
     async def check(self) -> dict[str, Any]:
         async with self._lock:
@@ -148,7 +170,7 @@ class CodexConnection:
             if self.view["status"] == "unchecked":
                 self.view["status"] = "checking"
             try:
-                self.location = locate_codex()
+                self.location = self.locate()
                 self.binary = self.location.binary if self.location else None
                 self.view["path"] = self.binary
                 if self.binary is None:
@@ -179,9 +201,10 @@ class CodexConnection:
                         error=(f"Codex {_dotted(parsed)} is outdated — version "
                                f"{_dotted(MIN_CODEX_VERSION)} or newer is required."))
                     return dict(self.view)
+                using_key = self._using_key()
                 async with self.rpc() as rpc:
                     account = await rpc.request("account/read", {"refreshToken": False})
-                    if _account_type(account) != "chatgpt":
+                    if _account_type(account) != ("apiKey" if using_key else "chatgpt"):
                         self.view.update(status="signed_out", models=[], error=None)
                         return dict(self.view)
                     models: list[dict[str, Any]] = []
@@ -195,8 +218,8 @@ class CodexConnection:
                     else:
                         raise ValueError("Model catalog too large")
                     self.view.update(status="connected", models=models, error=None)
-                    # SKAZ only signs in after consent, so a connected account proves it.
-                    self._record_consent(True)
+                    if not using_key:
+                        self._record_consent(True)
             except UnexpectedCodexReply as error:
                 shown = parse_codex_version(str(self.view["version"] or ""))
                 self.view.update(
@@ -215,7 +238,7 @@ class CodexConnection:
         async with self._lock:
             # Signing in again replaces a page the user may have closed.
             await self._abandon_login()
-            rpc = self.rpc()
+            rpc = self._browser_rpc()
             try:
                 await rpc.__aenter__()
                 result = await rpc.request("account/login/start", {"type": "chatgpt"})
@@ -264,7 +287,10 @@ class CodexConnection:
     async def logout(self) -> dict[str, Any]:
         await self.close()
         async with self._lock:
-            async with self.rpc() as rpc:
+            if self.binary is None or bb_desktop_mode():
+                self.location = self.locate()
+                self.binary = self.location.binary if self.location else None
+            async with self._browser_rpc() as rpc:
                 await rpc.request("account/logout", {})
             self._record_consent(False)
             self.view.update(status="signed_out", models=[], error=None, login="idle")

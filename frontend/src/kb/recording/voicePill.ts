@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import type { RefObject } from 'react';
 import { springEasing } from '../ui/ActiveTab';
 import type { MotionLevel } from '../ui/motionLevel';
 
@@ -30,8 +31,8 @@ export interface SwellPlan {
 
 /** What a change of shape plays at a motion level. Pure: widths are measured by the caller. */
 export function swellPlan(level: MotionLevel, from: number, to: number): SwellPlan {
-  if (level === 'off') return { width: null, fade: null };
-  if (level === 'calm') return { width: null, fade: 'whole' };
+  if (level === 'off') { return { width: null, fade: null }; }
+  if (level === 'calm') { return { width: null, fade: 'whole' }; }
   const grows = from > 0 && to > 0 && Math.abs(to - from) >= 1;
   return { width: grows ? [from, to] : null, fade: 'content' };
 }
@@ -48,14 +49,14 @@ export function useVoicePill(slot: RefObject<HTMLElement | null>, shape: PillSha
   const shown = useRef(shape);
   const settled = useRef(0);
   const swelling = useRef(false);
-  const running = useRef<Animation[]>([]);
+  const running = useRef<Array<Animation>>([]);
 
   useLayoutEffect(() => {
     const el = slot.current;
-    if (!el) return;
+    if (!el) { return; }
     if (shown.current === shape) {
       // Mid-swell the box is the animation's, not the content's: keep the target width.
-      if (!swelling.current) settled.current = widthOf(el);
+      if (!swelling.current) { settled.current = widthOf(el); }
       return;
     }
     shown.current = shape;
@@ -66,17 +67,17 @@ export function useVoicePill(slot: RefObject<HTMLElement | null>, shape: PillSha
     const from = settled.current;
     const to = widthOf(el);
     settled.current = to;
-    if (typeof el.animate !== 'function') return;
+    if (typeof el.animate !== 'function') { return; }
     const plan = swellPlan(level, from, to);
-    const played: Animation[] = [];
+    const played: Array<Animation> = [];
     if (plan.width) {
-      el.dataset.pill = shape;
+      el.setAttribute('data-pill', shape);
       el.classList.add('is-swelling');
       swelling.current = true;
       const swell = el.animate([{ width: `${plan.width[0]}px` }, { width: `${plan.width[1]}px` }],
         { duration: SWELL.duration, easing: SWELL.easing });
       const done = () => {
-        if (!running.current.includes(swell)) return;
+        if (!running.current.includes(swell)) { return; }
         swelling.current = false;
         el.classList.remove('is-swelling');
       };
@@ -84,7 +85,7 @@ export function useVoicePill(slot: RefObject<HTMLElement | null>, shape: PillSha
       swell.finished?.then(done, () => undefined);
       played.push(swell);
     }
-    const content = el.firstElementChild as HTMLElement | null;
+    const content = el.firstElementChild;
     if (plan.fade === 'content' && content && typeof content.animate === 'function') {
       played.push(content.animate([{ opacity: 0 }, { opacity: 1 }],
         { duration: CONTENT_FADE_MS, delay: CONTENT_DELAY_MS, easing: 'ease-out', fill: 'backwards' }));
@@ -100,8 +101,8 @@ export function useVoicePill(slot: RefObject<HTMLElement | null>, shape: PillSha
   // the animation's, so a resize then is not a resting width.
   useLayoutEffect(() => {
     const el = slot.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    const ro = new ResizeObserver(() => { if (!swelling.current) settled.current = widthOf(el); });
+    if (!el || typeof ResizeObserver === 'undefined') { return undefined; }
+    const ro = new ResizeObserver(() => { if (!swelling.current) { settled.current = widthOf(el); } });
     ro.observe(el);
     return () => ro.disconnect();
   }, [slot]);

@@ -14,17 +14,25 @@ from pydantic import Field
 
 from . import (
     action_items,
+    canvas,
     cause_chain,
     chart,
     compare,
     concept_cards,
+    data_table,
     definition,
     disagreement,
+    formula,
+    gaps,
     glossary,
     hierarchy,
     key_numbers,
+    line_chart,
+    moment,
+    page_region,
     pros_cons,
     quote,
+    self_check,
     steps,
     timeline,
     verdict,
@@ -47,6 +55,13 @@ BLOCKS: dict[str, BlockSpec] = {spec.name: spec for spec in (
     quote.SPEC,
     disagreement.SPEC,
     action_items.SPEC,
+    line_chart.SPEC,
+    formula.SPEC,
+    data_table.SPEC,
+    page_region.SPEC,
+    moment.SPEC,
+    self_check.SPEC,
+    gaps.SPEC,
 )}
 
 #: A validated block as stored and drawn (the API part's ``block``).
@@ -65,10 +80,20 @@ KbAnswerBlock = Annotated[
     | chart.KbChartBlock
     | quote.KbQuoteBlock
     | disagreement.KbDisagreementBlock
-    | action_items.KbActionItemsBlock,
+    | action_items.KbActionItemsBlock
+    | line_chart.KbLineChartBlock
+    | formula.KbFormulaBlock
+    | data_table.KbDataTableBlock
+    | page_region.KbPageRegionBlock
+    | moment.KbMomentBlock
+    | self_check.KbSelfCheckBlock
+    | gaps.KbGapsBlock
+    | canvas.KbCanvasBlock,
     Field(discriminator="kind"),
 ]
 
+#: Every kind a drawn block can have: the catalog's blocks and the A2UI canvas.
+KINDS: frozenset[str] = frozenset({*BLOCKS, canvas.KIND})
 #: The name of the fenced block in an answer.
 FENCE = "skaz-block"
 ERROR_CHARS = 300

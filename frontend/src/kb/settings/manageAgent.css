@@ -1,0 +1,20 @@
+.kb-srow:has(.kb-agentrow) .kb-srow__control { gap: var(--kb-sp-6); }
+.kb-srow:has(.kb-agentrow) .kb-status--ok { color: var(--kb-text); }
+.kb-srow:has(.kb-agentrow) .kb-agentupdate,
+.kb-manage-agent {
+  align-self: stretch;
+  border-radius: var(--kb-r-lg);
+  background: var(--kb-bg);
+  padding: var(--kb-sp-12) var(--kb-sp-16);
+  overflow-wrap: anywhere;
+}
+.kb-manage-agent { flex: 1 1 100%; }
+.kb-manage-agent > div {
+  display: flex;
+  gap: var(--kb-sp-8);
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.kb-manage-agent > div + div { border-top: 1px solid var(--kb-line); padding-top: var(--kb-sp-10); margin-top: var(--kb-sp-10); }
+.kb-agentrow .kb-agentcard__checked { font-size: var(--t-xs); }

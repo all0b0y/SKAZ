@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-bg="paper" data-side="open">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SKAZ — r057, the whole app</title>
+<style>
+/*@CSS@*/
+</style>
+</head>
+<body>
+<!--@SPRITE@-->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-chevrons-up-down" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></symbol><filter id="prov-tint" color-interpolation-filters="sRGB"><feFlood class="tint" result="f"/><feBlend in="f" in2="SourceGraphic" mode="color"/><feComposite in2="SourceAlpha" operator="in"/></filter></svg>
+<div class="win" id="win">
+  <aside class="sb" aria-label="Sidebar">
+    <div class="sb-wide">
+      <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="brand"><svg class="wm" id="wm" role="img" aria-label="SKAZ"></svg>
+        <button class="ib" id="bell" data-go="notifications" aria-label="Notifications"><svg class="i"><use href="#i-bell"/></svg><span class="dot"></span></button>
+        <button class="ib" data-act="palette" aria-label="Search or ask ⌘K" title="Search or ask ⌘K"><svg class="i"><use href="#i-search"/></svg></button>
+        <button class="ib box" data-act="side" aria-label="Collapse panel" title="Collapse panel ⌘\"><svg class="i"><use href="#i-panel-left"/></svg></button></div>
+      <button class="new" data-go="chats"><svg class="i"><use href="#i-square-pen"/></svg>New chat<kbd>⌘ N</kbd></button>
+      <nav class="hl-list" aria-label="Sections" id="nav"></nav>
+      <div class="rule"></div>
+      <div class="mid" id="mid"></div>
+      <div id="bc"></div>
+      <button class="vault" data-act="vault" aria-haspopup="menu"><span class="ava"><svg viewBox="0 0 7 6" class="fly" aria-hidden="true"></svg></span><span class="t"><b>My vault</b><small>On this Mac · 2.4 GB</small></span><svg class="i"><use href="#i-chevrons-up-down"/></svg></button>
+    </div>
+    <div class="sb-rail" id="rail"></div>
+  </aside>
+  <section class="mc" id="main"><div class="tb" id="tb"></div><main class="sheet" id="sheet"></main><div class="aside" id="aside"></div></section>
+  <div id="session"></div>
+</div>
+<div id="dialogs"></div><div id="pops"></div><div id="toasts" aria-live="polite"></div><div id="tip" hidden></div>
+<div class="dropveil" aria-hidden="true"><span>Drop to add to SKAZ</span></div>
+<script>
+/*@JS@*/
+</script>
+</body>
+</html>

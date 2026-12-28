@@ -14,6 +14,10 @@ from skaz.knowledge.agents.fake import FakeEngine
 from skaz.knowledge.decisions.protocol import Answer, Question, YesNoAnswer
 from skaz.knowledge.markdown.page import parse_page
 from skaz.knowledge.service import KnowledgeService
+from skaz.knowledge.wiki.discrepancy import SideGone
+from skaz.knowledge.wiki.history import history, restore
+from skaz.knowledge.wiki.pages_io import page_path, reindex
+from skaz.knowledge.wiki.statements import page_statements
 
 from .ingest_support import PatternDetector, ScriptedWiki, add_material, settle
 from .wiki_support import (
@@ -22,9 +26,12 @@ from .wiki_support import (
     LECTURE_CONCEPTS,
     LECTURE_NOTES,
     OVERVIEW,
+    TEXTBOOK,
+    TEXTBOOK_CONCEPTS,
     TwoSources,
     connecting,
     forget_connection_checks,
+    ingest_done,
     settle_wiki,
     two_sources,
     wired,
@@ -133,6 +140,46 @@ async def test_every_discrepancy_action_works(ready: KnowledgeService, action: s
         await case.service.feed.resolve(notice.id, "keep_both", None)
 
 
+async def test_a_disagreement_closes_with_its_deleted_material(ready: KnowledgeService) -> None:
+    """Its «X is right» would strike out the statement that is left, for a source that is gone."""
+    case = await two_sources(ready)
+    notice = discrepancy(ready)
+    case.service.delete_material(case.textbook)
+    assert next(item for item in ready.notifications(include_dismissed=True)
+                if item.id == notice.id).dismissed_at
+
+
+async def test_a_statement_edited_after_the_notice_is_not_struck_out(ready: KnowledgeService) -> None:
+    case = await two_sources(ready)
+    page_id = case.concept_id(ENTROPY)
+    notice = discrepancy(ready)
+    loser = notice.payload["sides"][0]["block_id"]
+    case.service.update_block(page_id, loser, "Здесь я всё исправил.")
+    with pytest.raises(SideGone):
+        await case.service.feed.resolve(notice.id, "prefer_1", None)
+    assert "~~" not in page_text(ready, page_id)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_retirement_survives_reindex_and_undo_restores_the_evidence(
+    ready: KnowledgeService, legacy: bool
+) -> None:
+    case = await two_sources(ready)
+    page_id = case.concept_id(ENTROPY)
+    notice = discrepancy(ready)
+    loser = notice.payload["sides"][0]["block_id"]
+    version = history(ready, page_id)[0]["version"]
+    await case.service.feed.resolve(notice.id, "prefer_1", None)
+    library, path = page_path(ready, page_id)
+    if legacy:
+        path.write_bytes(path.read_bytes().replace(b" retired=1", b""))
+    reindex(ready, library, path)
+    assert [b.block_id for b in ready.page_repo.blocks(page_id) if b.retired] == ([] if legacy else [loser])
+    assert loser not in {s.block_id for s in page_statements(ready, page_id)}
+    restore(ready, page_id, version)
+    assert loser in {s.block_id for s in page_statements(ready, page_id)}
+
+
 async def test_own_note_needs_text_and_resolve_over_http(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
     await kb_client.post("/kb/library", json={})
     runtime = kb_app.state.runtime
@@ -236,6 +283,31 @@ async def test_graph_over_http(kb_app: Any, kb_client: httpx.AsyncClient) -> Non
 
 
 # -- folder overview ----------------------------------------------------------------------
+
+
+async def test_overview_uses_notes_per_material_and_only_its_own_concept_citations(
+    ready: KnowledgeService,
+) -> None:
+    wiki = ScriptedWiki(notes=[LECTURE_NOTES], concepts=[LECTURE_CONCEPTS, TEXTBOOK_CONCEPTS], matches=[1])
+    ingest, service = wired(ready, wiki)
+    lecture = add_material(ready, "Физика", "Лекция")
+    await ingest_done(ingest, lecture)
+    await settle_wiki(service, ingest)
+    ready.settings.set("write_notes_automatically", False)
+    book = add_material(ready, "Физика", "Учебник", TEXTBOOK, kind="book")
+    await ingest_done(ingest, book)
+    await settle_wiki(service, ingest)
+    folder = next(f for f in ready.folders() if f.name == "Физика")
+    wiki.queues[OVERVIEW] = [json.dumps({"blocks": [{"text": "Обзор", "statements": [1, 2, 3, 4]}]})]
+    job = await service.write_overview(folder.id)
+    await service.jobs.wait(job.id)
+    prompt = wiki.turns(OVERVIEW)[-1].messages[0].content
+    assert "Энтропия — мера беспорядка." in prompt  # lecture Notes
+    assert "Мера беспорядка системы." not in prompt  # the lecture's concept shares the book's page
+    assert "Единица измерения" in prompt
+    [overview] = ready.pages(kind="folder")
+    [covered] = [b for b in ready.page_repo.blocks(overview.id) if b.kind == "from_source"]
+    assert {cite.material_id for cite in covered.citations} == {lecture, book}
 
 
 async def test_the_folder_overview_is_written_after_ingest(ready: KnowledgeService) -> None:

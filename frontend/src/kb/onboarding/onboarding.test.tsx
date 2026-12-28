@@ -7,22 +7,28 @@ import { serveFake } from '../test/fakeKb';
 import { summaryLines } from './Onboarding';
 
 const currentStep = (dialog: HTMLElement) =>
-  within(dialog).getByRole('list', { name: 'Setup steps' }).querySelector('[aria-current="step"]')?.getAttribute('data-step');
+  within(dialog).getByRole('tablist', { name: 'Setup steps' }).querySelector('[aria-selected="true"]')?.getAttribute('data-step');
+
+const speech = (cloud_consent: boolean) => ({
+  provider: 'soniox' as const, languages: ['en'], translate_by_default: false, translation_language: 'ru', cloud_consent,
+  local_model: { model: 'm', state: 'missing' as const, progress: null, reason: null, size_bytes: null },
+});
 
 describe('First launch', () => {
-  it('goes Languages → Agent → Speech → Library → Summary', async () => {
+  it('[feature:onboarding.flow] goes from Welcome through Ask, Agent, Sources, Listen and Ready', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: without(unconfiguredWorld()), prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
+    await user.click(within(dialog).getByRole('button', { name: 'Show me how' }));
     expect(currentStep(dialog)).toBe('lang');
     // Without reduced motion the illustration is animated (the still frame is tested separately).
     expect(dialog.querySelector('[data-art="lang"]')).toHaveAttribute('data-still', 'false');
-    expect(within(dialog).getByRole('heading', { name: 'Which languages do you hear?' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Ask your library' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Skip' })).not.toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
     expect(currentStep(dialog)).toBe('agent');
-    expect(within(dialog).getByRole('heading', { name: 'Choose an agent' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Choose who answers' })).toBeInTheDocument();
     // This backend has no /kb/agents: the step says so honestly, with a retry, and offers no fake setup.
     expect(await within(dialog).findByText(/Agents couldn’t be checked/)).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Set up' })).not.toBeInTheDocument();
@@ -30,23 +36,23 @@ describe('First launch', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Back' }));
     expect(currentStep(dialog)).toBe('lang');
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
-    expect(currentStep(dialog)).toBe('speech');
-    await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Later' }));
     expect(currentStep(dialog)).toBe('library');
     expect(within(dialog).getByTestId('library-path')).toHaveTextContent('/Users/me/Documents/SKAZ');
 
     await user.click(within(dialog).getByRole('button', { name: 'Create library' }));
-    await waitFor(() => expect(within(dialog).getByRole('heading', { name: 'Ready to start' })).toBeInTheDocument());
+    await waitFor(() => expect(currentStep(dialog)).toBe('speech'));
+    await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    await waitFor(() => expect(within(dialog).getByRole('heading', { name: 'You are set' })).toBeInTheDocument());
     expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/library', body: { path: null } }));
 
     const rows = within(dialog).getAllByRole('listitem').filter((li) => li.hasAttribute('data-tone'));
     expect(rows.map((r) => [r.textContent, r.getAttribute('data-tone')])).toEqual([
       ['Speech recognitionNot checked', 'warn'],
-      ['Chat and wikiAgents couldn’t be checked — see Settings → Accounts & keys', 'warn'],
+      ['Chat and wikiAgents couldn’t be checked — see Settings → Agents & models', 'warn'],
       ['Library/Users/me/Documents/SKAZ', 'ok'],
     ]);
-    await user.click(within(dialog).getByRole('button', { name: 'Open SKAZ' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Start using SKAZ' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Welcome to SKAZ' })).not.toBeInTheDocument());
     expect(storedPrefs().onboardingDone).toBe(true);
   });
@@ -57,12 +63,13 @@ describe('First launch', () => {
     Object.assign(world.speech, { languages: [], translate_by_default: false });
     const { fake } = renderKb({ world, prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
-    const chips = within(dialog).getAllByRole('group', { name: 'Which languages do you hear?' }).at(-1)!;
+    await user.click(within(dialog).getByRole('button', { name: 'Show me how' }));
+    const chips = within(dialog).getAllByRole('group', { name: 'Ask your library' }).at(-1)!;
     await user.click(await within(chips).findByRole('button', { name: 'English' }));
     await waitFor(() => expect(within(chips).getByRole('button', { name: 'English' })).toHaveAttribute('aria-pressed', 'true'));
     await user.click(within(chips).getByRole('button', { name: 'Russian' }));
     // A quick third click builds on the two before it, even before their answers arrive.
-    fake.requestMock.mockImplementationOnce(async (req) => { await new Promise((r) => setTimeout(r, 30)); return serveFake(fake.world, req)!; });
+    fake.requestMock.mockImplementationOnce(async (req) => { await new Promise((r) => { setTimeout(r, 30); }); return serveFake(fake.world, req)!; });
     await user.click(within(chips).getByRole('button', { name: 'German' }));
     await user.click(within(chips).getByRole('button', { name: 'German' }));
     await user.selectOptions(within(dialog).getByLabelText('Default translation'), 'ru');
@@ -79,7 +86,9 @@ describe('First launch', () => {
     world.speech.cloud_consent = false;
     const { fake } = renderKb({ world, prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
+    await user.click(within(dialog).getByRole('button', { name: 'Show me how' }));
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
     await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
     expect(currentStep(dialog)).toBe('speech');
     const consent = await within(dialog).findByRole('switch', { name: 'Send audio to Soniox' });
@@ -98,7 +107,9 @@ describe('First launch', () => {
     world.speech.provider = 'local_whisper';
     const { fake } = renderKb({ world, prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
+    await user.click(within(dialog).getByRole('button', { name: 'Show me how' }));
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
     await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
     expect(within(dialog).getByText('Not downloaded')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Download · about 1.6 GB' }));
@@ -111,9 +122,9 @@ describe('First launch', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
     fireEvent.keyDown(window, { key: 'k', metaKey: true });
     fireEvent.keyDown(window, { key: ',', metaKey: true });
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => { setTimeout(r, 50); });
     expect(screen.queryByRole('dialog', { name: 'Search' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Settings' })).not.toBeInTheDocument();
     expect(dialog).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Welcome to SKAZ' })).toBe(dialog);
   });
@@ -122,8 +133,9 @@ describe('First launch', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: unconfiguredWorld(), prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
+    await user.click(within(dialog).getByRole('button', { name: 'Show me how' }));
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    for (let i = 0; i < 2; i += 1) await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
     await user.click(within(dialog).getByRole('button', { name: 'Change…' }));
     expect(within(dialog).getByTestId('library-path')).toHaveTextContent('/Users/me/Notes');
     fake.requestMock.mockImplementationOnce(async () => ({ ok: false, status: 409, detail: 'Choose a folder inside Documents.' }));
@@ -131,7 +143,9 @@ describe('First launch', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Choose a folder inside Documents.');
     expect(currentStep(dialog)).toBe('library');
     await user.click(within(dialog).getByRole('button', { name: 'Create library' }));
-    await within(dialog).findByRole('heading', { name: 'Ready to start' });
+    await within(dialog).findByRole('heading', { name: 'Listen and remember' });
+    await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    await within(dialog).findByRole('heading', { name: 'You are set' });
     expect(fake.calls.filter((c) => c.path === '/kb/library' && c.method === 'POST').at(-1)!.body).toEqual({ path: '/Users/me/Notes' });
   });
 
@@ -139,32 +153,33 @@ describe('First launch', () => {
     const user = userEvent.setup();
     renderKb({ world: without(unconfiguredWorld()), prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
+    await user.click(within(dialog).getByRole('button', { name: 'Show me how' }));
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    for (let i = 0; i < 3; i += 1) await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
-    await within(dialog).findByRole('heading', { name: 'Ready to start' });
-    const art = dialog.querySelector('[data-art="summary"]')!;
+    for (let i = 0; i < 3; i += 1) {
+      await user.click(within(dialog).getByRole('button', { name: i===0?'Later':'Skip' }));
+    }
+    await within(dialog).findByRole('heading', { name: 'You are set' });
+    const art = dialog.querySelector('.o50-sum')!;
     expect(Array.from(art.querySelectorAll('[data-tone]')).map((g) => g.getAttribute('data-tone'))).toEqual(['warn', 'warn', 'warn']);
-    expect(art.querySelectorAll('.kb-art__line--bold.is-warn')).toHaveLength(3);
+    expect(art.querySelectorAll('li[data-tone="warn"] > b')).toHaveLength(3);
   });
 
   it('a library that is already connected is not created again', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: baseWorld(), prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
+    await user.click(within(dialog).getByRole('button', { name: 'Show me how' }));
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    for (let i = 0; i < 2; i += 1) await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
     expect(within(dialog).getByText('Connected')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    await within(dialog).findByRole('heading', { name: 'Ready to start' });
+    await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    await within(dialog).findByRole('heading', { name: 'You are set' });
     expect(fake.calls.some((c) => c.method === 'POST' && c.path === '/kb/library')).toBe(false);
   });
 
   it('summary: Soniox with a working key but without the consent is not ready (QA A12)', () => {
     const keys = { providers: [{ id: 'soniox' as const, configured: true, checked_at: null, valid: true }] };
-    const speech = (cloud_consent: boolean) => ({
-      provider: 'soniox' as const, languages: ['en'], translate_by_default: false, translation_language: 'ru', cloud_consent,
-      local_model: { model: 'm', state: 'missing' as const, progress: null, reason: null, size_bytes: null },
-    });
     expect(summaryLines(null, null, { settings: speech(false), keys })[0]).toEqual({ label: 'Speech recognition', tone: 'warn', text: 'Soniox — sending audio isn’t allowed yet' });
     expect(summaryLines(null, null, { settings: speech(true), keys })[0]).toEqual({ label: 'Speech recognition', tone: 'ok', text: 'Soniox' });
   });
@@ -174,4 +189,25 @@ describe('First launch', () => {
     expect(summaryLines({ state: 'unavailable', root: '/x' })[2]!.tone).toBe('err');
     expect(summaryLines({ state: 'ready', root: '/x/SKAZ' })[2]).toEqual({ label: 'Library', tone: 'ok', text: '/x/SKAZ' });
   });
+});
+
+it('[feature:onboarding.flow] signs in directly or switches to the tour and persists the daily card limit', async () => {
+  const user = userEvent.setup();
+  const { fake } = renderKb({ world: baseWorld(), prefs: { onboardingDone: false } });
+  const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
+  const setup = within(dialog);
+  await waitFor(() => expect(setup.getByRole('heading', { name: 'Welcome to SKAZ', level: 1 })).toBeVisible());
+  await user.click(setup.getByRole('button', { name: 'Skip — just sign in' }));
+  expect(currentStep(dialog)).toBe('agent');
+  expect(setup.getByRole('tablist', { name: 'Setup steps' }).children).toHaveLength(2);
+  await user.click(setup.getByRole('button', { name: 'Take the tour' }));
+  await user.click(setup.getByRole('tab', { name: 'Listen & remember' }));
+  const limit = await setup.findByRole('spinbutton', { name: 'New cards a day' });
+  await waitFor(() => expect(limit).toBeEnabled());
+  await user.clear(limit);
+  await user.type(limit, '15');
+  await user.tab();
+  await waitFor(() => expect(fake.world.studyNewPerDay).toBe(15));
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(storedPrefs().onboardingDone).toBe(true));
 });

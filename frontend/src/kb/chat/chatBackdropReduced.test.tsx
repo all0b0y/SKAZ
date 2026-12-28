@@ -17,21 +17,22 @@ vi.stubGlobal('matchMedia', (query: string) => ({
 }));
 
 const centre = () => screen.getByRole('region', { name: 'Chat' });
-const backdrop = () => centre().querySelector('.kb-chat__backdrop');
-
-describe('Chat backdrop with reduced motion (CHAT-BACKDROP-SPEC «Motion»)', () => {
-  it('a still frame that does not start working while an answer is written', async () => {
+describe('Paper chat with reduced motion', () => {
+  it('uses a calm work line with no canvas in the foreground or sidebar', async () => {
     const user = userEvent.setup();
     const world = chatWorld();
     world.hold = true;
     renderKb({ world });
-    await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
+    const side = screen.getByRole('region', { name: 'Chats' });
+    await user.click(await within(side).findByRole('button', { name: /Why is there a logarithm/ }));
     await within(centre()).findByRole('article', { name: 'Answer' });
-    expect(backdrop()).toHaveAttribute('data-still', 'true');
+    expect(centre().querySelector('.kb-chat__backdrop')).toBeNull();
     await user.click(screen.getByTestId('message-input'));
     await user.keyboard('And the base of the logarithm?{Enter}');
-    await within(centre()).findByText('Writing an answer…');
-    expect(backdrop()).toHaveAttribute('data-still', 'true');
-    expect(backdrop()).not.toHaveAttribute('data-working');
+    const timer = await within(centre()).findByRole('timer');
+    expect(timer.closest('.th')).toHaveAttribute('data-level', 'calm');
+    expect(centre().querySelector('.kb-chat__backdrop')).toBeNull();
+    expect(side.querySelector('.sd-row canvas')).toBeNull();
+    expect(side.querySelector('.sl53i[data-k="pulse"] i')).toBeInTheDocument();
   });
 });

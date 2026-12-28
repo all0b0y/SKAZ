@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from shutil import copytree
 from typing import Any
 
 import httpx
@@ -10,9 +11,22 @@ import pytest
 
 from skaz.app import create_app
 from skaz.config import AppConfig
+from skaz.knowledge.markdown.source import Origin
 from skaz.knowledge.service import KnowledgeService
+from skaz.knowledge.sources.fragments import to_fragments
+from skaz.knowledge.sources.intake import BOOK_PAGES, Original, Prepared, flag_instructions
+from skaz.knowledge.sources.pdf import extract_pdf
 from skaz.secrets import MemorySecretStore
 from tests.conftest import TOKEN
+
+
+@pytest.fixture(scope="session")
+def native_intake_fixtures(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Copy the real files from test data into a directory a user could select."""
+    source = Path(__file__).resolve().parents[3] / "electron" / "nativeIntake041" / "fixtures"
+    # Worktrees can live under hidden directories (for example ~/.codex). Intake rejects those
+    # user paths by design, even for otherwise valid files.
+    return copytree(source, tmp_path_factory.mktemp("native-intake") / "fixtures")
 
 
 @pytest.fixture
@@ -23,9 +37,31 @@ def documents(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def kb_config(tmp_path: Path, documents: Path) -> AppConfig:
+def legacy_pdf_intake(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Persist a pre-card PDF using the usual service and library transaction."""
+    def prepare(data: bytes, *, origin: Origin, fallback: str, original: Original) -> Prepared:
+        extracted = extract_pdf(data)
+        return Prepared(
+            kind="book" if extracted.page_count >= BOOK_PAGES else "pdf",
+            title=extracted.title,
+            fallback_title=fallback,
+            fragments=to_fragments(extracted.paragraphs),
+            findings=flag_instructions(extracted.findings),
+            origin=origin,
+            extractor="pdf",
+            original=original,
+            failure=extracted.failure,
+            extra={"pages": extracted.page_count},
+        )
+
+    monkeypatch.setattr("skaz.knowledge.sources.service.prepare_pdf", prepare)
+
+
+@pytest.fixture
+def kb_config(tmp_path: Path, documents: Path, request: pytest.FixtureRequest) -> AppConfig:
     return AppConfig(token=TOKEN, data_dir=tmp_path / "data", request_timeout_s=5.0,
-                     documents_dir=documents, documents_sandbox=documents)
+                     documents_dir=documents, documents_sandbox=documents,
+                     use_legacy_me=getattr(request, "param", None) == "legacy_me")
 
 
 @pytest.fixture

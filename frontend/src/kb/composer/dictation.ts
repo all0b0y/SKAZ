@@ -40,8 +40,8 @@ export async function startCapture(): Promise<Capture> {
     throw new DictationError('Microphone access was refused. Allow it in System Settings → Privacy → Microphone.');
   }
   const recorder = new MediaRecorder(stream);
-  const chunks: Blob[] = [];
-  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  const chunks: Array<Blob> = [];
+  recorder.ondataavailable = (e) => { if (e.data.size) { chunks.push(e.data); } };
   recorder.start();
   const started = performance.now();
   const release = () => stream.getTracks().forEach((t) => t.stop());
@@ -65,7 +65,7 @@ export async function startCapture(): Promise<Capture> {
     }),
     cancel: () => {
       recorder.onstop = null;
-      if (recorder.state !== 'inactive') recorder.stop();
+      if (recorder.state !== 'inactive') { recorder.stop(); }
       release();
     },
   };

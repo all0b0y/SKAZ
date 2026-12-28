@@ -1,0 +1,4 @@
+.m54-log { width: 100%; max-width: 720px; border-collapse: collapse; font-size: 13.5px; }
+.m54-log td { padding: 9px 14px 9px 0; border-top: 1px solid var(--kb-line); }
+.m54-log td:first-child, .m54-log td:last-child { color: var(--kb-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.m54-log td:last-child { text-align: right; padding-right: 0; }

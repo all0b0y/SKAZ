@@ -17,7 +17,7 @@ describe('parseShellPath', () => {
 
 describe('readLoginShellPath', () => {
   it('runs the user shell as a login shell with a timeout', async () => {
-    const calls: { file: string; args: string[]; timeout: number }[] = [];
+    const calls: Array<{ file: string; args: Array<string>; timeout: number }> = [];
     const result = await readLoginShellPath({ SHELL: '/bin/bash' }, (file, args, options, cb) => {
       calls.push({ file, args, timeout: options.timeout });
       cb(null, '__SKAZ_PATH__/opt/homebrew/bin:/usr/bin__SKAZ_PATH__');
@@ -42,7 +42,7 @@ describe('readLoginShellPath', () => {
   });
 
   it('really reads a PATH from this machine', async () => {
-    if (process.platform === 'win32') return;
+    if (process.platform === 'win32') { return; }
     const value = await readLoginShellPath();
     expect(value === null || value.includes('/')).toBe(true);
   });

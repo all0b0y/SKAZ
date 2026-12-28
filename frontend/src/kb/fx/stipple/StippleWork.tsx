@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useStillIndicators } from '../../ui/motionLevel';
 import { FxCanvas } from '../FxCanvas';
 import { mixRgb, rgba } from '../colors';
@@ -9,24 +9,21 @@ function StippleWork({ shape, className = '', complete = false }: {
   shape: 'globe' | 'ring'; className?: string; complete?: boolean;
 }) {
   const reduced = useStillIndicators();
-  const wasRunning = useRef(!complete);
   const completedAt = useRef<number | null>(null);
-  const [glow, setGlow] = useState(false);
-  useEffect(() => {
-    if (!complete) {
-      wasRunning.current = true;
+  const [completion, setCompletion] = useState({ complete, reduced, glow: false });
+  if (completion.complete !== complete || completion.reduced !== reduced) {
+    setCompletion({ complete, reduced, glow: complete && !completion.complete && !reduced });
+  }
+  const glow = completion.glow;
+  useLayoutEffect(() => {
+    if (!glow) {
       completedAt.current = null;
-      setGlow(false);
       return undefined;
     }
-    const observed = wasRunning.current;
-    wasRunning.current = false;
-    if (!observed || reduced) { setGlow(false); return undefined; }
     completedAt.current = performance.now();
-    setGlow(true);
-    const timer = window.setTimeout(() => setGlow(false), 1000);
+    const timer = window.setTimeout(() => setCompletion((state) => ({ ...state, glow: false })), 1000);
     return () => window.clearTimeout(timer);
-  }, [complete, reduced]);
+  }, [glow]);
   return (
     <span className={`kb-stipwork kb-stipwork--${shape} ${className}`} aria-hidden="true"
       data-completion={complete ? (glow ? 'glow' : 'still') : undefined}

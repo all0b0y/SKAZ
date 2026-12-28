@@ -10,8 +10,8 @@ const source = readFileSync(resolve(__dirname, '../../public/pcm-worklet.js'), '
 type Message = Float32Array | { type: 'barrier'; id: number };
 
 function load(sampleRate = 48_000) {
-  const posted: Message[] = [];
-  let Processor!: new () => { process(inputs: Float32Array[][]): boolean; port: { onmessage: ((e: { data: unknown }) => void) | null } };
+  const posted: Array<Message> = [];
+  let Processor!: new () => { process(inputs: Array<Array<Float32Array>>): boolean; port: { onmessage: ((e: { data: unknown }) => void) | null } };
   class AudioWorkletProcessor {
     port = { onmessage: null as ((e: { data: unknown }) => void) | null,
       postMessage: (data: Message) => { posted.push(data); } };
@@ -26,12 +26,14 @@ function load(sampleRate = 48_000) {
   const quantum = new Float32Array(128);
   const render = (count = 1) => {
     for (let i = 0; i < count; i += 1) {
-      for (let s = 0; s < 128; s += 1) quantum[s] = (next++ % 1000) / 1000;
+      for (let s = 0; s < 128; s += 1) {
+        quantum[s] = (next++ % 1000) / 1000;
+      }
       expect(node.process([[quantum]])).toBe(true);
     }
   };
   const barrier = (id: number) => node.port.onmessage?.({ data: { type: 'barrier', id } });
-  const pcm = () => posted.filter((m): m is Float32Array => m instanceof Float32Array);
+  const pcm = () => posted.filter((m): m is Float32Array => ArrayBuffer.isView(m));
   const joined = () => pcm().flatMap(frame => Array.from(frame));
   const expected = () => Array.from({ length: next }, (_, i) => Math.fround((i % 1000) / 1000));
   return { render, barrier, posted, pcm, joined, expected };
@@ -59,7 +61,7 @@ describe('pcm-worklet framing', () => {
     expect(worklet.pcm()).toHaveLength(0);
     worklet.barrier(7);
     expect(worklet.posted.at(-2)).toBeInstanceOf(Float32Array);
-    expect((worklet.posted.at(-2) as Float32Array).length).toBe(384);
+    expect(worklet.posted.at(-2)).toHaveLength(384);
     expect(worklet.posted.at(-1)).toEqual({ type: 'barrier', id: 7 });
     expect(worklet.joined()).toEqual(worklet.expected());
   });

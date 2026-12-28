@@ -15,6 +15,7 @@ from ..answer_blocks.registry import KbAnswerBlock
 from ..answer_blocks.text import markdown_of
 from ..markdown.text import format_timestamp
 from .schemas import KbCitation, KbPageRef
+from .schemas_web import KbWebCitePart
 
 
 class KbBlockCiteSource(BaseModel):
@@ -37,6 +38,7 @@ class KbBlockWebSource(BaseModel):
     url: str
     title: str
     site: str
+    passage: KbWebCitePart | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 KbBlockSource = Annotated[KbBlockCiteSource | KbBlockPageSource | KbBlockWebSource,
@@ -55,6 +57,8 @@ class KbAnswerBlockPart(BaseModel):
     #: Stable id of the block (P2 addresses blocks and their items).
     id: str
     state: Literal["drawing", "ready", "broken"]
+    #: The block type, also when it is broken (``None`` while drawing or when it was not readable).
+    kind: str | None = None
     block: KbAnswerBlock | None
     sources: list[KbBlockSource]
     #: Items left out because their data was invalid or their source doesn't exist.
@@ -88,17 +92,24 @@ def answer_block_part(part: BlockPart, citation: Callable[[str, int, str | None]
     sources: list[KbBlockCiteSource | KbBlockPageSource | KbBlockWebSource] = []
     for source in part.sources:
         if isinstance(source, MaterialSource):
-            sources.append(KbBlockCiteSource(type="cite", citation=citation(source.material_id, source.seg,
-                                                                            source.quote)))
+            cite = citation(source.material_id, source.seg, source.quote)
+            if source.quote_status:
+                cite.quote_status = source.quote_status if cite.available else "unavailable"
+                cite.claim_status = "unverified"
+            sources.append(KbBlockCiteSource(type="cite", citation=cite))
         elif isinstance(source, PageSource):
             ref = page(source.page_id, source.title, source.kind)
             sources.append(KbBlockPageSource(type="page", page=ref, block_id=source.block_id,
                                              available=page_exists(source.page_id)))
         else:
+            quote = source.passage
+            passage = (KbWebCitePart(type="web_cite", id=quote.id, title=quote.title, url=quote.url,
+                                     text=quote.text, fetched_at=quote.fetched_at) if quote else None)
             sources.append(KbBlockWebSource(type="web", url=source.url, title=source.title,
-                                            site=site_of(source.url)))
+                                            site=site_of(source.url), passage=passage))
     markdown = markdown_of(block, copy_refs(sources)) if block is not None else ""
-    return KbAnswerBlockPart(type="answer_block", id=part.block_id, state=state, block=block, sources=sources,
+    return KbAnswerBlockPart(type="answer_block", id=part.block_id, state=state, kind=part.kind, block=block,
+                             sources=sources,
                              hidden=part.hidden, error=error, raw=part.raw, beside=part.beside,
                              link=part.link, markdown=markdown or None)
 

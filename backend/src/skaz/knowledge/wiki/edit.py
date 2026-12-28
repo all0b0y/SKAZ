@@ -251,6 +251,24 @@ def update_block(kb: KnowledgeService, page_id: str, block_id: str, text: str, *
     reindex(kb, library, path)
 
 
+def insert_after(document: PageDocument, block_id: str, blocks: list[Block]) -> None:
+    """Insert into a working copy, splitting raw user text only at the chosen paragraph."""
+    ordinal = _unmarked_ordinal(block_id)
+    if ordinal is not None:
+        found = _locate_unmarked(document, ordinal)
+        if found is None:
+            raise NotFound("Block not found.")
+        index, pieces, position = found
+        head, tail = "".join(pieces[: position + 1]), "".join(pieces[position + 1 :])
+        rest = [RawText(tail)] if tail.strip() else []
+        document.parts[index : index + 1] = [RawText(head), *blocks, *rest]
+    else:
+        after = _block_index(document, block_id)
+        if after is None:
+            raise NotFound("Block not found.")
+        document.parts[after + 1 : after + 1] = blocks
+
+
 def add_note(
     kb: KnowledgeService,
     page_id: str,
@@ -269,20 +287,7 @@ def add_note(
     def build(document: PageDocument) -> PageDocument:
         parts: list[Part] = list(document.parts)
         if after_block_id:
-            ordinal = _unmarked_ordinal(after_block_id)
-            if ordinal is not None:
-                found = _locate_unmarked(document, ordinal)
-                if found is None:
-                    raise NotFound("Block not found.")
-                index, pieces, position = found
-                head, tail = "".join(pieces[: position + 1]), "".join(pieces[position + 1 :])
-                rest = [RawText(tail)] if tail.strip() else []
-                parts[index : index + 1] = [RawText(head), *blocks, *rest]
-            else:
-                after = _block_index(document, after_block_id)
-                if after is None:
-                    raise NotFound("Block not found.")
-                parts[after + 1 : after + 1] = blocks
+            insert_after(replace(document, parts=parts), after_block_id, blocks)
         elif section:
             key = match_key(section)
             heading = next(

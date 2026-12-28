@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..chats.service import ChatService
 from ..errors import NotFound
@@ -36,8 +36,12 @@ ChatsDep = Annotated[ChatService, Depends(get_chats)]
 
 
 @router.post("/web-searches/{search_id}/decide")
-async def decide_web_search(search_id: str, body: KbWebSearchDecide, web: WebDep) -> KbWebSearchPart:
+async def decide_web_search(search_id: str, body: KbWebSearchDecide, web: WebDep,
+                            request: Request) -> KbWebSearchPart:
     """The agent waits for this; an allowed query is sent exactly as shown, a denied one never."""
+    prior = await kb_call(web.get, search_id)
+    if await kb_call(request.app.state.runtime.kb_bb_mcp.owns_activation, prior.run_id, prior.chat_id):
+        raise HTTPException(status_code=404, detail="This decision is available in the agent chat.")
     record = await web.decide(search_id, body.decision)
     return await kb_call(web_search_part, record)
 

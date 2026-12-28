@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from base64 import b64encode
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..sources.visual import PreparedVisual, VisualMediaType
 from .schemas import KbMaterialSummary
 
 KbLinkKind = Literal["video", "audio_file", "video_file", "pdf", "site"]
@@ -27,6 +29,30 @@ class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class KbMaterialDisplay(BaseModel):
+    format: Literal["image", "document", "text"]
+    content: str
+    page_count: int | None = None
+
+
+class KbMaterialSavedFrame(BaseModel):
+    frame_id: str
+    timestamp_ms: int
+    pinned: bool
+
+
+class KbRetainedAnswerFrame(BaseModel):
+    frame_id: str
+    media_type: VisualMediaType
+    data: str
+    size: int
+
+    @classmethod
+    def from_visual(cls, frame_id: str, frame: PreparedVisual) -> KbRetainedAnswerFrame:
+        return cls(frame_id=frame_id, media_type=frame.media_type,
+                   data=b64encode(frame.data).decode("ascii"), size=len(frame.data))
+
+
 class KbAddText(_Request):
     #: Any length; long text is split into paragraph fragments.
     text: str = Field(min_length=1)
@@ -39,7 +65,7 @@ class KbAddText(_Request):
 
 
 class KbAddFile(_Request):
-    #: The absolute path the Electron file dialog returned (PDF, .md, .txt).
+    #: The absolute path the Electron file dialog or drop returned (PDF, DOCX, .md, .txt, images).
     path: str = Field(min_length=1, max_length=4096)
     folder_id: str = Field(min_length=1, max_length=64)
     #: ``null`` = the document's own title, else the file name.
@@ -47,6 +73,33 @@ class KbAddFile(_Request):
     #: Decision 15: add this material to the wiki once it is ready (``true``), keep it out
     #: (``false``), or let Settings → Wiki decide (``null``).
     to_wiki: bool | None = None
+    selection_source: Literal["picker", "drop", "clipboard"] | None = None
+    image_ocr: bool = Field(default=False, strict=True)
+    expected_size: int | None = Field(default=None, ge=1)
+    expected_sha256: str | None = Field(
+        default=None, min_length=64, max_length=64, pattern=r"^[0-9a-fA-F]{64}$"
+    )
+
+
+class KbImagePreviewRequest(_Request):
+    """Trusted main-only image preview request (for an admitted disk path or stored material)."""
+
+    path: str | None = Field(default=None, min_length=1, max_length=4096)
+    material_id: str | None = Field(default=None, min_length=1, max_length=120)
+    expected_size: int | None = Field(default=None, ge=1)
+    expected_sha256: str | None = Field(
+        default=None, min_length=64, max_length=64, pattern=r"^[0-9a-fA-F]{64}$"
+    )
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> KbImagePreviewRequest:
+        if (self.path is None) == (self.material_id is None):
+            raise ValueError("Provide exactly one of path or material_id.")
+        if self.material_id is not None and (
+            self.expected_size is not None or self.expected_sha256 is not None
+        ):
+            raise ValueError("expected_size and expected_sha256 apply only to path previews.")
+        return self
 
 
 KbAddLinkMode = Literal["text", "video", "both"]
@@ -100,6 +153,8 @@ class KbMaterialAdded(BaseModel):
     hidden_count: int
     #: Why the material is ``failed`` (e.g. a scanned PDF), else ``null``.
     failure_reason: str | None
+    #: Verified pages of a saved local PDF with no extracted text, for visual attachment intake.
+    saved_pdf_page_count: int | None = Field(default=None, gt=0)
     #: Mode ``both``: the video material added beside the article (``null`` otherwise or if it failed).
     video: KbMaterialSummary | None
     #: Mode ``both``: why the video could not be added (the article was added).

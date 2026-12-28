@@ -1,0 +1,906 @@
+diff --git a/acp_adapter/gateway_server.py b/acp_adapter/gateway_server.py
+index c2cb28a..7fe3f0a 100644
+--- a/acp_adapter/gateway_server.py
++++ b/acp_adapter/gateway_server.py
+@@ -74,6 +74,9 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+         from hermes_cli.gateway_runtime import gateway_profile_home
+         self._home = gateway_profile_home(get_hermes_home())
+         self._snapshots = {}
++        # A preflight can only authorize one submit on this exact live gateway link.
++        self._skaz_fallback_tickets = {}
++        self._skaz_offline_projection = False
+         self._event_task = None
+         self._terminals = {}
+         self._streamed = {}
+@@ -140,7 +143,22 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+     async def initialize(self, **kwargs):
+         from hermes_cli import __version__
+         from acp_adapter.auth import build_auth_methods
++        from gateway.session_skaz_fallback import ACP_SETUP, CAPABILITY, FIELD
++        from hermes_cli.gateway_client import GatewayRPCError
++        meta = None
++        if ACP_SETUP in kwargs:
++            gateway = await self._client()
++            if CAPABILITY in (await gateway.rpc('runtime.describe')).get('capabilities', []):
++                try:
++                    probe = await gateway.rpc('skaz.fallback.profile', **{FIELD: kwargs[ACP_SETUP]})
++                except GatewayRPCError:
++                    probe = {}
++                if probe.get('capability') == CAPABILITY:
++                    meta = {ACP_SETUP: True}
++                    self._skaz_offline_projection = True
++                    self._skaz_setup_deny = tuple(probe[FIELD])
+         return InitializeResponse(protocol_version=acp.PROTOCOL_VERSION,
++            field_meta=meta,
+             agent_info=Implementation(name="hermes-agent", version=__version__),
+             agent_capabilities=AgentCapabilities(load_session=True,
+                 prompt_capabilities=PromptCapabilities(image=True),
+@@ -244,6 +262,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+ 
+     async def _teardown(self):
+         task, connection = self._event_task, self._connection
++        self._skaz_fallback_tickets.clear()
+         self._event_task = self._connection = self._gateway = None
+         if task is not None:
+             task.cancel()
+@@ -269,6 +288,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+             self._changed.notify_all()
+ 
+     async def new_session(self, cwd, mcp_servers=None, **kwargs):
++        self._check_skaz_mcp(mcp_servers)
+         client = await self._client()
+         descriptor = await client.rpc("runtime.describe")
+         if ("acp" not in descriptor.get("session_create", {}).get("sources", [])
+@@ -296,15 +316,24 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+     def _editor_id(self, session_id):
+         return next((held for held, sid in self._aliases.items() if sid == session_id), session_id)
+ 
++    async def _project_model_state(self, info):
++        if self._skaz_offline_projection:
++            # SKAZ owns its picker. The normal ACP projection probes every named endpoint,
++            # including on updates after a restricted turn has already completed.
++            from acp_adapter.model_catalog import fallback_model_state
++            return fallback_model_state(str(info.get('model') or ''), str(info.get('provider') or ''))
++        from acp_adapter.gateway_session_meta import model_state
++        return await asyncio.to_thread(model_state, info)
++
+     async def _session_fields(self, session_id, info, editor_id):
+         """Main's new/load/resume/fork reply fields (model picker, modes, provenance ``_meta``); the
+         command list and context indicator follow once the reply is queued, as main scheduled them."""
+-        from acp_adapter.gateway_session_meta import model_state, provenance_meta, session_config_options, session_modes
++        from acp_adapter.gateway_session_meta import provenance_meta, session_config_options, session_modes
+         from acp_adapter.modes import EDIT_APPROVAL_POLICY_CONFIG_ID, MODE_TO_EDIT_APPROVAL_POLICY
+         title = info.get("title")
+         if isinstance(title, str) and title.strip():
+             self._titles[session_id] = title
+-        models = await asyncio.to_thread(model_state, info)
++        models = await self._project_model_state(info)
+         meta = await asyncio.to_thread(provenance_meta, self._home, editor_id, session_id)
+         mode = self._modes.setdefault(session_id, session_modes(info).current_mode_id)
+         options = await session_config_options(self._gateway, session_id, models, info, mode)
+@@ -345,7 +374,14 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+         await client.rpc("session.detach", session_id=session_id, subscription_id=adopted["subscription_id"])
+         return await client.rpc("session.info", session_id=session_id)
+ 
++    def _check_skaz_mcp(self, servers):
++        if self._skaz_offline_projection:
++            from gateway.session_skaz_fallback import UNAVAILABLE, permits_skaz_mcp
++            if not permits_skaz_mcp([s.model_dump(by_alias=True) for s in servers or []]):
++                raise GatewayClientError(UNAVAILABLE)
++
+     async def _resume(self, cwd, held_id, mcp_servers):
++        self._check_skaz_mcp(mcp_servers)
+         client = await self._client()
+         from acp_adapter.catalog import logical_session_id
+         from hermes_cli.gateway_client import GatewayRPCError
+@@ -485,6 +521,11 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+         # Picker IDs include the provider, as on the in-process ACP switch path.
+         provider, model = await asyncio.to_thread(parse_model_input, model_id, '')
+         payload = {'model': model, **({'provider': provider} if provider else {})}
++        if self._skaz_offline_projection:
++            from gateway.session_skaz_fallback import CAPABILITY, FIELD, UNAVAILABLE
++            if CAPABILITY not in (await client.rpc('runtime.describe')).get('capabilities', []):
++                raise GatewayClientError(UNAVAILABLE)
++            payload[FIELD] = list(self._skaz_setup_deny)
+         self._unacked.pop(session_id, None)  # a control between a lost submit and its repeat retires it
+         result = await self._mutations.apply(client, session_id, 'model', payload,
+                                              confirm=self._model_confirmer(session_id))
+@@ -587,11 +628,27 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+         as main did. The reply is the full list, read back from the owner."""
+         from acp.schema import SetSessionConfigOptionResponse
+         from acp_adapter.gateway_session_meta import (
+-            REASONING_CONFIG_ID, SERVICE_TIER_CONFIG_ID, SERVICE_TIER_LABELS, current_mode, model_state,
++            REASONING_CONFIG_ID, SERVICE_TIER_CONFIG_ID, SERVICE_TIER_LABELS, current_mode,
+             reasoning_choices, session_config_options,
+         )
+         from acp_adapter.modes import EDIT_APPROVAL_POLICY_CONFIG_ID, EDIT_APPROVAL_POLICY_TO_MODE
++        from gateway.session_skaz_fallback import ACP_META, CAPABILITY, FIELD, UNAVAILABLE
+         editor_id, session_id = session_id, self._held_session(session_id)
++        if config_id == CAPABILITY:
++            from acp_adapter.gateway_commands import _tools_text
++            if value != 'check' or ACP_META not in kwargs:
++                raise GatewayClientError('invalid_params')
++            self._skaz_fallback_tickets.pop(session_id, None)
++            client = await self._client()
++            probe = await client.rpc('skaz.fallback.preflight', session_id=session_id, **{FIELD: kwargs[ACP_META]})
++            tools = _tools_text(await client.rpc('session.info', session_id=session_id))
++            if probe.get('capability') != CAPABILITY or client is not self._gateway or self._transport_closed():
++                raise GatewayClientError(UNAVAILABLE)
++            token = uuid.uuid4().hex
++            self._skaz_fallback_tickets[session_id] = (token, client, tuple(probe[FIELD]))
++            return SetSessionConfigOptionResponse(config_options=[], field_meta={
++                ACP_META: token, 'skazToolsListingV1': tools,
++            })
+         if config_id == EDIT_APPROVAL_POLICY_CONFIG_ID:
+             if value not in EDIT_APPROVAL_POLICY_TO_MODE:
+                 raise GatewayClientError("invalid_params")
+@@ -611,7 +668,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+             self._unacked.pop(session_id, None)
+             await (await self._client()).rpc('config.set', session_id=session_id, key='fast', value=value)
+         info = await (await self._client()).rpc("session.info", session_id=session_id)
+-        models = await asyncio.to_thread(model_state, info)
++        models = await self._project_model_state(info)
+         return SetSessionConfigOptionResponse(config_options=await session_config_options(
+             self._gateway, session_id, models, info, self._modes.get(session_id) or current_mode(info)))
+ 
+@@ -657,6 +714,21 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+         held_id, session_id = session_id, self._aliases.get(session_id, session_id)
+         if session_id not in self._snapshots:
+             raise GatewayClientError("not_found")
++        from acp.exceptions import RequestError
++        from gateway.session_skaz_fallback import ACP_META, ACP_TICKET, FIELD, UNAVAILABLE, parse_deny
++        from hermes_cli.gateway_client import GatewayRPCError
++        from persistence.core.errors import AuthorityRefusal
++        try:
++            denied = parse_deny(kwargs[ACP_META]) if ACP_META in kwargs else None
++        except AuthorityRefusal as exc:
++            raise GatewayClientError('invalid_params') from exc
++        ticket = None
++        if denied or ACP_TICKET in kwargs:
++            ticket = self._skaz_fallback_tickets.pop(session_id, None)
++            if (ticket is None or not denied or ticket[0] != kwargs.get(ACP_TICKET)
++                    or ticket[1] is not self._gateway or ticket[2] != tuple(denied)
++                    or self._transport_closed() or self._failure is not None):
++                raise RequestError.invalid_params({'reason': UNAVAILABLE})
+         if self._has_unknown(session_id) and await self._refresh_unknown_for_prompt(session_id):
+             return PromptResponse(stop_reason='cancelled')
+         if self._has_unknown(session_id):
+@@ -666,12 +738,14 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+             content = _content_blocks_to_openai_user_content(prompt)
+             if not isinstance(content, str) or _slash_command(content) != 'discard':
+                 raise GatewayClientError(self._unknown_recovery(session_id, submitted=False))
+-        prepared = await self._prepare_submit(session_id, prompt)
++        prepared = (await self._prepare_submit(session_id, prompt, denied=denied) if denied
++                    else await self._prepare_submit(session_id, prompt))
+         if prepared is None:
+             return PromptResponse(stop_reason='cancelled')
+         retry_key, input_id, staged = prepared
+         text, attachments = staged
+-        answered, text = await self._run_slash(held_id, session_id, text) if not attachments else (False, text)
++        answered, text = (await self._run_slash(held_id, session_id, text)
++                          if not attachments and not denied else (False, text))
+         if answered:
+             return PromptResponse(stop_reason='end_turn')
+         # ... and every prepared control's (a slash keeps its own key: apply retires the rest).
+@@ -679,15 +753,23 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+         submit = {'text': text}
+         if attachments:
+             submit['attachments'] = attachments
++        if denied:
++            submit[FIELD] = denied
+         self._submitting.add(session_id)
+         try:
+             # Inside the try: a failed reconnect is as ambiguous for a retained identity as a lost ack.
+-            client = await self._client()
++            if ticket is None:
++                client = await self._client()
++            else:
++                client = ticket[1]
++                if client is not self._gateway or self._transport_closed() or self._failure is not None:
++                    raise RequestError.invalid_params({'reason': UNAVAILABLE})
+             link, resumes = self._link, self._resumes.get(session_id, 0)
+             receipt = await client.rpc("prompt.submit", session_id=session_id, input_id=input_id, **submit)
+         except BaseException as exc:
+-            from hermes_cli.gateway_client import GatewayRPCError
+-            if not isinstance(exc, GatewayRPCError):
++            if denied and isinstance(exc, GatewayRPCError) and str(exc) in {UNAVAILABLE, 'invalid_params'}:
++                raise RequestError.invalid_params({'reason': UNAVAILABLE}) from exc
++            if not isinstance(exc, (GatewayRPCError, RequestError)):
+                 # Transport loss, timeout or cancel before the ack: the owner may hold this admission.
+                 # Keep its identity for the editor's retry of the same prompt (latest 64 sessions).
+                 self._unacked[session_id] = (retry_key, input_id, staged)
+@@ -778,13 +860,15 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+             await self._conn.session_update(session_id=held_id, update=acp.update_agent_message_text(reply + '\n'))
+         return True, None
+ 
+-    async def _prepare_submit(self, session_id, prompt):
++    async def _prepare_submit(self, session_id, prompt, *, denied=None):
+         """``(retry_key, input_id, (text, attachments))`` for one ACP prompt, or None when the editor's Stop
+         arrived while it was staged."""
+         from acp_adapter.content import _content_blocks_to_openai_user_content
+         from acp_adapter.gateway_media import stage_user_content, submit_fingerprint
+         content = _content_blocks_to_openai_user_content(prompt)
+         retry_key = submit_fingerprint(session_id, content)
++        if denied:
++            retry_key = (*retry_key, tuple(denied))
+         # Only this session's very next prompt may be the editor's retry of an un-acked submit; any
+         # prompt (slash work included) retires the retained identity, so a later repeat is new work.
+         retained = self._unacked.pop(session_id, None)
+@@ -1100,7 +1184,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+         """Zed draws its pickers only from ``configOptions`` once an agent sends them (it then ignores
+         ``current_mode_update``), so a mode, model, effort or tier change from another surface resends
+         the full list. A partial ``session.info`` keeps what it omits."""
+-        from acp_adapter.gateway_session_meta import current_mode, model_state, session_config_options
++        from acp_adapter.gateway_session_meta import current_mode, session_config_options
+         fields = ("model", "provider", "reasoning_effort")
+         if not any(key in payload for key in (*fields, "edit_approval_policy", "service_tier")):
+             return
+@@ -1114,7 +1198,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
+         if seen is None or not self._conn:
+             return
+         from acp.schema import ConfigOptionUpdate
+-        models = await asyncio.to_thread(model_state, shown)
++        models = await self._project_model_state(shown)
+         options = await session_config_options(client or self._gateway, sid, models, shown, shown["mode"])
+         if self._configs.get(sid) is not shown:
+             return  # a newer projection (an event or ``_adopt``) replaced it during the build and sends its own
+diff --git a/agent/auxiliary_client.py b/agent/auxiliary_client.py
+index 8139e67..f2b9612 100644
+--- a/agent/auxiliary_client.py
++++ b/agent/auxiliary_client.py
+@@ -4276,7 +4276,8 @@ def _try_main_fallback_chain(
+     try:
+         from hermes_cli.config import load_config_readonly
+         from hermes_cli.fallback_config import get_fallback_chain
+-        chain = get_fallback_chain(load_config_readonly())
++        from gateway.session_skaz_fallback import allowed_chain
++        chain = allowed_chain(get_fallback_chain(load_config_readonly()))
+     except Exception as exc:
+         logger.debug("Auxiliary %s: could not load main fallback chain: %s", task or "call", exc)
+         return None, None, ""
+@@ -4423,6 +4424,9 @@ def _discovery_chain_allowed(main_provider: str, task: Optional[str] = None) ->
+     ``auxiliary.<task>``, ``fallback_providers``); guessing "whatever else is logged in" bills an
+     account they never pointed this session at (xAI OAuth session with a dead token → every
+     compression silently charged to a Nous Portal balance)."""
++    from gateway.session_skaz_fallback import current_deny
++    if current_deny():
++        return False  # opaque discovery is not an admitted turn route
+     if (main_provider or "").strip().lower() in {"", "auto"}:
+         return True
+     logger.warning(
+@@ -5229,6 +5233,9 @@ def resolve_provider_client(
+     "anthropic_messages" instead of auto-detect. ``pool_choice`` (a ``PoolChoice``): a registry API-key
+     provider takes its key from its credential pool the way a direct pick does, and the pick is left
+     on it. Returns (client, resolved_model) or (None, None)."""
++    from gateway.session_skaz_fallback import allow_auxiliary_route
++    if not allow_auxiliary_route((provider or '').strip().lower(), explicit_base_url):
++        return None, None
+     _validate_proxy_env_urls()
+     # Keep the pre-alias name so a custom_providers entry named like a built-in alias
+     # (e.g. "kimi" → "kimi-coding") is still reachable via the named-custom branch.
+@@ -5585,6 +5592,7 @@ def _client_cache_key(
+     main_runtime: Optional[dict[str, Any]] = None, is_vision: bool = False,
+     task: Optional[str] = None, model: Optional[str] = None,
+ ) -> tuple:
++    from gateway.session_skaz_fallback import current_deny
+     runtime = _normalize_main_runtime(main_runtime)
+     # `auto` resolves through the main runtime and task-specific policy, so both join the key.
+     runtime_key = tuple(_runtime_cache_discriminator(f, runtime.get(f, "")) for f in _MAIN_RUNTIME_FIELDS) if provider == "auto" else ()
+@@ -5597,7 +5605,7 @@ def _client_cache_key(
+     # Profile home leads the key: callers that omit api_key (pool / Nous auth.json paths) would
+     # otherwise share one client across multiplex profiles holding different credentials.
+     return (hermes_home_key(), provider, async_mode, base_url or "", api_key_key, api_mode or "", runtime_key, is_vision, task_key, pool_hint, model_key,
+-            _borrowed_main_credential_key(provider, base_url, api_key, runtime))
++            _borrowed_main_credential_key(provider, base_url, api_key, runtime), current_deny())
+ 
+ 
+ def _borrowed_main_credential_key(provider: str, base_url: Optional[str], api_key: Any, runtime: dict[str, Any]) -> tuple:
+@@ -5820,6 +5828,9 @@ def _get_cached_client(
+     previously occurred in long-running gateways where recycled worker threads created unbounded entries
+     (#10200).
+     """
++    from gateway.session_skaz_fallback import allow_auxiliary_route
++    if not allow_auxiliary_route((provider or '').strip().lower(), base_url):
++        return None, None
+     # A bare llama.cpp alias keys on the live local endpoint: a restarted server (new port/key)
+     # must not be served the old client, and a stopped one resolves to nothing, not a cloud client.
+     from agent.auxiliary_local_runtime import bare_llamacpp_endpoint
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+index bd8ec16..d3a0eac 100644
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -745,10 +745,11 @@ class SessionAuthority:
+ 
+     async def _submit(self, actor, request, *, queue_only=False, _kanban_card=None, replaces=None, supersedes=None,
+                       api_target=None, hosted=None):
++        from gateway.session_skaz_fallback import FIELD, admit_deny
+         self._require_admission_open(queue_only=queue_only)
+         if (request.intent != 'queue' or not {'text'} <= set(request.payload) <= {
+                 'text', 'attachments', 'finite', 'unattended', 'surface', 'voice_context', 'interrupted',
+-                'voice_turn', 'display_kind', 'title_preview', 'turn_author', 'api_text', 'model_override', 'clarify_batch'}
++                'display_kind', 'title_preview', 'turn_author', 'api_text', 'model_override', 'clarify_batch', FIELD}
+                 or not isinstance(request.payload['text'], str)):
+             raise AuthorityRefusal('invalid_params')
+         from gateway.session_ingress_media import admit_attachments
+@@ -769,6 +770,7 @@ class SessionAuthority:
+         if _kanban_card is not None:
+             payload['kanban_card_v1'] = _kanban_card
+         source = self.sessions[request.ref.session_id].source
++        payload.update(admit_deny(self, source, request.payload))
+         from gateway.owner_identity import same_owner
+         if source is not None and not same_owner(source.user_id, actor.subject):
+             # Durable server authorization, not a client payload field. The original
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+index b3c5e0f..5bc3060 100644
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -256,6 +256,8 @@ class AuthorityConnection:
+                     'setup.status': self.setup_status, 'setup.runtime_check': self.setup_runtime_check,
+                     'session.resume': self.resume, 'session.detach': self.detach,
+                     'prompt.submit': self.submit,
++                    'skaz.fallback.preflight': self.skaz_fallback_preflight,
++                    'skaz.fallback.profile': self.skaz_fallback_profile,
+                     'prompt.receipt': self.receipt, 'prompt.cancel': self.cancel,
+                     'prompt.resolve_unknown': self.resolve_unknown,
+                     'session.interrupt': self.interrupt, 'session.events.since': self.events_since,
+@@ -578,12 +580,13 @@ class AuthorityConnection:
+     async def describe(self, ref, params):
+         await self.ping(ref, params)
+         from gateway.session_policy import CREATE_FIELDS, SURFACES
++        from gateway.session_skaz_fallback import CAPABILITY
+         from gateway.session_skin import resolved_skin
+         return {'instance_id': self.authority.instance_id, 'profile_id': self.authority.profile_id,
+                 'authority_epoch': self.authority.epoch,
+                 'capabilities': ['durable-admission-v1', 'event-replay-v1', 'local-cli-create-v1', 'acp-editor-policy-v1',
+                                  'acp-session-mcp-v1', 'clarify-batch-v1', 'plugin-rpc-v1', 'session-client-v1', 'session-transcript-v1', 'session-list-picker-v1',
+-                                 'session-list-cursor-v1'],
++                                 'session-list-cursor-v1', CAPABILITY],
+                 'session_create': {'sources': sorted(SURFACES),
+                                    'parameters': sorted(CREATE_FIELDS | {'title'})},
+                 # Main's ``gateway.ready.skin``: the canonical client's own ready carries it.
+@@ -830,6 +833,25 @@ class AuthorityConnection:
+                                               queue_while_restarting=self._operator is True)
+         return asdict(receipt)
+ 
++    async def skaz_fallback_preflight(self, ref, params):
++        from gateway.session_skaz_fallback import CAPABILITY, FIELD, validate_deny
++        if set(params) != {'session_id', FIELD}:
++            raise AuthorityRefusal('invalid_params')
++        if ref.session_id not in self.subscriptions:
++            raise AuthorityRefusal('permission_denied')
++        self.authority.authorize(self.actor, ref, 'session:submit')
++        source = self.authority.sessions[ref.session_id].source
++        deny = validate_deny(self.authority, source, params)
++        return {'capability': CAPABILITY, FIELD: deny}
++
++    async def skaz_fallback_profile(self, ref, params):
++        from gateway.session_skaz_fallback import CAPABILITY, FIELD, validate_profile
++        if set(params) != {FIELD}:
++            raise AuthorityRefusal('invalid_params')
++        if 'session:submit' not in self.actor.capabilities:
++            raise AuthorityRefusal('permission_denied')
++        return {'capability': CAPABILITY, FIELD: validate_profile(params[FIELD])}
++
+     def _voice_stop_key(self, ref, params):
+         request_id = params.get('submission_id') or params.get('input_id')
+         if not isinstance(request_id, str) or not request_id:
+@@ -883,11 +905,12 @@ class AuthorityConnection:
+ 
+     def submission(self, ref, params):
+         """The admission a ``prompt.submit``-shaped request asks for (``prompt.replace_queued`` too)."""
++        from gateway.session_skaz_fallback import FIELD
+         if ref.session_id not in self.subscriptions:
+             raise AuthorityRefusal('permission_denied')
+         forbidden = set(params) - {'session_id', 'text', 'submission_id', 'input_id', 'queued', 'attachments', 'finite', 'unattended',
+                                    'surface', 'voice_context', 'interrupted', 'voice_turn', 'display_kind', 'title_preview',
+-                                   'turn_author', 'api_text', 'model_override', 'clarify_batch'}
++                                   'turn_author', 'api_text', 'model_override', 'clarify_batch', FIELD}
+         if forbidden:
+             raise AuthorityRefusal('invalid_params')
+         request_id = params.get('submission_id') or params.get('input_id')
+@@ -899,6 +922,8 @@ class AuthorityConnection:
+         from gateway.session_cli_turn import submit_cli_turn_fields
+         payload = {'text': params.get('text'), **admit_finite(params, submitter=(self, ref)), **submit_surface_fields(params),
+                    **submit_display_fields(params), **submit_cli_turn_fields(params)}
++        if FIELD in params:
++            payload[FIELD] = params[FIELD]
+         if 'attachments' in params:
+             payload['attachments'] = params['attachments']
+         return Submission(request_id, ref, payload, 'queue')
+diff --git a/gateway/session_execution.py b/gateway/session_execution.py
+index 567f717..ae4a7ef 100644
+--- a/gateway/session_execution.py
++++ b/gateway/session_execution.py
+@@ -163,6 +163,7 @@ class GatewaySessionAgentMixin:
+         from gateway.session_authorities import active_authority
+         from gateway.session_policy import policy_for_source
+         from gateway.session_worker_construct import session_prefill
++        from gateway.session_skaz_fallback import allowed_chain
+         policy = policy_for_source(runner, src)
+         return ctx.AIAgent(
+             model=turn_route["model"], **turn_route["runtime"], **_checkpoint_agent_kwargs(ctx.user_config),
+@@ -182,7 +183,7 @@ class GatewaySessionAgentMixin:
+             gateway_session_key=ctx.session_key, persistence=getattr(runner, "persistence", None),
+             # Reload from disk — do not reuse the startup snapshot.
+             # See #60955.
+-            fallback_model=None if api_runtime_locked() else self._runner._refresh_fallback_model(),
++            fallback_model=None if api_runtime_locked() else allowed_chain(runner._refresh_fallback_model()),
+             skip_context_files=skip_context_files,
+             # Keep the persona even with minimal context: soul identity is one small file.
+             load_soul_identity=not bool(policy and policy.ignore_rules),
+@@ -196,6 +197,7 @@ class GatewaySessionAgentMixin:
+     def _resolve_turn_agent(self, turn_route, platform_key, combined_ephemeral, max_iterations, reasoning_config, pr):
+         """Reuse this session's cached AIAgent (frozen system prompt + tool schemas → prompt cache
+         hits) or build a fresh one. Returns (agent, reused_cached_agent)."""
++        from gateway.session_skaz_fallback import allowed_chain, current_deny
+         ctx = self._ctx
+         runner = self._runner
+         skip_context_files = self._skip_context_files(platform_key)
+@@ -206,6 +208,10 @@ class GatewaySessionAgentMixin:
+             user_id_alt=getattr(ctx.source, "user_id_alt", None),
+             skip_context_files=skip_context_files,
+         )
++        if denied := current_deny():
++            # A cached 429 fallback may remain the active provider until cooldown expires.
++            # A different deny set must never inherit that route, even in the same session.
++            sig = f"{sig}:skaz-deny={','.join(denied)}"
+         cache_lock = getattr(runner, "_agent_cache_lock", None)
+         cache = getattr(runner, "_agent_cache", None)
+         peek_sid, dead = self._cached_sid_is_dead(cache_lock, cache)
+@@ -222,7 +228,7 @@ class GatewaySessionAgentMixin:
+             with cache_lock:
+                 cache.pop(ctx.session_key, None)
+         if found.reused and agent is not None:
+-            self._runner._apply_fallback_chain_to_agent(agent, None if locked else runner._refresh_fallback_model())
++            self._runner._apply_fallback_chain_to_agent(agent, None if locked else allowed_chain(runner._refresh_fallback_model()))
+         if found.evicted is not None:
+             self._release_evicted_agent(found.evicted)
+         if agent is None:
+diff --git a/gateway/session_finite.py b/gateway/session_finite.py
+index beec268..e587e33 100644
+--- a/gateway/session_finite.py
++++ b/gateway/session_finite.py
+@@ -73,9 +73,11 @@ async def execute_finite_admission(authority, ref, row):
+     from gateway.session_display import display_turn_scope, submission_turn_scope
+     from gateway.session_surface import surface_turn_scope
+     from gateway.session_cli_turn import cli_turn_scope
++    from gateway.session_skaz_fallback import deny_scope
+     with finite_turn_scope(row['payload'].get('finite', False), row['payload'].get('unattended') is True), \
+             surface_turn_scope(row['payload'].get('surface_v1')), \
+             display_turn_scope(row['admission_id'], row['payload'].get('display_v1')), \
+             submission_turn_scope(row['admission_id'], row.get('request_id')), \
+-            cli_turn_scope(row['admission_id'], row['payload'].get('cli_turn_v1')):
++            cli_turn_scope(row['admission_id'], row['payload'].get('cli_turn_v1')), \
++            deny_scope(row['payload']):
+         return await execute_admission(authority, ref, row)
+diff --git a/gateway/session_mutation_model.py b/gateway/session_mutation_model.py
+index 82d2342..d732b36 100644
+--- a/gateway/session_mutation_model.py
++++ b/gateway/session_mutation_model.py
+@@ -54,9 +54,13 @@ async def prepare_model(authority, live, payload, prepared):
+     from gateway.session_policy_credentials import recover_config_secrets
+     from hermes_cli.model_switch import apply_model_selection, switch_model
+     from hermes_cli.config import get_compatible_custom_providers
++    from gateway.session_skaz_fallback import FIELD, UNAVAILABLE, allow_auxiliary_route, deny_scope, validate_deny
+     old = restore_policy(prepared['snapshot']['receipt']['policy'])
++    restricted = {FIELD: validate_deny(authority, live.source, payload)} if FIELD in payload else {}
+     config, current = _current_route(authority, live, old)
+     reset = is_model_reset(payload)
++    if restricted and (reset or not payload.get('provider')):
++        raise AuthorityRefusal(UNAVAILABLE)
+     if reset:
+         payload = await asyncio.to_thread(_reset_payload, authority, old, current)
+         if 'status' in payload:
+@@ -68,7 +72,11 @@ async def prepare_model(authority, live, payload, prepared):
+         _provider_resolution_config, authority, config, old.ignore_user_config)
+ 
+     def switch(**kwargs):
+-        result = switch_model(**kwargs)
++        if restricted:
++            with deny_scope(restricted):
++                result = switch_model(**kwargs, concrete_route_guard=allow_auxiliary_route)
++        else:
++            result = switch_model(**kwargs)
+         return result, _alias_credential(authority, result)
+     result, alias_credential = await asyncio.to_thread(switch, raw_input=payload['model'],
+         current_provider=current.provider, current_model=current.model, current_base_url=current.base_url,
+diff --git a/gateway/session_operator.py b/gateway/session_operator.py
+index 066160b..6cde824 100644
+--- a/gateway/session_operator.py
++++ b/gateway/session_operator.py
+@@ -6,11 +6,12 @@ path. Only SessionAuthority.submit writes this envelope after authorization;
+ public submission parameters cannot supply it.
+ """
+ from gateway.owner_identity import same_owner
++from gateway.session_skaz_fallback import FIELD, admit_deny
+ from persistence.core.errors import AuthorityRefusal
+ 
+ # Fields ``SessionAuthority.submit`` commits for a local session's input; producers commit their own envelope.
+ LOCAL_INPUT_FIELDS = frozenset({'text', 'attachments_v1', 'finite', 'unattended', 'surface_v1', 'display_v1',
+-                                'cli_turn_v1', 'kanban_card_v1'})
++                                'cli_turn_v1', 'kanban_card_v1', FIELD})
+ 
+ 
+ def is_viewer_input(row):
+@@ -36,3 +37,5 @@ def check_local_input(authority, ref, row, *, source=None):
+             raise AuthorityRefusal('permission_denied')
+     if not {'text'} <= set(payload) <= allowed:
+         raise AuthorityRefusal('permission_denied')
++    if FIELD in payload:
++        admit_deny(authority, source or authority.sessions[ref.session_id].source, payload)
+diff --git a/gateway/session_skaz_fallback.py b/gateway/session_skaz_fallback.py
+new file mode 100644
+index 0000000..4d563cb
+--- /dev/null
++++ b/gateway/session_skaz_fallback.py
+@@ -0,0 +1,231 @@
++"""Versioned ACP provider exclusions owned by a single admitted turn."""
++from contextlib import contextmanager
++from contextvars import ContextVar
++import re
++
++from persistence.core.errors import AuthorityRefusal
++
++FIELD = 'skaz_fallback_deny_v1'
++ACP_META = 'skazFallbackDenyV1'
++ACP_SETUP = 'skazFallbackDenyV2'
++ACP_TICKET = 'skazFallbackTicketV1'
++CAPABILITY = 'skaz-fallback-deny-v2'
++UNAVAILABLE = 'skaz_fallback_policy_unavailable'
++_ID = re.compile(r'(?:custom:)?[a-z0-9][a-z0-9._-]{0,95}')
++_deny = ContextVar('skaz_fallback_deny_v1', default=())
++
++
++def parse_deny(value):
++    if (not isinstance(value, list) or not 1 <= len(value) <= 128
++            or any(not isinstance(key, str) or not _ID.fullmatch(key) for key in value)):
++        raise AuthorityRefusal('invalid_params')
++    return sorted(set(value))
++
++
++def _endpoint(raw):
++    from urllib.parse import urlsplit
++    if not isinstance(raw, str):
++        return None
++    parsed = urlsplit(raw)
++    if (parsed.scheme not in {'http', 'https'} or not parsed.hostname or parsed.username is not None
++            or parsed.password is not None or parsed.query or parsed.fragment):
++        return None
++    return (parsed.scheme, parsed.hostname.lower(), parsed.port or (443 if parsed.scheme == 'https' else 80),
++            parsed.path.rstrip('/'))
++
++
++def _named(config, provider, override=None):
++    from hermes_cli.runtime_provider_custom import _get_named_custom_provider, named_custom_provider_config_path
++    if not isinstance(provider, str) or provider.strip().lower() in {'', 'auto', 'custom', 'moa', 'main'}:
++        return None
++    entry = _get_named_custom_provider(provider, config=config, resolve_credentials=False)
++    if not entry or entry.get('api_mode') not in (None, '', 'chat_completions'):
++        return None
++    endpoint = _endpoint(entry.get('base_url'))
++    path = named_custom_provider_config_path(provider, config)
++    if path is None or endpoint is None or (override and _endpoint(override) != endpoint):
++        return None
++    return path, endpoint
++
++
++def _filter(config, chain, denied):
++    from hermes_cli.providers import normalize_provider
++    canonical = {normalize_provider(key) for key in denied}
++    blocked = {route for key in denied if (route := _named(config, key)) is not None}
++    kept = []
++    for entry in chain or ():
++        if normalize_provider(entry['provider']) in canonical:
++            continue
++        route = _named(config, entry['provider'], entry.get('base_url'))
++        if route in blocked:  # Two spellings resolved to the same registered provider.
++            continue
++        if (route is None or any(route[1] == item[1] for item in blocked)
++                or (entry.get('api_mode') or entry.get('transport')) not in (None, '', 'chat_completions')):
++            raise AuthorityRefusal(UNAVAILABLE)  # Opaque or ambiguously aliased recipient.
++        kept.append(entry)
++    return kept
++
++
++def live_config():
++    from gateway.run import _gateway_config_home
++    from hermes_cli.config_effective import load_user_config_effective
++    return load_user_config_effective(_gateway_config_home() / 'config.yaml', fail_closed=True)
++
++
++def _check_side_routes(settings):
++    memory = settings.get('memory') or {}
++    if (memory.get('memory_enabled') is not False or memory.get('user_profile_enabled') is not False
++            or str(memory.get('provider') or '').lower() not in {'', 'default', 'builtin', 'built-in', 'none'}):
++        raise AuthorityRefusal(UNAVAILABLE)
++    if (settings.get('context') or {}).get('engine') not in (None, 'compressor'):
++        raise AuthorityRefusal(UNAVAILABLE)
++    for task in (settings.get('auxiliary') or {}).values():
++        if not isinstance(task, dict) or task.get('enabled') is False:
++            continue
++        if (task.get('provider') not in (None, '', 'auto')
++                or task.get('prefer_fast_model') or task.get('model') not in (None, '', 'auto')
++                or any(task.get(key) for key in ('base_url', 'api_key', 'key_env', 'api_key_env',
++                                                 'api_mode', 'fallback_chain'))):
++            raise AuthorityRefusal(UNAVAILABLE)
++
++
++def _check_config(config, live, denied):
++    from hermes_cli.fallback_config import get_fallback_chain
++    from hermes_cli.providers import normalize_provider
++    model = config.get('model') or {}
++    provider = model.get('provider')
++    primary = _named(config, provider, model.get('base_url'))
++    if (primary is None or model.get('api_mode') not in (None, '', 'chat_completions')
++            or normalize_provider(provider) in {normalize_provider(key) for key in denied}):
++        raise AuthorityRefusal(UNAVAILABLE)
++    for settings in (config, live):
++        if any(route[1] == primary[1] for key in denied if (route := _named(settings, key)) is not None):
++            raise AuthorityRefusal(UNAVAILABLE)
++        _check_side_routes(settings)
++        _filter(settings, get_fallback_chain(settings), denied)
++
++
++def permits_skaz_mcp(servers):
++    """Only the existing SKAZ per-run HTTP grant, never arbitrary editor MCP."""
++    from urllib.parse import urlsplit
++    if not servers:
++        return True
++    if len(servers) != 1:
++        return False
++    server = servers[0]
++    if server.get('type') != 'http' or server.get('name') != 'skaz':
++        return False
++    try:
++        url = urlsplit(server.get('url') or '')
++        if (url.scheme != 'http' or url.hostname not in ('127.0.0.1', '::1') or not url.port
++                or url.path != '/kb/mcp' or url.username is not None or url.query or url.fragment):
++            return False
++    except ValueError:
++        return False
++    headers = server.get('headers') or []
++    return (len(headers) == 1 and headers[0].get('name', '').lower() == 'authorization'
++            and bool(re.fullmatch(r'Bearer [A-Za-z0-9_-]{16,}', headers[0].get('value', ''))))
++
++
++def _bounded_tools(authority, policy):
++    import json
++    if not policy.editor_mcp_json:
++        return not (set(policy.toolsets) - {'no_mcp'})
++    manifest = json.loads(policy.editor_mcp_json)
++    names = set(manifest.get('names', {}).values())
++    servers = getattr(authority, '_local_editor_mcp', {}).get(manifest.get('scope'))
++    return (bool(servers) and permits_skaz_mcp(servers)
++            and len(names) == 1 and all(re.fullmatch(r'editor_skaz_[0-9a-f]{8}', n) for n in names)
++            and not (set(policy.toolsets) - {'no_mcp', *(f'mcp-{n}' for n in names)}))
++
++
++def validate_deny(authority, source, payload):
++    from gateway.session_policy import policy_for_source
++    policy = policy_for_source(authority.runner, source) if source is not None else None
++    if policy is None or policy.source != 'acp':
++        raise AuthorityRefusal('permission_denied')
++    deny = parse_deny(payload[FIELD])
++    config = policy.config(authority, secrets=False)
++    if (policy.ignore_user_config or policy.kanban_json is not None
++            or (config.get('gateway') or {}).get('managed_workers') is True
++            or not _bounded_tools(authority, policy)
++            or payload.get('attachments') or payload.get('attachments_v1') or payload.get('model_override')):
++        raise AuthorityRefusal(UNAVAILABLE)
++    try:
++        _check_config(config, live_config(), deny)
++    except (AttributeError, OSError, TypeError, ValueError) as exc:
++        raise AuthorityRefusal(UNAVAILABLE) from exc
++    return deny
++
++
++def validate_profile(raw):
++    deny = parse_deny(raw)
++    try:
++        live = live_config()
++        if (live.get('gateway') or {}).get('managed_workers') is True:
++            raise AuthorityRefusal(UNAVAILABLE)
++        _check_config(live, live, deny)
++    except (AttributeError, OSError, TypeError, ValueError) as exc:
++        raise AuthorityRefusal(UNAVAILABLE) from exc
++    return deny
++
++
++def admit_deny(authority, source, payload):
++    return {FIELD: validate_deny(authority, source, payload)} if FIELD in payload else {}
++
++
++@contextmanager
++def deny_scope(admitted):
++    token = _deny.set(tuple(admitted.get(FIELD, ())))
++    try:
++        yield
++    finally:
++        _deny.reset(token)
++
++
++def current_deny():
++    return _deny.get()
++
++
++def allow_auxiliary_route(provider, endpoint=None):
++    """Check a side-route candidate before building a client or resolving credentials."""
++    denied = current_deny()
++    if not denied or provider == 'auto':
++        return True  # auto descends through this check for each concrete candidate
++    from hermes_cli.providers import normalize_provider
++    if normalize_provider(provider) in {normalize_provider(key) for key in denied}:
++        return False
++    config = live_config()
++    if provider == 'custom' and endpoint:
++        # The agent exposes a bare custom transport after a named route is bound. Map the
++        # already resolved URL back to its configured owner; don't substitute another endpoint.
++        from hermes_cli.runtime_provider_custom import custom_provider_config_path_for_url
++        owner = custom_provider_config_path_for_url(endpoint, config)
++        target = _endpoint(endpoint)
++        route = (owner, target) if owner and target else None
++    else:
++        route = _named(config, provider, endpoint)
++    return route is not None and not any(
++        off[1] == route[1] for key in denied if (off := _named(config, key)) is not None
++    )
++
++
++def allowed_chain(chain):
++    denied = current_deny()
++    if not denied:
++        return chain
++    from hermes_cli.fallback_config import get_fallback_chain
++    live = live_config()
++    return _filter(live, get_fallback_chain(live), denied) or None
++
++
++def allowed_config(config):
++    if not current_deny():
++        return config
++    from hermes_cli.fallback_config import get_fallback_chain
++    _check_config(config, live_config(), current_deny())
++    snapshot = dict(config)
++    # The canonical loader merges legacy entries; do not let the filtered copy resurrect them.
++    snapshot['fallback_providers'] = _filter(config, get_fallback_chain(config), current_deny())
++    snapshot.pop('fallback_model', None)
++    return snapshot
+diff --git a/gateway/session_worker_construct.py b/gateway/session_worker_construct.py
+index 705089c..66298bc 100644
+--- a/gateway/session_worker_construct.py
++++ b/gateway/session_worker_construct.py
+@@ -161,6 +161,9 @@ def route_runtime(policy, frozen, model, key, *, fallback=True):
+         frozen_runtime_config, resolve_runtime_provider, resolve_runtime_with_fallback,
+     )
+     from hermes_cli.runtime_provider_custom import _resolve_named_custom_runtime
++    from gateway.session_skaz_fallback import allowed_config
++    if fallback:
++        frozen = allowed_config(frozen)
+     provider = (frozen.get('model') or {}).get('provider')
+     launch_url = json.loads(policy.request_json).get('base_url')
+     if launch_url:
+diff --git a/hermes_cli/model_switch.py b/hermes_cli/model_switch.py
+index 5bcc81e..2c9c7f5 100644
+--- a/hermes_cli/model_switch.py
++++ b/hermes_cli/model_switch.py
+@@ -1259,7 +1259,7 @@ class _Switch:
+         self.validation_headers = rt.get("extra_headers") or self.validation_headers
+ 
+ 
+-def _route_explicit_provider(st: _Switch) -> Optional[ModelSwitchResult]:
++def _route_explicit_provider(st: _Switch, *, literal=False) -> Optional[ModelSwitchResult]:
+     """PATH A (``--provider`` given): resolve the provider, auto-detect a model from a local
+     endpoint when none was typed, then resolve the alias on the TARGET provider."""
+     pdef = resolve_provider_full(st.explicit_provider, st.user_providers, st.custom_providers)
+@@ -1277,6 +1277,8 @@ def _route_explicit_provider(st: _Switch) -> Optional[ModelSwitchResult]:
+     if agg_err:
+         return st.fail_on_target(agg_err)
+ 
++    if literal:
++        return None  # The scoped caller supplied a concrete picker ID, not an alias or discovery request.
+     if not st.new_model:
+         if not pdef.base_url:
+             return st.fail_on_target(
+@@ -1805,7 +1807,9 @@ def _build_switch_result(st: _Switch) -> ModelSwitchResult:
+ def switch_model(
+     raw_input: str, current_provider: str, current_model: str, current_base_url: str = "",
+     current_api_key: str = "", is_global: bool = False, explicit_provider: str = "",
+-    user_providers: dict | None = None, custom_providers: list | None = None) -> ModelSwitchResult:
++    user_providers: dict | None = None, custom_providers: list | None = None, *,
++    concrete_route_guard=None,
++) -> ModelSwitchResult:
+     """Core model-switching pipeline shared between CLI and gateway.
+ 
+     Route (PATH A with ``--provider``, else PATH B) -> credentials -> validation -> result; each
+@@ -1817,6 +1821,21 @@ def switch_model(
+         current_base_url=current_base_url, current_api_key=current_api_key, is_global=is_global,
+         explicit_provider=explicit_provider, user_providers=user_providers, custom_providers=custom_providers,
+         new_model=raw_input.strip(), target_provider=current_provider)
++    if concrete_route_guard is not None:
++        if (explicit_provider.strip().lower() in ('', 'auto') or not st.new_model
++                or not concrete_route_guard(explicit_provider)):
++            return st.fail_on_target('Unverified scoped model route.')
++        fail = _route_explicit_provider(st, literal=True)
++        if fail is not None:
++            return fail
++        if not concrete_route_guard(st.target_provider):
++            return st.fail_on_target('Unverified scoped model provider.')
++        fail = _resolve_switch_credentials(st)
++        if fail is not None:
++            return fail
++        if not concrete_route_guard(st.target_provider, st.base_url):
++            return st.fail_on_target('Unverified scoped model endpoint.')
++        return _validate_switch(st) or _build_switch_result(st)
+     route = _route_explicit_provider if explicit_provider else _route_from_model_input
+     for step in (route, _resolve_switch_credentials, _validate_switch):
+         fail = step(st)
+diff --git a/persistence/authority/runtime.py b/persistence/authority/runtime.py
+index 4aed8f8..eb03d69 100644
+--- a/persistence/authority/runtime.py
++++ b/persistence/authority/runtime.py
+@@ -137,8 +137,9 @@ class ModelPick(_Command):
+     provider: str | None = None
+     confirm: str | None = None
+     reasoning: str | None = None
++    skaz_fallback_deny_v1: list[str] | None = None
+     operation: ClassVar[str] = "model"
+-    _keys: ClassVar[tuple[str, ...]] = ("model", "provider", "confirm", "reasoning")
++    _keys: ClassVar[tuple[str, ...]] = ("model", "provider", "confirm", "reasoning", "skaz_fallback_deny_v1")
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -290,7 +291,12 @@ def _editor_fingerprint(value: Any) -> str | None:
+ 
+ 
+ def _parse_model(operation: str, payload: dict[str, Any]) -> MutationCommand | None:
+-    if "model" in payload and not set(payload) - {"model", "provider", "confirm", "reasoning"} and all(isinstance(v, str) and v.strip() for v in payload.values()):
++    fields = {k: v for k, v in payload.items() if k != "skaz_fallback_deny_v1"}
++    if "skaz_fallback_deny_v1" in payload:
++        deny = payload["skaz_fallback_deny_v1"]
++        if not isinstance(deny, list) or not 1 <= len(deny) <= 128 or any(not isinstance(v, str) for v in deny):
++            return None
++    if "model" in fields and not set(fields) - {"model", "provider", "confirm", "reasoning"} and all(isinstance(v, str) and v.strip() for v in fields.values()):
+         if "reasoning" not in payload or _reasoning_level(payload["reasoning"]):
+             return ModelPick(**payload)
+     return None
+diff --git a/tui_gateway/contracts/canonical_sessions.py b/tui_gateway/contracts/canonical_sessions.py
+index 33dfbd7..662e195 100644
+--- a/tui_gateway/contracts/canonical_sessions.py
++++ b/tui_gateway/contracts/canonical_sessions.py
+@@ -269,6 +269,7 @@ class CanonicalSubmitParams(CanonicalSessionParams):
+     turn_author: CanonicalTurnAuthor | None = None
+     api_text: str | None = None
+     model_override: CanonicalModelOverride | None = None
++    skaz_fallback_deny_v1: list[str] | None = None
+     # The submitter answers the clarify tool's whole batch in one ``clarify`` server request (main's
+     # batch panel); without it the turn's viewers get one ``clarify.request`` card per question.
+     clarify_batch: bool = False
+@@ -361,6 +362,19 @@ class CanonicalEventsResult(Result):
+     open_requests: list[OpenRequestEntry] | None = None
+ 
+ 
++class SkazFallbackPreflightParams(CanonicalSessionParams):
++    skaz_fallback_deny_v1: list[str]
++
++
++class SkazFallbackProfileParams(ProfileParams):
++    skaz_fallback_deny_v1: list[str]
++
++
++class SkazFallbackPreflightResult(Result):
++    capability: Literal['skaz-fallback-deny-v2']
++    skaz_fallback_deny_v1: list[str]
++
++
+ for _name, _params, _result in (
+     ('session.create', CanonicalCreateParams, CanonicalSnapshot),
+     ('session.resume', CanonicalResumeParams, CanonicalSnapshot),
+@@ -370,6 +384,8 @@ for _name, _params, _result in (
+     ('session.redirect', CanonicalCorrectionParams, CanonicalCorrectionResult),
+     ('session.events.since', CanonicalEventsParams, CanonicalEventsResult),
+     ('prompt.submit', CanonicalSubmitParams, CanonicalSubmitResult),
++    ('skaz.fallback.preflight', SkazFallbackPreflightParams, SkazFallbackPreflightResult),
++    ('skaz.fallback.profile', SkazFallbackProfileParams, SkazFallbackPreflightResult),
+     ('approval.respond', CanonicalApprovalParams, PromptResponseResult),
+ ):
+     canonical_method(_name, params=_params, result=_result)

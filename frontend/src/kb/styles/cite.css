@@ -90,6 +90,14 @@
 .kb-srcpop__fragtext { margin: 0; max-height: 9.5em; overflow: auto; overflow-wrap: anywhere; }
 .kb-srcpop__fragtext.is-wait { color: var(--kb-muted); }
 
+.kb-cn--web { gap: var(--kb-sp-4); max-width: min(15em, 100%); white-space: nowrap; }
+.kb-cn--web .kb-icon { flex: none; }
+.kb-srcpop--web .kb-srcpop__meta { margin-left: 0; flex-wrap: wrap; justify-content: space-between; overflow-wrap: anywhere; }
+.kb-srcpop--web .kb-srcpop__quote { max-height: min(18em, 42vh); white-space: pre-wrap; user-select: text; }
+.kb-srcpop--web .kb-srcpop__quote:focus-visible { outline: 2px solid var(--kb-folder-1); outline-offset: 2px; }
+.kb-srcpop__actions { display: flex; align-items: center; justify-content: space-between; gap: var(--kb-sp-6); flex-wrap: wrap; }
+.kb-srcpop__actions [aria-disabled="true"] { cursor: default; color: var(--kb-muted-strong); text-decoration: none; }
+
 /*
  * FX «Stippling» (FX-EFFECTS-SPEC B2): dots around a hovered/focused citation chip. The canvas is a
  * child of the chip button, BEHIND it and the surrounding text (z-index -1), never catches the
@@ -97,7 +105,7 @@
  * container that holds chips is `isolation: isolate` (.kb-msg__body, .kb-srcs, .kb-block__body,
  * .kb-st-ans, .kb-st-res, .kb-st-op); without it the dots paint under the pane background.
  */
-.kb-cn, .kb-srcs__item { position: relative; }
+.kb-cn, .kb-srcs__item, .kb-blk__chip[aria-haspopup="dialog"] { position: relative; }
 .kb-fx-stip--chip {
   position: absolute;
   left: -40px;

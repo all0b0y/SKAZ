@@ -1,16 +1,26 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { KbStudyPart } from '../../api/kb/types.gen';
-import { serveFake, type FakeWorld } from '../test/fakeKb';
-import { studyWorld } from '../test/fixtures';
+import type { KbStudyPart } from './api';
+import { serveFake } from '../test/fakeKb';
+import type { FakeWorld } from '../test/fakeKb';
+import { studyCard, studyWorld } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 import type { BridgeRequest, HttpMethod } from '../../api/bridge';
 import { createFakeBridge } from '../test/fakeBridge';
 
 const call = (w: FakeWorld, method: HttpMethod, path: string, body?: unknown) => serveFake(w, { method, path, body });
-const block = (w: FakeWorld, id: string) =>
-  w.chats.flatMap((c) => c.messages.flatMap((m) => m.parts)).find((p) => p.type === 'study' && p.id === id) as KbStudyPart;
+function block(w: FakeWorld, id: string): KbStudyPart {
+  const part = w.chats.flatMap((c) => c.messages.flatMap((m) => m.parts)).find((p) => p.type === 'study' && p.id === id);
+  if (part?.type !== 'study') { throw new Error('Missing study block'); }
+  return part;
+}
+
+function studyRoute(host: HTMLElement) {
+  const route = host.querySelector<HTMLElement>('.kb-st-route');
+  if (!route) { throw new Error('Missing study route'); }
+  return route;
+}
 
 describe('Fake backend: the /kb/study routes of the phase-S contract', () => {
   it('grades move to the next card, marks change groups, and every change is a part_update of the message', () => {
@@ -30,10 +40,19 @@ describe('Fake backend: the /kb/study routes of the phase-S contract', () => {
     expect([block(w, 'st-deck').place, block(w, 'st-test').place]).toEqual(['chat', 'window']);
     expect(call(w, 'POST', '/kb/study/st-deck/save', { decision: 'allow' })).toMatchObject({ ok: true, data: { save: { status: 'saved' } } });
     expect(call(w, 'POST', '/kb/study/st-deck/save', { decision: 'allow' })).toMatchObject({ ok: false, status: 409 });
-    const studied = call(w, 'POST', '/kb/study/decks/p-deck/study', { mode: 'hard' }) as { data: { chat_id: string; study: KbStudyPart } };
-    expect(studied.data.study).toMatchObject({ place: 'panel', origin: 'show', mode: 'hard', total: 1 });
-    expect(studied.data.chat_id).toBe('chat-wiki-study');
-    expect((call(w, 'GET', '/kb/chats') as { data: Array<{ id: string }> }).data.map((c) => c.id)).not.toContain('chat-wiki-study');
+    const studied = call(w, 'POST', '/kb/study/decks/p-deck/study', { mode: 'hard' });
+    expect(studied).toMatchObject({ data: {
+      study: { place: 'panel', origin: 'show', mode: 'hard', total: 1 }, chat_id: 'chat-wiki-study',
+    } });
+    const listed = call(w, 'GET', '/kb/chats');
+    if (!listed?.ok || !Array.isArray(listed.data)) { throw new Error('Missing chat list'); }
+    const ids = listed.data.map((chat: unknown) => {
+      if (typeof chat !== 'object' || chat === null || !('id' in chat) || typeof chat.id !== 'string') {
+        throw new Error('Missing chat list ID');
+      }
+      return chat.id;
+    });
+    expect(ids).not.toContain('chat-wiki-study');
     expect(block(w, 'st-test').place).toBe('chat');
   });
 });
@@ -57,9 +76,13 @@ describe('Flashcards in the chat (variant C)', () => {
     expect(within(deck).getByText('3 left')).toBeInTheDocument();
     expect(within(deck).getByRole('region', { name: 'Question' })).toHaveTextContent('How did Boltzmann write entropy?');
     expect(within(deck).queryByRole('region', { name: 'Answer' })).toBeNull();
-    // Decision 14: no grade grid, no intervals; decision 15: no «Not yet» words.
-    expect(within(deck).queryByRole('group', { name: 'How well did you know it?' })).toBeNull();
-    expect(within(deck).queryByText(/Not yet|Again|Easy|next in/)).toBeNull();
+    // Before the flip, grades exist only as hidden drag stamps.
+    expect(within(deck).queryByRole('group', { name: 'How well did you remember?' })).toBeNull();
+    expect(within(deck).queryByRole('button', { name: /^(Again|Hard|Good|Easy)\b/ })).toBeNull();
+    expect(within(deck).queryByText(/Not yet|next in/)).toBeNull();
+    for (const text of ['Again', 'Good', 'Easy']) {
+      expect(within(deck).getByText(text)).toHaveAttribute('aria-hidden', 'true');
+    }
     expect(within(deck).getByRole('button', { name: 'Skip — back to the pile (→)' })).toBeInTheDocument();
     expect(within(deck).getByRole('button', { name: 'Bring back the last card (←)' })).toBeDisabled();
 
@@ -103,19 +126,22 @@ describe('Flashcards in the chat (variant C)', () => {
     expect(within(deck).getByText('done')).toBeInTheDocument();
     await user.click(within(done).getByRole('button', { name: 'Go through again' }));
     await waitFor(() => expect(within(deck).getByText('3 left')).toBeInTheDocument());
-    expect(fake.calls.filter((c) => c.path.endsWith('/pass')).map((c) => (c.body as { action: string }).action))
+    expect(fake.calls.filter((c) => c.path.endsWith('/pass')).map(({ body }) => {
+      if (typeof body !== 'object' || body === null || !('action' in body)) { throw new Error('Missing pass action'); }
+      return body.action;
+    }))
       .toEqual(['skip', 'back', 'know', 'know', 'know', 'restart']);
   });
 
-  it('Save to wiki: Deny keeps it in the chat and says so; Save to wiki still works later and links the page', async () => {
+  it('Save to Study: Deny keeps it in the chat and says so; Save to Study still works later and links the page', async () => {
     const { user } = await openChat(/Lecture 8 — cards/);
     const deck = await screen.findByRole('region', { name: 'Flashcards: Lecture 8' });
     expect(within(deck).getByText('Codex wants to create')).toBeInTheDocument();
-    expect(within(deck).getByText('Wiki/Decks/Lecture 8.md')).toBeInTheDocument();
+    expect(within(deck).getByText('Study/Decks/Lecture 8.md')).toBeInTheDocument();
     await user.click(within(deck).getByRole('button', { name: 'Deny' }));
     expect(await within(deck).findByText(/lives only in this chat; grades are not scheduled/)).toBeInTheDocument();
-    await user.click(within(deck).getByRole('button', { name: 'Save to wiki' }));
-    expect(await within(deck).findByText('Saved to wiki')).toBeInTheDocument();
+    await user.click(within(deck).getByRole('button', { name: 'Save to Study' }));
+    expect(await within(deck).findByText('Saved to Study')).toBeInTheDocument();
     expect(within(deck).getByRole('button', { name: 'Open' })).toBeInTheDocument();
   });
 
@@ -128,7 +154,7 @@ describe('Flashcards in the chat (variant C)', () => {
     await user.clear(field);
     await user.type(field, 'Lecture 8: entropy{Enter}');
     const renamed = await screen.findByRole('region', { name: 'Flashcards: Lecture 8: entropy' });
-    expect(within(renamed).getByText('Wiki/Decks/Lecture 8 entropy.md')).toBeInTheDocument();
+    expect(within(renamed).getByText('Study/Decks/Lecture 8 entropy.md')).toBeInTheDocument();
     expect(fake.calls.filter((c) => c.path === '/kb/study/st-deck/rename')).toHaveLength(1);
     expect(fake.calls.some((c) => c.path.endsWith('/messages'))).toBe(false);
     await user.click(within(renamed).getByRole('button', { name: 'Rename: Lecture 8: entropy' }));
@@ -148,7 +174,7 @@ describe('Flashcards in the chat (variant C)', () => {
 
     title.focus();
     await user.keyboard('{Enter}');
-    let field = within(deck).getByRole('textbox', { name: 'Deck name' });
+    const field = within(deck).getByRole('textbox', { name: 'Deck name' });
     expect(field).toHaveFocus();
     await user.keyboard(' x');
     expect(field).toHaveValue('Lecture 8 x');
@@ -159,7 +185,7 @@ describe('Flashcards in the chat (variant C)', () => {
     expect(back).toHaveFocus();
 
     await user.keyboard(' ');
-    field = await within(deck).findByRole('textbox', { name: 'Deck name' }); // Space activates the title: rename, no flip
+    await within(deck).findByRole('textbox', { name: 'Deck name' }); // Space activates the title: rename, no flip
     expect(within(deck).queryByRole('region', { name: 'Answer' })).toBeNull();
     await user.keyboard('{Escape}');
     within(deck).getByRole('button', { name: 'Rename: Lecture 8' }).focus();
@@ -249,8 +275,8 @@ describe('Flashcards in the chat (variant C)', () => {
     await user.click(screen.getByRole('textbox', { name: 'Message' }));
     await user.keyboard('explain this card{Enter}');
     await waitFor(() => expect(fake.calls.some((c) => c.path === '/kb/chats/c12/messages')).toBe(true));
-    const sent = fake.calls.find((c) => c.path === '/kb/chats/c12/messages')!.body as { context: Record<string, unknown> };
-    expect(sent.context.open_study_id).toBe('st-deck');
+    const sent = fake.calls.find((c) => c.path === '/kb/chats/c12/messages')?.body;
+    expect(sent).toMatchObject({ context: { open_study_id: 'st-deck' } });
 
     await user.click(within(placeholder).getByRole('button', { name: 'Bring back' }));
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Flashcards and tests' })).toBeNull());
@@ -261,16 +287,16 @@ describe('Flashcards in the chat (variant C)', () => {
   it('one size button, two states: ⤢ in the chat, ⤡ beside it; beside it × too, and no header of its own', async () => {
     const { user, fake } = await openChat(/Lecture 8 — cards/);
     const deck = await screen.findByRole('region', { name: 'Flashcards: Lecture 8' });
-    const route = deck.querySelector('.kb-st-route')!;
-    expect(within(route as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Bigger — beside the chat']);
+    const route = studyRoute(deck);
+    expect(within(route).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Bigger — beside the chat']);
     expect(route.querySelector('[data-icon="grow"]')).not.toBeNull();
     await user.click(within(deck).getByRole('button', { name: 'Bigger — beside the chat' }));
 
     const panel = await screen.findByRole('complementary', { name: 'Flashcards and tests' });
     const beside = within(panel).getByRole('region', { name: 'Flashcards: Lecture 8' });
-    const sized = beside.querySelector('.kb-st-route')!;
+    const sized = studyRoute(beside);
     // Bug 1 (2026-10-26): × is always there beside the chat; ⤡ because this chat is open in the centre.
-    expect(within(sized as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Smaller — back into the chat', 'Close']);
+    expect(within(sized).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Smaller — back into the chat', 'Close']);
     expect(sized.querySelector('[data-icon="shrink"]')).not.toBeNull();
     expect(within(beside).getByText('Flashcards ·')).toBeInTheDocument(); // the full «Kind · Title» beside the chat too
     expect(within(beside).getByRole('button', { name: 'Rename: Lecture 8' })).toBeInTheDocument();
@@ -303,8 +329,8 @@ describe('Flashcards in the chat (variant C)', () => {
     await user.click(within(deck).getByRole('button', { name: 'Bigger — beside the chat' }));
     const panel = await screen.findByRole('complementary', { name: 'Flashcards and tests' });
     act(() => services.ui.getState().showCenter('materials'));
-    const route = within(panel).getByRole('region', { name: 'Flashcards: Lecture 8' }).querySelector('.kb-st-route')!;
-    await waitFor(() => expect(within(route as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close']));
+    const route = studyRoute(within(panel).getByRole('region', { name: 'Flashcards: Lecture 8' }));
+    await waitFor(() => expect(within(route).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close']));
     await user.click(within(panel).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Flashcards and tests' })).toBeNull());
     await waitFor(() => expect(block(fake.world, 'st-deck').place).toBe('chat'));
@@ -323,9 +349,13 @@ describe('Flashcards in the chat (variant C)', () => {
 
   it('no separate window anywhere, even on a host that still offers one', async () => {
     const openStudyWindow = vi.fn(async () => true);
+    const legacyHost = {
+      chooseStorageRoot: vi.fn(async () => '/Users/me/Notes'),
+      openStudyWindow, closeStudyWindow: vi.fn(async () => true), onStudyWindowClosed: () => () => undefined,
+    };
     const { user } = await openChat(/Lecture 8 — cards/, {
       // An old preload's members: nothing in the interface reads them any more.
-      bridge: { openStudyWindow, closeStudyWindow: vi.fn(async () => true), onStudyWindowClosed: () => () => undefined } as never,
+      bridge: { ...legacyHost },
     });
     const deck = await screen.findByRole('region', { name: 'Flashcards: Lecture 8' });
     expect(within(deck).queryByRole('button', { name: /window/i })).toBeNull();
@@ -359,7 +389,7 @@ describe('A block stored in the retired own window (place «window»)', () => {
     await waitFor(() => expect(block(fake.world, 'st-deck').place).toBe('chat'));
     const moves = fake.calls.filter((c) => c.method === 'PATCH' && c.path === '/kb/study/st-deck');
     expect(moves.map((c) => c.body)).toEqual([{ place: 'chat' }]);
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => { setTimeout(r, 50); });
     expect(fake.calls.filter((c) => c.method === 'PATCH' && c.path === '/kb/study/st-deck')).toHaveLength(1);
     expect(screen.queryByRole('note', { name: /window/ })).toBeNull();
   });
@@ -368,13 +398,15 @@ describe('A block stored in the retired own window (place «window»)', () => {
     const world = studyWorld();
     call(world, 'PATCH', '/kb/study/st-deck', { place: 'window' });
     const inner = createFakeBridge(world);
-    const request = vi.fn((req: BridgeRequest) => (req.method === 'PATCH' && req.path === '/kb/study/st-deck'
-      ? Promise.resolve({ ok: false as const, status: 503, detail: 'Backend is busy' })
-      : inner.bridge.request(req)));
-    await openChat(/Lecture 8 — cards/, { world, bridge: { request: request as never } });
+    const downstream = inner.requestMock.getMockImplementation();
+    if (!downstream) { throw new Error('Missing study route handler'); }
+    const request = inner.requestMock.mockImplementation((req: BridgeRequest) => (req.method === 'PATCH' && req.path === '/kb/study/st-deck'
+      ? Promise.resolve({ ok: false, status: 503, detail: 'Backend is busy' })
+      : downstream(req)));
+    await openChat(/Lecture 8 — cards/, { world, bridge: { request: inner.bridge.request } });
     const deck = await screen.findByRole('region', { name: 'Flashcards: Lecture 8' });
     await waitFor(() => expect(request.mock.calls.filter(([r]) => r.method === 'PATCH' && r.path === '/kb/study/st-deck')).toHaveLength(1));
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => { setTimeout(r, 50); });
     expect(screen.getByRole('region', { name: 'Flashcards: Lecture 8' })).toBe(deck);
     expect(within(deck).queryByRole('alert')).toBeNull();
     expect(screen.queryByText('Backend is busy')).toBeNull();
@@ -511,7 +543,8 @@ describe('A test in the chat', () => {
     await user.click(within(after).getByRole('button', { name: 'Count it' }));
     expect(await within(test).findByText('counted by you')).toBeInTheDocument();
     expect(within(test).getAllByText('Got it').length).toBeGreaterThan(0);
-    expect(fake.calls.find((c) => c.path.endsWith('/count'))?.body).toEqual({ item_id: 'q-3', idea_id: 'k3', counted: true });
+    expect(fake.calls.find((c) => c.method === 'POST' && c.path === '/kb/study/st-test/count')?.body)
+      .toEqual({ item_id: 'q-3', idea_id: 'k3', counted: true });
   });
 
   it('the chat stays free while the agent checks an open answer', async () => {
@@ -555,7 +588,7 @@ describe('The deck page (S12)', () => {
     // No chat is made or opened for it, and there is no chat to take it back into: × only.
     expect(services.chats.getState().currentId).toBeNull();
     expect(services.chats.getState().list.map((c) => c.title)).not.toContain('Studied from the wiki');
-    expect(within(deck.querySelector('.kb-st-route') as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close']);
+    expect(within(studyRoute(deck)).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close']);
     await user.click(within(panel).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Flashcards and tests' })).toBeNull());
   });
@@ -566,7 +599,8 @@ describe('The deck page (S12)', () => {
     await within(centre).findByRole('region', { name: 'Flashcards: Lecture 8' });
     const openChatId = services.chats.getState().currentId;
     act(() => services.ui.getState().openDocument({ type: 'page', id: 'p-deck' }));
-    await user.click(await screen.findByRole('button', { name: 'Study' }));
+    const doc = await screen.findByRole('complementary', { name: 'Document' });
+    await user.click(await within(doc).findByRole('button', { name: 'Study' }));
     const panel = await screen.findByRole('complementary', { name: 'Flashcards and tests' });
     const deck = within(panel).getByRole('region', { name: 'Flashcards: Thermodynamics' });
     expect(services.chats.getState().currentId).toBe(openChatId);
@@ -579,7 +613,8 @@ describe('The deck page (S12)', () => {
     expect(within(centre).queryByRole('region', { name: 'Flashcards: Thermodynamics' })).toBeNull();
 
     act(() => services.ui.getState().openDocument({ type: 'page', id: 'p-deck' }));
-    await user.click(await screen.findByRole('button', { name: 'Study' }));
+    const docAgain = await screen.findByRole('complementary', { name: 'Document' });
+    await user.click(await within(docAgain).findByRole('button', { name: 'Study' }));
     await screen.findByRole('complementary', { name: 'Flashcards and tests' });
     expect(fake.calls.filter((c) => c.path === '/kb/study/decks/p-deck/study')).toHaveLength(first + 1);
     const thread = fake.world.chats.find((c) => c.id === 'chat-wiki-study')!;
@@ -592,10 +627,12 @@ describe('The deck page (S12)', () => {
     const input = await screen.findByRole('textbox', { name: 'Message' });
     await user.click(input);
     await user.keyboard('@thermo');
-    const list = await screen.findByRole('listbox');
-    await within(list).findByText('Thermodynamics');
+    const list = await screen.findByRole('listbox', { name: 'References' });
+    const [first] = await within(list).findAllByRole('option');
     expect(within(list).getByText('Decks')).toBeInTheDocument();
-    expect(within(list).getAllByRole('option')[0]).toHaveTextContent('Thermodynamics');
+    expect(first).toHaveAttribute('aria-selected', 'true');
+    expect(first).toHaveTextContent('Thermodynamics');
+    expect(Array.from(first!.querySelectorAll('u'), (letter) => letter.textContent).join('')).toBe('Thermo');
   });
 
   it('"Make cards from this" puts the request with the page as a token into the message field', async () => {
@@ -615,7 +652,7 @@ describe('The deck page (S12)', () => {
     const { fake } = renderKb({ world: studyWorld() });
     await screen.findByRole('navigation', { name: 'Sections' });
     act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true })); });
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    const dialog = await screen.findByRole('region', { name: 'Settings' });
     await user.click(within(dialog).getByRole('button', { name: /^Wiki/ }));
     const field = await within(dialog).findByRole('spinbutton', { name: 'New cards per day' });
     await waitFor(() => expect(field).toHaveValue(20));
@@ -623,4 +660,313 @@ describe('The deck page (S12)', () => {
     await user.type(field, '5{Enter}');
     await waitFor(() => expect(fake.world.studyNewPerDay).toBe(5));
   });
+});
+
+// ---- 0.4.1 #12: mixed sets with agent-knowledge provenance ----------------------------------------
+
+describe('Mixed study sets with agent-knowledge provenance (#12)', () => {
+  it('flashcards show Not based on your materials under the question and answer before and after flip, grading, saving and reopening', async () => {
+    const world = studyWorld();
+    const deck = block(world, 'st-deck');
+    deck.cards = [
+      studyCard('c-agent', 'What is write skew?', 'Two transactions read one snapshot, update different rows, and break a shared constraint.',
+        { basis: 'agent', citations: [] }),
+      studyCard('c-src', 'How did Boltzmann write entropy?', 'S = k·ln W'),
+    ];
+    deck.total = 2;
+
+    const { user, fake } = await openChat(/Lecture 8 — cards/, { world });
+    const blockEl = await screen.findByRole('region', { name: 'Flashcards: Lecture 8' });
+
+    // Before flip: agent card shows Not based on your materials under the question.
+    const front = within(blockEl).getByRole('region', { name: 'Question' });
+    expect(front).toHaveTextContent('What is write skew?');
+    expect(within(front).getByText('Not based on your materials')).toBeInTheDocument();
+    expect(front.querySelector('.s50c__front h2 + .kb-st-basis[data-basis="agent"]')).not.toBeNull();
+
+    // Flip to back: Not based on your materials is shown under the answer, with no citation marks.
+    await user.click(within(front).getByText('What is write skew?'));
+    const back = await within(blockEl).findByRole('region', { name: 'Answer' });
+    expect(back).toHaveTextContent('Two transactions read one snapshot');
+    expect(within(back).getByText('Not based on your materials')).toBeInTheDocument();
+    expect(back.querySelector('.s50c__a + .kb-st-basis[data-basis="agent"]')).not.toBeNull();
+    expect(back.querySelector('.kb-cite')).toBeNull();
+
+    // Flip back to question side via Space, skip (→) and bring back (←): provenance label stays on both sides.
+    blockEl.focus();
+    await user.keyboard(' ');
+    expect(await within(blockEl).findByRole('region', { name: 'Question' })).toHaveTextContent('Not based on your materials');
+    await user.keyboard('{ArrowRight}');
+    await waitFor(() => expect(within(blockEl).getByRole('region', { name: 'Question' })).toHaveTextContent('How did Boltzmann write entropy?'));
+    expect(within(within(blockEl).getByRole('region', { name: 'Question' })).queryByText('Not based on your materials')).toBeNull();
+    await user.keyboard('{ArrowLeft}');
+    await waitFor(() => expect(within(blockEl).getByRole('region', { name: 'Question' })).toHaveTextContent('What is write skew?'));
+    expect(within(within(blockEl).getByRole('region', { name: 'Question' })).getByText('Not based on your materials')).toBeInTheDocument();
+
+    // Grade the agent card and move to the source-backed card.
+    await user.click(within(blockEl).getByRole('button', { name: /I know this/ }));
+    await waitFor(() => expect(within(blockEl).getByRole('region', { name: 'Question' })).toHaveTextContent('How did Boltzmann write entropy?'));
+    const srcFront = within(blockEl).getByRole('region', { name: 'Question' });
+    expect(within(srcFront).queryByText('Not based on your materials')).toBeNull();
+
+    await user.click(within(srcFront).getByText('How did Boltzmann write entropy?'));
+    const srcBack = await within(blockEl).findByRole('region', { name: 'Answer' });
+    expect(within(srcBack).queryByText('Not based on your materials')).toBeNull();
+    expect(within(srcBack).getByRole('button', { name: /Lecture 8/ })).toBeInTheDocument();
+
+    // Save to Study, open DeckPage, and reopen for practice.
+    await user.click(within(blockEl).getByRole('button', { name: 'Save to Study' }));
+    await user.click(await within(blockEl).findByRole('button', { name: 'Open' }));
+    const doc = await screen.findByRole('complementary', { name: 'Document' });
+    const cardsGrid = await within(doc).findByRole('grid', { name: 'Cards' });
+    const agentRow = within(cardsGrid).getByRole('row', { name: /What is write skew\?/ });
+    const srcRow = within(cardsGrid).getByRole('row', { name: /How did Boltzmann write entropy\?/ });
+    expect(within(agentRow).getByText('Not based on your materials')).toBeInTheDocument();
+    expect(within(srcRow).queryByText('Not based on your materials')).toBeNull();
+
+    // The Good grade scheduled the agent card for later. Reopen once it is due.
+    const now = fake.world.now ? Date.parse(fake.world.now) : Date.now();
+    fake.world.now = new Date(now + 2 * 86_400_000).toISOString();
+    await user.click(within(doc).getByRole('button', { name: 'Study' }));
+    const panel = await screen.findByRole('complementary', { name: 'Flashcards and tests' });
+    const reopenedFront = within(panel).getByRole('region', { name: 'Question' });
+    expect(reopenedFront).toHaveTextContent('What is write skew?');
+    expect(within(reopenedFront).getByText('Not based on your materials')).toBeInTheDocument();
+    await user.click(within(reopenedFront).getByText('What is write skew?'));
+    const reopenedBack = await within(panel).findByRole('region', { name: 'Answer' });
+    expect(within(reopenedBack).getByText('Not based on your materials')).toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: /I know this/ }));
+    await waitFor(() => expect(within(panel).getByRole('region', { name: 'Question' })).toHaveTextContent('How did Boltzmann write entropy?'));
+    expect(within(within(panel).getByRole('region', { name: 'Question' })).queryByText('Not based on your materials')).toBeNull();
+  });
+
+  it('test questions separate provenance from correctness and keep Not based on your materials before and after checking, saving and reopening', async () => {
+    const world = studyWorld();
+    const test = block(world, 'st-test');
+    const legacySourceQ = {
+      ...test.questions[0]!,
+      basis: undefined,
+      options: [
+        { id: 'w0', text: 'S = k·W²', origin: 'agent' as const },
+        { id: 'r0', text: 'S = k·ln W', origin: 'source' as const },
+        { id: 'w1', text: 'S = W / k', origin: 'agent' as const },
+      ],
+    };
+    test.questions = [
+      {
+        id: 'q-agent-choice', type: 'choice', question: 'Which anomaly is possible under snapshot isolation?',
+        basis: 'agent', answers: ['Write skew'], citations: [], explanation: null, response: null,
+        options: [
+          { id: 'w0', text: 'Dirty read', origin: 'agent', right: false },
+          { id: 'r0', text: 'Write skew', origin: 'agent', right: true },
+          { id: 'w1', text: 'Lost update on restart', origin: 'agent', right: false },
+        ],
+      },
+      {
+        id: 'q-agent-multi', type: 'multi', question: 'Which two statements hold for write skew?',
+        basis: 'agent', answers: ['Reads one snapshot', 'Updates different rows'], citations: [], explanation: null, response: null,
+        options: [
+          { id: 'r0', text: 'Reads one snapshot', origin: 'agent', right: true },
+          { id: 'w0', text: 'Requires dirty reads', origin: 'agent', right: false },
+          { id: 'r1', text: 'Updates different rows', origin: 'agent', right: true },
+        ],
+      },
+      legacySourceQ,
+      {
+        id: 'q-agent-short', type: 'short', question: 'What is the short name for snapshot isolation?',
+        basis: 'agent', answers: ['SI'], citations: [], explanation: null, response: null, options: [],
+      },
+    ];
+    test.total = 4;
+
+    const { user } = await openChat(/Lecture 8 — test/, { world });
+    const testEl = await screen.findByRole('region', { name: 'Test: Lecture 8 check' });
+
+    // Agent choice question: label is visible under the question before checking.
+    expect(within(testEl).getByText('Which anomaly is possible under snapshot isolation?')).toBeInTheDocument();
+    expect(within(testEl).getByText('Not based on your materials')).toBeInTheDocument();
+    expect(testEl.querySelector('.kb-st-tq + .kb-st-basis[data-basis="agent"]')).not.toBeNull();
+
+    // Pick the right option on the agent-basis choice question: graded right, never labelled "from source".
+    await user.click(within(testEl).getByRole('radio', { name: 'Write skew' }));
+    await user.click(within(testEl).getByRole('button', { name: 'Check' }));
+    expect(await within(testEl).findByText('Got it.')).toBeInTheDocument();
+    expect(within(testEl).getByText('Not based on your materials')).toBeInTheDocument();
+    const rightRadio = within(testEl).getByRole('radio', { name: /Write skew/ });
+    expect(rightRadio).toHaveClass('is-ok');
+    expect(rightRadio).toHaveTextContent('Correct');
+    expect(rightRadio).not.toHaveTextContent(/from source/i);
+    expect(within(testEl).queryByText(/From the source/i)).toBeNull();
+
+    // Agent multi question: picks both right options, graded right without "from source".
+    await user.click(within(testEl).getByRole('button', { name: 'Next question' }));
+    expect(await within(testEl).findByText('Which two statements hold for write skew?')).toBeInTheDocument();
+    expect(within(testEl).getByText('Not based on your materials')).toBeInTheDocument();
+    await user.click(within(testEl).getByRole('checkbox', { name: 'Reads one snapshot' }));
+    await user.click(within(testEl).getByRole('checkbox', { name: 'Updates different rows' }));
+    await user.click(within(testEl).getByRole('button', { name: 'Check' }));
+    expect(await within(testEl).findByText('Got it.')).toBeInTheDocument();
+    expect(within(testEl).getByText('Not based on your materials')).toBeInTheDocument();
+    expect(within(testEl).getByRole('checkbox', { name: /Reads one snapshot/ })).not.toHaveTextContent(/from source/i);
+    expect(within(testEl).queryByText(/From the source/i)).toBeNull();
+
+    // Legacy source question: no agent provenance label, keeps "from source" and citation mark.
+    await user.click(within(testEl).getByRole('button', { name: 'Next question' }));
+    expect(await within(testEl).findByText('How did Boltzmann write entropy?')).toBeInTheDocument();
+    expect(within(testEl).queryByText('Not based on your materials')).toBeNull();
+    await user.click(within(testEl).getByRole('radio', { name: 'S = k·W²' }));
+    await user.click(within(testEl).getByRole('button', { name: 'Check' }));
+    expect(await within(testEl).findByText('Not yet.')).toBeInTheDocument();
+    expect(within(testEl).getByRole('radio', { name: /S = k·ln W.*Correct · from source/ })).toBeInTheDocument();
+    expect(within(testEl).getByText('From the source')).toBeInTheDocument();
+
+    // Agent short question: keeps label before and after checking, never says "The source says".
+    await user.click(within(testEl).getByRole('button', { name: 'Next question' }));
+    expect(await within(testEl).findByText('What is the short name for snapshot isolation?')).toBeInTheDocument();
+    expect(within(testEl).getByText('Not based on your materials')).toBeInTheDocument();
+    await user.type(within(testEl).getByRole('textbox', { name: 'Your answer' }), 'MVCC');
+    await user.click(within(testEl).getByRole('button', { name: 'Check' }));
+    expect(await within(testEl).findByText('Not yet.')).toBeInTheDocument();
+    expect(within(testEl).getByText('Not based on your materials')).toBeInTheDocument();
+    expect(within(testEl).queryByText(/The source says/i)).toBeNull();
+    expect(within(testEl).getByText(/Answer: «SI»/)).toBeInTheDocument();
+
+    // Save to Study, open the saved TestPage, and reopen via Take the test.
+    await user.click(within(testEl).getByRole('button', { name: 'See result' }));
+    expect(await within(testEl).findByText('2 of 4')).toBeInTheDocument();
+    const summaryRows = within(testEl).getAllByRole('listitem');
+    expect(summaryRows).toHaveLength(4);
+    for (const i of [0, 1, 3]) {
+      expect(within(summaryRows[i]!).getByText('Not based on your materials')).toBeVisible();
+    }
+    expect(within(summaryRows[2]!).queryByText('Not based on your materials')).toBeNull();
+    await user.click(within(summaryRows[0]!).getByRole('button', { name: 'Review' }));
+    expect(await within(testEl).findByText('Which anomaly is possible under snapshot isolation?')).toBeInTheDocument();
+    expect(within(testEl).getByText('Not based on your materials')).toBeInTheDocument();
+    expect(within(testEl).getByRole('radio', { name: /Write skew/ })).not.toHaveTextContent(/from source/i);
+    await user.click(within(testEl).getByRole('button', { name: 'Back to result' }));
+
+    await user.click(within(testEl).getByRole('button', { name: 'Save to Study' }));
+    await user.click(await within(testEl).findByRole('button', { name: 'Open' }));
+    const doc = await screen.findByRole('complementary', { name: 'Document' });
+    const list = await within(doc).findByRole('list', { name: 'Questions' });
+    const items = within(list).getAllByRole('listitem');
+    expect(within(items[0]!).getByText('Not based on your materials')).toBeInTheDocument();
+    expect(within(items[1]!).getByText('Not based on your materials')).toBeInTheDocument();
+    expect(within(items[2]!).queryByText('Not based on your materials')).toBeNull();
+    expect(within(items[3]!).getByText('Not based on your materials')).toBeInTheDocument();
+
+    await user.click(within(doc).getByRole('button', { name: 'Take the test' }));
+    const panel = await screen.findByRole('complementary', { name: 'Flashcards and tests' });
+    const reopenedTest = within(panel).getByRole('region', { name: 'Test: Lecture 8 check' });
+    expect(within(reopenedTest).getByText('Which anomaly is possible under snapshot isolation?')).toBeInTheDocument();
+    expect(within(reopenedTest).getByText('Not based on your materials')).toBeInTheDocument();
+    await user.click(within(reopenedTest).getByRole('radio', { name: 'Write skew' }));
+    await user.click(within(reopenedTest).getByRole('button', { name: 'Check' }));
+    expect(await within(reopenedTest).findByText('Got it.')).toBeInTheDocument();
+    expect(within(reopenedTest).getByText('Not based on your materials')).toBeInTheDocument();
+    expect(within(reopenedTest).getByRole('radio', { name: /Write skew/ })).not.toHaveTextContent(/from source/i);
+  });
+
+  it('source-only sets never show Not based on your materials before or after grading, saving and reopening', async () => {
+    const world = studyWorld();
+    const { user } = await openChat(/Lecture 8 — test/, { world });
+    const testEl = await screen.findByRole('region', { name: 'Test: Lecture 8 check' });
+
+    expect(within(testEl).queryByText('Not based on your materials')).toBeNull();
+    await user.click(within(testEl).getByRole('radio', { name: 'S = k·ln W' }));
+    await user.click(within(testEl).getByRole('button', { name: 'Check' }));
+    expect(await within(testEl).findByText('Got it.')).toBeInTheDocument();
+    expect(within(testEl).queryByText('Not based on your materials')).toBeNull();
+    expect(within(testEl).getByRole('radio', { name: /S = k·ln W.*Correct · from source/ })).toBeInTheDocument();
+    expect(within(testEl).getByText('From the source')).toBeInTheDocument();
+
+    await user.click(within(testEl).getByRole('button', { name: 'Save to Study' }));
+    await user.click(await within(testEl).findByRole('button', { name: 'Open' }));
+    const doc = await screen.findByRole('complementary', { name: 'Document' });
+    expect(within(doc).queryByText('Not based on your materials')).toBeNull();
+    const list = await within(doc).findByRole('list', { name: 'Questions' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+
+    await user.click(within(doc).getByRole('button', { name: 'Take the test' }));
+    const panel = await screen.findByRole('complementary', { name: 'Flashcards and tests' });
+    const reopenedTest = within(panel).getByRole('region', { name: 'Test: Lecture 8 check' });
+    expect(within(reopenedTest).queryByText('Not based on your materials')).toBeNull();
+    await user.click(within(reopenedTest).getByRole('radio', { name: 'S = k·ln W' }));
+    await user.click(within(reopenedTest).getByRole('button', { name: 'Check' }));
+    expect(await within(reopenedTest).findByText('Got it.')).toBeInTheDocument();
+    expect(within(reopenedTest).queryByText('Not based on your materials')).toBeNull();
+    expect(within(reopenedTest).getByRole('radio', { name: /S = k·ln W.*Correct · from source/ })).toBeInTheDocument();
+  });
+});
+
+it('[feature:study.cards] reveals hints one word at a time and grades the answer after a skip', async () => {
+  const { user, fake } = await openChat(/Lecture 8 — cards/);
+  const deck = await screen.findByRole('region', { name: 'Flashcards: Lecture 8' });
+  const view = within(deck);
+  deck.focus();
+  await user.keyboard('h');
+  expect(view.getByRole('region', { name: 'Question' })).toHaveTextContent('S…');
+  await user.click(view.getByRole('button', { name: 'Hint' }));
+  expect(view.getByRole('region', { name: 'Question' })).toHaveTextContent('S =…');
+  await user.click(view.getByRole('button', { name: /Skip —/ }));
+  await waitFor(() => expect(view.getByRole('region', { name: 'Question' })).toHaveTextContent('Why a logarithm?'));
+  expect(view.queryByText('S =…')).toBeNull();
+  await user.click(view.getByRole('button', { name: 'Show answer' }));
+  const grades = await view.findByRole('group', { name: 'How well did you remember?' });
+  expect(within(grades).getAllByRole('button').map((b) => b.getAttribute('aria-keyshortcuts'))).toEqual(['1', '2', '3', '4']);
+  await waitFor(() => expect(within(grades).getByRole('button', { name: /^Hard/ })).toBeEnabled());
+  deck.focus();
+  await user.keyboard('2');
+  await waitFor(() => expect(view.getByText('2 left')).toBeVisible());
+  expect(fake.calls.find((c) => c.path.endsWith('/grade'))?.body).toEqual({ item_id: 'c-2', grade: 'hard' });
+  await user.click(view.getByRole('button', { name: 'Show answer' }));
+  await user.click(await view.findByRole('button', { name: /^Easy/ }));
+  await waitFor(() => expect(view.getByText('1 left')).toBeVisible());
+  expect(view.getByRole('region', { name: 'Question' })).toHaveTextContent('How did Boltzmann write entropy?');
+});
+
+it('[feature:study.cards] starts five active cards and asks about one without sending the draft', async () => {
+  const user = userEvent.setup();
+  const world = studyWorld();
+  const cards = world.decks!['p-deck']!.cards;
+  cards[0]!.due = '2020-01-01T00:00:00Z';
+  cards.push(...['d-5', 'd-6', 'd-7'].map((id) => ({ ...cards[0]!, id })));
+  cards[1]!.suspended = true;
+  const { fake, services } = renderKb({ world });
+  await screen.findByRole('region', { name: 'Chats' });
+  act(() => services.ui.getState().openDocument({ type: 'page', id: 'p-deck' }));
+  await user.click(await screen.findByRole('button', { name: 'Just 5 cards' }));
+  const deck = within(await screen.findByRole('region', { name: 'Flashcards: Thermodynamics' }));
+  expect(deck.getByText('5 left')).toBeVisible();
+  expect(fake.calls.find((c) => c.path.endsWith('/study/review'))?.body).toEqual({
+    mode: 'due', limit: 5, page_ids: ['p-deck'],
+  });
+  await user.click(deck.getByRole('button', { name: 'Unclear? Ask about this card' }));
+  const chat = screen.getByRole('region', { name: 'Chat' });
+  await waitFor(() => expect(within(chat).getByRole('textbox', { name: 'Message' })).toHaveTextContent('Explain this card: How did Boltzmann write entropy?'));
+  expect(fake.calls.some((c) => c.method === 'POST' && c.path.endsWith('/messages'))).toBe(false);
+});
+
+it('[feature:study.test] checks a response, skips two, and creates a deck from exactly those misses', async () => {
+  const { user, fake } = await openChat(/Lecture 8 — test/);
+  const test = within(await screen.findByRole('region', { name: 'Test: Lecture 8 check' }));
+  await user.click(test.getByRole('radio', { name: 'S = k·ln W' }));
+  await user.click(test.getByRole('button', { name: 'Check' }));
+  await test.findByText('Got it.');
+  await user.click(test.getByRole('button', { name: 'Next question' }));
+  await test.findByText('What letter stands for the number of microstates?');
+  await user.click(test.getByRole('button', { name: 'Skip' }));
+  await test.findByText('Explain why entropy uses a logarithm.');
+  await user.click(test.getByRole('button', { name: 'Skip' }));
+  await user.click(await test.findByRole('button', { name: 'Make cards from the misses' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'New deck' }));
+  expect(await dialog.findByText('What letter stands for the number of microstates?')).toBeVisible();
+  expect(dialog.getByText('Explain why entropy uses a logarithm.')).toBeVisible();
+  expect(dialog.queryByText('How did Boltzmann write entropy?')).toBeNull();
+  await user.click(dialog.getByRole('button', { name: 'Make 2 cards' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New deck' })).toBeNull());
+  expect(fake.calls.find((c) => c.path === '/kb/study/decks')?.body).toMatchObject({ sources: ['st-test'], kind: 'qa', count: null });
+  expect(Object.values(fake.world.decks ?? {}).find((d) => d.title === 'Lecture 8 check')?.cards.map((c) => c.answer))
+    .toEqual(['W', 'So that the entropies of independent systems add up.']);
 });

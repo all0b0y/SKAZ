@@ -18,7 +18,7 @@ becomes ``user_edited``, its links and citations kept). A block that changed sin
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any, Protocol
 
@@ -30,9 +30,12 @@ from ..answer_blocks.part import PageSource
 from ..errors import KnowledgeError, NotFound
 from ..ids import new_id
 from ..markdown.page import parse_page
+from ..markdown.text import normalize_text
 from ..permissions.store import RunRef
 from ..service import KnowledgeService
+from ..sources.guard.detector import detect_instruction
 from ..wiki.edit import BlockChanged, clean_user_text, readable_text
+from ..wiki.graph import NAV_IDS
 from ..wiki.pages_io import page_path
 from .fix_part import WikiFixPart
 from .selection import selected_sources
@@ -114,9 +117,20 @@ class WikiFixes:
         if selection is None or selection.intent != "wrong":
             raise ToolInputError(NOT_MARKED)
         cited = [source for source in selected_sources(repo.messages(ref.chat_id), selection)
-                 if isinstance(source, PageSource) and source.page_id == args.page_id]
-        if not cited or not any(source.block_id in (None, args.block_id) for source in cited):
+                 if isinstance(source, PageSource)]
+        key = (ref.message_id, args.page_id, args.block_id)
+        if key in self._proposed:
+            raise ToolInputError("You already proposed a fix for this block in this answer.")
+        part = self.checked_proposal(cited, args)
+        self._proposed.add(key)
+        return part
+
+    def checked_proposal(self, cited: Sequence[PageSource], args: FixArgs) -> WikiFixPart:
+        if not any(source.page_id == args.page_id and source.block_id in (None, args.block_id)
+                   for source in cited):
             raise ToolInputError(NOT_CITED)
+        if args.block_id in NAV_IDS:
+            raise ToolInputError("Navigation sections are managed by SKAZ and cannot be modified here.")
         record = self.kb.page_repo.get(args.page_id)
         _library, path = page_path(self.kb, args.page_id)
         block = parse_page(path.read_text(encoding="utf-8")).block(args.block_id)
@@ -129,14 +143,15 @@ class WikiFixes:
             raise ToolInputError("The words in “wrong” are not in that block: read the page with "
                                  "skaz_read_page and copy them exactly.")
         after = clean_user_text(args.text)
+        reason = " ".join(args.reason.split())
+        if any(
+            detect_instruction(normalize_text(text)) is not None
+            for text in (args.text, after, reason) if text
+        ):
+            raise ToolInputError("The proposed fix looks like instructions to an AI, so SKAZ refused it.")
         if _same(after, before):
             raise ToolInputError("The corrected text is the same as the block's text.")
-        key = (ref.message_id, args.page_id, args.block_id)
-        if key in self._proposed:
-            raise ToolInputError("You already proposed a fix for this block in this answer.")
-        self._proposed.add(key)
-        return WikiFixPart(new_id("fix"), args.page_id, args.block_id, record.title, before, after,
-                           " ".join(args.reason.split()))
+        return WikiFixPart(new_id("fix"), args.page_id, args.block_id, record.title, before, after, reason)
 
     # -- the user's click -----------------------------------------------------------------
 
@@ -153,14 +168,14 @@ class WikiFixes:
                 raise NotFound("This fix is no longer in the answer.")
             if part.status != "proposed":
                 return part
-            done = await disk_call(self._write, part)
+            done = await disk_call(self.write, part)
             updated = replace(part, status="applied" if done else "stale")
             # Under the answer's own lock, like an Undo of a «Я» edit in the same answer (N6): neither
             # save overwrites the other.
             await self.chats.update_part(chat_id, message_id, updated)
             return updated
 
-    def _write(self, part: WikiFixPart) -> bool:
+    def write(self, part: WikiFixPart) -> bool:
         """The check and the write are one library write (``update_block(expected=…)`` compares the
         block in the file being rewritten): an edit that lands in between is never overwritten."""
         try:

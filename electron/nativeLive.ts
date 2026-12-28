@@ -1,14 +1,38 @@
-import WebSocket, { type RawData } from 'ws';
+import WebSocket from 'ws';
+import { types } from 'node:util';
+import type { RawData } from 'ws';
 import type { BackendHandle } from './backend';
 import type { NativeAudioMeta, NativeFailure, NativeOpened, NativeSaved, NativeStopped } from '../frontend/src/api/nativeLive';
 
-const IO_TIMEOUT_MS = 5_000;
+const IO_TIMEOUT_MS = 5000;
 const END_TIMEOUT_MS = 15_000;
 const failure = () => new Error('Native audio transport failed; saved coverage must be checked before retry.');
 const integer = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
 const sessionIdValid = (value: unknown): value is string => typeof value === 'string' && /^[\w-]{1,128}$/.test(value);
 
-type WireMessage = Record<string, unknown>;
+interface WireMessage {
+  type: string;
+  code?: unknown;
+  reason?: unknown;
+  connection_id?: unknown;
+  sample_rate?: unknown;
+  saved_samples?: unknown;
+  next_sequence?: unknown;
+  audio_retained?: unknown;
+  transcription?: unknown;
+  transcription_provider?: unknown;
+  transcription_detail?: unknown;
+  transcription_complete?: unknown;
+  transcription_pending?: unknown;
+  sequence?: unknown;
+  duplicate?: unknown;
+  status?: unknown;
+}
+
+function isWireMessage(value: unknown): value is WireMessage {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+    && 'type' in value && typeof value.type === 'string';
+}
 
 /** Provider text is shown to the user; accept only a short plain string. */
 function boundedText(value: unknown, limit = 400): string | undefined {
@@ -47,12 +71,12 @@ class NativeConnection {
     this.socket.on('message', (raw, binary) => this.message(raw, binary));
     this.socket.on('error', () => this.fail());
     this.socket.on('close', () => {
-      if (this.phase !== 'closed') this.fail();
+      if (this.phase !== 'closed') { this.fail(); }
     });
   }
 
   private fail(code: NativeFailure['code'] = 'native_stream_failed'): void {
-    if (this.phase === 'failed' || this.phase === 'closed') return;
+    if (this.phase === 'failed' || this.phase === 'closed') { return; }
     this.phase = 'failed';
     const pending = this.waiter;
     this.waiter = null;
@@ -66,10 +90,10 @@ class NativeConnection {
 
   private message(raw: RawData, binary: boolean): void {
     try {
-      if (binary) throw failure();
+      if (binary) { throw failure(); }
       const message: unknown = JSON.parse(raw.toString());
-      if (!message || typeof message !== 'object' || Array.isArray(message)) throw failure();
-      const value = message as WireMessage;
+      if (!isWireMessage(message)) { throw failure(); }
+      const value = message;
       if (value.type === 'stream.error' && (value.code === 'invalid_stream' || value.code === 'storage_failed')) {
         this.fail(value.code);
         return;
@@ -78,11 +102,13 @@ class NativeConnection {
         // ASR has stopped, but the local stream must still drain and acknowledge
         // Stop. Terminating it here would turn a warning into a sticky save error.
         const reason = boundedText(value.reason);
-        this.onFailure({ sessionId: this.sessionId, code: 'transcription_failed', ...(reason ? { reason } : {}) });
+        const event: NativeFailure = { sessionId: this.sessionId, code: 'transcription_failed' };
+        if (reason) { event.reason = reason; }
+        this.onFailure(event);
         return;
       }
       const pending = this.waiter;
-      if (!pending || value.type !== pending.type) throw failure();
+      if (!pending || value.type !== pending.type) { throw failure(); }
       clearTimeout(pending.timer);
       this.waiter = null;
       pending.resolve(value);
@@ -92,7 +118,7 @@ class NativeConnection {
   }
 
   private response(type: string, timeout = IO_TIMEOUT_MS): Promise<WireMessage> {
-    if (this.waiter || this.phase === 'failed') return Promise.reject(failure());
+    if (this.waiter || this.phase === 'failed') { return Promise.reject(failure()); }
     return new Promise((resolve, reject) => {
       this.waiter = { type, resolve, reject, timer: setTimeout(() => this.fail(), timeout) };
     });
@@ -101,7 +127,7 @@ class NativeConnection {
   private send(data: string | Buffer): void {
     if (this.socket.readyState !== WebSocket.OPEN) { this.fail(); return; }
     try {
-      this.socket.send(data, (error) => { if (error) this.fail(); });
+      this.socket.send(data, (error) => { if (error) { this.fail(); } });
     } catch {
       this.fail();
     }
@@ -111,27 +137,30 @@ class NativeConnection {
     const opened = this.response('stream.opened');
     this.socket.once('open', () => this.send(JSON.stringify({ type: 'open', sample_rate: this.rate })));
     const message = await opened;
-    if (this.phase === 'failed') throw failure();
+    if (this.phase === 'failed') { throw failure(); }
     if (typeof message.connection_id !== 'string' || message.sample_rate !== this.rate
       || !integer(message.saved_samples) || !integer(message.next_sequence)
       || (message.audio_retained !== undefined && typeof message.audio_retained !== 'boolean')
-      || !['connecting', 'unavailable', 'disabled'].includes(String(message.transcription))) {
+      || (message.transcription !== 'connecting' && message.transcription !== 'unavailable' && message.transcription !== 'disabled')) {
       this.fail(); throw failure();
     }
     this.phase = 'open';
-    return {
+    const response: NativeOpened = {
       connection_id: message.connection_id, sample_rate: this.rate,
       saved_samples: message.saved_samples, next_sequence: message.next_sequence,
-      transcription: message.transcription as NativeOpened['transcription'],
-      ...(message.audio_retained === false ? { audio_retained: false } : {}),
-      ...(boundedText(message.transcription_provider, 32) ? { transcription_provider: boundedText(message.transcription_provider, 32) } : {}),
-      ...(boundedText(message.transcription_detail) ? { transcription_detail: boundedText(message.transcription_detail) } : {}),
+      transcription: message.transcription,
     };
+    const provider = boundedText(message.transcription_provider, 32);
+    const detail = boundedText(message.transcription_detail);
+    if (message.audio_retained === false) { response.audio_retained = false; }
+    if (provider) { response.transcription_provider = provider; }
+    if (detail) { response.transcription_detail = detail; }
+    return response;
   }
 
   audio(meta: NativeAudioMeta, pcm: ArrayBuffer): Promise<NativeSaved> {
     if (this.phase !== 'open' || !meta || !integer(meta.sequence) || !integer(meta.startSample)
-      || !(pcm instanceof ArrayBuffer) || pcm.byteLength === 0 || pcm.byteLength % 2 !== 0
+      || !types.isArrayBuffer(pcm) || pcm.byteLength === 0 || pcm.byteLength % 2 !== 0
       || pcm.byteLength > this.rate || !integer(meta.startSample + pcm.byteLength / 2)) {
       return Promise.reject(new Error('Invalid native PCM packet or stream state.'));
     }
@@ -162,9 +191,9 @@ class NativeConnection {
   }
 
   end(action: 'pause' | 'stop'): Promise<NativeStopped> {
-    if (!['pause', 'stop'].includes(action)) return Promise.reject(failure());
-    if (this.ending) return this.ending;
-    if (this.phase !== 'open') return Promise.reject(failure());
+    if (!['pause', 'stop'].includes(action)) { return Promise.reject(failure()); }
+    if (this.ending) { return this.ending; }
+    if (this.phase !== 'open') { return Promise.reject(failure()); }
     this.phase = 'ending';
     this.ending = this.chain.then(async () => {
       const result = this.response('stream.stopped', END_TIMEOUT_MS);
@@ -176,11 +205,12 @@ class NativeConnection {
       this.phase = 'closed';
       this.socket.close();
       const detail = boundedText(message.transcription_detail);
-      return {
+      const response: NativeStopped = {
         saved_samples: message.saved_samples, transcription_complete: message.transcription_complete, status,
-        ...(detail ? { transcription_detail: detail } : {}),
-        ...(message.transcription_pending === true ? { transcription_pending: true } : {}),
       };
+      if (detail) { response.transcription_detail = detail; }
+      if (message.transcription_pending === true) { response.transcription_pending = true; }
+      return response;
     });
     return this.ending;
   }
@@ -197,25 +227,25 @@ export class NativeLiveClient {
     private readonly onFailure: (event: NativeFailure) => void = () => undefined,
   ) {}
 
-  async open(sessionId: string, sampleRate: number): Promise<NativeOpened> {
-    if (!sessionIdValid(sessionId) || !Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 48000) {
+  async open(sessionId: unknown, sampleRate: number): Promise<NativeOpened> {
+    if (!sessionIdValid(sessionId) || !Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 48_000) {
       throw new Error('Invalid native stream configuration.');
     }
-    if (this.connection && !['closed', 'failed'].includes(this.connection.phase)) throw new Error('Capture already active.');
+    if (this.connection && !['closed', 'failed'].includes(this.connection.phase)) { throw new Error('Capture already active.'); }
     const handle = this.getHandle();
-    if (!handle) throw new Error('Backend not ready.');
+    if (!handle) { throw new Error('Backend not ready.'); }
     const connection = new NativeConnection(sessionId, sampleRate, handle, this.onFailure);
     this.connection = connection;
     return connection.open();
   }
 
   async audio(sessionId: string, meta: NativeAudioMeta, pcm: ArrayBuffer): Promise<NativeSaved> {
-    if (!this.connection || this.connection.sessionId !== sessionId) throw new Error('Wrong native capture owner.');
+    if (!this.connection || this.connection.sessionId !== sessionId) { throw new Error('Wrong native capture owner.'); }
     return this.connection.audio(meta, pcm);
   }
 
   async end(sessionId: string, action: 'pause' | 'stop'): Promise<NativeStopped> {
-    if (!this.connection || this.connection.sessionId !== sessionId) throw new Error('Wrong native capture owner.');
+    if (!this.connection || this.connection.sessionId !== sessionId) { throw new Error('Wrong native capture owner.'); }
     return this.connection.end(action);
   }
 

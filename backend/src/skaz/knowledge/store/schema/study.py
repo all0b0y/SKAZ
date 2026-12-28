@@ -12,7 +12,9 @@
 from __future__ import annotations
 
 NAME = "study"
-VERSION = 1
+VERSION = 2
+
+_REVIEWS_BY_PAGE = "CREATE INDEX IF NOT EXISTS study_reviews_by_page ON study_reviews(page_id, local_day);"
 
 SQL = """
 CREATE TABLE IF NOT EXISTS study_blocks (
@@ -81,6 +83,6 @@ CREATE TABLE IF NOT EXISTS study_attempts (
     finished_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS study_attempts_by_block ON study_attempts(block_id, started_at);
-"""
+""" + _REVIEWS_BY_PAGE
 
-UPGRADES: dict[int, str] = {}
+UPGRADES = {2: _REVIEWS_BY_PAGE}

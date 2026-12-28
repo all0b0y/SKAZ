@@ -20,10 +20,9 @@
   may connect to a LAN or loopback address — a hostile public name can then make
   SKAZ do one blind GET without cookies to a device on the user's network
   (residual risk, ``.dev/docs/SECURITY-NOTES-0.3.1.md``). So a fake-IP answer is
-  accepted only when (user decision 2026-10-22, security review S-02):
-  the caller passes ``allow_vpn_fake_ip=True`` — only requests started by the
-  user's own click on that URL (W-3 Add to wiki of a web page, Add link and its
-  link check), never automatic or follow-up requests; the host is a public-looking
+  accepted only when the caller passes ``allow_vpn_fake_ip=True`` for a URL
+  the user chose to add or check, or for a guarded HTTPS result of an approved
+  chat search. The host must still be a public-looking
   domain name (has a dot, not numeric, not a local/reserved suffix,
   :data:`LOCAL_SUFFIXES`); and the port is the default one (http 80, https 443).
   A typed literal 198.18.x.x address stays refused. IPv6 fake-IP ranges (e.g.
@@ -39,6 +38,7 @@ import re
 import socket
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -76,10 +76,29 @@ LOCAL_SUFFIXES = (
 #: Dotted numbers in decimal, octal or hex (``3323068417``, ``198.18.1``, ``0xC6.0x12.0.1``).
 _NUMERIC_HOST = re.compile(r"(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+))*", re.IGNORECASE)
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+_NAT64_WKP = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+_SIIT_TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")
 
 
 def public_address(address: IPAddress) -> bool:
-    return address.is_global
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            address = address.ipv4_mapped
+        elif (address.is_site_local
+              or address in _NAT64_WKP
+              or address in _NAT64_LOCAL
+              or address in _SIIT_TRANSLATED):
+            return False
+    return (
+        address.is_global
+        and not address.is_private
+        and not address.is_loopback
+        and not address.is_link_local
+        and not address.is_multicast
+        and not address.is_reserved
+        and not address.is_unspecified
+    )
 
 
 def fake_ip(address: IPAddress) -> bool:
@@ -140,6 +159,32 @@ class FetchFailed(KnowledgeError):
     """The site could not be read: unavailable, an error answer, too large."""
 
     status_code = 502
+
+
+DnsFailureKind = Literal["no_such_host", "unavailable"]
+#: ``getaddrinfo`` answers that say the name has no address (NXDOMAIN, no data) rather than "try again".
+_NO_SUCH_HOST = frozenset(
+    code
+    for code in (getattr(socket, "EAI_NONAME", None), getattr(socket, "EAI_NODATA", None))
+    if code is not None
+)
+NOT_FOUND_MESSAGE = "SKAZ couldn't find this website. Check the address and the connection."
+
+
+class DnsFailed(FetchFailed):
+    """The host name did not resolve. ``kind``: ``no_such_host`` when the resolver answered that the name has
+    no address; ``unavailable`` when it could not answer (offline, DNS down, a temporary failure) — only the
+    first is evidence that a domain is gone (0.4.0 review R2-05)."""
+
+    def __init__(self, kind: DnsFailureKind) -> None:
+        super().__init__(NOT_FOUND_MESSAGE)
+        self.kind: DnsFailureKind = kind
+
+
+def _dns_failure_kind(error: BaseException) -> DnsFailureKind:
+    if isinstance(error, socket.gaierror) and error.errno in _NO_SUCH_HOST:
+        return "no_such_host"
+    return "unavailable"
 
 
 @dataclass(frozen=True)
@@ -221,11 +266,9 @@ class SafeFetcher:
         try:
             addresses = await self.resolver(host)
         except (OSError, UnicodeError) as error:
-            raise FetchFailed(
-                "SKAZ couldn't find this website. Check the address and the connection."
-            ) from error
+            raise DnsFailed(_dns_failure_kind(error)) from error
         if not addresses:
-            raise FetchFailed("SKAZ couldn't find this website. Check the address and the connection.")
+            raise DnsFailed("no_such_host")
         checked: list[str] = []
         for raw in addresses:
             try:
@@ -239,7 +282,7 @@ class SafeFetcher:
                     raise LinkRejected(VPN_HIDDEN)
             checked.append(str(address))
         if not checked:
-            raise FetchFailed("SKAZ couldn't find this website. Check the address and the connection.")
+            raise DnsFailed("unavailable")
         return checked[0]
 
     async def fetch(
@@ -256,8 +299,7 @@ class SafeFetcher:
         write_body: BodyWriter | None = None,
         content_types: Collection[str] | None = None,
     ) -> Fetched:
-        """``allow_vpn_fake_ip``: only for a request started by the user's own click on ``url`` (see the
-        module note); its redirects are held to the same rules."""
+        """Only opt in to VPN routing for the cases above. Check each redirect separately."""
         if max_bytes is None and write_body is None:
             raise ValueError("An uncapped response requires a streaming body writer.")
         try:

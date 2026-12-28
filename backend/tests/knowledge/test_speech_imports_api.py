@@ -269,6 +269,35 @@ async def test_audio_and_video_paths_get_the_same_checks_as_documents(
     assert started.status_code == 201, started.text
 
 
+async def test_only_the_original_import_can_be_relocated(
+    api: httpx.AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[feature:media.file] A new path must refer to the same media, including after a rename."""
+    async def probe(path: Path) -> dict[str, Any]:
+        return {"title": path.stem, "duration_ms": 2500,
+                "chapters": [{"start_ms": 0, "title": "Intro"}]}
+
+    monkeypatch.setattr(media_tools, "local_metadata", probe)
+    original = Path(media(tmp_path, "Lecture.mp4"))
+    video = (await api.post("/kb/imports", json={"path": str(original)})).json()
+    await until(api, video["material_id"], status="ready")
+    base = f"/kb/materials/{video['material_id']}"
+    source = (await api.get(base + "/playback")).json()
+    assert source["url"].startswith("skaz-media://library/" + video["material_id"])
+    assert source["path"] == str(original) and source["file_state"] == "found"
+    assert source["chapters"] == [{"start_ms": 0, "title": "Intro"}]
+    renamed = original.rename(tmp_path / "Renamed.mp4")
+    gone = (await api.get(base + "/playback")).json()
+    assert gone["url"] is None and gone["file_state"] == "moved"
+    wrong = media(tmp_path, "Wrong.mp4", b"x" * renamed.stat().st_size)
+    for path in (wrong, str(original), "../clip.mp4", str(tmp_path)):
+        assert (await api.put(base + "/file", json={"path": path})).status_code == 422
+    located = (await api.put(base + "/file", json={"path": str(renamed)})).json()
+    assert located["path"] == str(renamed) and located["file_state"] == "found"
+    assert (await api.get(base + "/playback")).json() == located
+    assert (await api.get("/kb/materials/mat-unknown/playback")).status_code == 404
+
+
 async def test_video_files_and_links_become_video_materials_and_duplicates_are_guarded(
     api: httpx.AsyncClient, tmp_path: Path,
 ) -> None:
@@ -283,6 +312,11 @@ async def test_video_files_and_links_become_video_materials_and_duplicates_are_g
     material = (await api.get(f"/kb/materials/{linked['material_id']}")).json()
     assert material["origin"]["url"] == "https://www.youtube.com/watch?v=abcdefghijk"
     assert material["languages"] == ["en"]
+    playback = (await api.get(f"/kb/materials/{linked['material_id']}/playback")).json()
+    assert playback["kind"] == "embed" and playback["path"] is None
+    assert playback["url"].startswith("https://www.youtube-nocookie.com/embed/abcdefghijk?")
+    assert (await api.put(f"/kb/materials/{linked['material_id']}/file",
+                          json={"path": str(tmp_path / "Seminar.mov")})).status_code == 422
 
     duplicate = await api.post("/kb/imports", json={"url": "https://youtu.be/abcdefghijk", "title": "Again"})
     # N2 (Q1 n2 M1): the video is in the library already — that material answers, nothing is imported.

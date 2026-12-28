@@ -1,0 +1,425 @@
+{
+ "slider_string_bounds": {
+  "body": "{\"updateDataModel\": {\"path\": \"/\", \"value\": {\"a\": 1}}}\n{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"s\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"s\", \"component\": \"Slider\", \"label\": \"a\", \"value\": {\"@path\": \"/a\"}, \"min\": \"0\", \"max\": \"10\"}]}}",
+  "ids": [
+   "root",
+   "s",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "chart_string_values": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"labels\": [\"a\", \"b\"], \"series\": [{\"name\": \"y\", \"values\": [\"1\", \"2\"]}]}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "chart_bool_values": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"labels\": [\"a\", \"b\"], \"series\": [{\"name\": \"y\", \"values\": [true, false]}]}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "table_bool_cell": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Table\", \"columns\": [\"a\"], \"rows\": [[true]]}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "list_ordered_string": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"List\", \"items\": [\"a\"], \"ordered\": \"true\"}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "unit_long": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"labels\": [\"a\"], \"unit\": \"миллисекунды на запрос\", \"series\": [{\"name\": \"y\", \"values\": [1]}]}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "stat_number": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Stat\", \"value\": 42, \"label\": \"n\"}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "extra_prop": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Text\", \"text\": \"x\", \"style\": \"bold\"}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "row_five": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Row\", \"children\": [\"a\", \"b\", \"c\", \"d\", \"e\"]}, {\"id\": \"a\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"b\", \"component\": \"Text\", \"text\": \"b\"}, {\"id\": \"c\", \"component\": \"Text\", \"text\": \"c\"}, {\"id\": \"d\", \"component\": \"Text\", \"text\": \"d\"}, {\"id\": \"e\", \"component\": \"Text\", \"text\": \"e\"}]}}",
+  "error": "The root component is invalid: Row.children: List should have at most 4 items after validation, not 5"
+ },
+ "data_path_space": {
+  "body": "{\"updateDataModel\": {\"path\": \"/\", \"value\": {\"моя величина\": 1}}}\n{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"s\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"s\", \"component\": \"Stat\", \"label\": \"n\", \"value\": {\"@path\": \"/моя величина\"}}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "data_cyrillic_path": {
+  "body": "{\"updateDataModel\": {\"path\": \"/\", \"value\": {\"скорость\": 1}}}\n{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"s\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"s\", \"component\": \"Stat\", \"label\": \"n\", \"value\": {\"@path\": \"/скорость\"}}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "prose_line": {
+  "body": "Сначала заголовок\n{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}",
+  "error": "Line 1 of the canvas is not valid JSON."
+ },
+ "trailing_comma": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"},]}}",
+  "error": "Line 1 of the canvas is not valid JSON."
+ },
+ "truncated": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}\n{\"updateComponents\":{\"components\":[{\"id\":\"z\",\"component\":\"Te",
+  "error": "Line 2 of the canvas is not valid JSON."
+ },
+ "unknown_message": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}\n{\"deleteSurface\": {}}",
+  "error": "A canvas only takes createSurface, updateDataModel and updateComponents messages, not deleteSurface."
+ },
+ "data_over_json_limit": {
+  "body": "{\"updateDataModel\": {\"path\": \"/\", \"value\": {\"k0\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k1\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k2\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k3\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k4\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k5\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k6\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k7\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k8\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k9\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k10\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k11\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k12\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k13\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k14\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k15\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k16\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k17\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k18\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k19\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k20\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k21\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k22\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k23\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k24\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k25\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k26\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k27\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k28\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"k29\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}}\n{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}",
+  "error": "Canvas dataModel exceeds 8192 characters."
+ },
+ "data_65_leaves": {
+  "body": "{\"updateDataModel\": {\"path\": \"/\", \"value\": {\"k0\": 0, \"k1\": 1, \"k2\": 2, \"k3\": 3, \"k4\": 4, \"k5\": 5, \"k6\": 6, \"k7\": 7, \"k8\": 8, \"k9\": 9, \"k10\": 10, \"k11\": 11, \"k12\": 12, \"k13\": 13, \"k14\": 14, \"k15\": 15, \"k16\": 16, \"k17\": 17, \"k18\": 18, \"k19\": 19, \"k20\": 20, \"k21\": 21, \"k22\": 22, \"k23\": 23, \"k24\": 24, \"k25\": 25, \"k26\": 26, \"k27\": 27, \"k28\": 28, \"k29\": 29, \"k30\": 30, \"k31\": 31, \"k32\": 32, \"k33\": 33, \"k34\": 34, \"k35\": 35, \"k36\": 36, \"k37\": 37, \"k38\": 38, \"k39\": 39, \"k40\": 40, \"k41\": 41, \"k42\": 42, \"k43\": 43, \"k44\": 44, \"k45\": 45, \"k46\": 46, \"k47\": 47, \"k48\": 48, \"k49\": 49, \"k50\": 50, \"k51\": 51, \"k52\": 52, \"k53\": 53, \"k54\": 54, \"k55\": 55, \"k56\": 56, \"k57\": 57, \"k58\": 58, \"k59\": 59, \"k60\": 60, \"k61\": 61, \"k62\": 62, \"k63\": 63, \"k64\": 64}}}\n{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}",
+  "error": "Canvas dataModel has more than 64 values."
+ },
+ "over_80_components": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"g0\", \"g1\", \"g2\", \"g3\", \"g4\", \"g5\", \"g6\", \"g7\", \"g8\"]}, {\"id\": \"g0\", \"component\": \"Column\", \"children\": [\"x0_0\", \"x0_1\", \"x0_2\", \"x0_3\", \"x0_4\", \"x0_5\", \"x0_6\", \"x0_7\", \"x0_8\"]}, {\"id\": \"g1\", \"component\": \"Column\", \"children\": [\"x1_0\", \"x1_1\", \"x1_2\", \"x1_3\", \"x1_4\", \"x1_5\", \"x1_6\", \"x1_7\", \"x1_8\"]}, {\"id\": \"g2\", \"component\": \"Column\", \"children\": [\"x2_0\", \"x2_1\", \"x2_2\", \"x2_3\", \"x2_4\", \"x2_5\", \"x2_6\", \"x2_7\", \"x2_8\"]}, {\"id\": \"g3\", \"component\": \"Column\", \"children\": [\"x3_0\", \"x3_1\", \"x3_2\", \"x3_3\", \"x3_4\", \"x3_5\", \"x3_6\", \"x3_7\", \"x3_8\"]}, {\"id\": \"g4\", \"component\": \"Column\", \"children\": [\"x4_0\", \"x4_1\", \"x4_2\", \"x4_3\", \"x4_4\", \"x4_5\", \"x4_6\", \"x4_7\", \"x4_8\"]}, {\"id\": \"g5\", \"component\": \"Column\", \"children\": [\"x5_0\", \"x5_1\", \"x5_2\", \"x5_3\", \"x5_4\", \"x5_5\", \"x5_6\", \"x5_7\", \"x5_8\"]}, {\"id\": \"g6\", \"component\": \"Column\", \"children\": [\"x6_0\", \"x6_1\", \"x6_2\", \"x6_3\", \"x6_4\", \"x6_5\", \"x6_6\", \"x6_7\", \"x6_8\"]}, {\"id\": \"g7\", \"component\": \"Column\", \"children\": [\"x7_0\", \"x7_1\", \"x7_2\", \"x7_3\", \"x7_4\", \"x7_5\", \"x7_6\", \"x7_7\", \"x7_8\"]}, {\"id\": \"g8\", \"component\": \"Column\", \"children\": [\"x8_0\", \"x8_1\", \"x8_2\", \"x8_3\", \"x8_4\", \"x8_5\", \"x8_6\", \"x8_7\", \"x8_8\"]}, {\"id\": \"x0_0\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x0_1\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x0_2\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x0_3\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x0_4\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x0_5\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x0_6\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x0_7\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x0_8\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x1_0\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x1_1\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x1_2\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x1_3\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x1_4\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x1_5\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x1_6\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x1_7\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x1_8\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x2_0\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x2_1\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x2_2\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x2_3\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x2_4\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x2_5\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x2_6\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x2_7\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x2_8\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x3_0\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x3_1\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x3_2\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x3_3\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x3_4\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x3_5\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x3_6\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x3_7\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x3_8\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x4_0\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x4_1\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x4_2\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x4_3\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x4_4\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x4_5\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x4_6\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x4_7\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x4_8\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x5_0\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x5_1\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x5_2\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x5_3\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x5_4\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x5_5\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x5_6\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x5_7\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x5_8\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x6_0\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x6_1\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x6_2\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x6_3\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x6_4\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x6_5\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x6_6\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x6_7\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x6_8\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x7_0\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x7_1\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x7_2\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x7_3\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x7_4\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x7_5\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x7_6\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x7_7\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x7_8\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x8_0\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x8_1\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x8_2\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x8_3\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x8_4\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x8_5\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x8_6\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x8_7\", \"component\": \"Text\", \"text\": \"a\"}, {\"id\": \"x8_8\", \"component\": \"Text\", \"text\": \"a\"}]}}",
+  "error": "A canvas holds at most 80 components."
+ },
+ "choice_dup": {
+  "body": "{\"updateDataModel\": {\"path\": \"/\", \"value\": {\"m\": \"a\"}}}\n{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Choice\", \"value\": {\"@path\": \"/m\"}, \"options\": [{\"label\": \"A\", \"value\": \"a\"}, {\"label\": \"B\", \"value\": \"a\"}]}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "curve_samples_float": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": 50.0}]}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "scene_opacity_string": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"circle\", \"cx\": \"50\", \"cy\": 50, \"r\": 10}]}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "root_promoted": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"main\", \"component\": \"Column\", \"children\": [\"t\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "root_empty_id": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"\", \"component\": \"Column\", \"children\": [\"t\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "root_empty_id_card": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"\", \"component\": \"Card\", \"child\": \"t\"}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "child_with_spaces": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \" 3 \", \"u\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"u\", \"component\": \"Text\", \"text\": \"Мир\"}]}}",
+  "ids": [
+   "root",
+   "t",
+   "u"
+  ],
+  "hidden": 0
+ },
+ "child_number": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", 3]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}",
+  "error": "BlockError: The root component is invalid: Column.children.1: Input should be a valid string"
+ },
+ "child_null": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Row\", \"children\": [null, \"t\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}",
+  "error": "BlockError: The root component is invalid: Row.children.0: Input should be a valid string"
+ },
+ "child_long": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}",
+  "error": "BlockError: The root component is invalid: Column.children.1: String should match pattern '^[A-Za-z0-9_.:-]{1,64}$'"
+ },
+ "curve_samples_null": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": null}]}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "plot_samples_null": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": null}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "plot_samples_default": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1]}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "component_list": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"a\", \"component\": [\"Column\"], \"children\": [\"t\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}",
+  "error": "The canvas needs a component with id \"root\": the one everything else sits in."
+ },
+ "component_object": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"a\", \"component\": {\"type\": \"Column\"}, \"children\": [\"t\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}]}}",
+  "error": "The canvas needs a component with id \"root\": the one everything else sits in."
+ },
+ "samples_curve_0": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": \"1e2\"}]}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_curve_1": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": \"0x40\"}]}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_curve_2": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": \"64\"}]}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "samples_curve_3": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": \"64.0\"}]}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "samples_curve_4": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": \" 64 \"}]}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "samples_curve_5": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": \"64.5\"}]}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_curve_6": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": \"\"}]}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_curve_7": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": \"+64\"}]}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "samples_curve_8": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": \"٦٤\"}]}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_curve_9": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": true}]}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_curve_10": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": 64.0}]}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "samples_curve_11": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Scene\", \"elements\": [{\"shape\": \"curve\", \"xExpr\": \"t\", \"yExpr\": \"t\", \"samples\": 64.5}]}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_plot_0": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": \"1e2\"}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_plot_1": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": \"0x40\"}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_plot_2": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": \"64\"}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "samples_plot_3": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": \"64.0\"}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "samples_plot_4": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": \" 64 \"}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "samples_plot_5": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": \"64.5\"}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_plot_6": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": \"\"}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_plot_7": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": \"+64\"}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "samples_plot_8": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": \"٦٤\"}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_plot_9": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": true}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ },
+ "samples_plot_10": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": 64.0}]}}",
+  "ids": [
+   "c",
+   "root",
+   "t"
+  ],
+  "hidden": 0
+ },
+ "samples_plot_11": {
+  "body": "{\"updateComponents\": {\"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"t\", \"c\"]}, {\"id\": \"t\", \"component\": \"Text\", \"text\": \"Привет\"}, {\"id\": \"c\", \"component\": \"Chart\", \"variant\": \"plot\", \"series\": [{\"name\": \"y\", \"expr\": \"x\"}], \"xRange\": [0, 1], \"samples\": 64.5}]}}",
+  "ids": [
+   "root",
+   "t"
+  ],
+  "hidden": 1
+ }
+}

@@ -30,15 +30,19 @@ def icloud_skips(name: str) -> bool:
     return key == "tmp" or key.endswith((".tmp", ".nosync"))
 
 
-def numbered_name(name: str, number: int) -> str:
-    """``name (n)`` as Finder numbers a copy (QA B1, decision B19); the base is cut so it stays valid."""
-    if number < 2:
-        return name
-    suffix = f" ({number})"
+def fitting_name(name: str, suffix: str = "") -> str:
+    """``name`` cut so that it is still a valid file name together with ``suffix``."""
     base = name
     while base and len(unicodedata.normalize("NFD", base + suffix).encode("utf-8")) > MAX_NAME_BYTES:
         base = base[:-1]
     return base.rstrip() + suffix
+
+
+def numbered_name(name: str, number: int) -> str:
+    """``name (n)`` as Finder numbers a copy (QA B1, decision B19); the base is cut so it stays valid."""
+    if number < 2:
+        return name
+    return fitting_name(name, f" ({number})")
 
 
 def validate_name(raw: str, *, reserved: Iterable[str] = (), directory: bool = False) -> str:

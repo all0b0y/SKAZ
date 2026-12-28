@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 
 import { FxCanvas } from '../FxCanvas';
 import { drawLensDots } from './draw';
-import { chipLens, lensDots, stepHover, stipplePoints, type Pt } from './stipple';
+import { chipLens, lensDots, stepHover, stipplePoints } from './stipple';
+import type { Pt } from './stipple';
 
 /** After the pointer leaves the dots settle back in ~0.3 s; the canvas goes away once they are still. */
 const SETTLE_MS = 450;
@@ -19,28 +20,30 @@ const SETTLE_MS = 450;
  */
 export function ChipStipple({ on }: { on: boolean }) {
   const reduced = useReducedMotion() ?? false;
-  const [settling, setSettling] = useState(false);
-  const [moving, setMoving] = useState(true);
+  const [motion, setMotion] = useState({ on, visible: on, moving: true });
+  if (motion.on !== on) {
+    setMotion({ on, visible: on || motion.visible, moving: true });
+  }
   useEffect(() => {
-    setMoving(true);
-    if (on) { setSettling(true); return undefined; }
-    const id = window.setTimeout(() => setSettling(false), SETTLE_MS);
+    if (on) { return undefined; }
+    const id = window.setTimeout(() => setMotion((current) => current.on || !current.visible
+      ? current : { ...current, visible: false }), SETTLE_MS);
     return () => window.clearTimeout(id);
   }, [on]);
-  const onRef = useRef(on);
-  onRef.current = on;
   const hover = useRef(0);
-  const cache = useRef<{ w: number; h: number; pts: Pt[] } | null>(null);
-  if (reduced || (!on && !settling)) return null;
+  const cache = useRef<{ w: number; h: number; pts: Array<Pt> } | null>(null);
+  if (reduced || (!on && !motion.visible)) { return null; }
   return (
-    <FxCanvas className="kb-fx-stip kb-fx-stip--chip" active={moving} reduced={false}
+    <FxCanvas className="kb-fx-stip kb-fx-stip--chip" active={motion.moving} reduced={false}
       onFrame={(ctx, w, h, _t, dt, colors) => {
-        const target = onRef.current ? 1 : 0;
+        const target = on ? 1 : 0;
         hover.current = stepHover(hover.current, target, dt);
-        if (!cache.current || cache.current.w !== w || cache.current.h !== h) cache.current = { w, h, pts: stipplePoints(w, h) };
+        if (!cache.current || cache.current.w !== w || cache.current.h !== h) { cache.current = { w, h, pts: stipplePoints(w, h) }; }
         drawLensDots(ctx, lensDots(cache.current.pts, chipLens(w / 2, h / 2, hover.current)), colors);
         // In place: stop the loop. The frame stays on the canvas; a repaint (resize, theme) draws the same one.
-        if (dt > 0 && hover.current === target) setMoving(false);
+        if (dt > 0 && hover.current === target) {
+          setMotion((current) => current.on === on && current.moving ? { ...current, moving: false } : current);
+        }
       }} />
   );
 }

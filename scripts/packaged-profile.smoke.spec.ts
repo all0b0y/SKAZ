@@ -24,17 +24,17 @@ test('packaged installer starts empty and preserves its isolated profile on rest
           { timeout: 45_000 }).toBe('ready');
         const folders = await page.evaluate(async () => {
           const library = await window.skaz.request<{ state: string }>({ method: 'GET', path: '/kb/library' });
-          if (!library.ok) throw new Error('Packaged library read failed');
-          if (library.data.state !== 'ready') return [];
-          const response = await window.skaz.request<{ name: string; system: boolean }[]>({ method: 'GET', path: '/kb/folders' });
-          if (!response.ok) throw new Error('Packaged folder read failed');
+          if (!library.ok) { throw new Error('Packaged library read failed'); }
+          if (library.data.state !== 'ready') { return []; }
+          const response = await window.skaz.request<Array<{ name: string; system: boolean }>>({ method: 'GET', path: '/kb/folders' });
+          if (!response.ok) { throw new Error('Packaged folder read failed'); }
           return response.data.filter((f) => !f.system).map((f) => f.name);
         });
         expect(folders).toEqual(launch === 0 ? [] : ['Installer persistence fixture']);
         if (launch === 0) {
           const saved = await page.evaluate(async () => {
             const library = await window.skaz.request({ method: 'POST', path: '/kb/library', body: {} });
-            if (!library.ok) return false;
+            if (!library.ok) { return false; }
             const folder = await window.skaz.request({ method: 'POST', path: '/kb/folders', body: { name: 'Installer persistence fixture' } });
             return folder.ok;
           });

@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BAYER4, bayerAt, fbm, hash2, mulberry32, valueNoise } from './noise';
 import { mixRgb, parseColor, readFxColors, rgba } from './colors';
-import { burnOut, emptyMask, FIELD_ALPHA, fieldAlpha, fieldCellOn, fieldLevel, maskAt, renderDither, type FieldMask } from './dither/field';
+import { burnOut, emptyMask, FIELD_ALPHA, fieldAlpha, fieldCellOn, fieldLevel, maskAt, renderDither } from './dither/field';
+import type { FieldMask } from './dither/field';
 import { generateNodes, MAIN_NODES, nodeCells } from './dither/nodes';
-import { connectBurst, drawOverlay, edgeIntensity, MAIN_BURST, ovLine, ovNode, type FxEdge } from './dither/graph';
+import { connectBurst, drawOverlay, edgeIntensity, MAIN_BURST, ovLine, ovNode } from './dither/graph';
+import type { FxEdge } from './dither/graph';
 import { DitherScene, fitMask, needsRelayout, RELAYOUT_DH } from './dither/scene';
 import {
   CONNECT_EDGES, CONNECT_NODES, CONNECT_STILL_T, MARK_EDGES, MARK_END, MARK_NODES, connectState, connectStateOf,
@@ -73,7 +75,7 @@ describe('fx/colors', () => {
 
   it('readFxColors takes ink / accent from the tokens, with light fallbacks (no painter reads the pane)', () => {
     const el = document.createElement('div');
-    document.body.appendChild(el);
+    document.body.append(el);
     expect(readFxColors(el)).toEqual({ ink: [44, 46, 49], accent: [74, 44, 32] });
     el.style.setProperty('--kb-text', '#f9f8f3');
     el.style.setProperty('--kb-fx-accent', '#bfa4f4');
@@ -112,14 +114,14 @@ describe('fx/dither field', () => {
     cells[9] = 1; // a resting node cell
     const px = new Uint8ClampedArray(64 * 4);
     renderDither(px, { mask, nodeCells: cells, ov }, 0, null, ink, accent);
-    expect([...px.slice(0, 4)]).toEqual([200, 100, 0, Math.round(0.8 * 255)]);
-    expect([...px.slice(36, 40)]).toEqual([10, 20, 30, Math.round(0.135 * 1.25 * 255)]);
+    expect(Array.from(px.slice(0, 4))).toEqual([200, 100, 0, Math.round(0.8 * 255)]);
+    expect(Array.from(px.slice(36, 40))).toEqual([10, 20, 30, Math.round(0.135 * 1.25 * 255)]);
     const alphas = new Set<number>();
-    for (let i = 0; i < 64; i++) if (i !== 0 && i !== 9 && px[i * 4 + 3]) alphas.add(px[i * 4 + 3]!);
+    for (let i = 0; i < 64; i++) { if (i !== 0 && i !== 9 && px[i * 4 + 3]) { alphas.add(px[i * 4 + 3]!); } }
     expect([...alphas]).toEqual([Math.round(0.135 * 255)]);
     // Ground only (no letters): the quieter alpha.
     renderDither(px, { mask: filled(8, 8, 3, 0), nodeCells: new Uint8Array(64), ov: new Float32Array(64) }, 40, null, ink, accent);
-    for (let i = 0; i < 64; i++) expect([0, Math.round(0.12 * 255)]).toContain(px[i * 4 + 3]);
+    for (let i = 0; i < 64; i++) { expect([0, Math.round(0.12 * 255)]).toContain(px[i * 4 + 3]); }
     // Leaving: links and nodes are gone at once; at the end the field is burnt out.
     renderDither(px, { mask, nodeCells: cells, ov }, 0, 0.1, ink, accent);
     expect(px[0]).not.toBe(200);
@@ -156,7 +158,7 @@ describe('fx/dither nodes', () => {
     expect(nodes.length).toBeGreaterThan(grid);
     expect(nodes.length).toBeLessThanOrEqual(grid + MAIN_NODES.extra);
     for (let i = grid; i < nodes.length; i++) {
-      for (let j = 0; j < i; j++) expect(Math.hypot(nodes[i]!.x - nodes[j]!.x, nodes[i]!.y - nodes[j]!.y)).toBeGreaterThan(26);
+      for (let j = 0; j < i; j++) { expect(Math.hypot(nodes[i]!.x - nodes[j]!.x, nodes[i]!.y - nodes[j]!.y)).toBeGreaterThan(26); }
     }
     expect(maskAt(mask, -5, 9999)).toBe(1); // clamped to the grid
   });
@@ -221,27 +223,38 @@ describe('fx/dither connect on click', () => {
   });
 });
 
+const fakeContext = () => ({
+  fillStyle: '', font: '', textAlign: 'center' as const, textBaseline: 'middle' as const, imageSmoothingEnabled: true,
+  measureText: () => ({
+    width: 300, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 0, actualBoundingBoxAscent: 0, actualBoundingBoxDescent: 0,
+    fontBoundingBoxAscent: 0, fontBoundingBoxDescent: 0, emHeightAscent: 0, emHeightDescent: 0,
+    hangingBaseline: 0, alphabeticBaseline: 0, ideographicBaseline: 0,
+  }),
+  fillText: () => undefined,
+  getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255), width: w, height: h, colorSpace: 'srgb' as const }),
+  createImageData: (size: number | ImageData, height?: number): ImageData => {
+    const w = typeof size === 'number' ? size : size.width;
+    const h = typeof size === 'number' ? height : size.height;
+    if (h === undefined) { throw new TypeError('Expected image height'); }
+    return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h, colorSpace: 'srgb' };
+  },
+  putImageData: vi.fn(),
+  drawImage: vi.fn(),
+});
+
 describe('fx/dither scene (with a minimal fake 2D context)', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
-  const fakeContext = () => ({
-    fillStyle: '', font: '', textAlign: 'center', textBaseline: 'middle', imageSmoothingEnabled: true,
-    measureText: () => ({ width: 300 }),
-    fillText: () => undefined,
-    getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }),
-    createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData: vi.fn(),
-    drawImage: vi.fn(),
-  });
 
   it('a click grows links from the next frame on; leaving drops them and takes no new clicks', () => {
     const ctx = fakeContext();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+    vi.mocked(HTMLCanvasElement.prototype.getContext, { partial: true }).mockReturnValue(ctx);
     const scene = new DitherScene();
     const colors = { ink: [0, 0, 0], accent: [1, 2, 3], pane: [9, 9, 9] } as const;
     scene.click(100, 100); // before the first frame: no nodes yet, ignored
     expect(scene.linkCount).toBe(0);
-    const main = ctx as unknown as CanvasRenderingContext2D;
+    const main = ctx;
     scene.draw(main, 600, 400, 1, colors, 'sans-serif', false);
     expect(ctx.drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 600, 402);
     scene.click(300, 200);
@@ -277,11 +290,12 @@ describe('fx/dither scene (with a minimal fake 2D context)', () => {
 
   it('a small height change keeps the word, the nodes and the live links; a big one or a new width lays out again', () => {
     const ctx = fakeContext();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+    vi.mocked(HTMLCanvasElement.prototype.getContext, { partial: true }).mockReturnValue(ctx);
     const measure = vi.spyOn(ctx, 'measureText');
     const scene = new DitherScene();
     const colors = { ink: [0, 0, 0], accent: [1, 2, 3] } as const;
-    const main = ctx as unknown as CanvasRenderingContext2D;
+    const main = ctx;
     scene.draw(main, 600, 400, 1, colors, 'sans-serif', false);
     const layouts = measure.mock.calls.length;
     scene.click(300, 200);
@@ -309,10 +323,11 @@ describe('fx/dither scene (with a minimal fake 2D context)', () => {
 
   it('busy while links live or the field burns out; at rest otherwise; reset drops the links', () => {
     const ctx = fakeContext();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+    vi.mocked(HTMLCanvasElement.prototype.getContext, { partial: true }).mockReturnValue(ctx);
     const scene = new DitherScene();
     const colors = { ink: [0, 0, 0], accent: [1, 2, 3] } as const;
-    const main = ctx as unknown as CanvasRenderingContext2D;
+    const main = ctx;
     scene.draw(main, 600, 400, 1, colors, 'sans-serif', false);
     expect(scene.busy).toBe(false);
     scene.click(300, 200);
@@ -331,7 +346,7 @@ describe('fx/dither scene (with a minimal fake 2D context)', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     const scene = new DitherScene();
     const main = fakeContext();
-    scene.draw(main as unknown as CanvasRenderingContext2D, 600, 400, 0, { ink: [0, 0, 0], accent: [0, 0, 0], pane: [0, 0, 0] }, 'x', false);
+    scene.draw(main, 600, 400, 0, { ink: [0, 0, 0], accent: [0, 0, 0], pane: [0, 0, 0] }, 'x', false);
     expect(main.drawImage).not.toHaveBeenCalled();
   });
 });
@@ -361,12 +376,12 @@ describe('fx/indicators connect', () => {
 
 /** A 2D context that records every fill (style + rect) instead of drawing. */
 function recordingCtx() {
-  const ops: string[] = [];
+  const ops: Array<string> = [];
   const ctx = {
     fillStyle: '',
     fillRect(x: number, y: number, w: number, h: number) { ops.push(`${String(ctx.fillStyle)} ${x},${y},${w},${h}`); },
   };
-  return { ctx: ctx as unknown as CanvasRenderingContext2D, ops };
+  return { ctx, ops };
 }
 
 describe('fx/indicators connect, generalised (decision 26)', () => {
@@ -375,15 +390,15 @@ describe('fx/indicators connect, generalised (decision 26)', () => {
   it('the thinking indicator paints exactly the fills of the painter before the generalisation (golden, FIX1 R10)', () => {
     // connect.golden.json: every fillRect (style + rect) of `drawConnect` as it was at df5486d (before
     // decision 26), recorded with these colours at these times. Regenerate only on purpose.
-    const times = [0, 0.4, 1.1, CONNECT_STILL_T, 3.7];
+    const times = [0, 0.4, 1.1, CONNECT_STILL_T, 3.7] as const;
     expect(Object.keys(CONNECT_GOLDEN)).toEqual(times.map(String));
     for (const t of times) {
       const a = recordingCtx();
       drawConnect(a.ctx, t, colors);
-      expect(a.ops, `t=${t}`).toEqual(CONNECT_GOLDEN[String(t) as keyof typeof CONNECT_GOLDEN]);
+      expect(a.ops, `t=${t}`).toEqual(CONNECT_GOLDEN[t]);
       const b = recordingCtx();
       drawConnectGraph(b.ctx, t, colors, CONNECT_NODES, CONNECT_EDGES);
-      expect(b.ops, `t=${t}`).toEqual(CONNECT_GOLDEN[String(t) as keyof typeof CONNECT_GOLDEN]);
+      expect(b.ops, `t=${t}`).toEqual(CONNECT_GOLDEN[t]);
     }
   });
 

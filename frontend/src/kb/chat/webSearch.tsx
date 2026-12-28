@@ -1,21 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
-import { m } from 'motion/react';
+import type { ReactNode } from 'react';
+import { m, useIsPresent } from 'motion/react';
+import type { BbProductInteraction } from '../../api/bbCapabilities';
 import type { KbAgent, KbMessage } from '../../api/kb/types.gen';
 import { Button, Icon, IconButton, Popover } from '../ui';
 import { SPRING_SMALL } from '../ui/motion';
+import { useReducedMotion } from '../ui/motionLevel';
+import { PaperIcon } from '../paper/Icon';
 import { errorText } from '../api/client';
 import { useServices } from '../state/context';
 import { partsOf } from '../api/permissions';
-import {
-  addWebPage, chatWebSearch, decideWebSearch, revokeChatWebSearch,
-  type KbChatWebSearch, type KbWebDecision, type KbWebLink, type KbWebSearchPart,
-} from '../api/webSearch';
+import { chatWebSearch, decideWebSearch, revokeChatWebSearch } from '../api/webSearch';
+import { useAddWebPage } from '../cite/useAddWebPage';
+import type { KbChatWebSearch, KbWebDecision, KbWebLink, KbWebSearchPart } from '../api/webSearch';
 import { agentName } from './permission';
 import { searchEverywhereOnce } from '../api/searchRules';
 import { sitesShort } from '../searchRules/sites';
+import { searchRulesChanged, useChatSearchRules } from '../searchRules/ChatSearchPanel';
 import { hasYear, QueryWithYears } from '../searchRules/TimeWindow';
 import { StippleGlobe, StippleRing } from '../fx/stipple/StippleWork';
 import { Elapsed, formatSeconds } from './ThoughtLine';
+import './webSearch.css';
 
 /**
  * W-2: an agent's own web search in the chat. Pending, it shows the exact query — the only thing that
@@ -23,15 +28,19 @@ import { Elapsed, formatSeconds } from './ThoughtLine';
  * OpenCode ask through SKAZ's tool; the card names the agent whose own search runs it in a clean run. Decided, it folds into one
  * line; the links it found are listed apart from the material citations, each with «Add to wiki».
  */
-export function WebSearchCard({ chatId, part, working }: { chatId: string; part: KbWebSearchPart; working?: boolean }) {
-  if (part.status === 'pending') return <WebSearchRequest chatId={chatId} part={part} />;
+export function WebSearchCard({ chatId, part, working, inTrace = false }: {
+  chatId: string; part: KbWebSearchPart; working?: boolean; inTrace?: boolean;
+}) {
+  if (part.status === 'pending') { return <WebSearchRequest chatId={chatId} part={part} />; }
   // Legacy has no observed outcome; a finished answer cannot keep an old running checkpoint alive.
   const execution = part.execution === undefined || (working === false && (part.execution === 'running' || part.execution === null))
     ? 'unknown' : part.execution;
-  return <WebSearchOutcome chatId={chatId} part={{ ...part, execution }} />;
+  return <WebSearchOutcome chatId={chatId} part={{ ...part, execution }} inTrace={inTrace} />;
 }
 
 const ONLY_QUERY = 'Only this query is sent — nothing else from the chat or your library.';
+const BROWSER_QUERY = 'SKAZ’s background browser sends the search terms directly to the site in brackets. No other chat or library content is sent.';
+const SCIENCE_QUERY = 'SKAZ sends the search terms directly to the research index shown in brackets. No other chat or library content is sent.';
 /** Claude Code's search runs inside Anthropic's search model (`max_uses: 8`), which may refine the approved query. */
 const CLAUDE_REPHRASES = 'Claude may rephrase it for up to 8 searches; nothing else from the chat or your library is sent.';
 /** W-3b: Codex's model writes its own web_search calls from the one message holding the query. */
@@ -42,48 +51,126 @@ export const searchScopeNote = (engine: KbWebSearchPart['engine']): string =>
   (engine === 'claude_code' ? CLAUDE_REPHRASES : engine === 'codex' ? CODEX_REPHRASES : ONLY_QUERY);
 
 /** W-3b: `skaz_web_search` queries run in another agent's own search, in a run that gets only the query. */
-const searcherLine = (part: KbWebSearchPart): string | null =>
-  (part.searcher ? `Searched by ${agentName(part.searcher)} in a separate run that gets only this query.` : null);
+const searcherLine = (part: Pick<KbWebSearchPart, 'searcher' | 'science' | 'browser'>): string | null =>
+  (part.searcher && !part.science && !part.browser ? `Searched by ${agentName(part.searcher)} in a separate run that gets only this query.` : null);
+
+const approvalNote = (part: Pick<KbWebSearchPart, 'engine' | 'searcher' | 'science' | 'browser'>): string =>
+  (part.science ? SCIENCE_QUERY : part.browser ? BROWSER_QUERY : searchScopeNote(part.searcher ?? part.engine));
+
+type DecisionProps = {
+  busy: KbWebDecision | null; blocked?: boolean; error: string | null; decide: (decision: KbWebDecision) => void;
+};
 
 function WebSearchRequest({ chatId, part }: { chatId: string; part: KbWebSearchPart }) {
   const { client, chats } = useServices();
   const [busy, setBusy] = useState<KbWebDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const name = `${agentName(part.engine)} wants to search the web`;
+  const name = `${agentName(part.engine)} wants to search ${part.science ? 'a research index' : 'the web'}`;
+  const searcher = searcherLine(part);
 
   const send = async (decision: KbWebDecision) => {
-    if (busy) return;
+    if (busy) { return; }
     setBusy(decision);
     setError(null);
     try {
       chats.getState().applyPart(chatId, await decideWebSearch(client, part.id, decision));
-    } catch (e) {
-      setError(errorText(e));
+      if (decision === 'allow_chat') { searchRulesChanged(chatId); }
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(null);
     }
   };
 
+  return <SearchApproval label={name} reason={part.reason || name} query={part.query} science={part.science}
+    note={approvalNote(part)} choices={['deny', 'allow_chat', 'allow']} busy={busy} error={error} decide={(value) => void send(value)}>
+    {searcher && <small className="perm__note">{searcher}</small>}
+    <RulesLine part={part} />
+    <Domains part={part} />
+  </SearchApproval>;
+}
+
+export function BbWebSearchApproval({ part, ...decision }: { part: BbProductInteraction } & DecisionProps) {
+  const search = part.webSearch;
+  const science = search?.science ?? part.title === 'Search a research index';
+  const query = search?.query ?? (science ? part.detail?.replace(/^Send directly to the index /u, '') : part.detail);
+  const searcher = search && searcherLine(search);
+  const name = search ? `${agentName(search.engine)} wants to search ${science ? 'a research index' : 'the web'}` : part.title;
+  return <SearchApproval label={name} reason={search ? name : undefined} query={query} science={science}
+    choices={part.decisions} note={search ? approvalNote(search) : science ? SCIENCE_QUERY : 'The search uses the query shown here.'} {...decision}>
+    {searcher && <small className="perm__note">{searcher}</small>}
+  </SearchApproval>;
+}
+
+export function BbWebSearchResult({ part }: { part: BbProductInteraction }) {
+  const science = part.webSearch?.science ?? part.title === 'Search a research index';
+  const query = part.webSearch?.query ?? (science ? part.detail?.replace(/^Send directly to the index /u, '') : part.detail);
+  const target = science ? 'a research index' : 'the web';
+  const running = part.status === 'allowed' && part.effect === 'pending';
+  const done = part.status === 'allowed' && part.effect === 'applied';
+  const error = part.status === 'allowed' && part.effect === 'failed';
+  const label = running ? `Searching ${target}` : done ? `Searched ${target} for`
+    : error ? 'Search did not complete' : part.status === 'denied' ? 'Search denied'
+      : part.status === 'cancelled' ? 'Search cancelled' : 'Search approved';
+  return <div className="call" data-state={running ? 'run' : error ? 'error' : 'ok'}>
+    <span className="call__ic"><PaperIcon name={running ? 'loader-circle' : 'globe'} className={running ? 'spin' : undefined} /></span>
+    <span className="call__lb"><span role={running ? 'status' : undefined}>{label}</span>{query && <> <q>{query}</q></>}</span>
+  </div>;
+}
+
+const APPROVAL_ACTIONS = [
+  { value: 'deny', label: 'Deny', style: 'ghost', shortcut: 'N', badge: 'N' },
+  { value: 'allow_chat', label: 'Allow in this chat', style: 'line' },
+  { value: 'allow', label: 'Allow once', style: 'fill', shortcut: 'Enter', badge: '↵' },
+] as const;
+
+function SearchApproval({ label, reason, query, science, note, choices, busy, blocked, error, decide, children }: {
+  label: string; reason?: string; query?: string | null; science?: boolean; note: string;
+  choices: ReadonlyArray<KbWebDecision>; children?: ReactNode;
+} & DecisionProps) {
+  const present = useIsPresent();
+  const still = useReducedMotion();
+  const disabled = blocked || !!busy || !present;
   return (
-    <m.section className="kb-perm kb-web" aria-label={name} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0, transition: SPRING_SMALL }}>
-      <header className="kb-perm__head">
-        <Icon name="web" size={16} />
-        <b>{name}</b>
-      </header>
-      <div className="kb-perm__body kb-web__body">
-        <p className="kb-web__query" aria-label="Search query"><QueryWithYears query={part.query} /></p>
-        <RulesLine part={part} />
-        <Domains part={part} />
-        {searcherLine(part) && <p className="kb-perm__note">{searcherLine(part)}</p>}
-        <p className="kb-perm__note">{searchScopeNote(part.searcher ?? part.engine)}</p>
+    <m.section className="perm perm--search" aria-label={label} tabIndex={present ? 0 : -1}
+      {...(present ? {} : { inert: '', 'aria-hidden': true })}
+      initial={still ? false : { opacity: 0, y: 6, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1, transition: still ? { duration: 0 } : { type: 'spring', bounce: 0.2, duration: 0.4 } }}
+      exit={still ? { transition: { duration: 0 } } : {
+        opacity: 0, height: 0, marginTop: 0, marginBottom: 0, transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] },
+      }}
+      onKeyDown={(event) => {
+        if (disabled || event.target !== event.currentTarget || event.repeat || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) { return; }
+        const action = APPROVAL_ACTIONS.find((item) => 'shortcut' in item && item.shortcut.toLowerCase() === event.key.toLowerCase());
+        if (action && choices.includes(action.value)) {
+          event.preventDefault();
+          decide(action.value);
+        }
+      }}>
+      <div className="perm__globe" aria-hidden="true"><i /></div>
+      <div className="perm__main">
+        <div className="perm__eyebrow"><span className="perm__live" aria-hidden="true" />Needs your decision</div>
+        <b className="perm__title">{science ? 'Search a research index?' : 'Search the web?'}</b>
+        {reason && <p className="perm__why">{reason}</p>}
+        {query && <div className="perm__query" aria-label="Search query"><PaperIcon name="search" /><span><QueryWithYears query={query} /></span></div>}
+        <div className="perm__path">
+          <span><PaperIcon name="library" />Library</span>
+          <span className="perm__dots" aria-hidden="true">{Array.from({ length: 26 }, (_, i) => <i key={i} />)}<b /></span>
+          <span><PaperIcon name={science ? 'book-open' : 'globe'} />{science ? 'Research index' : 'Web'}</span>
+        </div>
+        {query && <small className="perm__note">{note}</small>}
+        {children}
       </div>
-      <div className="kb-perm__foot" role="group" aria-label="Decision">
-        <Button size="sm" busy={busy === 'deny'} disabled={!!busy} onClick={() => void send('deny')}>Deny</Button>
-        <span className="kb-perm__spacer" />
-        <Button size="sm" busy={busy === 'allow_chat'} disabled={!!busy} onClick={() => void send('allow_chat')}>Allow in this chat</Button>
-        <Button size="sm" variant="fill" busy={busy === 'allow'} disabled={!!busy} onClick={() => void send('allow')}>Allow once</Button>
+      <div className="perm__acts" role="group" aria-label="Decision">
+        {APPROVAL_ACTIONS.filter((action) => choices.includes(action.value)).map((action) => (
+          <button key={action.value} type="button" className={`btn ${action.style} sm`}
+            aria-keyshortcuts={'shortcut' in action ? action.shortcut : undefined} aria-busy={busy === action.value || undefined}
+            disabled={disabled} onClick={() => decide(action.value)}>
+            {action.label}{'badge' in action && <kbd aria-hidden="true">{action.badge}</kbd>}
+          </button>
+        ))}
       </div>
-      {error && <p className="kb-inline-error kb-perm__error" role="alert">{error}</p>}
+      {error && <p className="kb-inline-error perm__error" role="alert">{error}</p>}
     </m.section>
   );
 }
@@ -91,7 +178,7 @@ function WebSearchRequest({ chatId, part }: { chatId: string; part: KbWebSearchP
 /** N7: the user's rules in force for this query and where they come from (this chat / Settings). */
 function RulesLine({ part }: { part: KbWebSearchPart }) {
   const rules = part.rules;
-  if (!rules) return null;
+  if (!rules) { return null; }
   const from = rules.origin === 'chat' ? 'this chat' : 'Settings';
   return (
     <p className="kb-web__rules" aria-label="Search rules">
@@ -111,22 +198,23 @@ function Domains({ part }: { part: KbWebSearchPart }) {
     const extra = [...part.allowed_domains, ...part.blocked_domains].filter((d) => !ruled.has(d));
     return extra.length ? <p className="kb-web__domains">The agent also asked: {extra.join(', ')}</p> : null;
   }
-  if (part.allowed_domains.length) return <p className="kb-web__domains">Only these sites: {part.allowed_domains.join(', ')}</p>;
-  if (part.blocked_domains.length) return <p className="kb-web__domains">Not these sites: {part.blocked_domains.join(', ')}</p>;
+  if (part.allowed_domains.length) { return <p className="kb-web__domains">Only these sites: {part.allowed_domains.join(', ')}</p>; }
+  if (part.blocked_domains.length) { return <p className="kb-web__domains">Not these sites: {part.blocked_domains.join(', ')}</p>; }
   return null;
 }
 
-function outcomeState(part: KbWebSearchPart): { state: string; detail: string | null } {
+function outcomeState(part: KbWebSearchPart) {
   if (part.status === 'allowed') {
-    if (part.execution === 'done') return { state: part.auto ? 'Searched the web · allowed in this chat' : 'Searched the web', detail: null };
-    if (part.execution === 'running') return { state: 'Searching the web…', detail: null };
-    if (part.execution === 'error') return { state: 'Search failed', detail: null };
-    if (part.execution === 'stopped') return { state: 'Search stopped', detail: null };
-    if (part.execution === null) return { state: 'Search approved', detail: 'Not started' };
+    const target = part.science ? 'a research index' : 'the web';
+    if (part.execution === 'done') { return { state: `Searched ${target}${part.auto ? ' · allowed in this chat' : ''}`, detail: null }; }
+    if (part.execution === 'running') { return { state: `Searching ${target}…`, detail: null }; }
+    if (part.execution === 'error') { return { state: 'Search failed', detail: null }; }
+    if (part.execution === 'stopped') { return { state: 'Search stopped', detail: null }; }
+    if (part.execution === null) { return { state: 'Search approved', detail: 'Not started' }; }
     return { state: 'Search result unknown', detail: null };
   }
-  if (part.status === 'denied' && part.auto) return { state: 'Search blocked by your rules', detail: 'Nothing was sent' };
-  if (part.status === 'denied') return { state: 'Search denied', detail: 'Nothing was sent' };
+  if (part.status === 'denied' && part.auto) { return { state: 'Search blocked by your rules', detail: 'Nothing was sent' }; }
+  if (part.status === 'denied') { return { state: 'Search denied', detail: 'Nothing was sent' }; }
   return { state: 'Search cancelled', detail: 'Nothing was sent' };
 }
 
@@ -138,8 +226,8 @@ const FIRST_LINKS = 5;
  * them before the agent gets the result; Claude Code's own search hands its results to the model first,
  * so SKAZ could only keep them off this card.
  */
-export const hiddenLead = (part: Pick<KbWebSearchPart, 'searcher'>): string =>
-  (part.searcher
+export const hiddenLead = (part: Pick<KbWebSearchPart, 'searcher' | 'browser' | 'science'>): string =>
+  (part.browser || part.science || part.searcher
     ? 'SKAZ removed these links before the agent got the results:'
     : 'Hidden on this card only. Claude’s own search returned them to the agent before SKAZ could filter them:');
 
@@ -148,7 +236,7 @@ function HiddenByRules({ part }: { part: KbWebSearchPart }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement | null>(null);
   const total = (part.hidden ?? []).reduce((n, h) => n + h.count, 0);
-  if (!total) return null;
+  if (!total) { return null; }
   return (
     <>
       <button ref={anchor} type="button" className="kb-web-hidden" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -172,15 +260,19 @@ function EverywhereOnce({ chatId, part }: { chatId: string; part: KbWebSearchPar
   // Q1 n78 L-7: also on a search the rules blocked outright (every site asked was outside them).
   const nothing = (part.status === 'allowed' && part.execution === 'done' && part.links.length === 0)
     || (part.status === 'denied' && part.auto);
-  if (!part.rules?.only.length || !nothing) return null;
+  if (!nothing) { return null; }
+  if (part.rules?.only_empty) {
+    return <p className="kb-spanel__note">The allowed list is empty. Add a site in the chat’s search rules to enable web search.</p>;
+  }
+  if (!part.rules?.only.length) { return null; }
   const lift = async () => {
     setState('busy');
     setError(null);
     try {
       await searchEverywhereOnce(client, chatId);
       setState('done');
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
       setState('idle');
     }
   };
@@ -195,17 +287,18 @@ function EverywhereOnce({ chatId, part }: { chatId: string; part: KbWebSearchPar
   );
 }
 
-function WebTime({ part }: { part: KbWebSearchPart }) {
+function WebTime({ part, inTrace = false }: { part: KbWebSearchPart; inTrace?: boolean }) {
   const from = Date.parse(part.started_at ?? '');
-  if (part.execution === 'running' && Number.isFinite(from)) return <Elapsed className="kb-web__time" from={from} />;
-  if (['done', 'error', 'stopped'].includes(part.execution ?? '') && part.duration_ms != null
+  const className = inTrace ? 'call__t' : 'kb-web__time';
+  if (part.execution === 'running' && Number.isFinite(from)) { return <Elapsed className={className} from={from} />; }
+  if (['done', 'error', 'stopped'].includes(part.execution ?? '') && part.duration_ms !== null && part.duration_ms !== undefined
     && Number.isFinite(part.duration_ms) && part.duration_ms >= 0) {
-    return <span className="kb-web__time">{formatSeconds(part.duration_ms / 1000)}</span>;
+    return <span className={className}>{formatSeconds(part.duration_ms / 1000)}</span>;
   }
   return null;
 }
 
-function WebSearchOutcome({ chatId, part }: { chatId: string; part: KbWebSearchPart }) {
+function WebSearchOutcome({ chatId, part, inTrace }: { chatId: string; part: KbWebSearchPart; inTrace: boolean }) {
   const { state, detail } = outcomeState(part);
   const icon = part.status === 'allowed' ? 'web' : part.status === 'denied' ? 'denied' : 'cancelled';
   const [open, setOpen] = useState(false);
@@ -215,76 +308,85 @@ function WebSearchOutcome({ chatId, part }: { chatId: string; part: KbWebSearchP
   const running = part.execution === 'running';
   const done = part.execution === 'done';
   const error = part.execution === 'error';
+  const links = `${count} ${count === 1 ? 'link' : 'links'}`;
+  const toggleLabel = `${state} · ${part.query} · ${links}`;
   const mark = running || done ? <StippleGlobe complete={done} /> : <Icon name={error ? 'warning' : icon} size={15} />;
   const completion = done ? <span className="kb-web__completion">Done</span> : null;
   const failure = error ? <p className="kb-inline-error kb-inline-error--flat" role="alert">
-    {part.execution_error ?? 'Web search could not be completed. Check the search agent and try again.'}
+    {part.science ? 'The research index could not complete this search. Try again or choose another index.'
+      : part.execution_error ?? (part.browser ? 'The browser could not complete this search. Try another site.'
+        : 'Web search could not be completed. Try again.')}
   </p> : null;
-  if (count > 0) {
-    const shown = all ? part.links : part.links.slice(0, FIRST_LINKS);
-    return (
-      <m.div className="kb-web-done kb-web-done--links" data-status={part.status} role="group" aria-label={label}
-        initial={{ opacity: 0 }} animate={{ opacity: 1, transition: SPRING_SMALL }}>
-        <div className="kb-web-fold-row">
-        {mark}
-        <button type="button" className="kb-web-fold" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-          aria-label={`${state} · ${part.query} · ${count} ${count === 1 ? 'link' : 'links'}`}>
-          <b role={running ? 'status' : undefined}>{state}</b>
-          <span className="kb-web-fold__query" title={part.query}>{part.query}</span>
-          <span className="kb-web-fold__count">· {count} {count === 1 ? 'link' : 'links'}</span>
-          {completion}<WebTime part={part} />
-          <Icon name={open ? 'chevronUp' : 'chevronDown'} size={12} />
-        </button>
-        <HiddenByRules part={part} />
-        </div>
-        {failure}
-        {open && (
-          <ul className="kb-web__links" aria-label="From the web">
-            {shown.map((link) => <WebLinkRow key={link.url} link={link} undated={hasYear(part.query)} />)}
-            {!all && count > FIRST_LINKS && (
-              <li className="kb-web__more-row">
-                <button type="button" className="kb-web__more" onClick={() => setAll(true)}>Show {count - FIRST_LINKS} more</button>
-              </li>
-            )}
-          </ul>
-        )}
-      </m.div>
-    );
-  }
+  const countNote = !count && done && part.rules?.only.length ? '0 links on allowed sites' : links;
+  const tag = part.status === 'allowed' ? part.auto ? 'Allowed in this chat' : 'Allowed'
+    : part.status === 'denied' && !part.auto ? 'Denied' : null;
+  const Row = count ? 'button' : 'div';
   return (
-    <m.div className="kb-perm-done kb-web-done" data-status={part.status} role="group" aria-label={label}
-      initial={{ opacity: 0 }} animate={{ opacity: 1, transition: SPRING_SMALL }}>
-      <div className="kb-perm-done__row">
-        {mark}
-        <b role={running ? 'status' : undefined}>{state}</b>
-        <span className="kb-perm-done__line" title={part.query}>{part.query}</span>
-        {detail && <span className="kb-perm-done__detail">{detail}</span>}
-        {completion}<WebTime part={part} />
-        {done && <span className="kb-perm-done__detail">{part.rules?.only.length ? '0 links on allowed sites' : '0 links'}</span>}
-        <HiddenByRules part={part} />
-      </div>
+    <m.div className={inTrace ? 'call-web' : count ? 'kb-web-done kb-web-done--links' : 'kb-perm-done kb-web-done'}
+      data-status={part.status} role="group" aria-label={label}
+      initial={inTrace ? false : { opacity: 0 }} animate={{ opacity: 1, transition: SPRING_SMALL }}>
+      {inTrace ? (
+        <div className="call-web__row">
+          <Row className="call" data-state={running ? 'run' : error ? 'error' : 'ok'}
+            {...(count ? { type: 'button', 'aria-expanded': open, 'aria-label': toggleLabel, onClick: () => setOpen((v) => !v) } : {})}>
+            <span className="call__ic"><PaperIcon name={running ? 'loader-circle' : 'globe'} className={running ? 'spin' : undefined} /></span>
+            <span className="call__lb">
+              <span role={running && !count ? 'status' : undefined}>
+                {done ? `${state.replace(' · allowed in this chat', '')} for` : tag === 'Denied' ? 'Web search for' : state}
+              </span>{' '}
+              <q>{part.query}</q>
+              {tag && <span className="call__tag" data-tone={tag === 'Denied' ? 'danger' : undefined}>{tag}</span>}
+              {error && <span className="call__tag" data-tone="danger">Failed</span>}
+              {(count > 0 || done) && <span className="call__note">{countNote}</span>}
+              {detail && <span className="call__note">{detail}</span>}
+            </span>
+            <WebTime part={part} inTrace />
+            {count > 0 && <PaperIcon name="chevron-down" className="call-web__chev" />}
+          </Row>
+          <HiddenByRules part={part} />
+        </div>
+      ) : (count ? (
+        <div className="kb-web-fold-row">
+          {mark}
+          <button type="button" className="kb-web-fold" aria-expanded={open} onClick={() => setOpen((v) => !v)} aria-label={toggleLabel}>
+            <b role={running ? 'status' : undefined}>{state}</b>
+            <span className="kb-web-fold__query" title={part.query}>{part.query}</span>
+            <span className="kb-web-fold__count">· {links}</span>
+            {completion}<WebTime part={part} />
+            <Icon name={open ? 'chevronUp' : 'chevronDown'} size={12} />
+          </button>
+          <HiddenByRules part={part} />
+        </div>
+      ) : (
+        <div className="kb-perm-done__row">
+          {mark}
+          <b role={running ? 'status' : undefined}>{state}</b>
+          <span className="kb-perm-done__line" title={part.query}>{part.query}</span>
+          {detail && <span className="kb-perm-done__detail">{detail}</span>}
+          {completion}<WebTime part={part} />
+          {done && <span className="kb-perm-done__detail">{countNote}</span>}
+          <HiddenByRules part={part} />
+        </div>
+      ))}
       {failure}
-      <EverywhereOnce chatId={chatId} part={part} />
+      {count === 0 && <EverywhereOnce chatId={chatId} part={part} />}
+      {count > 0 && open && (
+        <ul className="kb-web__links" aria-label="From the web">
+          {(all ? part.links : part.links.slice(0, FIRST_LINKS)).map((link) => <WebLinkRow key={link.url} link={link} undated={hasYear(part.query)} />)}
+          {!all && count > FIRST_LINKS && (
+            <li className="kb-web__more-row">
+              <button type="button" className="kb-web__more" onClick={() => setAll(true)}>Show {count - FIRST_LINKS} more</button>
+            </li>
+          )}
+        </ul>
+      )}
     </m.div>
   );
 }
 
 /** One web result: title · site on one quiet line; «Add to wiki» is an icon shown on hover/focus. */
 function WebLinkRow({ link, undated = false }: { link: KbWebLink; undated?: boolean }) {
-  const { client } = useServices();
-  const [state, setState] = useState<'idle' | 'busy' | 'added'>('idle');
-  const [error, setError] = useState<string | null>(null);
-  const add = async () => {
-    setState('busy');
-    setError(null);
-    try {
-      await addWebPage(client, link.url);
-      setState('added');
-    } catch (e) {
-      setError(errorText(e));
-      setState('idle');
-    }
-  };
+  const { state, error, add } = useAddWebPage(link.url);
   return (
     <li className="kb-web__link" data-state={error ? 'error' : state}>
       <div className="kb-web__row">
@@ -314,24 +416,28 @@ function WebLinkRow({ link, undated = false }: { link: KbWebLink; undated?: bool
  * The chat header's chip while «Allow in this chat» holds for web search (W-2): it says so, shows
  * since when, and revokes it. The grant is read again whenever a search of this chat is decided.
  */
-export function WebSearchChip({ chatId, messages }: { chatId: string; messages: readonly KbMessage[] }) {
-  const { client } = useServices();
-  const [grant, setGrant] = useState<KbChatWebSearch | null>(null);
+export function WebSearchChip({ chatId, messages }: { chatId: string; messages: ReadonlyArray<KbMessage> }) {
+  const { client, ui } = useServices();
+  const [current, setGrant] = useState<{ chatId: string; value: KbChatWebSearch | null } | null>(null);
+  const grant = current?.chatId === chatId ? current.value : null;
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const anchor = useRef<HTMLButtonElement | null>(null);
-  // A grant comes only from a search of this chat: no search here, nothing to ask the backend.
+  // A revocable grant can come from either Focus or an approval in this chat.
+  const [rules] = useChatSearchRules(chatId);
+  const access = rules?.web_mode;
   const decided = messages.flatMap((msg) => partsOf(msg)).filter((p) => p.type === 'web_search' && p.status !== 'pending').length;
 
   useEffect(() => {
-    if (!decided) { setGrant(null); return undefined; }
+    if (!decided && access !== 'allow') { return undefined; }
     let live = true;
-    chatWebSearch(client, chatId).then((g) => { if (live) setGrant(g); }, () => { if (live) setGrant(null); });
+    chatWebSearch(client, chatId).then((value) => { if (live) { setGrant({ chatId, value }); } },
+      () => { if (live) { setGrant({ chatId, value: null }); } });
     return () => { live = false; };
-  }, [client, chatId, decided]);
+  }, [client, chatId, decided, access]);
 
-  if (!grant?.allowed) return null;
+  if (access === 'off' || !grant?.allowed) { return null; }
   const since = grant.granted_at ? new Date(grant.granted_at) : null;
   const when = since && !Number.isNaN(since.getTime())
     ? since.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
@@ -340,10 +446,12 @@ export function WebSearchChip({ chatId, messages }: { chatId: string; messages: 
     setBusy(true);
     setError(null);
     try {
-      setGrant(await revokeChatWebSearch(client, chatId));
+      setGrant({ chatId, value: await revokeChatWebSearch(client, chatId) });
+      searchRulesChanged(chatId);
       setOpen(false);
-    } catch (e) {
-      setError(errorText(e));
+      ui.getState().showToast({ text: 'Web search will ask again in this chat' });
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -351,16 +459,22 @@ export function WebSearchChip({ chatId, messages }: { chatId: string; messages: 
 
   return (
     <>
-      <button ref={anchor} type="button" className="kb-tag kb-tag--static kb-web-chip" aria-expanded={open}
-        aria-label={`Web search allowed in this chat${when ? ` since ${when}` : ''}`} onClick={() => setOpen((v) => !v)}>
-        <Icon name="web" size={12} />Web search allowed
+      <span className="dot-sep">·</span>
+      <button ref={anchor} type="button" className="wb53" aria-expanded={open} aria-haspopup="dialog"
+        aria-label="Web search allowed in this chat" onClick={() => setOpen((v) => !v)}>
+        <i aria-hidden="true" />Web allowed
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} anchorRef={anchor} label="Web search in this chat" placement="bottom-end" width={300}>
-        <div className="kb-web-pop">
-          <p>The agent searches the web in this chat without asking{when ? ` (allowed ${when})` : ''}. Each query still shows here, and only the query is sent.</p>
-          <p className="kb-muted">Other chats and wiki jobs always ask.</p>
+      <Popover open={open} onClose={() => setOpen(false)} anchorRef={anchor} label="Web search in this chat"
+        placement="bottom-start" className="wb53w" width={300}>
+        <div className="wb53-pop">
+          <b>Web search · allowed in this chat</b>
+          <p>The agent searches without asking{when ? ` since ${when}` : ''}. Each query still shows in the steps, and only the query leaves your computer.</p>
+          <p className="m">Other chats and wiki jobs still ask.</p>
           {error && <p className="kb-inline-error kb-inline-error--flat" role="alert">{error}</p>}
-          <Button size="sm" variant="danger" busy={busy} disabled={busy} onClick={() => void revoke()}>Stop allowing</Button>
+          <div className="wb53-pop__a">
+            <button type="button" className="btn ghost sm s51-danger" aria-busy={busy} disabled={busy}
+              onClick={() => void revoke()}>Stop allowing</button>
+          </div>
         </div>
       </Popover>
     </>
@@ -370,7 +484,7 @@ export function WebSearchChip({ chatId, messages }: { chatId: string; messages: 
 /** The agent card's line: each query is asked first, or why this agent has no web search (W-2, W-3b). */
 export function WebSearchNote({ agent }: { agent: KbAgent }) {
   const web = agent.web_search;
-  if (!web) return null;
+  if (!web) { return null; }
   const text = !web.available ? `Web search: off. ${web.reason ?? ''}`.trim()
     : web.through ? `Web search: with your approval — each query is shown to you first, then searched by ${agentName(web.through)} in a separate run that gets only the query.`
       : 'Web search: asks you before each query; only the query is sent.';
@@ -378,6 +492,6 @@ export function WebSearchNote({ agent }: { agent: KbAgent }) {
 }
 
 /** A pending web search counts as «waiting for you» like a permission (composer hint). */
-export const hasPendingWebSearch = (messages: readonly KbMessage[]): boolean =>
+export const hasPendingWebSearch = (messages: ReadonlyArray<KbMessage>): boolean =>
   messages.some((msg) => partsOf(msg).some((p) => p.type === 'web_search' && p.status === 'pending'));
 

@@ -7,14 +7,15 @@ describe('KbClient failures', () => {
     const client = new KbClient({
       request: async () => ({ ok: false as const, status: 422, detail, code: 'web_page_unavailable' }),
     });
-    const error = await client.call('POST /kb/materials/web', { body: { url: 'https://example.com/a' } }).catch((e: unknown) => e);
+    const error = await client.call('POST /kb/materials/web', { body: { url: 'https://example.com/a' } }).catch((error_: unknown) => error_);
     expect(error).toBeInstanceOf(KbApiError);
     expect(error).toMatchObject({ status: 422, detail, code: 'web_page_unavailable' });
   });
 
   it('has no code when the backend sends none', async () => {
     const client = new KbClient({ request: async () => ({ ok: false as const, status: 404, detail: 'Material not found.' }) });
-    const error = await client.material('m1').catch((e: unknown) => e);
-    expect((error as KbApiError).code).toBeUndefined();
+    const error = await client.material('m1').catch((error_: unknown) => error_);
+    if (!(error instanceof KbApiError)) { throw error; }
+    expect(error.code).toBeUndefined();
   });
 });

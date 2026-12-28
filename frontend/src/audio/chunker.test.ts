@@ -3,11 +3,13 @@ import { WindowChunker } from './chunker';
 
 const ramp = (from: number, count: number): Float32Array => {
   const a = new Float32Array(count);
-  for (let i = 0; i < count; i += 1) a[i] = from + i;
+  for (let i = 0; i < count; i += 1) {
+    a[i] = from + i;
+  }
   return a;
 };
 
-const concat = (parts: Float32Array[]): Float32Array => {
+const concat = (parts: Array<Float32Array>): Float32Array => {
   const total = parts.reduce((n, p) => n + p.length, 0);
   const out = new Float32Array(total);
   let o = 0;
@@ -40,8 +42,8 @@ describe('WindowChunker', () => {
 
   it('never loses or reorders samples across push and flush', () => {
     const c = new WindowChunker(5);
-    const pushed: Float32Array[] = [];
-    const emitted: Float32Array[] = [];
+    const pushed: Array<Float32Array> = [];
+    const emitted: Array<Float32Array> = [];
     let value = 0;
     for (const size of [1, 4, 9, 2, 7, 3]) {
       const frame = ramp(value, size);
@@ -50,7 +52,9 @@ describe('WindowChunker', () => {
       emitted.push(...c.push(frame));
     }
     const tail = c.flush();
-    if (tail) emitted.push(tail);
+    if (tail) {
+      emitted.push(tail);
+    }
     expect(Array.from(concat(emitted))).toEqual(Array.from(concat(pushed)));
   });
 

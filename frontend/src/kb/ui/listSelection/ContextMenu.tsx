@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Menu, type MenuItem } from '../Popover';
+import { Menu } from '../Popover';
+import type { MenuItem } from '../Popover';
 
 /** Right-click menu at the pointer: the ui Menu anchored to a 1px point (arrows, Enter, Esc as usual). */
 export function ContextMenu({ at, onClose, label, items }: {

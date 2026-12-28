@@ -1,0 +1,6 @@
+PP-DocLayout-S, PaddlePaddle / PaddleOCR contributors, Apache License 2.0
+https://huggingface.co/PaddlePaddle/PP-DocLayout-S
+ONNX export by stefanj0 using paddle2onnx, Apache License 2.0
+https://huggingface.co/stefanj0/PP-DocLayout-S-ONNX/tree/7e851b9e5ad66613d7318a3213ab3336ebe0a514
+Unchanged pp_doclayout_s.onnx
+SHA-256 33688dbee1c23e34b81777e97cb428eb40f24b242c02b5f623484959e830aec8

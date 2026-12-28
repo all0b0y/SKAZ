@@ -24,6 +24,7 @@ from .engine import (
     Failed,
     ModelOption,
 )
+from .runtime_mode import BB_ENGINES, bb_desktop_mode
 
 ENGINE_IDS: tuple[EngineId, ...] = ("codex", "claude_code", "hermes", "opencode")
 ENGINE_NAMES: dict[EngineId, str] = {"codex": "Codex", "claude_code": "Claude Code", "hermes": "Hermes Agent",
@@ -61,6 +62,22 @@ class SettingsStore(Protocol):
     def get(self, key: str, default: Any = None) -> Any: ...
 
     def set(self, key: str, value: Any) -> None: ...
+
+
+def configured_default(settings: SettingsStore, *, desktop: bool) -> EngineId | None:
+    """A new library starts with Codex. An unsupported saved choice still needs a decision."""
+    value = settings.get(DEFAULT_ENGINE_KEY)
+    if desktop and value is not None and (not isinstance(value, str) or value not in BB_ENGINES):
+        return None
+    return cast(EngineId, value) if value in ENGINE_IDS else DEFAULT_ENGINE
+
+
+def confirmed_default(settings: SettingsStore) -> EngineId:
+    """A picker placeholder must never silently become the recipient of a background request."""
+    engine = configured_default(settings, desktop=bb_desktop_mode())
+    if engine is None:
+        raise EngineUnavailable(DEFAULT_ENGINE, "Choose an available agent in Settings → Defaults.", "check")
+    return engine
 
 
 @dataclass(frozen=True)
@@ -250,8 +267,7 @@ class EngineRegistry:
         return self.engines[engine]
 
     def default(self) -> EngineId:
-        value = self.settings.get(DEFAULT_ENGINE_KEY)
-        return cast(EngineId, value) if value in ENGINE_IDS else DEFAULT_ENGINE
+        return configured_default(self.settings, desktop=bb_desktop_mode()) or DEFAULT_ENGINE
 
     def set_default(self, engine: EngineId) -> EngineId:
         if engine not in ENGINE_IDS:
@@ -308,14 +324,19 @@ class EngineRegistry:
         return AgentView(engine, name, status, state, action, models,
                          current if isinstance(current, str) else None, _now(), first_run)
 
-    async def require(self, engine: EngineId) -> AgentEngine:
-        """The engine for a run, or a plain error with the fixing action. Never another engine."""
-        view = await self.view(engine)
-        if view.state != "ready":
+    async def require_view(self, engine: EngineId, *, refresh: bool = False) -> AgentView:
+        """A ready view for selecting a model, or a plain error with the fixing action."""
+        view = await self.view(engine, refresh=refresh)
+        if view.state != "ready" and not refresh:
             view = await self.view(engine, refresh=True)
         if view.state != "ready":
             message = view.status.reason or f"{view.name} is not ready."
             raise EngineUnavailable(engine, message, view.action or "check")
+        return view
+
+    async def require(self, engine: EngineId) -> AgentEngine:
+        """The engine for a run, or a plain error with the fixing action. Never another engine."""
+        await self.require_view(engine)
         return self.engines[engine]
 
     async def require_known(self, engine: EngineId) -> AgentEngine:

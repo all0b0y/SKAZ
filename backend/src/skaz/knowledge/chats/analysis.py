@@ -41,8 +41,9 @@ from ..markdown.text import format_timestamp
 from ..service import KnowledgeService
 from ..sources.guard.detector import detect_instruction
 from ..store.records import PageRecord
-from .model import CitePart, ConnectionPart, PagePart, Part, TextPart
+from .model import CitePart, ConnectionPart, FrameCitation, PagePart, Part, TextPart, WebCitePart
 from .resolve import MaterialReader
+from .saved_answers import append_answer
 
 TITLE_CHARS = 80
 DEFAULT_TITLE = "Analysis"
@@ -76,7 +77,7 @@ def uncited_diagrams_warning(count: int) -> str | None:
     return f"Saved without {count} diagrams: they have no quotes from your materials."
 
 ChunkKind = Literal["heading", "paragraph", "list", "quote", "table", "code"]
-Chip = CitePart | PagePart
+Chip = CitePart | PagePart | FrameCitation
 
 
 class AnalysisRefused(KnowledgeError):
@@ -267,12 +268,31 @@ def paragraphs(parts: Sequence[Part], time_of: TimeOf | None = None) -> list[Chu
             out.append(chunk)
         stream.clear()
 
+    def add_chip(chip: Chip) -> None:
+        stream.append(f"{_SLOT_OPEN}{len(chips)}{_SLOT_CLOSE}")
+        chips.append(chip)
+
+    def add_text(text: str) -> None:
+        stream.append(text.replace(_SLOT_OPEN, "").replace(_SLOT_CLOSE, ""))
+
     for part in parts:
         if isinstance(part, TextPart):
-            stream.append(part.text.replace(_SLOT_OPEN, "").replace(_SLOT_CLOSE, ""))
+            start = 0
+            for frame in part.frame_citations:
+                end = frame.offset + len(frame.markdown)
+                if (not frame.markdown or frame.offset < start
+                        or part.text[frame.offset:end] != frame.markdown):
+                    continue
+                add_text(part.text[start:frame.offset])
+                add_chip(frame)
+                start = end
+            add_text(part.text[start:])
+        elif isinstance(part, WebCitePart):
+            add_text(" " + md.link(part.title or part.url, part.url))
+        elif isinstance(part, CitePart) and part.quote_status == "out_of_focus":
+            add_text("[Source outside Focus]")
         elif isinstance(part, CitePart | PagePart):
-            stream.append(f"{_SLOT_OPEN}{len(chips)}{_SLOT_CLOSE}")
-            chips.append(part)
+            add_chip(part)
         elif isinstance(part, ConnectionPart):
             flush()
             chips = []
@@ -409,6 +429,10 @@ class AnalysisWriter:
     def _chip_link(self, chip: Chip, cites: list[Cite]) -> str | None:
         if isinstance(chip, PagePart):
             return self._page_link(chip)
+        if isinstance(chip, FrameCitation):
+            if self.kb.material_repo.get(chip.material_id) is not None:
+                self.cited.setdefault(chip.material_id, None)
+            return chip.markdown
         checked = self._checked(chip.material_id, chip.seg, chip.quote)
         if checked is not None and checked not in cites:
             cites.append(checked)
@@ -547,37 +571,48 @@ class AnalysisWriter:
         kind: BlockKind = "connection" if len(cites) >= 2 else "explanation"
         return Block.create(new_id("c"), kind, body, cites=tuple(cites) if kind == "connection" else ())
 
+    def chunks(self, parts: Sequence[Part]) -> list[Chunk | ConnectionPart]:
+        return paragraphs(parts, self._time)
+
     def blocks(self, sections: Sequence[Section]) -> list[PagePiece]:
         out: list[PagePiece] = []
         for section in sections:
-            body: list[PagePiece] = []
-            for item in paragraphs(section.parts, self._time):
-                built = (self._connection_block(item) if isinstance(item, ConnectionPart)
-                         else self._chunk_block(item))
-                if built is not None:
-                    body.append(built)
-            if not any(isinstance(piece, Block) for piece in body):
-                continue
-            question = clean_title(section.question)
-            if question:
-                _refuse_instructions(question)
-                out.append(Heading(2, question))
-            out.extend(body)
+            out.extend(self.section_blocks(section.question, self.chunks(section.parts)))
         return out
+
+    def section_blocks(self, question_text: str, items: Sequence[Chunk | ConnectionPart]) -> list[PagePiece]:
+        body: list[PagePiece] = []
+        for item in items:
+            built = (self._connection_block(item) if isinstance(item, ConnectionPart)
+                     else self._chunk_block(item))
+            if built is not None:
+                body.append(built)
+        if not any(isinstance(piece, Block) for piece in body):
+            return []
+        question = clean_title(question_text)
+        if question:
+            _refuse_instructions(question)
+            body.insert(0, Heading(2, question))
+        return body
 
     # -- the page ----------------------------------------------------------------------
 
     def save(self, titles: Sequence[str], sections: Sequence[Section], chat_id: str) -> PageRecord:
-        parts = self.blocks(sections)
+        return self.save_blocks(titles, self.blocks(sections), chat_id)
+
+    def save_blocks(self, titles: Sequence[str], parts: Sequence[PagePiece], chat_id: str,
+                    *, page_id: str | None = None, destination: str | None = None) -> PageRecord:
         if not any(isinstance(part, Block) for part in parts):
             raise AnalysisRefused(ONLY_UNCITED_DIAGRAMS if self.left_out_diagrams else NOTHING_TO_SAVE)
         sources = tuple(self.cited)
+        if destination is not None and page_id is not None:
+            return append_answer(self.kb, destination, page_id, parts, sources)
         folders: dict[str, None] = {}
         for material_id in sources:
             material = self.kb.material_repo.get(material_id)
             if material is not None:
                 folders.setdefault(material.folder_id, None)
-        base = PageMeta(skaz_id=new_id("pg"), kind="analysis", title="", language=self.language,
+        base = PageMeta(skaz_id=page_id or new_id("pg"), kind="analysis", title="", language=self.language,
                         folders=tuple(folders), sources=sources, extra={"skaz_chat": chat_id})
         candidates = _title_candidates(titles)
         taken: list[str] = []

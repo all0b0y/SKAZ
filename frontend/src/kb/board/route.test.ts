@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { memoryStorage } from './live';
-import {
-  applyLook, canvasHash, frameHash, parseBoardRoute, patternHash, screenHash, SCREEN_SIZES, type BoardLook,
-} from './route';
+import { applyLook, canvasHash, frameHash, parseBoardRoute, patternHash, screenHash, SCREEN_SIZES } from './route';
+import type { BoardLook } from './route';
 
 const LOOK: BoardLook = { theme: 'dark', size: 'l', base: 'sand', accent: 'plum', density: 'compact' };
 
@@ -47,7 +46,7 @@ describe('board routes (layers 3–4)', () => {
   it('puts the look on <html> the way ThemeSync does', () => {
     const html = document.createElement('html');
     applyLook(html, LOOK);
-    expect({ ...html.dataset }).toEqual({ kbUi: '', theme: 'dark', textSize: 'l', base: 'sand', accent: 'plum', density: 'compact' });
+    expect(Object.fromEntries(Object.entries(html.dataset))).toEqual({ kbUi: '', theme: 'dark', textSize: 'l', base: 'sand', accent: 'plum', density: 'compact' });
   });
 });
 

@@ -3,12 +3,21 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .schemas_agents import KbEngineId
 
 KbWebSearchStatus = Literal["pending", "allowed", "denied", "cancelled"]
 KbWebExecution = Literal["running", "done", "error", "stopped", "unknown"]
+
+
+class KbWebCitePart(BaseModel):
+    type: Literal["web_cite"]
+    id: str
+    title: str
+    url: str
+    text: str
+    fetched_at: str
 
 
 class KbWebLink(BaseModel):
@@ -31,6 +40,9 @@ class KbRulesInForce(BaseModel):
     origin: Literal["settings", "chat"]
     #: «Search everywhere once» lifted «only these sites» for this search.
     everywhere_once: bool
+    only_empty: bool = Field(default=False, exclude_if=lambda value: not value)
+    web_off: bool = Field(default=False, exclude_if=lambda value: not value)
+    time_window: Literal["any", "1y", "5y"] = Field(default="any", exclude_if=lambda v: v == "any")
 
 
 class KbHiddenSite(BaseModel):
@@ -73,6 +85,9 @@ class KbWebSearchPart(BaseModel):
     execution_error: str | None = None
     #: Native provider call identity for message-local tool/card matching; absent for SKAZ tools/legacy.
     call_id: str | None = None
+    #: SKAZ sends the terms directly to the displayed website through its background browser.
+    browser: bool = Field(default=False, exclude_if=lambda value: not value)
+    science: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class KbWebSearchDecide(BaseModel):

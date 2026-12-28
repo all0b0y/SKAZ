@@ -7,7 +7,7 @@ installs with `install.sh` (the one-line Terminal installer) or the `.dmg`.
 ## One command
 
 ```bash
-SKAZ_SIGN_IDENTITY=<SHA-1 of the «SKAZ» certificate> npm run dist:mac
+SKAZ_SIGN_IDENTITY=9aaf0dac082309848f22aebfdbc43efcba45b13e npm run dist:mac
 ```
 
 Without `SKAZ_SIGN_IDENTITY` the app is signed ad hoc (see [Signing](#signing)).
@@ -20,21 +20,28 @@ Result:
   installs `SKAZ.app` into `/Applications`. It is unsigned (no Developer ID
   Installer certificate here), so Gatekeeper warns on other Macs.
 
-`dist:mac` chains five steps, each runnable on its own:
+`dist:mac` runs the following six steps.
 
 | Step | Command | Produces |
 |---|---|---|
 | 1. Icon | `npm run icon` | `build/icon.icon`, `build/icon.icns`, `icon/icon.png` |
 | 2. Media tools | `npm run build:media` | `backend/.runtime/media-tools/` |
 | 3. Backend | `npm run build:backend` | `backend/dist/skaz-backend/` |
-| 4. Renderer/main/preload | `npm run build` | `dist/` |
-| 5. Bundle + DMG + PKG | `electron-builder --mac --config electron-builder.yml` | `release/*.dmg`, `release/*.pkg` |
+| 4. Agent runtime | `npm run build:bb` | `.runtime/bb/` (locked bb packages and local authorization database template) |
+| 5. Renderer/main/preload | `npm run build` | `dist/` |
+| 6. Bundle + DMG + PKG | `electron-builder --mac --config electron-builder.yml` | `release/*.dmg`, `release/*.pkg` |
 
 Prerequisites: `npm install`, a populated `backend/.venv` with the Local Whisper
 runtime (`uv sync --project backend --extra local-asr`) and `pyinstaller` installed
 into it (`uv pip install --python backend/.venv/bin/python pyinstaller`), and
 Xcode 26 or newer for the icon step (Icon Composer's `ictool`, and `actool`, which
 electron-builder runs to compile the icon).
+
+On a fresh macOS checkout, run `npm run build:bb` before starting
+`npm run dev` or running the desktop smoke tests. Repeat this step when the
+runtime lockfile or the policy seed changes. Packaged SKAZ includes these
+files in `Contents/Resources/bb-runtime/` and creates its private runtime
+database on first use.
 
 ## Why the backend is frozen
 
@@ -50,18 +57,23 @@ An installed `.app` has no repository and no `uv`. `BackendManager.resolveSpawn`
 script as `__main__`, which breaks the relative imports inside
 `skaz/__main__.py`. The entry point imports the package properly instead.
 
+`build:backend` ends with `skaz-backend --help`. It imports the whole application, so a
+module PyInstaller missed fails the build instead of the installed app. Modules loaded
+by compiled code are invisible to PyInstaller and belong in `hiddenimports`.
+
 The spec **includes** the Local Whisper runtime (`faster-whisper`, `ctranslate2`,
 `onnxruntime`, `av`, `tokenizers`, `huggingface-hub`) when the backend venv has the
 `local-asr` extra; see [Local ASR runtime](#local-asr-runtime) below.
 
 ## The icon
 
-The tree is drawn in code: `frontend/src/brand/treeGeometry.ts` holds the crown,
-trunk and pixel roots, and the app reuses the same geometry. `scripts/make-icon.mts`
-writes it as an Icon Composer document, `build/icon.icon`, with a teal Default
-appearance and a graphite Dark one; macOS 26 also derives Clear and Tinted from its
-layers and picks the variant from System Settings → Appearance → Icon & widget
-style. electron-builder compiles the document into `Assets.car`.
+The mark is drawn in code: `frontend/src/brand/pondGeometry.ts` holds the character looking
+out of the pond, its eyes, the butterfly on its head and the cells of water;
+`frontend/src/brand/appIcon.ts` adds the colours. `scripts/make-icon.mts` writes them as an
+Icon Composer document, `build/icon.icon`, with a day (Default) and a night (Dark)
+appearance; macOS 26 also derives Clear and Tinted from its layers and picks the variant
+from System Settings → Appearance → Icon & widget style. electron-builder compiles the
+document into `Assets.car`.
 
 The script also renders the Default appearance with Icon Composer's `ictool` on
 Apple's grid (an 824pt plate in a 1024pt canvas): every size goes into
@@ -70,7 +82,9 @@ for the README and the Dock during development. Pass `--previews <dir>` to rende
 all appearances for review.
 
 Re-run `npm run icon` after changing the geometry or colours; `build/icon.icon` and
-`build/icon.icns` are generated, not hand-maintained.
+`build/icon.icns` are generated, not hand-maintained. The tray icon is the same character
+without the butterfly, redrawn on whole points so it stays sharp at 18 pt: `npm run icon:tray`
+writes it into `electron/trayIcons.ts`.
 
 ## One app, one icon
 

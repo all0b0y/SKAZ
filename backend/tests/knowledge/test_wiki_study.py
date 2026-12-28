@@ -128,3 +128,61 @@ async def test_open_answers_are_checked_by_the_default_agent_with_its_last_model
                     if q["id"] == open_question["id"])["response"]
     assert response["verdict"] == "right" and response["checked_by"] == "Codex · Deep"
     assert (response["status"], response["score"]) == ("got", 1.0)
+
+async def test_opening_a_test_never_waits_for_the_agent_to_list_its_models(
+    world: Any, kb_client: httpx.AsyncClient, monkeypatch: Any  # noqa: F811
+) -> None:
+    runtime, library, _ref = world
+    registry = runtime.kb_chats.registry
+    engine = registry.default()
+    LastChoice(registry.settings).remember(engine, "gone-model", "high")
+    page_id = await _saved_test(runtime, library)
+
+    checks: list[Any] = []
+
+    async def slow_check(*args: Any, **_kwargs: Any) -> Any:
+        checks.append(args)
+        raise RuntimeError("a cold agent check")
+
+    monkeypatch.setattr(registry, "known_view", slow_check)
+    monkeypatch.setattr(registry, "view", slow_check)
+
+    started = (await _open(kb_client, page_id))["study"]
+
+    assert checks == []
+
+    block = runtime.kb_study.store.block(started["id"])
+    assert block is not None
+    assert block.payload["agent"] == {"engine": engine, "model": "gone-model", "effort": "high"}
+
+
+async def test_the_judge_drops_a_fixed_model_the_agent_no_longer_lists(
+    world: Any, kb_client: httpx.AsyncClient  # noqa: F811
+) -> None:
+    runtime, library, _ref = world
+    turns: list[AgentTurn] = []
+
+    def judge(turn: AgentTurn) -> Any:
+        turns.append(turn)
+        return text('{"ideas": [{"text": "Энтропия — мера беспорядка.", "source": 1, '
+                    '"quote": "мера беспорядка системы"}], "points": [{"idea": 1, "status": "covered", '
+                    '"yours": "", "why": "", "basis": "agent", "source": 0, "quote": ""}], '
+                    '"model_answer": [], "also_right": [], "comment": "Да."}')
+
+    models = (ModelOption("fast", "Fast", ("low", "high"), "low"),)
+    engines: dict[str, Any] = {engine: FakeEngine(engine, script=judge, models=models)
+                               for engine in ("codex", "claude_code", "hermes", "opencode")}
+    registry = EngineRegistry(engines, runtime.kb.settings, cache_s=0.0)  # type: ignore[arg-type]
+    runtime.kb_agents.registry = registry
+    LastChoice(runtime.kb.settings).remember("codex", "retired", "xhigh")
+    page_id = await _saved_test(runtime, library)
+
+    block = (await _open(kb_client, page_id))["study"]
+    open_question = next(q for q in block["questions"] if q["type"] == "open")
+    checking = await kb_client.post(f"/kb/study/{block['id']}/check-open",
+                                    json={"item_id": open_question["id"], "text": "Энтропия растёт."})
+    assert checking.status_code == 200, checking.text
+    await runtime.kb_study.settle()
+
+    (turn,) = turns
+    assert (turn.model, turn.effort) == (None, None)

@@ -8,7 +8,7 @@ import { KbClient } from '../api/client';
 
 /** A capture engine with no sound hardware: it reports what the store asked and lets tests speak. */
 function fakeEngine() {
-  const calls: string[] = [];
+  const calls: Array<string> = [];
   let callbacks: CaptureCallbacks | null = null;
   let started: CaptureStart | null = null;
   let elapsed = 0;
@@ -24,7 +24,7 @@ function fakeEngine() {
     elapsedMs: () => elapsed,
     pending: () => ({ pending: saved ? 0 : 3, failed: saved ? 0 : 1 }),
     incomplete: () => incomplete,
-    retry: vi.fn(async () => { calls.push('retry'); if (retrySaves) saved = true; return saved; }),
+    retry: vi.fn(async () => { calls.push('retry'); if (retrySaves) { saved = true; } return saved; }),
     lostMs: () => lost,
   };
   return {
@@ -64,19 +64,20 @@ describe('Capsule level bars', () => {
 });
 
 describe('Recording store over /kb/recordings and the existing capture pipeline', () => {
-  it('Record: material + session, a new chat about it, the live panel, then capture on that session', async () => {
+  it('Record: material + session, capture on that session, then the live panel', async () => {
     const { store, ui, eng, routes, fake } = setup();
     await store.getState().loadOptions();
     expect(store.getState().options).toMatchObject({ folderId: 'phys', mode: 'translation', target: 'ru' });
     await store.getState().start();
     const s = store.getState();
     expect(s.phase).toBe('recording');
-    expect(routes()).toEqual(expect.arrayContaining(['POST /kb/recordings', 'POST /kb/chats']));
+    expect(routes()).toContain('POST /kb/recordings');
+    expect(routes()).not.toContain('POST /kb/chats');
     expect(fake.calls.find((c) => c.path === '/kb/recordings')?.body).toEqual({ folder_id: 'phys' });
     expect(eng.started?.sessionId).toBe(s.sessionId);
     expect(ui.getState().right).toEqual({ kind: 'live', materialId: s.materialId });
     expect(s.view).toBe('translation');
-    await vi.waitFor(() => expect(store.getState().chatId).toMatch(/^c\d+$/));
+    expect(store.getState().chatId).toBeNull();
     expect(fake.bridge.reportCaptureState).toHaveBeenLastCalledWith({ recorderState: 'recording', pending: 0, failed: 0 });
   });
 
@@ -119,7 +120,7 @@ describe('Recording store over /kb/recordings and the existing capture pipeline'
     await store.getState().continueAfterFailure();
     expect(store.getState().phase).toBe('recording');
     expect(store.getState().failure).toBeNull();
-    expect(eng.started?.sampleRate).toBe(48000);
+    expect(eng.started?.sampleRate).toBe(48_000);
   });
 
   it('a stopped recording continues into the same material, session and sample clock (after a restart too)', async () => {
@@ -135,7 +136,7 @@ describe('Recording store over /kb/recordings and the existing capture pipeline'
     expect(after.getState()).toMatchObject({ phase: 'recording', materialId, sessionId, failure: null, startError: null });
     expect(routes()).toContain(`POST /kb/recordings/${materialId}/resume`);
     expect(routes()).toContain(`GET /sessions/${sessionId}/live`);
-    expect(eng.started).toMatchObject({ sessionId, sampleRate: 48000 });
+    expect(eng.started).toMatchObject({ sessionId, sampleRate: 48_000 });
     expect(ui.getState().right).toEqual({ kind: 'live', materialId });
   });
 
@@ -205,14 +206,14 @@ describe('Recording store over /kb/recordings and the existing capture pipeline'
       let most = 0;
       const slowLive = {
         ...fake.bridge,
-        request: async (req: Parameters<typeof fake.bridge.request>[0]) => {
-          if (!/^\/kb\/recordings\/[^/]+\/live$/.test(req.path)) return fake.bridge.request(req);
+        request: async <T = unknown>(req: Parameters<typeof fake.bridge.request>[0]) => {
+          if (!/^\/kb\/recordings\/[^/]+\/live$/.test(req.path)) { return fake.bridge.request<T>(req); }
           inFlight += 1;
           most = Math.max(most, inFlight);
-          await new Promise((resolve) => setTimeout(resolve, 4000)); // a backend busy with a scan
-          try { return await fake.bridge.request(req); } finally { inFlight -= 1; }
+          await new Promise((resolve) => { setTimeout(resolve, 4000); }); // a backend busy with a scan
+          try { return await fake.bridge.request<T>(req); } finally { inFlight -= 1; }
         },
-      } as typeof fake.bridge;
+      };
       const eng = fakeEngine();
       const store = createRecordingStore({
         client: new KbClient(slowLive), bridge: slowLive, ui: createUiStore(), capture: () => eng.engine,
@@ -225,7 +226,7 @@ describe('Recording store over /kb/recordings and the existing capture pipeline'
       await vi.advanceTimersByTimeAsync(20_000);
       const reads = fake.calls.filter((c) => c.path === `/kb/recordings/${id}/live`);
       expect(most).toBe(1); // the next poll starts 1.5 s after the previous one answered
-      expect(reads.length).toBeLessThanOrEqual(Math.ceil(20_000 / 5_500) + 1); // not one per 1.5 s
+      expect(reads.length).toBeLessThanOrEqual(Math.ceil(20_000 / 5500) + 1); // not one per 1.5 s
       // The first poll asks for no fragments; each next one for those after the last answer's after_seg.
       expect(reads[0]!.query).toBeUndefined();
       expect(reads[1]!.query).toEqual({ since_seg: 1 });
@@ -241,11 +242,13 @@ describe('Recording store over /kb/recordings and the existing capture pipeline'
   });
 
   it('a failed start says why and leaves nothing recording', async () => {
-    const { store, eng } = setup();
-    vi.mocked(eng.engine.start).mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }));
+    const { store, eng, routes, ui } = setup();
+    eng.engine.prepare = vi.fn().mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }));
     await store.getState().start();
     expect(store.getState().phase).toBe('idle');
     expect(store.getState().startError).toMatch(/Microphone access was denied/);
+    expect(routes()).not.toContain('POST /kb/recordings');
+    expect(ui.getState().right).toBeNull();
   });
 
   it('quit barrier: stops a running recording and answers whether its audio is saved', async () => {
@@ -291,7 +294,7 @@ describe('Recording store over /kb/recordings and the existing capture pipeline'
 
   it('each refusal says what didn’t happen: start, resume, continue', async () => {
     const { store, eng } = setup();
-    vi.mocked(eng.engine.start).mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }));
+    eng.engine.prepare = vi.fn().mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }));
     await store.getState().start();
     expect(store.getState().startErrorWhen).toBe('start');
     await store.getState().start();

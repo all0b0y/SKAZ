@@ -12,17 +12,22 @@ when that name is free.
 from __future__ import annotations
 
 import re
+import sqlite3
 from dataclasses import replace
 
 from ..errors import KnowledgeError, NameRejected, NameTaken, NotFound
 from ..index import indexer
 from ..index.scanner import ScannedMaterial
 from ..ingest.pages import SourceRef
+from ..library.changes import FileChange
 from ..library.library import Library, MaterialFiles
 from ..markdown.page import Block, PageDocument, Part, RawText
 from ..service import KnowledgeService
+from ..sources.material_info import material_note_ids
+from .graph import GraphIndex
 from .nav import refresh_concept_nav
-from .pages_io import forget_page, reindex, rewrite
+from .page_ops import rename_page
+from .pages_io import PageChanging, reindex, rewrite
 
 _SOURCE_LINK = re.compile(r"\[\[(Materials/[^\]|#\n]*)#\^seg-(\d+)\|[^\]\n]*\]\]")
 _MATERIAL_LINK = re.compile(r"\[\[(Materials/[^\]|#\n]*)\|([^\]\n]*)\]\]")
@@ -96,7 +101,8 @@ def _pages_of(kb: KnowledgeService, material_id: str) -> list[str]:
 
 
 def move_material(
-    kb: KnowledgeService, material_id: str, *, title: str | None, folder_id: str | None
+    kb: KnowledgeService, material_id: str, *, title: str | None, folder_id: str | None,
+    expected_title: str | None = None, expected_folder_id: str | None = None,
 ) -> list[str]:
     """Rename/move; returns the journal (plain words) of what could not follow."""
     record = kb.material_repo.get(material_id)
@@ -107,52 +113,111 @@ def move_material(
     library = kb.require()
     old_files = library.read_material(material_id, hint=record.rel_dir)
     old_target = library.relative(old_files.source_path).removesuffix(".md")
-    files = library.move_material(material_id, title=title, folder_id=folder_id, hint=record.rel_dir)
-    indexer.put_material(
-        kb.db, ScannedMaterial(files, library.relative(files.directory), library.relative(files.source_path))
-    )
-    new_target = library.relative(files.source_path).removesuffix(".md")
-    journal: list[str] = []
-    if new_target == old_target and files.folder_id == old_files.folder_id:
-        return journal
-    ref = source_ref(library, files)
-    folder_changed = files.folder_id != old_files.folder_id
-    for page_id in _pages_of(kb, material_id):
-        page = kb.page_repo.get(page_id)
-        if page is None:
-            continue
-        path = library.root / page.rel_path
-
-        def build(document: PageDocument) -> PageDocument:
-            updated = relink_document(document, ref, old_target)
-            if updated.meta.kind == "concept" and folder_changed:
-                updated = refresh_concept_nav(kb, updated)
-            elif updated.meta.kind == "note" and folder_changed and updated.meta.sources == (material_id,):
-                updated = replace(updated, meta=replace(updated.meta, folders=(files.folder_id,)))
-            return updated
+    if ((expected_title is not None and expected_title != old_files.title)
+            or (expected_folder_id is not None and expected_folder_id != old_files.folder_id)):
+        raise PageChanging("This material changed. Refresh the list and try again.")
+    change = FileChange(library, kb.db)
+    with change.protect():
+        files = library.move_material(material_id, title=title, folder_id=folder_id, hint=record.rel_dir,
+                                      before=change.before_move)
+        if not change.prepared:
+            return retry_links(kb, material_id)
+        with change.transaction(), kb.db.write() as conn:
+            # A new path changes the file stamp. Only carry the date across the
+            # intentional move of an otherwise unchanged source.
+            saved = conn.execute(
+                """SELECT p.* FROM material_publications p JOIN material_access a ON a.id=p.material_id
+                   WHERE a.id=? AND a.stamp=?""", (material_id, old_files.stamp),
+            ).fetchone()
+            indexer.put_material(kb.db, ScannedMaterial(
+                files, library.relative(files.directory), library.relative(files.source_path)
+            ))
+            if saved and saved["origin"] != "user":
+                columns = ",".join(saved.keys())
+                params = ",".join("?" * len(saved))
+                conn.execute(f"INSERT OR REPLACE INTO material_publications({columns}) VALUES({params})",
+                             tuple(saved))
+                if saved["year"] is not None and not saved["guess"]:
+                    conn.execute("DELETE FROM publication_pending WHERE id=?", (material_id,))
+            conn.executemany(
+                "INSERT OR REPLACE INTO material_relinks VALUES(?,?,?,?,?)",
+                [(library.library_id, material_id, pid, old_target, files.folder_id != old_files.folder_id)
+                 for pid in _pages_of(kb, material_id)],
+            )
+    journal = retry_links(kb, material_id)
+    if not saved:
+        from ..freshness.intake import backfill_local
 
         try:
-            rewrite(library, path, build)
-            reindex(kb, library, path)
-        except (KnowledgeError, OSError, UnicodeDecodeError, ValueError):
-            journal.append(f"“{page.title}” could not be updated; its links are rebuilt on the next change.")
-    if title is not None or files.title != old_files.title:  # typed, or numbered on a move (QA B1)
-        journal.extend(_rename_note(kb, library, material_id, files.title))
+            backfill_local(kb, mid=material_id)
+        except sqlite3.Error:
+            journal.append("The publication date will be rechecked during the next library scan.")
+    if title is not None or files.title != old_files.title:
+        try:
+            journal.extend(_rename_note(kb, library, material_id, files.title))
+        except (KnowledgeError, OSError, sqlite3.Error, ValueError):
+            journal.append("The source was moved. Its Notes page could not be renamed.")
+    return journal
+
+
+def _retry_page(
+    kb: KnowledgeService, library: Library, row: sqlite3.Row, ref: SourceRef,
+) -> None:
+    path = library.root / row["rel_path"]
+
+    def build(document: PageDocument) -> PageDocument:
+        if document.meta.skaz_id != row["page_id"]:
+            raise PageChanging("A different page is now at this location.")
+        updated = relink_document(document, ref, row["old_target"])
+        if updated.meta.kind == "concept" and row["folder_changed"]:
+            updated = refresh_concept_nav(kb, updated)
+        elif (updated.meta.kind == "note" and row["folder_changed"]
+              and updated.meta.sources == (ref.material_id,)):
+            updated = replace(updated, meta=replace(updated.meta, folders=(row["folder_id"],)))
+        return updated
+
+    rewrite(library, path, build)
+    with kb.db.transaction() as conn:
+        reindex(kb, library, path)
+        conn.execute("""DELETE FROM material_relinks
+            WHERE library_id=? AND material_id=? AND page_id=? AND old_target=?""",
+            (library.library_id, ref.material_id, row["page_id"], row["old_target"]))
+
+
+def retry_links(kb: KnowledgeService, mid: str | None = None, *, pid: str | None = None) -> list[str]:
+    """Resolve deferred links against the current page by ID, never a stale file snapshot."""
+    library = kb.require()
+    with kb.db.read() as conn:
+        rows = conn.execute(
+            """SELECT r.*,m.rel_dir,m.folder_id,p.rel_path,p.title FROM material_relinks r
+               LEFT JOIN materials m ON m.id=r.material_id LEFT JOIN pages p ON p.id=r.page_id
+               WHERE r.library_id=? AND (? IS NULL OR r.material_id=?) AND (? IS NULL OR r.page_id=?)
+               ORDER BY r.material_id,r.page_id""", (library.library_id, mid, mid, pid, pid),
+        ).fetchall()
+    journal: list[str] = []
+    ref: SourceRef | None = None
+    for row in rows:
+        material_id = row["material_id"]
+        if not row["rel_path"] or not row["rel_dir"]:
+            journal.append("A linked page or material is unavailable. Rescan when it returns.")
+            continue
+        try:
+            if ref is None or ref.material_id != material_id:
+                ref = source_ref(library, library.read_material(material_id, hint=row["rel_dir"]))
+            _retry_page(kb, library, row, ref)
+        except (KnowledgeError, OSError, sqlite3.Error, ValueError):
+            journal.append(f"“{row['title']}” is unavailable. Open it or rescan to retry its links.")
     return journal
 
 
 def _rename_note(kb: KnowledgeService, library: Library, material_id: str, title: str) -> list[str]:
-    note = next((page for page in kb.pages(kind="note") if page.sources == (material_id,)), None)
+    note_ids = material_note_ids(kb.db, material_id)
+    note = next((page for page in kb.pages(kind="note")
+                 if page.id in note_ids and page.sources == (material_id,)), None)
     if note is None or note.title == title:
         return []
-    path = library.root / note.rel_path
     try:
-        target = library.rename_page(path, title)
-    except (NameTaken, NameRejected, OSError):
+        rename_page(kb, GraphIndex(kb.db), note.id, title)
+    except (NameTaken, NameRejected, OSError, PageChanging):
         return [f"The Notes page keeps its name “{note.title}”: “{title}” is taken in the wiki."]
-    forget_page(kb.db, note.id)
-    try:
-        rewrite(library, target, lambda document: replace(document, meta=replace(document.meta, title=title)))
-    finally:
-        reindex(kb, library, target)
     return []

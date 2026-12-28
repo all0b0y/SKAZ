@@ -6,12 +6,15 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..ingest.settings import MAX_BUDGET_CHARACTERS, MIN_BUDGET_CHARACTERS
+from ..markdown.page import BlockKind
+from .schemas import KbCitation
 
 KbJobState = Literal["queued", "running", "done", "failed", "cancelled", "interrupted", "paused"]
 KbJobStep = Literal["reading", "checking_recognition", "writing_notes", "concepts", "saving", "done",
-                    "checking_discrepancies", "finding_connections", "rechecking", "writing_overview",
-                    "exporting"]
-KbJobKind = Literal["ingest", "refresh", "recheck", "connections", "folder_overview", "corrections", "export"]
+                    "checking_statements", "checking_discrepancies", "finding_connections", "rechecking",
+                    "writing_overview", "exporting"]
+KbJobKind = Literal["ingest", "refresh", "recheck", "connections", "folder_overview", "corrections",
+                    "export", "deck"]
 KbEngineId = Literal["codex", "claude_code", "hermes", "opencode"]
 
 
@@ -34,6 +37,12 @@ class KbJobProgress(BaseModel):
     concepts_updated: int
     #: Notes sections written so far, counted while the answer streams (C1-f).
     notes_sections: int = 0
+    #: Statements compared with their source for meaning, and those it doesn't support (left out).
+    statements_checked: int = 0
+    statements_unsupported: int = 0
+    #: Concepts without a page: details added to a broader concept, and names the material doesn't explain.
+    concepts_joined: int = 0
+    concepts_not_explained: int = 0
 
 
 class KbWikiProcessingProfile(BaseModel):
@@ -74,6 +83,24 @@ class KbWikiExecution(BaseModel):
     budget_characters: int | None = None
 
 
+class KbEnginePause(BaseModel):
+    engine: KbEngineId
+    #: ISO 8601 UTC; null when the provider did not report a reset (manual Continue only).
+    retry_at: str | None
+
+
+class KbPartialWikiBlock(BaseModel):
+    id: str
+    kind: BlockKind
+    section: str | None
+    text: str
+    citations: list[KbCitation]
+
+
+class KbPartialWiki(BaseModel):
+    blocks: list[KbPartialWikiBlock]
+
+
 class KbJob(BaseModel):
     id: str
     kind: KbJobKind
@@ -87,7 +114,7 @@ class KbJob(BaseModel):
     #: ``AGENT_UNAVAILABLE``: the agent can't work until it is fixed in Settings → Accounts & keys
     #: (signed out, outdated, none connected); a retry alone won't help. ``BUDGET_REACHED``: the job
     #: is ``paused`` at the material's wiki budget; Continue is ``POST /kb/materials/{id}/ingest``.
-    #: ``null`` otherwise.
+    #: ``CONTEXT_LIMIT``: the model's context window was exceeded, not a usage quota.
     error_code: str | None
     #: Failed, cancelled or interrupted: "Retry" starts a new job (``POST /kb/materials/{id}/ingest``).
     can_retry: bool
@@ -98,6 +125,10 @@ class KbJob(BaseModel):
     updated_at: str
     #: When the current step began, while the job runs (the live "3:20" on the material, C1-f).
     step_started_at: str | None = None
+    #: Engine quota pause, including queued jobs held behind it. Null for a material budget pause.
+    engine_pause: KbEnginePause | None = None
+    #: Verified but unpublished blocks of a context-limited run; null if nothing can be shown.
+    partial_wiki: KbPartialWiki | None
 
 
 class KbWikiChoice(BaseModel):
@@ -106,6 +137,8 @@ class KbWikiChoice(BaseModel):
 
 
 class KbWikiSettings(BaseModel):
+    #: WR6: Notes are written only on request unless the user opts in.
+    write_notes_automatically: bool = False
     wiki_language: str
     #: False while ``wiki_language`` is the built-in default (onboarding hasn't asked yet).
     wiki_language_chosen: bool
@@ -129,6 +162,7 @@ class KbWikiSettings(BaseModel):
 class KbWikiSettingsUpdate(BaseModel):
     """Only the fields present are changed; ``wiki_engine: null`` returns to the default agent."""
 
+    write_notes_automatically: bool | None = None
     model_config = ConfigDict(extra="forbid")
     wiki_language: str | None = Field(default=None, min_length=2, max_length=35)
     wiki_engine: KbEngineId | None = None

@@ -1,0 +1,9 @@
+/* Also mounted outside Materials when the import dialog is opened globally. */
+.ai-formats { font-size: 12px; color: var(--kb-muted-strong); line-height: 1.5; }
+.ai-formats summary { cursor: pointer; }
+.ai-formats div { margin-top: 5px; }
+.ai-formats + button { flex: none; }
+.ai-t [data-act=ai-wiki-row] { display: inline-block; margin-left: 4px; }
+.ai-opts .switch[aria-checked=mixed]::after { transform: translateX(50%); }
+.m50b__o .m50b__a { grid-column: 3 / -1; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.m50b__o[data-stage=failed] small, .m50b__o[data-stage=rejected] small { color: var(--kb-text); white-space: normal; overflow-wrap: anywhere; }

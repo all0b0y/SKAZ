@@ -14,29 +14,31 @@ export interface SourceEntry {
   /** False once the material is gone (every citation of it says so). */
   available: boolean;
   /** Distinct quotes of this document in the whole answer/page, in order. */
-  quotes: KbCitation[];
+  quotes: Array<KbCitation>;
 }
 
 export interface SourceIndex {
-  list: SourceEntry[];
+  list: Array<SourceEntry>;
   byKey: Map<string, SourceEntry>;
 }
 
 /** One number of a claim: the document and only the quotes this claim cites. */
 export interface ClaimSource {
   entry: SourceEntry;
-  quotes: KbCitation[];
+  quotes: Array<KbCitation>;
 }
 
 export const quoteKey = (c: KbCitation): string => `${c.material_id}\u0000${c.seg}\u0000${c.quote ?? ''}`;
 
 /** Distinct citations in order (same material + fragment + quote shown once). */
-export function distinct(citations: Iterable<KbCitation>): KbCitation[] {
+export function distinct(citations: Iterable<KbCitation>): Array<KbCitation> {
   const seen = new Set<string>();
-  const out: KbCitation[] = [];
+  const out: Array<KbCitation> = [];
   for (const c of citations) {
     const key = quoteKey(c);
-    if (seen.has(key)) continue;
+    if (seen.has(key)) {
+      continue;
+    }
     seen.add(key);
     out.push(c);
   }
@@ -44,7 +46,7 @@ export function distinct(citations: Iterable<KbCitation>): KbCitation[] {
 }
 
 export function indexSources(citations: Iterable<KbCitation>): SourceIndex {
-  const list: SourceEntry[] = [];
+  const list: Array<SourceEntry> = [];
   const byKey = new Map<string, SourceEntry>();
   for (const c of distinct(citations)) {
     let entry = byKey.get(c.material_id);
@@ -56,7 +58,9 @@ export function indexSources(citations: Iterable<KbCitation>): SourceIndex {
       byKey.set(c.material_id, entry);
       list.push(entry);
     }
-    if (entry.title === 'Source' && c.material_title) entry.title = c.material_title;
+    if (entry.title === 'Source' && c.material_title) {
+      entry.title = c.material_title;
+    }
     entry.available = entry.available && c.available;
     entry.quotes.push(c);
   }
@@ -67,7 +71,7 @@ export function indexSources(citations: Iterable<KbCitation>): SourceIndex {
  * The numbers one claim shows: one per document, in the claim's order, its own quotes merged.
  * A document missing from `index` (no surrounding answer/page) is numbered after the known ones.
  */
-export function claimSources(citations: ReadonlyArray<KbCitation>, index: SourceIndex): ClaimSource[] {
+export function claimSources(citations: ReadonlyArray<KbCitation>, index: SourceIndex): Array<ClaimSource> {
   const own = indexSources(citations);
   let extra = index.list.length;
   return own.list.map((mine) => {

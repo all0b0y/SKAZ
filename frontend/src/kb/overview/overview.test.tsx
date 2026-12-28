@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { KbChat, KbMessage, KbStudyPart, KbWebSearchPart } from '../../api/kb/types.gen';
-import { chatMessage, type FakeWorld } from '../test/fakeKb';
+import { chatMessage } from '../test/fakeKb';
+import type { FakeWorld } from '../test/fakeKb';
 import { ago, chatWorld, deckPart } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 import { chatOverview, linksIn } from './model';
@@ -23,7 +24,7 @@ const search: KbWebSearchPart = {
 };
 const deck: KbStudyPart = deckPart('st-1', 'c40', 'a1', { title: 'Spaced repetition', save: { status: 'saved', path: 'x', page_id: 'p-d' } });
 
-function messages(): KbMessage[] {
+function messages(): Array<KbMessage> {
   return [
     chatMessage('u1', 1, 'user', ago(10), [{ type: 'text', text: 'How to keep a wiki trustworthy? See https://github.com/karpathy/notes.' }],
       { input: { text: 'How to keep a wiki trustworthy? See https://github.com/karpathy/notes.', mentions: [{ type: 'material', id: 'm2', title: 'Textbook: Information theory, ch. 2' }], quotes: [], attachments: [] } }),
@@ -66,6 +67,8 @@ describe('chat overview model', () => {
     expect(data.inMessagesHidden).toBe(2);
     const only = chatOverview(messages(), { ...active, never: [], only: ['arxiv.org'] });
     expect(only.inMessages.map((l) => l.site)).toEqual(['github.com']);
+    const empty = chatOverview([...messages(), extra], { never: [], only: [], only_empty: true });
+    expect(empty.inMessages.map((l) => l.by)).toEqual(['you']);
   });
 
   it('used: cited with counts and the first message; looked at; added by you', () => {
@@ -96,15 +99,16 @@ function world(): FakeWorld {
 }
 
 describe('Chat overview in the right panel (N8)', () => {
-  it('opens from the chat header with Links · Used · Created; Exclude from this chat goes to the chat’s sources', async () => {
+  it('[feature:chat.tabs] opens from the chat header with Links · Used · Created; Exclude from this chat goes to the chat’s sources', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: world() });
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Wiki trust overview/ }));
-    await user.click(await screen.findByRole('button', { name: 'Chat overview' }));
+    await user.click(within(screen.getByRole('region', { name: 'Chat' })).getByRole('button', { name: /More for/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Chat overview' }));
     const panel = await screen.findByRole('region', { name: 'Chat overview' });
     expect(panel).toHaveTextContent('Sources as in Settings');
     const tabs = within(panel).getAllByRole('tab').map((t) => t.textContent);
-    expect(tabs).toEqual(['Links4', 'Used4', 'Created3']);
+    expect(tabs).toEqual(['Linked4', 'Used sources4', 'Created here3']);
     const search = within(panel).getByRole('region', { name: 'From search «wiki trustworthiness staleness»' });
     expect(search).toHaveTextContent('Keeping a large wiki trustworthy· arxiv.org');
     expect(search).toHaveTextContent('used in answer');
@@ -131,19 +135,20 @@ describe('Chat overview in the right panel (N8)', () => {
     // Q1 n78 L-4: a tablist the keyboard can walk (arrows, Home/End), one tab in the Tab order.
     const created = within(panel).getByRole('tab', { name: /Created/ });
     expect(created).toHaveAttribute('tabindex', '0');
-    expect(within(panel).getByRole('tab', { name: /Links/ })).toHaveAttribute('tabindex', '-1');
-    expect(within(panel).getByRole('tab', { name: /Links/ })).not.toHaveAttribute('aria-controls');
+    expect(within(panel).getByRole('tab', { name: /Linked/ })).toHaveAttribute('tabindex', '-1');
+    expect(within(panel).getByRole('tab', { name: /Linked/ })).not.toHaveAttribute('aria-controls');
     created.focus();
     await user.keyboard('{ArrowRight}');
-    expect(within(panel).getByRole('tab', { name: /Links/ })).toHaveAttribute('aria-selected', 'true');
-    expect(within(panel).getByRole('tab', { name: /Links/ })).toHaveFocus();
+    expect(within(panel).getByRole('tab', { name: /Linked/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(panel).getByRole('tab', { name: /Linked/ })).toHaveFocus();
     await user.keyboard('{End}');
     expect(within(panel).getByRole('tab', { name: /Created/ })).toHaveFocus();
     await user.keyboard('{ArrowLeft}');
     expect(within(panel).getByRole('tab', { name: /Used/ })).toHaveAttribute('aria-selected', 'true');
 
     // The header button closes it again.
-    await user.click(screen.getByRole('button', { name: 'Close the chat overview' }));
+    await user.click(within(screen.getByRole('region', { name: 'Chat' })).getByRole('button', { name: /More for/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Close the chat overview' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Chat overview' })).toBeNull());
   });
 });

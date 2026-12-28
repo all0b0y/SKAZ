@@ -13,6 +13,8 @@ Sections: ``accounts`` (agents, keys), ``models`` (the decision layer),
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
@@ -20,10 +22,12 @@ from typing import TYPE_CHECKING, Literal
 from ...native_io import disk_call
 from ..agents.engine import EngineId
 from ..agents.hermes import CHECKING_NOTE
-from ..agents.registry import ENGINE_IDS, ENGINE_NAMES
+from ..agents.registry import ENGINE_IDS, ENGINE_NAMES, AgentView
 from ..errors import KnowledgeError, NotFound
 from .keys import KEY_PROVIDERS, LABELS, KeyChecks, KeyProvider
 from .speech import local_model
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:  # pragma: no cover
     from ...runtime import Runtime
@@ -88,21 +92,67 @@ class SettingsHealth:
     def __init__(self, runtime: Runtime, keys: KeyChecks) -> None:
         self._runtime = runtime
         self._keys = keys
+        self._probes: dict[EngineId, asyncio.Task[AgentView]] = {}
+
+    def close(self) -> None:
+        for probe in tuple(self._probes.values()):
+            if not probe.done() and not probe.get_loop().is_closed():
+                probe.get_loop().call_soon_threadsafe(probe.cancel)
+
+    async def _agent_view(self, engine: EngineId) -> AgentView | None:
+        # A cold CLI can take seconds. Let concurrent health readers share a
+        # single registry check while the library and storage remain available.
+        probe = self._probes.get(engine)
+        if probe is None or probe.done():
+            probe = asyncio.create_task(self._runtime.kb_agents.registry.view(engine))
+            self._probes[engine] = probe
+
+            def finished(task: asyncio.Task[AgentView]) -> None:
+                if self._probes.get(engine) is task:
+                    self._probes.pop(engine)
+                if not task.cancelled():
+                    task.exception()  # the last requester may already have left
+
+            probe.add_done_callback(finished)
+        done, _ = await asyncio.wait({probe}, timeout=0.25)
+        return probe.result() if done else None
 
     # -- reading ------------------------------------------------------------
 
-    async def sections(self) -> list[Section]:
+    async def sections(self, *, include_agents: bool = True) -> list[Section]:
         # Settings, keys and the library state are disk/database reads: never on the event loop.
-        problems = [*await self._agents(), *await disk_call(self._key_problems), *await self._decisions(),
-                    *await disk_call(self._speech), *await disk_call(self._library)]
+        # One reader that fails (e.g. a secret store that doesn't answer) is shown as its own problem; it
+        # never turns the whole list into a 500.
+        collectors: tuple[tuple[str, SectionId, Callable[[], Awaitable[list[Problem]]]], ...] = (
+            ("agents", "accounts", self._agents),
+            ("keys", "accounts", lambda: disk_call(self._key_problems)),
+            ("decisions", "models", self._decisions),
+            ("speech", "speech", lambda: disk_call(self._speech)),
+            ("library", "storage", lambda: disk_call(self._library)),
+        )
+        problems: list[Problem] = []
+        for name, section_id, collect in collectors:
+            if name == "agents" and not include_agents:
+                continue
+            try:
+                problems += await collect()
+            except Exception as error:
+                logger.warning("settings health: %s couldn't be checked: %s", name, type(error).__name__)
+                problems.append(Problem(
+                    f"health-{name}-unreadable", section_id, "warning",
+                    "SKAZ couldn't check this section",
+                    "Something on this Mac didn't answer while SKAZ checked it (often the secret store).",
+                    "Everything else in Settings keeps working.",
+                    "This section's status until the next check.",
+                ))
         result = []
         for section in SECTIONS:
             mine = tuple(problem for problem in problems if problem.section == section)
             result.append(Section(section, _state(mine), mine))
         return result
 
-    async def problem(self, problem_id: str) -> Problem:
-        for section in await self.sections():
+    async def problem(self, problem_id: str, *, include_agents: bool = True) -> Problem:
+        for section in await self.sections(include_agents=include_agents):
             for problem in section.problems:
                 if problem.id == problem_id:
                     return problem
@@ -124,7 +174,14 @@ class SettingsHealth:
                 continue
             if engine != default:
                 continue  # an agent that isn't used is not a problem
-            view = await hub.registry.view(engine)
+            view = await self._agent_view(engine)
+            if view is None:
+                problems.append(Problem(
+                    f"agent-{engine}", "accounts", "progress", f"{name} is being checked",
+                    "Checking the agent on this device.", "Your library remains available.",
+                    "The agent status is pending.",
+                ))
+                continue
             state, action = hub.state(view)
             if state == "ready":
                 continue
@@ -153,7 +210,20 @@ class SettingsHealth:
 
     def _key_problems(self) -> list[Problem]:
         problems = []
-        for status in self._keys.statuses():
+        statuses = []
+        for provider in KEY_PROVIDERS:
+            try:
+                statuses.append(self._keys.status(provider))
+            except Exception as error:  # an unreadable secret store is a problem to show, not a 500
+                logger.warning("key %s couldn't be read: %s", provider, type(error).__name__)
+                problems.append(Problem(
+                    f"key-{provider}-unreadable", "accounts", "warning",
+                    f"SKAZ couldn't read your {LABELS[provider]} key",
+                    "The secret store on this Mac didn't answer, so the key isn't used right now.",
+                    "Everything that doesn't use " + LABELS[provider] + " keeps working.",
+                    _key_stops(provider),
+                ))
+        for status in statuses:
             if status.configured and status.valid is False:
                 problems.append(Problem(
                     f"key-{status.id}", "accounts", "error", f"The {LABELS[status.id]} key didn't work",
@@ -163,6 +233,14 @@ class SettingsHealth:
                     _key_stops(status.id),
                     actions=(ProblemAction("check", "Check again", True),),
                 ))
+        if self._runtime.kb_science.key_problem():  # 0.4.0 B1, user decision B1-6 A: never silently keyless
+            problems.append(Problem(
+                "key-openalex-unreadable", "accounts", "warning", "SKAZ couldn't read your OpenAlex key",
+                "The secret store on this Mac didn't answer, so scientific search runs without your key "
+                "and with OpenAlex's smaller keyless daily limit.",
+                "Scientific search keeps working without the key.",
+                "Your key's larger daily limit and OpenAlex full text (TEI).",
+            ))
         return problems
 
     async def _decisions(self) -> list[Problem]:
@@ -181,15 +259,15 @@ class SettingsHealth:
                 return [Problem("decisions-local", "models", "warning", "The decision model isn't downloaded",
                                 "You chose wiki decisions on this Mac, but the model isn't there yet.",
                                 still, stopped, actions=(ProblemAction("download", "Download", True),
-                                                         ProblemAction("use_cloud", "Use OpenRouter · Jev")))]
+                                                         ProblemAction("use_cloud", "Use OpenRouter")))]
             if local.state == "failed":
                 return [Problem("decisions-local", "models", "error", "The decision model couldn't be set up",
                                 local.message or "The download or start failed.", still, stopped,
                                 actions=(ProblemAction("retry", "Try again", True),
-                                         ProblemAction("use_cloud", "Use OpenRouter · Jev")))]
+                                         ProblemAction("use_cloud", "Use OpenRouter")))]
         if view.provider == "openrouter_jev" and not view.openrouter_key:
             return [Problem("decisions-openrouter", "models", "error", "No OpenRouter key",
-                            "Wiki decisions go to OpenRouter · Jev, but no OpenRouter key is stored.",
+                            "Wiki decisions go to OpenRouter, but no OpenRouter key is stored.",
                             still, stopped, actions=(ProblemAction("use_local", "Decide on this Mac"),))]
         return []
 
@@ -252,8 +330,8 @@ class SettingsHealth:
 
     # -- actions ------------------------------------------------------------
 
-    async def act(self, problem_id: str, action_id: str) -> None:
-        problem = await self.problem(problem_id)
+    async def act(self, problem_id: str, action_id: str, *, include_agents: bool = True) -> None:
+        problem = await self.problem(problem_id, include_agents=include_agents)
         if action_id not in {action.id for action in problem.actions}:
             raise ActionRefused("This action isn't available for this problem.")
         handler = self._handlers().get(problem_id.split("-", 1)[0])
@@ -320,6 +398,6 @@ class SettingsHealth:
 def _key_stops(provider: KeyProvider) -> str:
     return {
         "soniox": "Speech recognition with Soniox (recordings, imports, dictation).",
-        "openrouter": "Wiki decisions through OpenRouter · Jev.",
+        "openrouter": "Wiki decisions through OpenRouter.",
         "openai": "Anything that uses OpenAI with this key.",
     }[provider]

@@ -1,29 +1,44 @@
 // C-19: the answer an action returns (send, edit, regenerate, resume) is the new answer as it was
 // created; the long poll may already have shown more of it. That newer text stays.
-import { describe, expect, it, vi } from 'vitest';
-import type { KbChat, KbChatEvent, KbMessage, KbToolPart } from '../../api/kb/types.gen';
-import type { KbClient } from '../api/client';
+import { describe, expect, it } from 'vitest';
+import type { JsonResponse } from '../../api/bridge';
+import type { KbChat, KbChatEvent, KbEndpoints, KbMessage, KbToolPart } from '../../api/kb/types.gen';
+import { KbClient } from '../api/client';
+import { createFakeBridge } from '../test/fakeBridge';
 import { applyEvents, createChatsStore } from './chats';
 
-interface Pending { route: string; resolve: (value: unknown) => void }
+const REQUESTS = {
+  'GET /kb/chats/{chat_id}': 'GET /kb/chats/c1',
+  'GET /kb/chats/{chat_id}/events': 'GET /kb/chats/c1/events',
+  'POST /kb/chats/{chat_id}/messages/{message_id}/regenerate': 'POST /kb/chats/c1/messages/m-a1/regenerate',
+  'POST /kb/chats/{chat_id}/messages/{message_id}/edit': 'POST /kb/chats/c1/messages/m-q/edit',
+} satisfies Partial<Record<keyof KbEndpoints, string>>;
+
+interface Pending { request: string; resolve: (value: JsonResponse<unknown>) => void }
+
+const flush = async () => { for (let i = 0; i < 10; i += 1) { await Promise.resolve(); } };
 
 function deferredClient() {
-  const pending: Pending[] = [];
-  const call = vi.fn((route: string) => new Promise((resolve) => { pending.push({ route, resolve }); }));
-  const flush = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
-  const answer = async (route: string, value: unknown) => {
-    const index = pending.findIndex((p) => p.route === route);
+  const pending: Array<Pending> = [];
+  const fake = createFakeBridge();
+  fake.requestMock.mockImplementation(({ method, path }) => new Promise((resolve) => {
+    pending.push({ request: `${method} ${path}`, resolve });
+  }));
+  const answer = async <R extends keyof typeof REQUESTS>(route: R, value: KbEndpoints[R]['response']) => {
+    const index = pending.findIndex((p) => p.request === REQUESTS[route]);
     expect(index, `an open ${route}`).toBeGreaterThanOrEqual(0);
-    pending.splice(index, 1)[0]!.resolve(value);
+    const [request] = pending.splice(index, 1);
+    if (!request) { throw new Error('Missing deferred request'); }
+    request.resolve({ ok: true, status: 200, data: value });
     await flush();
   };
-  return { client: { call } as unknown as KbClient, answer, flush };
+  return { client: new KbClient(fake.bridge), answer, flush };
 }
 
 const message = (id: string, seq: number, role: KbMessage['role'], state: KbMessage['state'], text: string): KbMessage => ({
   id, seq, role, state, created_at: '2026-10-22T10:00:00Z', engine: role === 'assistant' ? 'codex' : null, model: null,
   parts: text ? [{ type: 'text', text }] : [], failure: null, saved_page_id: null, input: null,
-} as KbMessage);
+});
 
 const QUESTION = message('m-q', 1, 'user', 'done', 'What is entropy?');
 const OLD = message('m-a1', 2, 'assistant', 'done', 'An old answer.');
@@ -43,8 +58,8 @@ async function opened() {
   const stop = store.getState().follow('c1');
   await fake.flush();
   /** The poll brings the new answer and its first words. */
-  const streamed = async (events: KbChatEvent[]) => fake.answer('GET /kb/chats/{chat_id}/events', { events, cursor: 7 });
-  const news: KbChatEvent[] = [
+  const streamed = async (events: Array<KbChatEvent>) => fake.answer('GET /kb/chats/{chat_id}/events', { events, cursor: 7 });
+  const news: Array<KbChatEvent> = [
     { seq: 6, type: 'message', message_id: 'm-a2', message: CREATED },
     { seq: 7, type: 'delta', message_id: 'm-a2', text: 'Entropy grows' },
   ];
@@ -88,7 +103,7 @@ describe('A returned answer never takes back what the poll already showed', () =
   it('Edit: the question changes, the new answer keeps its streamed words', async () => {
     const { fake, store, stop, streamed, news, messages } = await opened();
     const edited = message('m-q', 1, 'user', 'done', 'What is entropy, briefly?');
-    const editing = store.getState().edit('c1', 'm-q', { text: 'What is entropy, briefly?', mentions: [], quotes: [], attachments: [] } as never);
+    const editing = store.getState().edit('c1', 'm-q', { text: 'What is entropy, briefly?', mentions: [], quotes: [], attachments: [] });
     await streamed([{ seq: 6, type: 'removed', message_id: 'm-a1' }, ...news]);
     await fake.answer('POST /kb/chats/{chat_id}/messages/{message_id}/edit', { user: edited, assistant: CREATED });
     await editing;

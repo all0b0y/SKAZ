@@ -46,6 +46,7 @@ from pypdf.generic import (
 )
 
 from ..errors import KnowledgeError
+from ..freshness.file_dates import file_date_fields
 from .fragments import Paragraph, sanitize_title
 from .guard import Finding, clean_invisible, strip_invisible
 from .guard.findings import visible_repr
@@ -210,6 +211,7 @@ class _Paint:
 class _StreamReport:
     hidden: set[int] = field(default_factory=set)
     shows: int = 0
+    needs_raster_comparison: bool = False
     reasons: dict[str, int] = field(default_factory=dict)
 
 
@@ -498,6 +500,8 @@ class _Analyzer:
                 reason = self._hidden_reason(state, tm, any(marked))
                 if reason is not None:
                     report.hidden.add(position)
+                    # Mode 7 does not paint itself but its glyphs can clip later marks.
+                    report.needs_raster_comparison |= state.render != 3
                     report.reasons[reason] = report.reasons.get(reason, 0) + 1
             elif operator == b"Do" and operands:
                 self._do(resources, operands[0], state, key, depth, any(marked))
@@ -556,9 +560,9 @@ def _filtered(
     return result
 
 
-def _variant_text(
+def _variant_writer(
     reader: PdfReader, page_number: int, analysis: _PageAnalysis, keep_hidden: bool
-) -> PageText:
+) -> tuple[PdfWriter, Any]:
     writer = PdfWriter()
     page = writer.add_page(reader.pages[page_number])
     for key, report in analysis.streams.items():
@@ -583,7 +587,73 @@ def _variant_text(
             stream = ContentStream(target, writer, "bytes")
             stream.operations = _filtered(stream.operations, report.hidden, keep_hidden)
             target.set_data(stream.get_data())
+    return writer, page
+
+
+def _variant_text(
+    reader: PdfReader, page_number: int, analysis: _PageAnalysis, keep_hidden: bool
+) -> PageText:
+    _writer, page = _variant_writer(reader, page_number, analysis, keep_hidden)
     return page_text(page)
+
+
+def _page_pdf_copies(reader: PdfReader, page_number: int, *, for_raster: bool) -> tuple[bytes, ...]:
+    """Build the display copy and any required guard comparison, or just the text-inspection copy."""
+    index = page_number - 1
+    if index < 0 or index >= len(reader.pages):
+        raise PdfRejected(f"Page {page_number} is out of range (1–{len(reader.pages)}).")
+    try:
+        page = reader.pages[index]
+        box = page.cropbox
+        analyzer = _Analyzer(
+            reader, (float(box.left), float(box.bottom), float(box.right), float(box.top))
+        )
+        contents = page.get_contents()
+        resources = page.get("/Resources")
+        resources = resources.get_object() if resources is not None else None
+        if contents is not None:
+            analyzer.run(contents, resources, _GState())
+        analysis = analyzer.result
+        ocr_layer = (
+            analysis.show_count > 0
+            and analysis.hidden_count == analysis.show_count
+            and analysis.image_coverage >= OCR_IMAGE_COVERAGE
+            and set(analysis.reasons()) == {"invisible render mode (Tr 3)"}
+        )
+
+        def serialize(writer: PdfWriter) -> bytes:
+            properties = reader.root_object.get("/OCProperties")
+            if properties is not None:
+                writer.root_object[NameObject("/OCProperties")] = properties.clone(writer)
+            buffer = BytesIO()
+            writer.write(buffer)
+            return buffer.getvalue()
+
+        copies: list[bytes] = []
+        if for_raster or not analysis.hidden_count or ocr_layer:
+            display = PdfWriter()
+            display.add_page(page)
+            copies.append(serialize(display))
+        # The original text operators preserve advances even in nonpainting mode 3.
+        # For clipping or heuristic exclusions (e.g. near-white ink), require the
+        # filtered copy to render identically before releasing the display pixels.
+        needs_comparison = any(s.needs_raster_comparison for s in analysis.streams.values())
+        if (for_raster and needs_comparison) or (not for_raster and analysis.hidden_count and not ocr_layer):
+            filtered, _ = _variant_writer(reader, index, analysis, keep_hidden=False)
+            copies.append(serialize(filtered))
+        return tuple(copies)
+    except (PyPdfError, KeyError, ValueError, TypeError, AttributeError, RecursionError) as error:
+        raise PdfRejected(f"SKAZ can't read page {page_number} of this PDF.") from error
+
+
+def single_page_pdf(reader: PdfReader, page_number: int) -> bytes:
+    """One selected page with non-OCR hidden operands stripped, for text inspection."""
+    return _page_pdf_copies(reader, page_number, for_raster=False)[0]
+
+
+def pdf_raster_inputs(reader: PdfReader, page_number: int) -> tuple[bytes, ...]:
+    """The original display page, followed by a filtered comparison page only when required."""
+    return _page_pdf_copies(reader, page_number, for_raster=True)
 
 
 @dataclass(frozen=True)
@@ -594,6 +664,10 @@ class PdfExtraction:
     page_count: int
     #: Set when the PDF can't give any text; the material is created as ``failed`` with this reason.
     failure: str | None = None
+    scan_pages: tuple[int, ...] = ()
+    file_dates: dict[str, str] = field(default_factory=dict)
+    ocr_issues: dict[str, str] = field(default_factory=dict)
+    ocr_engines: dict[str, str] = field(default_factory=dict)
 
 
 _HYPHENATED = re.compile(r"(\w)-$")
@@ -635,6 +709,29 @@ def _paragraphs(text: str) -> list[tuple[int, str]]:
     if current:
         paragraphs.append((block, current))
     return paragraphs
+
+
+def _metadata_dates(reader: PdfReader) -> dict[str, str]:
+    """Read the original before conversion. pypdf's dc_date fills absent days with 1."""
+    creation = None
+    try:
+        if info := reader.metadata:
+            creation = info.get("/CreationDate")
+    except (PyPdfError, AttributeError, TypeError, ValueError):
+        pass
+    try:
+        xmp = reader.xmp_metadata
+        if xmp:
+            for node in xmp.get_element("", "http://purl.org/dc/elements/1.1/", "date"):
+                items = node.getElementsByTagNameNS("*", "li") if node.nodeType == node.ELEMENT_NODE else ()
+                for item in items or (node,):
+                    if item.firstChild:
+                        fields = file_date_fields(item.firstChild.nodeValue, None)
+                        if fields:
+                            return fields
+    except (PyPdfError, AttributeError, TypeError, ValueError, RecursionError):
+        pass
+    return file_date_fields(None, creation)
 
 
 def _metadata_title(reader: PdfReader) -> str | None:
@@ -703,6 +800,7 @@ def extract_pdf(data: bytes) -> PdfExtraction:
     shaped: list[Shape] = []
     findings: list[Finding] = []
     any_visible = any_hidden = False
+    scan_pages: list[int] = []
     title: str | None = None
     for number, page in enumerate(reader.pages):
         try:
@@ -739,6 +837,12 @@ def extract_pdf(data: bytes) -> PdfExtraction:
             raise PdfRejected(f"SKAZ can't read page {number + 1} of this PDF.") from error
         findings.extend(_unreadable_finding(text, number + 1) for text in visible.unreadable)
         cleaned = clean_invisible(visible.text, page=number + 1)
+        if (
+            not cleaned.text.strip()
+            and analysis.image_coverage >= OCR_IMAGE_COVERAGE
+            and not analysis.hidden_count
+        ):
+            scan_pages.append(number + 1)
         findings.extend(cleaned.findings)
         blocks = [part for part in re.split(r"\n\s*\n", cleaned.text) if part.strip()]
         # Cleaning removes characters, not lines; should a block go anyway, the roles are not guessed.
@@ -755,4 +859,5 @@ def extract_pdf(data: bytes) -> PdfExtraction:
     failure = None
     if not any_visible:
         failure = ONLY_HIDDEN_TEXT if any_hidden else NO_TEXT_LAYER
-    return PdfExtraction(title, paragraphs, findings, len(reader.pages), failure)
+    return PdfExtraction(title, paragraphs, findings, len(reader.pages), failure, tuple(scan_pages),
+                         _metadata_dates(reader))

@@ -2,12 +2,15 @@
 E7 (newest first within one second), E19 (a PDF page of same-size text is not a title)."""
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import PurePath
 from typing import Any
+from unittest.mock import Mock
 
 import httpx
 import pytest
 
+from skaz.knowledge import ids
 from skaz.knowledge.errors import LibraryConflict
 from skaz.knowledge.library.library import INBOX_ID
 from skaz.knowledge.markdown.source import FragmentInput
@@ -49,6 +52,13 @@ def test_e7_materials_created_within_one_second_are_newest_first(ready: Knowledg
     assert [record.title for record in ready.materials()] == titles[::-1]
     ready.rescan()  # the order comes from the files, not from insertion order
     assert [record.title for record in ready.materials()] == titles[::-1]
+
+
+def test_material_timestamps_keep_submillisecond_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Mock()
+    clock.now.side_effect = [datetime(2026, 1, 1, microsecond=us, tzinfo=UTC) for us in (100, 700)]
+    monkeypatch.setattr(ids, "datetime", clock)
+    assert ids.material_timestamp() < ids.material_timestamp()
 
 
 def test_e19_page_of_same_size_text_is_not_the_title() -> None:

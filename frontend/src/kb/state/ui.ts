@@ -1,17 +1,21 @@
 import type { EngineId } from '../api/names';
-import { createStore, type StoreApi } from 'zustand/vanilla';
-import { createNavSlice, type NavActions, type NavState } from './document';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
+import { createNavSlice } from './document';
+import type { NavActions, NavState } from './document';
 import type { ToastData } from '../ui/Toast';
 
 /** Files dropped from Finder on a folder row: "Add material" opens with them and that folder. */
 export interface AddMaterialPreset {
   folderId: string;
-  files: Array<{ path: string; name: string; size: number | null }>;
+  files: Array<{ path: string; name: string; size: number | null; selectionId?: string; sha256?: string }>;
   /** Files the drop couldn't read (no path): said in the window. */
   unreadable: number;
+  /** Native intake rejections surfaced when the modal opens. */
+  rejected?: Array<string>;
 }
 
-export type SettingsSection = 'conn' | 'models' | 'rec' | 'wiki' | 'skills' | 'me' | 'storage' | 'privacy' | 'look' | 'about' | 'search';
+export type SettingsSection = 'local' | 'lang' | 'window' | 'conn' | 'models' | 'rec' | 'wiki' | 'skills' | 'me' | 'storage' | 'privacy' | 'look' | 'about' | 'search';
 
 /**
  * Transient UI state of the window (not persisted): what is open right now.
@@ -66,7 +70,7 @@ export function createUiStore(): UiStore {
   return createStore<UiState>()((set) => ({
     ...createNavSlice(set),
     settingsOpen: false,
-    settingsSection: 'look',
+    settingsSection: 'conn',
     librarySetupOpen: false,
     addMaterialOpen: false,
     addMaterialPreset: null,
@@ -78,7 +82,7 @@ export function createUiStore(): UiStore {
     focusStudy: (chatId, studyId) => set((s) => (s.studyFocus[chatId]?.id === studyId && s.studyFocus[chatId]?.on
       ? {} : { studyFocus: { ...s.studyFocus, [chatId]: { id: studyId, on: true } } })),
     dismissStudyContext: (chatId) => set((s) => (s.studyFocus[chatId]
-      ? { studyFocus: { ...s.studyFocus, [chatId]: { ...s.studyFocus[chatId]!, on: false } } } : {})),
+      ? { studyFocus: { ...s.studyFocus, [chatId]: { ...s.studyFocus[chatId], on: false } } } : {})),
     openEditModels: (target) => set({ editModels: target ?? {} }),
     closeEditModels: () => set({ editModels: null }),
     openSettings: (section) => set((s) => ({ settingsOpen: true, settingsSection: section ?? s.settingsSection })),

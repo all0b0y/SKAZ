@@ -3,12 +3,15 @@ import { copyToClipboard } from '../../../lib/clipboard';
 import type { KbAnswerBlockPart } from '../../../api/kb/types.gen';
 import { Button, Icon, IconButton, Tooltip, useCopied, useIconPlay } from '../../ui';
 import { safeUrl } from '../../ui/markdown/Markdown';
+import { WebCitation } from '../../cite/WebCitation';
 import { citationRef, pageRef, useOpenDocument } from '../../state/document';
 import { useBlockFix } from './blockFix';
-import { BlockScopeProvider, type BlockHover } from './hover';
+import { BlockScopeProvider } from './hover';
+import type { BlockHover } from './hover';
 import { rendererOf } from './registry';
 import { useAnswerId, useSelectableBlock } from '../select/context';
-import { AGENT_KEY, blockChips, type BlockChip, type BlockData, type BlockSource } from './sources';
+import { AGENT_KEY, blockChips } from './sources';
+import type { BlockChip, BlockData, BlockSource } from './sources';
 
 /**
  * P1: a ready-made block of a chat answer, drawn by SKAZ from data the backend has checked (the
@@ -17,8 +20,8 @@ import { AGENT_KEY, blockChips, type BlockChip, type BlockData, type BlockSource
  * is hidden; a block still streaming is a placeholder, a broken one says so (decision 6).
  */
 export function AnswerBlock({ part }: { part: KbAnswerBlockPart }) {
-  if (part.state === 'drawing') return <BlockPlaceholder id={part.id} />;
-  if (part.state === 'broken' || !part.block) return <BrokenBlock part={part} />;
+  if (part.state === 'drawing') { return <BlockPlaceholder id={part.id} />; }
+  if (part.state === 'broken' || !part.block) { return <BrokenBlock part={part} />; }
   return <ReadyBlock part={part} block={part.block} />;
 }
 
@@ -36,8 +39,9 @@ function ReadyBlock({ part, block }: { part: KbAnswerBlockPart; block: BlockData
     <section ref={root} className="kb-blk" aria-label={block.title ? `${renderer.name}: ${block.title}` : renderer.name}
       data-block-id={part.id} data-kind={block.kind}>
       <BlockScopeProvider value={scope}>
-        {block.title && <div className="kb-blk__title">{block.title}</div>}
-        <div className="kb-blk__body"><View block={block} blockId={part.id} /></div>
+        {View && block.title && <div className="kb-blk__title">{block.title}</div>}
+        <div className="kb-blk__body">{View ? <View block={block} blockId={part.id} />
+          : <div style={{whiteSpace:'pre-wrap'}}>{part.markdown || block.title}</div>}</div>
         <div className="kb-blk__foot" role="group" aria-label="Sources of this block">
           {chips.map((chip) => (
             <SourceChip key={chip.key} chip={chip} lit={lit(chip)}
@@ -77,6 +81,9 @@ function SourceChip({ chip, lit, onHover }: { chip: BlockChip; lit: boolean; onH
     );
   }
   const source = chip.source;
+  if (source.type === 'web' && source.passage) {
+    return <WebCitation part={source.passage} className={cls('')} onHover={onHover} />;
+  }
   return (
     <button type="button" className={cls('')} aria-label={`Open source: ${chip.label}`}
       title={source.type === 'web' ? source.title || source.url : undefined}
@@ -87,12 +94,12 @@ function SourceChip({ chip, lit, onHover }: { chip: BlockChip; lit: boolean; onH
 }
 
 function openSource(source: BlockSource, open: ReturnType<typeof useOpenDocument>): void {
-  if (source.type === 'cite') open(citationRef(source.citation));
-  else if (source.type === 'page') open(pageRef(source.page, source.block_id));
+  if (source.type === 'cite') { open(citationRef(source.citation)); }
+  else if (source.type === 'page') { open(pageRef(source.page, source.block_id)); }
   else {
     // The main process hands window.open to the OS browser for http(s) only.
     const url = safeUrl(source.url);
-    if (url) window.open(url, '_blank', 'noopener');
+    if (url) { window.open(url, '_blank', 'noopener'); }
   }
 }
 
@@ -100,14 +107,15 @@ function openSource(source: BlockSource, open: ReturnType<typeof useOpenDocument
 function CopyBlock({ markdown }: { markdown: string }) {
   const [copied, setCopied] = useCopied();
   const [play, replay] = useIconPlay();
+  const copyBlock = async () => {
+    const ok = await copyToClipboard(markdown);
+    setCopied(ok);
+    if (ok) { replay(); }
+  };
   return (
     <IconButton className="kb-blk__copy" icon={copied ? 'check' : 'copy'} iconPlay={play} size="sm"
       label={copied ? 'Copied' : 'Copy as Markdown'} tooltipPlacement="top"
-      onClick={async () => {
-        const ok = await copyToClipboard(markdown);
-        setCopied(ok);
-        if (ok) replay();
-      }} />
+      onClick={() => void copyBlock()} />
   );
 }
 
@@ -142,7 +150,7 @@ function BrokenBlock({ part }: { part: KbAnswerBlockPart }) {
   const [asked, setAsked] = useState<FixState>({ status: 'idle' });
   const error = part.error ?? 'The block data is invalid.';
   const ask = async () => {
-    if (!part.raw || asked.status === 'sending' || asked.status === 'sent') return;
+    if (!part.raw || asked.status === 'sending' || asked.status === 'sent') { return; }
     setAsked({ status: 'sending' });
     const failed = await fix({ messageId, blockId: part.id, raw: part.raw });
     setAsked(failed ? { status: 'failed', error: failed } : { status: 'sent' });

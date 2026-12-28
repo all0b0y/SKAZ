@@ -1,0 +1,11 @@
+.kb-modal.kb-figure-dialog { width: min(1060px, 94vw); max-width: 94vw; overflow: auto; }
+.kb-figure__body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: var(--kb-sp-16); }
+.kb-figure__body, .kb-figure-dialog footer { padding: var(--kb-sp-16); }
+.kb-figure__body > div { min-width: 0; max-height: 62vh; overflow: auto; }
+.kb-figure__body th, .kb-figure__body td { padding: var(--kb-sp-8); border-bottom: 1px solid var(--kb-line); text-align: start; }
+.kb-figure__body input[type=range], .kb-figure__body table { width: 100%; accent-color: currentColor; }
+.kb-figure__crop { position: relative; overflow: hidden; }
+.kb-figure__crop > img, .kb-figure__crop > span { position: absolute; max-width: none; }
+.kb-figure__crop > span { outline: 1px dashed currentColor; }
+.kb-figure__drawing { position: absolute; inset: 0; background: var(--kb-bg); }
+.kb-figure-dialog footer { justify-content: flex-end; border-top: 1px solid var(--kb-line); }

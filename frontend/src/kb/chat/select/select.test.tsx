@@ -94,7 +94,7 @@ describe('P2: picking nodes and edges of a Mermaid diagram (by the source ids)',
     await waitFor(() => expect(figure.querySelector('[data-item-id="node:A"]')).not.toBeNull());
     const ids = [...figure.querySelectorAll('[data-item-id]')].map((el) => el.getAttribute('data-item-id'));
     // A→B is drawn twice: which drawing is which can't be told, so neither is offered.
-    expect(ids.sort()).toEqual(['edge:B->C', 'edge:C->D', 'node:A', 'node:B', 'node:C', 'node:D']);
+    expect(ids.sort((a, b) => String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0)).toEqual(['edge:B->C', 'edge:C->D', 'node:A', 'node:B', 'node:C', 'node:D']);
     const node = figure.querySelector<SVGGElement>('[data-item-id="node:C"]')!;
     expect(node).toHaveAttribute('data-item-label', 'Majority?');
     expect(node).toHaveAttribute('role', 'button');

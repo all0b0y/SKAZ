@@ -1,17 +1,23 @@
 // C-12: a sign-in follower that was stopped (a newer "Sign in again") does nothing with the answer
 // it was still waiting for: no check, no result line, and the newer follower stays stoppable.
-import { describe, expect, it, vi } from 'vitest';
-import type { KbAgent } from '../../api/kb/types.gen';
-import type { KbClient } from '../api/client';
+import { describe, expect, it } from 'vitest';
+import { KbClient } from '../api/client';
+import { createFakeBridge } from '../test/fakeBridge';
 import { createAgentsStore } from './agents';
 
 interface Pending { route: string; resolve: (value: unknown) => void }
 
+const routeOf = (method: string, path: string) => `${method} ${path.replace('/agents/codex/', '/agents/{engine}/')}`;
+
+const flush = async () => { for (let i = 0; i < 10; i += 1) { await Promise.resolve(); } };
+
 /** Every request waits until the test answers it. */
 function deferredClient() {
-  const pending: Pending[] = [];
-  const call = vi.fn((route: string) => new Promise((resolve) => { pending.push({ route, resolve }); }));
-  const flush = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
+  const pending: Array<Pending> = [];
+  const fake = createFakeBridge();
+  fake.requestMock.mockImplementation((req) => new Promise((resolve) => {
+    pending.push({ route: routeOf(req.method, req.path), resolve: (data) => resolve({ ok: true, status: 200, data }) });
+  }));
   /** Answer the oldest open request to `route`. */
   const answer = async (route: string, value: unknown) => {
     const index = pending.findIndex((p) => p.route === route);
@@ -19,8 +25,8 @@ function deferredClient() {
     pending.splice(index, 1)[0]!.resolve(value);
     await flush();
   };
-  const sent = (route: string) => call.mock.calls.filter(([r]) => r === route).length;
-  return { client: { call } as unknown as KbClient, answer, sent, flush };
+  const sent = (route: string) => fake.requestMock.mock.calls.filter(([req]) => routeOf(req.method, req.path) === route).length;
+  return { client: new KbClient(fake.bridge), answer, sent, flush };
 }
 
 const LOGIN = 'POST /kb/agents/{engine}/login';
@@ -55,7 +61,7 @@ describe('Sign-in follower', () => {
 
     await fake.answer(WAIT, done); // the live follower
     expect(fake.sent(CHECK)).toBe(1);
-    await fake.answer(CHECK, { id: 'codex', signed_in: true, state: 'ready' } as unknown as KbAgent);
+    await fake.answer(CHECK, { id: 'codex', signed_in: true, state: 'ready' });
     expect(store.getState().signIns.codex?.state).not.toBe('waiting');
     expect(fake.sent(WAIT)).toBe(3);
   });

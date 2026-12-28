@@ -3,11 +3,20 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { kbRouteRules, validateBridgeRequest } from '../../../electron/ipcPolicy';
 import { FAKE_ROUTES } from '../kb/test/fakeKb';
+import { callsRoute, paperRequests } from '../spec/paperRoutes';
 
 describe('Electron IPC policy — knowledge library (/kb) routes of the new interface', () => {
+  it('allows exactly the WR6 Notes POST and rejects its neighbours', () => {
+    expect(validateBridgeRequest({ method: 'POST', path: '/kb/materials/m1/notes' })).toBeNull();
+    for (const request of [
+      { method: 'PUT', path: '/kb/materials/m1/notes' },
+      { method: 'POST', path: '/kb/materials/m1/notes/extra' },
+      { method: 'POST', path: '/kb/materials/m1/notes-all' },
+    ]) { expect(validateBridgeRequest(request)).not.toBeNull(); }
+  });
   it('allows exactly the library, folder, material and notification calls the shell makes', () => {
     const allowed: Array<[string, string]> = [
-      ['GET', '/kb/library'], ['POST', '/kb/library'], ['POST', '/kb/library/retry'],
+      ['GET', '/kb/library'], ['POST', '/kb/library'], ['POST', '/kb/library/retry'], ['GET', '/kb/library/known'],
       ['GET', '/kb/folders'], ['POST', '/kb/folders'],
       ['PATCH', '/kb/folders/fld_1'], ['DELETE', '/kb/folders/fld_1'],
       ['GET', '/kb/materials'], ['GET', '/kb/materials/mat_1'],
@@ -35,11 +44,10 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
   it('allows the package-2 calls of chat, composer, ⌘K, notifications, settings and first launch (U2)', () => {
     const allowed: Array<[string, string]> = [
       ['GET', '/kb/chats'], ['POST', '/kb/chats'], ['GET', '/kb/chats/events'], ['PUT', '/kb/chats/last-choice'],
+      ['GET', '/kb/chats/archived'], ['POST', '/kb/chats/c1/archive'], ['POST', '/kb/chats/c1/restore'],
       ['GET', '/kb/chats/c1'], ['PATCH', '/kb/chats/c1'], ['DELETE', '/kb/chats/c1'],
-      ['POST', '/kb/chats/c1/messages'], ['GET', '/kb/chats/c1/events'],
-      ['POST', '/kb/chats/c1/messages/m1/stop'], ['POST', '/kb/chats/c1/messages/m1/regenerate'],
-      ['POST', '/kb/chats/c1/messages/m1/edit'],
-      ['POST', '/kb/chats/c1/messages/m1/resume'], ['POST', '/kb/chats/c1/messages/m1/save'],
+      ['POST', '/kb/chats/c1/messages/m1/branch'],
+      ['GET', '/kb/chats/c1/events'], ['POST', '/kb/chats/c1/messages/m1/save'],
       ['POST', '/kb/chats/c1/save'], ['POST', '/kb/chats/c1/read'], ['GET', '/kb/chats/c1/export'],
       ['GET', '/kb/mentions'],
       ['POST', '/kb/notifications/n1/resolve'], ['POST', '/kb/notifications/n1/dismiss'], ['POST', '/kb/notifications/read'],
@@ -54,6 +62,7 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
       ['POST', '/kb/agents/codex/login'], ['POST', '/kb/agents/claude_code/check'],
       ['GET', '/kb/agents/install/t1'], ['POST', '/kb/agents/install/t1/cancel'],
       ['GET', '/kb/decisions'], ['PUT', '/kb/decisions/provider'], ['POST', '/kb/decisions/local/download'], ['POST', '/kb/decisions/local/cancel'],
+      ['GET', '/kb/decisions/cloud-models'], ['PUT', '/kb/decisions/local/model'], ['POST', '/kb/decisions/test'], ['DELETE', '/kb/decisions/local'],
       ['POST', '/kb/materials/file'], ['POST', '/kb/materials/link'], ['POST', '/kb/materials/text'], ['POST', '/kb/materials/web'],
       ['POST', '/kb/materials/m1/ingest'], ['POST', '/kb/imports'], ['POST', '/kb/links/classify'],
     ];
@@ -62,11 +71,20 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
     }
   });
 
+  it('keeps native chat sends and verified batch exports off the generic backend bridge', () => {
+    for (const path of [
+      '/kb/chats/c1/messages', '/kb/chats/c1/messages/m1/stop', '/kb/chats/c1/messages/m1/regenerate',
+      '/kb/chats/c1/messages/m1/resume', '/kb/chats/c1/messages/m1/edit', '/kb/internal/bb/export-items',
+    ]) {
+      expect(validateBridgeRequest({ method: 'POST', path })).not.toBeNull();
+    }
+  });
+
   it('refuses package-2 neighbours no U2 screen uses', () => {
     const refused: Array<[string, string]> = [
       ['PUT', '/kb/chats/c1'], ['DELETE', '/kb/chats'], ['POST', '/kb/chats/c1/messages/m1/delete'],
       ['PUT', '/kb/settings/keys/github'], ['GET', '/kb/settings/keys/soniox'], ['DELETE', '/kb/settings/keys/soniox'],
-      ['POST', '/kb/agents/other/install'], ['DELETE', '/kb/decisions/local'],
+      ['POST', '/kb/agents/other/install'], ['DELETE', '/kb/decisions/provider'], ['DELETE', '/kb/decisions/local/model'],
       ['POST', '/kb/materials/m1/excluded/x/restore'], ['POST', '/kb/dictation'], ['POST', '/kb/notifications/n1/delete'],
       ['GET', '/kb/chats/c1/events/x'], ['POST', '/kb/chats/../x/read'],
     ];
@@ -79,7 +97,7 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
     expect(validateBridgeRequest({ method: 'PATCH', path: '/kb/folders/a/b' })).not.toBeNull();
     expect(validateBridgeRequest({ method: 'DELETE', path: '/kb/folders/..' })).not.toBeNull();
     expect(validateBridgeRequest({ method: 'DELETE', path: '/kb/folders/%2e%2e' })).not.toBeNull();
-    expect(validateBridgeRequest({ method: 'GET', path: '/kb/materials/x\\y' })).not.toBeNull();
+    expect(validateBridgeRequest({ method: 'GET', path: String.raw`/kb/materials/x\y` })).not.toBeNull();
   });
 
   it('bounds a folder-name body like every other JSON body', () => {
@@ -92,7 +110,8 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
 describe('Electron IPC policy — U3 screens (wiki page, material, all materials, add, recording, graph)', () => {
   it('allows the package-2 routes the U3 screens call', () => {
     const allowed: Array<[string, string]> = [
-      ['GET', '/kb/wiki/pages'], ['GET', '/kb/wiki/pages/p1'],
+      ['GET', '/kb/wiki/pages/p1'],
+      ['GET', '/kb/wiki/pages/p1/history'], ['POST', '/kb/wiki/pages/p1/history/1/restore'],
       ['POST', '/kb/wiki/pages/p1/blocks'], ['PUT', '/kb/wiki/pages/p1/blocks/c-1'],
       ['DELETE', '/kb/wiki/pages/p1/blocks/c-1'], ['POST', '/kb/wiki/pages/p1/blocks/c-1/recheck'],
       ['PATCH', '/kb/materials/mat_1'], ['DELETE', '/kb/materials/mat_1'],
@@ -104,6 +123,7 @@ describe('Electron IPC policy — U3 screens (wiki page, material, all materials
       ['POST', '/kb/corrections/c1/revert'], ['POST', '/kb/corrections/c1/accept'],
       ['POST', '/kb/corrections/c1/keep'], ['POST', '/kb/corrections/c1/reapply'],
       ['GET', '/kb/jobs'], ['GET', '/kb/jobs/j1'], ['GET', '/kb/graph'], ['GET', '/kb/settings/wiki'],
+      ['POST', '/kb/jobs/j1/continue'], ['POST', '/kb/jobs/j1/cancel'],
       ['GET', '/kb/recordings/defaults'], ['POST', '/kb/recordings'],
       ['POST', '/kb/recordings/mat_1/stop'], ['POST', '/kb/recordings/mat_1/pause'], ['POST', '/kb/recordings/mat_1/resume'],
       // F2: the material of a stopped recording reads its state to offer "Continue recording".
@@ -128,7 +148,7 @@ describe('Electron IPC policy — U3 screens (wiki page, material, all materials
       ['DELETE', '/kb/recordings/mat_1'], ['POST', '/kb/recordings/mat_1/delete'],
       ['GET', '/kb/recordings/mat_1/state'], ['GET', '/kb/recordings/a/b'],
       ['PUT', '/kb/wiki/pages/p1'], ['POST', '/kb/wiki/pages/p1/blocks/c-1/edit'],
-      ['GET', '/kb/wiki/pages/a/b'], ['POST', '/kb/graph'], ['DELETE', '/kb/jobs/j1'],
+      ['GET', '/kb/wiki/pages'], ['GET', '/kb/wiki/pages/a/b'], ['POST', '/kb/graph'], ['DELETE', '/kb/jobs/j1'],
       ['POST', '/kb/imports/a/b/retry'], ['GET', '/kb/imports/mat_1/retry'], ['POST', '/kb/imports/a/b/cancel'],
       ['POST', '/kb/jobs/j1/retry-failed'],
     ];
@@ -138,34 +158,216 @@ describe('Electron IPC policy — U3 screens (wiki page, material, all materials
   });
 });
 
-// The /kb routes of the backend are exactly the keys of the generated contract: types.gen.ts is made
-// from the OpenAPI schema of `create_app` (scripts/gen-kb-types.py, `--check` keeps it current).
+// The generated contract covers the OpenAPI routes. Paper also has mounted routers and
+// individual decorators with include_in_schema=False. Read those from the backend itself.
 const repoRoot = process.cwd();
 const ROUTE = /["'](GET|POST|PUT|PATCH|DELETE) (\/kb\/[^"'\s]*)["']/g;
 const routesIn = (text: string) => [...text.matchAll(ROUTE)].map((m) => `${m[1]} ${m[2]}`);
 
 const generatedRoutes = new Set(routesIn(readFileSync(`${repoRoot}/frontend/src/api/kb/types.gen.ts`, 'utf8')));
-const backendRoutes = generatedRoutes;
+function hiddenPaperRoutes(): Array<string> {
+  const api = join(repoRoot, 'backend/src/skaz/knowledge/api');
+  const mounted = /^ROUTERS\b[^\n]*\(\r?\n([\s\S]*?)^\)/m.exec(readFileSync(join(api, '__init__.py'), 'utf8'))?.[1];
+  if (!mounted) { throw new Error('Missing mounted knowledge routers'); }
+  const modules = new Set([...mounted.matchAll(/^\s+(\w+)\.router,/gm)].map((m) => m[1]));
+  const hidden = /\binclude_in_schema\s*=\s*False\b/;
+  const routes: Array<string> = [];
+  for (const file of readdirSync(api)) {
+    if (!file.endsWith('.py') || !modules.has(file.slice(0, -3))) { continue; }
+    const source = readFileSync(join(api, file), 'utf8');
+    if (!hidden.test(source)) { continue; }
+    const router = /^router\s*=\s*APIRouter\(([^)]*)\)/m.exec(source)?.[1] ?? '';
+    const prefix = /\bprefix\s*=\s*["']([^"']+)["']/.exec(router)?.[1];
+    if (!prefix) { throw new Error('Missing router prefix in ' + file); }
+    for (const [, verb, suffix, options] of source.matchAll(/^@router\.(get|post|put|patch|delete)\(\s*["']([^"']*)["']([^)]*)\)/gm)) {
+      if (!verb || suffix === undefined || options === undefined) { throw new Error('Missing route fields in ' + file); }
+      const path = prefix + suffix;
+      if ((hidden.test(router) || hidden.test(options)) && /^\/kb\/(?:wiki\/)?paper(?:\/|$)/.test(path)) {
+        routes.push(verb.toUpperCase() + ' ' + path);
+      }
+    }
+  }
+  return routes;
+}
+const paperOnly = hiddenPaperRoutes();
+const backendRoutes = new Set([...generatedRoutes, ...paperOnly]);
 
-function sourceFiles(dir: string): string[] {
+function sourceFiles(dir: string): Array<string> {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return name === 'test' ? [] : sourceFiles(path);
+    if (statSync(path).isDirectory()) { return name === 'test' ? [] : sourceFiles(path); }
     return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
   });
 }
 
-/** Every route literal the new interface calls (`client.call('METHOD /kb/…')`), tests and fakes excluded. */
-const uiRoutes = new Set(sourceFiles(`${repoRoot}/frontend/src/kb`).flatMap((file) => routesIn(readFileSync(file, 'utf8'))));
+const legacyChatStore = join(repoRoot, 'frontend/src/kb/state/chats.ts');
+const headlessChatRoutes = new Set([
+  'POST /kb/chats/{chat_id}/messages', 'POST /kb/chats/{chat_id}/messages/{message_id}/stop',
+  'POST /kb/chats/{chat_id}/messages/{message_id}/edit', 'POST /kb/chats/{chat_id}/messages/{message_id}/regenerate',
+  'POST /kb/chats/{chat_id}/messages/{message_id}/resume',
+]);
+const legacyWikiFiles = new Set([
+  join(repoRoot, 'frontend/src/kb/explore/ExploreResults.tsx'),
+  join(repoRoot, 'frontend/src/kb/material/PaperReader.tsx'),
+]);
+const legacyList = 'GET /kb/wiki/pages';
 
-/** A concrete request path for a route template: a sample value per path parameter. */
-const SAMPLE: Record<string, string> = { seg: '3', engine: 'codex', provider: 'soniox', name: 'index', block_id: 'st-1', version: '2' };
-function instance(route: string): { method: string; path: string } {
-  const space = route.indexOf(' ');
-  return { method: route.slice(0, space), path: route.slice(space + 1).replace(/\{([^}]+)\}/g, (_, name: string) => SAMPLE[name] ?? 'x1') };
+/** Every generic bridge route for the desktop interface. The old store also supports a headless UI. */
+const paper = sourceFiles(join(repoRoot, 'paper/src'));
+const rendererFiles = [...sourceFiles(`${repoRoot}/frontend/src/kb`), ...paper];
+const uiRoutes = new Set(rendererFiles.flatMap((file) => {
+  const routes = routesIn(readFileSync(file, 'utf8'));
+  if (legacyWikiFiles.has(file)) { return routes.filter((route) => route !== legacyList); }
+  return file === legacyChatStore ? routes.filter((route) => !headlessChatRoutes.has(route)) : routes;
+}));
+// Paper calls get() and send() with an HTTP verb and path separately, including paths
+// assembled across modules. Include only actual generic bridge calls in this policy test.
+const calls = paperRequests(new Map(paper.map((file) => [file, readFileSync(file, 'utf8')])));
+const contract = [...backendRoutes];
+for (const route of contract) {
+  if (callsRoute(calls, route, contract)) { uiRoutes.add(route); }
 }
 
+/** A concrete request path for a route template: a sample value per path parameter. */
+const SAMPLE = new Map([['seg', '3'], ['engine', 'codex'], ['agent', 'hermes'], ['provider', 'soniox'],
+  ['name', 'index'], ['block_id', 'st-1'], ['version', '2'], ['page', '1'], ['fact_id', '11'], ['night_id', '21'],
+  ['collection', 'annotations'], ['figure_id', 'fig-2-3'], ['region', '0']]);
+
+it('only lets a reader request a diagram of a known figure or indexed region without a payload', () => {
+  const root = '/kb/materials/m1/figures/';
+  const figure = root + 'fig-2-3';
+  for (const part of ['', '/regions/0', '/regions/15']) {
+    const path = figure + part + '/diagram';
+    expect(validateBridgeRequest({ method: 'POST', path })).toBeNull();
+    expect(validateBridgeRequest({ method: 'GET', path })).not.toBeNull();
+    expect(validateBridgeRequest({ method: 'POST', path, body: { text: 'alternate page' } })).not.toBeNull();
+  }
+  for (const id of ['fig-0-1', 'fig-1-0', 'anything', 'fig-1-1/regions/-1', 'fig-1-1/regions/01',
+    'fig-1-1/regions/name', 'fig-1-1/path', 'fig-1-1/regions/1/extra', 'fig-123456789-2']) {
+    expect(validateBridgeRequest({ method: 'POST', path: root + id + '/diagram' }), id).not.toBeNull();
+  }
+});
+
+it('allows only positive page numbers for paper images', () => {
+  for (const n of ['x1', '-2', '0', '1/other']) {
+    expect(validateBridgeRequest({ method: 'GET', path: '/kb/materials/m1/pages/' + n })).not.toBeNull();
+  }
+});
+function instance(route: string) {
+  const space = route.indexOf(' ');
+  const path = route.slice(space + 1).replace('/kb/paper/tools/{item_id}', '/kb/paper/tools/ext-0123456789ab');
+  if (route === 'POST /kb/me/recovery/reset') {
+    return { method:'POST', path, body: {token:'2f'.repeat(16)} };
+  }
+  return { method: route.slice(0, space), path: path.replaceAll(/\{([^}]+)\}/g, (_, name: string) => SAMPLE.get(name) ?? 'x1') };
+}
+
+it('only accepts the explicit Me recovery action with a single opaque confirmation', () => {
+  const path = '/kb/me/recovery/reset';
+  const token = 'ab'.repeat(16);
+  expect(validateBridgeRequest({method:'POST',path,body:{token}})).toBeNull();
+  for (const body of [undefined, {}, {token:''}, {token:42}, {token,expected_revision:0}, {token:'x'.repeat(65)}]) {
+    expect(validateBridgeRequest({method:'POST',path,body})).not.toBeNull();
+  }
+  for (const method of ['GET','PUT','PATCH','DELETE']) {
+    expect(validateBridgeRequest({method,path,body:{token}})).not.toBeNull();
+  }
+  expect(validateBridgeRequest({method:'POST',path:path+'/all',body:{token}})).not.toBeNull();
+});
+
+it('allows the renderer to list answer frames and pin one frame through their typed routes', () => {
+  const routes = [
+    'GET /kb/chats/{chat_id}/answer-frames',
+    'POST /kb/chats/{chat_id}/messages/{message_id}/frames/{frame_id}/pin',
+  ];
+  for (const route of routes) {
+    expect(backendRoutes.has(route)).toBe(true);
+    expect(validateBridgeRequest(instance(route))).toBeNull();
+  }
+});
+
+it('opens only the read routes for frames already saved in a material', () => {
+  const list = '/kb/materials/m1/saved-frames';
+  const detail = `${list}/frm-4120-aa1122bb`;
+  expect(validateBridgeRequest({ method: 'GET', path: list })).toBeNull();
+  expect(validateBridgeRequest({ method: 'GET', path: detail })).toBeNull();
+  expect(validateBridgeRequest({ method: 'GET', path: `${detail}/extra` })).not.toBeNull();
+  expect(validateBridgeRequest({ method: 'POST', path: detail })).not.toBeNull();
+});
+
 describe('Electron IPC policy — /kb rules match the real backend routes (I1)', () => {
+  it('keeps the full wiki list in the two legacy clients only and denies it in Electron', () => {
+    for (const file of legacyWikiFiles) {
+      expect(routesIn(readFileSync(file, 'utf8'))).toContain(legacyList);
+    }
+    expect(generatedRoutes.has(legacyList)).toBe(true);
+    expect(callsRoute(calls, legacyList, contract)).toBe(false);
+    expect(uiRoutes.has(legacyList)).toBe(false);
+    expect(validateBridgeRequest(instance(legacyList))).not.toBeNull();
+  });
+
+  it('matches the Paper-only and account calls to mounted backend endpoints in both directions', () => {
+    const requests = [...calls].filter((call) => /^\S+ \/kb\/(?:(?:wiki\/)?paper|accounts|agents\/[^/]+\/accounts)(?:\/|$)/.test(call));
+    const unknown = requests.filter((call) => !contract.some((route) => callsRoute(new Set([call]), route, contract)));
+    expect(unknown).toEqual([]);
+    expect(paperOnly.length).toBeGreaterThan(0);
+    expect(new Set(paperOnly).size).toBe(paperOnly.length);
+    expect(paperOnly.filter((route) => !callsRoute(calls, route, contract))).toEqual([]);
+  });
+
+  it('limits the hidden Paper routes to reader marks and extension IDs of the right shape', () => {
+    for (const collection of ['clips', 'annotations']) {
+      const path = '/kb/paper/materials/m1/' + collection + '/mark';
+      expect(validateBridgeRequest({ method: 'DELETE', path })).toBeNull();
+      expect(validateBridgeRequest({ method: 'POST', path: path + '/restore' })).toBeNull();
+    }
+    for (const route of ['DELETE /kb/paper/materials/m1/other/mark', 'POST /kb/paper/materials/m1/clips/mark',
+      'DELETE /kb/paper/tools/x1', 'DELETE /kb/paper/tools/ext-0123456789abc', 'POST /kb/paper/tools/ext-0123456789ag/undo']) {
+      expect(validateBridgeRequest(instance(route)), route).not.toBeNull();
+    }
+  });
+
+  it('allows only the account operations used by Paper, with bounded IDs and bodyless checks', () => {
+    const accountRoutes = ['GET /kb/accounts', 'POST /kb/accounts', 'PATCH /kb/accounts/{id}',
+      'DELETE /kb/accounts/{id}', 'POST /kb/accounts/{id}/check', 'PUT /kb/agents/{agent}/accounts',
+      'DELETE /kb/agents/{agent}/accounts/{id}', 'PUT /kb/accounts/{id}/direct',
+      'DELETE /kb/agents/{agent}/accounts/{id}/assignment', 'DELETE /kb/accounts/{id}/direct'];
+    const registered = contract.filter((route) => /^\w+ \/kb\/(?:accounts|agents\/[^/]+\/accounts)(?:\/|$)/.test(route));
+    expect(new Set(registered)).toEqual(new Set(accountRoutes));
+    for (const route of accountRoutes) {
+      expect(generatedRoutes.has(route), route).toBe(true);
+      expect(callsRoute(calls, route, contract), route).toBe(true);
+      expect(validateBridgeRequest(instance(route)), route).toBeNull();
+    }
+    for (const agent of ['codex', 'hermes', 'opencode']) {
+      expect(validateBridgeRequest({ method: 'PUT', path: '/kb/agents/' + agent + '/accounts' })).toBeNull();
+    }
+    expect(validateBridgeRequest({ method: 'PATCH', path: '/kb/accounts/' + 'aB_-'.repeat(20) })).toBeNull();
+    for (const route of ['GET /kb/accounts', 'DELETE /kb/accounts/a', 'POST /kb/accounts/a/check',
+      'PUT /kb/accounts/a/direct', 'DELETE /kb/agents/hermes/accounts/a',
+      'DELETE /kb/agents/codex/accounts/a/assignment', 'DELETE /kb/accounts/a/direct']) {
+      expect(validateBridgeRequest({ ...instance(route), body: {} })).not.toBeNull();
+    }
+    for (const route of ['GET /kb/accounts/a', 'PUT /kb/accounts', 'DELETE /kb/accounts',
+      'GET /kb/accounts/route/codex', 'GET /kb/accounts/route/opencode?provider=openai',
+      'POST /kb/accounts/a', 'GET /kb/accounts/a/check', 'PATCH /kb/accounts/a/b',
+      'POST /kb/accounts/a/check/extra', 'DELETE /kb/accounts/a.b', 'DELETE /kb/accounts/' + 'a'.repeat(81),
+      'DELETE /kb/agents/claude_code/accounts/a', 'POST /kb/accounts/a/direct', 'PUT /kb/accounts/a.b/direct',
+      'DELETE /kb/agents/hermes/accounts/a/assignment/extra', 'DELETE /kb/accounts/a.b/direct',
+      'PUT /kb/agents/claude_code/accounts', 'POST /kb/agents/hermes/accounts']) {
+      expect(validateBridgeRequest(instance(route)), route).not.toBeNull();
+    }
+  });
+
+  it('retains the legacy client routes for headless use and excludes them from Electron', () => {
+    const headless = new Set(routesIn(readFileSync(legacyChatStore, 'utf8')));
+    for (const route of headlessChatRoutes) {
+      expect(headless.has(route)).toBe(true);
+      expect(backendRoutes.has(route)).toBe(true);
+      expect(validateBridgeRequest(instance(route))).not.toBeNull();
+    }
+  });
+
   it('reads the backend route list and the routes the interface calls', () => {
     expect(backendRoutes.size).toBeGreaterThan(80);
     expect(uiRoutes.size).toBeGreaterThan(60);
@@ -209,7 +411,7 @@ describe('Electron IPC policy — restored capabilities (F2)', () => {
       // Hermes signs out per provider (Accounts & keys v3).
       ['POST', '/kb/agents/hermes/logout'], ['GET', '/kb/agents/claude_code/logout'], ['GET', '/kb/agents/codex/logout'],
       ['DELETE', '/kb/settings/speech'], ['DELETE', '/kb/settings/speech/local-model/x'], ['POST', '/kb/settings/speech/local-model'],
-      ['DELETE', '/kb/decisions/local'],
+      ['DELETE', '/kb/decisions'],
     ] as const) {
       expect(validateBridgeRequest({ method, path }), `${method} ${path}`).not.toBeNull();
     }
@@ -354,7 +556,7 @@ describe('Electron IPC policy — «Я» (Me, N6)', () => {
     ] as const) {
       expect(validateBridgeRequest({ method, path }), `${method} ${path}`).toBeNull();
     }
-    expect(validateBridgeRequest({ method: 'PUT', path: '/kb/me/skills/profile', body: { text: 'x'.repeat(2_200) } })).toBeNull();
+    expect(validateBridgeRequest({ method: 'PUT', path: '/kb/me/skills/profile', body: { text: 'x'.repeat(2200) } })).toBeNull();
   });
 
   it('refuses neighbours: other methods, list-wide deletes, uppercase or multi-segment ids, non-digit versions', () => {
@@ -417,5 +619,17 @@ describe('Electron IPC policy — «Fix in wiki» (P2)', () => {
     ] as const) {
       expect(validateBridgeRequest({ method, path }), `${method} ${path}`).not.toBeNull();
     }
+  });
+});
+
+describe('Electron IPC policy — visual admission', () => {
+  it('allows the exact preflight route with the same bounded body as a chat send', () => {
+    const path = '/kb/chats/visual-preflight';
+    const text = 'x'.repeat(100_000);
+    expect(validateBridgeRequest({ method: 'POST', path, body: { text } })).toBeNull();
+    expect(validateBridgeRequest({ method: 'POST', path, body: { text: text.repeat(10) } }))
+      .toMatch(/too large/);
+    expect(validateBridgeRequest({ method: 'PUT', path })).toMatch(/not allowed/);
+    expect(validateBridgeRequest({ method: 'POST', path: `${path}/extra` })).toMatch(/not allowed/);
   });
 });

@@ -15,15 +15,14 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from uuid import uuid4
 
 from ..errors import NameTaken, NotFound
-from ..library.fsio import fsync_dir, write_atomic
-from ..library.layout import STAGING_PATH
+from ..library.changes import FileChange
+from ..library.fsio import fsync_dir
+from ..library.layout import STUDY_KINDS
 from ..library.library import Library
 from ..library.names import validate_name
 from ..markdown.page import Block, PageDocument, Part, RawText, parse_page, render_page
@@ -64,6 +63,9 @@ class PageDeletePlan:
     user_notes: int = 0
     #: Materials the page cites: they stay in the library.
     sources: list[tuple[str, str]] = field(default_factory=list)
+
+    undo_id: str | None = None
+    merged_into: str | None = None
 
     @property
     def links_unlinked(self) -> int:
@@ -143,8 +145,9 @@ def _map_parts(
             if count:
                 changed += count
                 in_user += count
-                # Never re-marked: a block edited outside SKAZ stays the user's (its hash keeps saying so).
-                part = replace(part, body=body, raw=None)
+                # Reindex must see exactly the bytes in the rollback journal, even for external edits.
+                owner = "user_edited" if part.owner == "agent" else part.owner
+                part = replace(part, body=body, raw=None).remarked(owner=owner)
             parts.append(part)
         elif isinstance(part, RawText):
             text, count = user(part.text)
@@ -218,8 +221,8 @@ def rename_page(kb: KnowledgeService, graph: GraphIndex, page_id: str, title: st
             done.append(plan)
     except BaseException:
         for plan in done:
-            write_atomic(plan.path, plan.original)
-        write_atomic(renamed, original)
+            library.rewrite_page(plan.path, plan.text.encode("utf-8"), plan.original.decode("utf-8"))
+        library.rewrite_page(renamed, own_text.encode("utf-8"), original.decode("utf-8"))
         os.rename(renamed, path)
         fsync_dir(path.parent)
         raise
@@ -237,6 +240,8 @@ def plan_page_delete(kb: KnowledgeService, graph: GraphIndex, page_id: str) -> P
     library, path = page_path(kb, page_id)
     original = path.read_bytes()
     document = parse_page(original.decode("utf-8"))
+    if document.meta.skaz_id != page_id or document.meta.kind != target.record.kind:
+        raise PageChanging("A different page now occupies this file. Rescan the library.")
     plan = PageDeletePlan(PageRef(target.record.id, target.record.kind, target.record.title), path, original,
                           user_notes=user_parts(document))
     for material_id in target.record.sources:
@@ -254,6 +259,8 @@ def plan_page_delete(kb: KnowledgeService, graph: GraphIndex, page_id: str) -> P
         if read is None:
             continue
         ref, other_path, other_original, other_document = read
+        if other_document.meta.skaz_id != ref.id or other_document.meta.kind != ref.kind:
+            raise PageChanging("A linking page changed. Rescan the library and try again.")
         counted = 0
 
         def unlink_agent(block: Block) -> Block | None:
@@ -279,37 +286,30 @@ def plan_page_delete(kb: KnowledgeService, graph: GraphIndex, page_id: str) -> P
 
 
 def execute_page_delete(kb: KnowledgeService, plan: PageDeletePlan) -> None:
-    """Carry the plan out: the page moves aside, linking pages are rewritten, any failure puts all back."""
+    """The recovery copy, index and unlinked pages commit together."""
+    from . import recovery
+
     library = kb.require()
-    area = library.root / STAGING_PATH / f"delete-page-{uuid4().hex}"
-    area.mkdir(parents=True)
-    aside = area / "page.md"
-    moved = False
-    done: list[_Rewrite] = []
-    try:
+    change = FileChange(library, kb.db)
+    aside = change.remove(plan.path)
+    for item in plan.linking:
+        change.rewrite(item.path, item.original, item.text.encode())
+    with change.protect():
+        change.prepare()
         if plan.path.read_bytes() != plan.original:
-            raise PageChanging(
-                f"“{plan.page.title}” changed since the preview. Nothing was deleted; look again."
-            )
+            raise PageChanging(f"“{plan.page.title}” changed since the preview. Look again.")
         os.rename(plan.path, aside)
-        moved = True
+        fsync_dir(plan.path.parent)
+        fsync_dir(aside.parent)
+        if aside.read_bytes() != plan.original:
+            raise PageChanging(f"“{plan.page.title}” changed. Look again.")
         for item in plan.linking:
             if not library.rewrite_page(item.path, item.original, item.text):
-                raise PageChanging(
-                    f"“{item.ref.title}” changed since the preview. Nothing was deleted; look again."
-                )
-            done.append(item)
-    except BaseException:
-        for item in done:
-            write_atomic(item.path, item.original)
-        if moved:
-            os.rename(aside, plan.path)
-        shutil.rmtree(area, ignore_errors=True)
-        raise
-    fsync_dir(plan.path.parent)
-    shutil.rmtree(area, ignore_errors=True)
-    forget_page(kb.db, plan.page.id)
-    with kb.db.write() as connection:
-        connection.execute("DELETE FROM wiki_discrepancies WHERE page_id = ?", (plan.page.id,))
-    for item in plan.linking:
-        reindex(kb, library, item.path)
+                raise PageChanging(f"“{item.ref.title}” changed since the preview. Look again.")
+        with change.transaction(), kb.db.write() as conn:
+            if plan.page.kind not in STUDY_KINDS:
+                plan.undo_id = recovery.remember(kb, plan)
+            forget_page(kb.db, plan.page.id)
+            conn.execute("DELETE FROM wiki_discrepancies WHERE page_id = ?", (plan.page.id,))
+            for item in plan.linking:
+                reindex(kb, library, item.path, expected=item.text)

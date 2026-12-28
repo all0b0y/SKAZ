@@ -1,0 +1,199 @@
+/* ---------------------------------------------------------------- the arrow in the field */
+.cmp-latest { position: absolute; z-index: 2; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px;
+  color: var(--kb-muted-strong); --is: 16px; opacity: 0; visibility: hidden; translate: 0 3px;
+  transition: opacity 150ms ease-out, translate 140ms var(--ease), visibility 0s linear 150ms, background-color 120ms ease-out, color 120ms ease-out; }
+@media (hover: hover) { .cmp-latest:hover { background: var(--kb-hover); color: var(--kb-text); } }
+.cmp-latest:active { scale: .96; }
+/* slim pill while you read: the arrow sits at its right end, where the send button is when the field is open */
+.cmp-latest--pill { right: 6px; top: 50%; margin-top: -15px; }
+.ch-dock[data-compact=true][data-away=true] .cmp-latest--pill { opacity: 1; visibility: visible; translate: 0 0; transition-delay: 0s; }
+.ch-dock[data-compact=true][data-away=true] .cmp__field { padding-right: 36px; }
+/* open field: the arrow joins the bottom row of the field, left of the usage ring */
+.cmp-latest--bar { position: relative; display: none; }
+.ch-dock[data-away=true]:not([data-compact=true]) .cmp-latest--bar { display: grid; opacity: 1; visibility: visible; translate: 0 0; transition-delay: 0s; }
+@starting-style { .ch-dock[data-away=true]:not([data-compact=true]) .cmp-latest--bar { opacity: 0; translate: 0 3px; } }
+[data-motion=calm] .cmp-latest { transition: none; }
+
+/* ---------------------------------------------------------------- Settings → Appearance → Home: eleven choices, a grouped list */
+.set-sel-w { position: relative; display: inline-grid; align-items: center; --is: 14px; }
+.set-sel { appearance: none; height: 30px; padding: 0 28px 0 11px; border: 0; border-radius: calc(var(--r-ctl) * var(--sqk)); corner-shape: squircle; background: none;
+  box-shadow: inset 0 0 0 1px var(--kb-line-strong); color: var(--kb-text); font: 560 13px/1 var(--kb-font); cursor: pointer; }
+.set-sel-w > .i { position: absolute; right: 8px; color: var(--kb-muted); pointer-events: none; }
+.set-sel:focus-visible { outline: 2px solid var(--kb-accent); outline-offset: 2px; }
+@media (hover: hover) { .set-sel:hover { background: var(--kb-hover); } }
+
+/* ---------------------------------------------------------------- home variants: shared */
+:root {
+  --h8-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  --h8-hand: 'Ink Free', 'Segoe Print', 'Bradley Hand', 'Noteworthy', 'Chalkboard SE', cursive;
+  --h8-paper: light-dark(#fdfbf6, #2c2a26);
+  --h8-news: light-dark(#ebe5d6, #35322b);
+  --h8-card: light-dark(#fffdf8, #302e2a);
+  --h8-tape: light-dark(rgb(228 219 192 / .78), rgb(150 140 112 / .4));
+  --h8-lift: 0 1px 0 color-mix(in oklab, var(--kb-text) 14%, transparent), 0 12px 22px -16px color-mix(in oklab, var(--kb-text) 55%, transparent);
+  --h8-lift-hi: 0 1px 0 color-mix(in oklab, var(--kb-text) 16%, transparent), 0 20px 30px -18px color-mix(in oklab, var(--kb-text) 62%, transparent);
+  /* ASCII creatures: one muted tone per species; never orange or yellow, those belong to notifications */
+  --sp-butterfly: light-dark(#53709f, #93a8d4);
+  --sp-moth: light-dark(#7a7164, #b3a996);
+  --sp-jelly: light-dark(#a46f8a, #d0a2b9);
+  --sp-dragonfly: light-dark(#557a63, #8db79c);
+  --sp-koi: light-dark(#94595f, #cf9a9c);
+  --sp-crane: var(--kb-muted-strong);
+}
+.hm48 { container: hm48 / size; }
+.h8-stage { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.h8-stage > * { pointer-events: auto; }
+.h8-lead { position: relative; }
+.h8-cv { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.h8-credit { position: absolute; right: 18px; bottom: 12px; z-index: 1; max-width: 52ch; margin: 0; color: var(--kb-muted); font-size: 11px; line-height: 1.4;
+  text-align: right; text-wrap: balance; opacity: .85; }
+.hm[data-chat] .h8-credit { display: none; }
+.h8-pick { rotate: var(--r, 0deg); cursor: pointer; transition: transform 140ms var(--ease), rotate 140ms var(--ease), box-shadow 140ms var(--ease); }
+@media (hover: hover) { .h8-pick:hover { transform: translateY(-2px); rotate: calc(var(--r, 0deg) * .4); box-shadow: var(--h8-lift-hi); } }
+.h8-pick:active { scale: .98; }
+[data-motion=calm] .h8-pick { transition: none; }
+
+/* ---------------------------------------------------------------- 1 · collage: a magazine page assembled by hand (bento) */
+.h8-col { width: 100%; height: 252px; margin: 0 0 30px; display: grid; grid-template-columns: 242px minmax(0, 1fr) 196px; grid-template-rows: minmax(0, 1fr) 92px;
+  grid-template-areas: "photo note spread" "photo ticket spread"; gap: 16px 18px; text-align: left; }
+.cl-photo { grid-area: photo; position: relative; display: block; text-align: left;
+  filter: drop-shadow(0 1px 0 color-mix(in oklab, var(--kb-text) 14%, transparent)) drop-shadow(0 10px 10px color-mix(in oklab, var(--kb-text) 18%, transparent)); }
+.cl-photo.h8-pick, .cl-photo.h8-pick:hover { box-shadow: none; }
+.cl-photo__paper { position: absolute; inset: 0; display: block; padding: 8px; background: var(--h8-paper); }
+.cl-photo img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 40% 30%; filter: saturate(.82) contrast(1.02); }
+[data-theme=dark] .cl-photo img { filter: saturate(.7) brightness(.86); }
+.cl-plate { position: absolute; left: -10px; bottom: 18px; z-index: 2; display: grid; gap: 1px; max-width: 200px; padding: 7px 11px 8px; rotate: 1.6deg;
+  background: var(--kb-text); color: var(--kb-bg); font: 500 12px/1.3 var(--kb-font-mono); text-align: left; box-shadow: var(--h8-lift); }
+.cl-plate b { font: 700 15px/1.15 var(--h8-serif); }
+.cl-plate span { opacity: .78; }
+@media (hover: hover) { .cl-plate:hover span { opacity: 1; text-decoration: underline; text-underline-offset: 3px; } }
+.cl-note { grid-area: note; position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; padding: 16px 16px 12px;
+  background: var(--h8-card) repeating-linear-gradient(transparent 0 21px, color-mix(in oklab, var(--kb-accent) 16%, transparent) 21px 22px) 0 10px / 100% calc(100% - 10px) no-repeat;
+  box-shadow: var(--h8-lift); text-align: left; }
+.cl-note__q { font: 500 17px/22px var(--h8-serif); color: var(--kb-text); text-wrap: pretty; }
+.cl-note__from { color: var(--kb-muted); font-size: 11.5px; }
+.cl-tape { position: absolute; top: -9px; left: 50%; width: 74px; height: 20px; margin-left: -37px; rotate: -4deg; background: var(--h8-tape);
+  clip-path: polygon(2% 8%, 98% 0, 100% 92%, 0 100%); pointer-events: none; }
+.cl-ticket { grid-area: ticket; position: relative; display: flex; align-items: center; gap: 12px; padding: 0 18px 0 16px; background: var(--h8-news);
+  box-shadow: var(--h8-lift); text-align: left;
+  -webkit-mask: radial-gradient(circle 6px at 0 50%, transparent 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle 6px at 100% 50%, transparent 98%, #000) right / 51% 100% no-repeat;
+  mask: radial-gradient(circle 6px at 0 50%, transparent 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle 6px at 100% 50%, transparent 98%, #000) right / 51% 100% no-repeat; }
+.cl-ticket b { font: 800 40px/1 var(--kb-font-display); letter-spacing: -0.04em; color: var(--kb-text); }
+.cl-ticket span { color: var(--kb-muted-strong); font-size: 12.5px; line-height: 1.35; }
+.cl-ticket::after { content: ''; position: absolute; top: 10px; bottom: 10px; right: 54px; border-left: 1.5px dashed color-mix(in oklab, var(--kb-text) 22%, transparent); }
+.cl-spread { grid-area: spread; position: relative; display: flex; flex-direction: column; justify-content: space-between; padding: 14px 14px 12px;
+  background: var(--h8-paper); box-shadow: var(--h8-lift); text-align: left; overflow: hidden; }
+.cl-num { font: 820 92px/.82 var(--kb-font-display); letter-spacing: -0.06em; color: var(--kb-text); }
+.cl-spread__t { position: relative; z-index: 1; color: var(--kb-muted-strong); font-size: 12.5px; line-height: 1.35; }
+.cl-spread__t b { display: block; color: var(--kb-text); font: 700 16px/1.2 var(--h8-serif); }
+.cl-curve { position: absolute; right: -6px; top: 28px; width: 120px; height: 84px; color: var(--kb-accent); overflow: visible; }
+.cl-curve path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.cl-curve circle { fill: currentColor; }
+.hm[data-art=collage] .hm-word { padding: 0 .16em .05em; background: var(--kb-text); color: var(--kb-bg); text-decoration: none; rotate: -1.2deg; }
+.hm[data-art=collage][data-mode=agent] .hm-word { background: none; color: var(--kb-text); }
+@container hm48 (max-width: 900px) { .h8-col { grid-template-columns: 214px minmax(0, 1fr) 168px; } .cl-num { font-size: 76px; } }
+
+/* ---------------------------------------------------------------- 2 · archive: real things on a desk (organic blocks) */
+.hm[data-art=archive] .hm-center { align-self: end; margin-bottom: max(40px, 8cqh); }
+.ar-desk { position: absolute; inset: 0 0 auto; height: max(330px, calc(100cqh - 360px)); }
+.ar-o { position: absolute; left: var(--x); top: var(--y); rotate: var(--r, 0deg); }
+.ar-fern { width: clamp(120px, 15cqw, 176px); filter: saturate(.62) brightness(1.04); box-shadow: var(--h8-lift); }
+[data-theme=dark] .ar-fern { filter: saturate(.5) brightness(.78); }
+.ar-page { width: clamp(230px, 27cqw, 300px); padding: 0; background: none; box-shadow: none; text-align: left; perspective: 900px; }
+.ar-page__sheet { position: relative; display: block; padding: 16px 20px 18px; transform: rotateX(9deg) rotateY(-6deg); transform-origin: 50% 0;
+  background: radial-gradient(130% 90% at 30% 20%, transparent 55%, color-mix(in oklab, #3a2c18 16%, transparent)), light-dark(#f1e9d6, #3a352b);
+  box-shadow: var(--h8-lift); color: light-dark(#3a3226, #e2d8c4); font: 400 12px/1.45 var(--h8-serif); }
+.ar-page__head { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 10.5px; letter-spacing: .02em; opacity: .7; }
+.ar-row { position: relative; display: flex; justify-content: space-between; gap: 12px; padding: 1.5px 0; font-variant-numeric: oldstyle-nums tabular-nums;
+  border-top: 1px solid color-mix(in oklab, currentColor 16%, transparent); }
+.ar-row--h { border-top: 0; font-style: italic; font-size: 11px; opacity: .72; }
+.ar-row.on { color: light-dark(#231c12, #fffaf0); }
+.ar-ring { position: absolute; inset: -6px -12px -6px -10px; width: calc(100% + 22px); height: calc(100% + 12px); color: var(--kb-accent); overflow: visible; pointer-events: none; }
+.ar-ring path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ar-hand { position: absolute; right: -58px; top: -4px; rotate: -9deg; color: var(--kb-accent); font: 400 19px/1 var(--h8-hand); white-space: nowrap; }
+.ar-card { width: clamp(180px, 20cqw, 228px); padding: 14px 16px 12px; background: var(--h8-card); box-shadow: var(--h8-lift); text-align: left; }
+.ar-note { background: linear-gradient(transparent 29px, color-mix(in oklab, var(--sp-koi) 55%, transparent) 29px 30px, transparent 30px),
+  repeating-linear-gradient(transparent 0 23px, color-mix(in oklab, var(--kb-accent) 16%, transparent) 23px 24px) 0 30px / 100% calc(100% - 30px) no-repeat, var(--h8-card); }
+.ar-note__h { display: block; margin-bottom: 8px; color: var(--kb-muted); font-size: 11.5px; }
+.ar-note__t { display: block; color: light-dark(#2c3550, #c9d2ee); font: 400 17px/24px var(--h8-hand); }
+.ar-flash { display: grid; gap: 10px; min-height: 128px; align-content: space-between; }
+.ar-flash__q { font: 600 15.5px/1.3 var(--kb-font-display); letter-spacing: -0.01em; color: var(--kb-text); text-wrap: pretty; }
+.ar-flash__f { display: flex; justify-content: space-between; gap: 10px; color: var(--kb-muted); font-size: 11.5px; }
+.ar-flash__f b { color: var(--kb-text); font-weight: 650; }
+.ar-photo { width: clamp(150px, 17cqw, 200px); margin: 0; padding: 7px 7px 26px; background: light-dark(#efe7d6, #3a352c); box-shadow: var(--h8-lift); }
+.ar-photo img { display: block; width: 100%; filter: sepia(.25) contrast(.96); }
+[data-theme=dark] .ar-photo img { filter: sepia(.3) brightness(.82); }
+.ar-photo figcaption { position: absolute; left: 10px; right: 8px; bottom: 6px; color: light-dark(#5b4f3c, #bfb29a); font: 400 13px/1.1 var(--h8-hand); }
+.ar-strip { max-width: clamp(220px, 30cqw, 330px); padding: 9px 16px 10px; background: var(--h8-news); color: light-dark(#3a3226, #dcd2bf); font: 400 12px/1.4 var(--h8-serif);
+  box-shadow: var(--h8-lift); clip-path: var(--torn); }
+.ar-strip i { font-style: italic; }
+@container hm48 (max-width: 960px) { .ar-photo { display: none; } }
+
+/* ---------------------------------------------------------------- 3 · cloud: figures made of dots (arc) */
+.hm[data-art=cloud] .hm-center, .hm[data-art=stipple] .hm-center { width: min(900px, calc(100% - 48px)); }
+.h8-cloud { width: 100%; height: 286px; margin: 0 0 10px; }
+.fg { position: absolute; left: var(--x); top: var(--y); width: var(--w); height: var(--h); translate: -50% 0; display: flex; flex-direction: column; justify-content: flex-end;
+  align-items: center; gap: 1px; padding-bottom: 2px; border-radius: 14px; }
+.fg__t { color: var(--kb-text); font-size: 13px; font-weight: 620; white-space: nowrap; }
+.fg__n { color: var(--kb-muted); font-size: 12px; white-space: nowrap; }
+@media (hover: hover) { .fg:hover .fg__t { color: var(--kb-accent); } }
+.fg:focus-visible .fg__t, .fg[aria-pressed=true] .fg__t { color: var(--kb-accent); }
+.fg[aria-pressed=true] .fg__n::before { content: 'Answers from here, '; }
+
+/* ---------------------------------------------------------------- 4 · creatures: ASCII animals on a faint grid (full sheet) */
+.h8-zoo { --grid: color-mix(in oklab, var(--kb-text) 5%, transparent);
+  background-image: linear-gradient(to right, var(--grid) 1px, transparent 1px), linear-gradient(var(--grid) 1px, transparent 1px); background-size: 12px 12px; }
+.hm[data-art=creatures] .hm-center::before { content: ''; position: absolute; z-index: -1; inset: -36px -56px; pointer-events: none;
+  background: radial-gradient(closest-side, var(--kb-bg) 72%, color-mix(in oklab, var(--kb-bg) 0%, transparent)); }
+.hm[data-art=creatures] .hm-title { margin-top: 8px; }
+
+/* ---------------------------------------------------------------- 5 · cutout: a serious ASCII painting with a paper cut-out (split) */
+.hm[data-art=cutout] .hm-center { width: min(1080px, calc(100% - 64px)); grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); column-gap: 48px; justify-items: start;
+  grid-template-areas: "art title" "art modes" "art cmp" "art chips"; align-items: start; align-content: center; }
+.hm[data-art=cutout] .h8-cut { grid-area: art; align-self: center; width: 100%; margin: 0; }
+.hm[data-art=cutout] .hm-title { grid-area: title; align-self: end; text-align: left; white-space: normal; font-size: clamp(36px, 3.6vw, 54px); line-height: 1.02; }
+.hm[data-art=cutout] .hm-modes { grid-area: modes; margin-left: -12px; }
+.hm[data-art=cutout] .cmp { grid-area: cmp; width: 100%; }
+.hm[data-art=cutout] .hm-chips { grid-area: chips; justify-content: flex-start; }
+.h8-cut__fig { position: relative; aspect-ratio: var(--ar, 4 / 3); width: 100%; margin: 0; cursor: crosshair; }
+.h8-cut figcaption { margin-top: 10px; color: var(--kb-muted); font-size: 11px; line-height: 1.4; }
+@container hm48 (max-width: 980px) {
+  .hm[data-art=cutout] .hm-center { width: min(var(--dock-w), calc(100% - 48px)); grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "art" "title" "modes" "cmp" "chips"; justify-items: center; }
+  .hm[data-art=cutout] .h8-cut { width: min(440px, 100%, calc((100cqh - 470px) * 1.3)); margin-bottom: 18px; }
+  .hm[data-art=cutout] .hm-title { text-align: center; }
+  .hm[data-art=cutout] .hm-chips { justify-content: center; }
+  .hm[data-art=cutout] .hm-modes { margin-left: 0; }
+}
+
+/* ---------------------------------------------------------------- 6 · poster: Swiss grid, big type, a line-screen statue */
+.hm[data-art=poster] .hm-center { justify-self: start; margin-left: clamp(36px, 6cqw, 96px); width: min(700px, 60cqw); justify-items: start; }
+.hm[data-art=poster] .hm-title { display: grid; text-align: left; white-space: normal; font-size: clamp(64px, 8.4cqw, 132px); font-weight: 820; line-height: .86;
+  letter-spacing: -0.05em; }
+.hm[data-art=poster] .hm-word { min-width: 0; text-decoration: none; }
+.hm[data-art=poster] .hm-modes { margin: 22px 0 12px -12px; }
+.hm[data-art=poster] .cmp { width: 100%; }
+.hm[data-art=poster] .hm-chips { justify-content: flex-start; }
+.ps-art { position: absolute; top: 78px; bottom: 176px; right: 108px; width: min(48cqw, 640px); }
+.ps-rule { position: absolute; background: var(--kb-line-strong); }
+.ps-rule--h { left: 36px; right: 36px; top: 64px; height: 1px; }
+.ps-rule--v { top: 64px; bottom: 36px; right: 92px; width: 1px; }
+.ps-head { position: absolute; left: 36px; right: 92px; top: 38px; display: flex; justify-content: space-between; color: var(--kb-muted-strong); font-size: 12px; }
+.ps-head b { color: var(--kb-text); font-weight: 760; letter-spacing: .02em; }
+.ps-side { position: absolute; right: 30px; top: 64px; bottom: 36px; display: flex; align-items: center; justify-content: center; width: 62px; }
+.ps-side span { writing-mode: vertical-rl; rotate: 180deg; color: var(--kb-text); font: 300 clamp(26px, 3.4cqh, 38px)/1 var(--kb-font-display); letter-spacing: -0.01em; white-space: nowrap; }
+.ps-quote { position: absolute; z-index: 1; right: 116px; bottom: 34px; max-width: 36ch; margin: 0; color: var(--kb-muted-strong); font: 400 12.5px/1.45 var(--h8-serif); text-align: left; }
+.ps-quote cite { display: block; margin-top: 6px; color: var(--kb-muted); font: 400 11px/1.4 var(--kb-font); font-style: normal; }
+.hm[data-art=poster] .h8-credit { left: 36px; right: auto; bottom: 14px; text-align: left; }
+@container hm48 (max-width: 1100px) {   /* narrow: the question and the statue each keep their own column */
+  .hm[data-art=poster] .hm-center { width: 48cqw; }
+  .ps-art { width: 38cqw; right: 100px; }
+  .ps-quote { max-width: 30ch; }
+}
+@container hm48 (max-height: 720px) { .ps-quote { display: none; } .ps-art { bottom: 50px; } }
+
+/* ---------------------------------------------------------------- 7 · stipple: a portrait drawn dot by dot (stepped V) */
+.h8-stip { width: min(780px, 100%); height: clamp(230px, 40cqh, 330px); margin: 0 0 18px; }
+.h8-stip::before { content: ''; position: absolute; inset: 22% 0 0; z-index: -1; background: color-mix(in oklab, var(--kb-raise) 48%, transparent);
+  clip-path: polygon(0 0, 18% 0, 18% 26%, 34% 26%, 34% 54%, 66% 54%, 66% 26%, 82% 26%, 82% 0, 100% 0, 100% 100%, 0 100%); }
+.h8-stip canvas { cursor: crosshair; }

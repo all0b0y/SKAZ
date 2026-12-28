@@ -10,5 +10,6 @@ export function InlineMarkdown({ pieces, slot }: {
   pieces: ReadonlyArray<string | number>;
   slot: (index: number, key: string) => ReactNode;
 }) {
-  return <MarkdownView className="kb-md" pieces={pieces} slot={slot} linkClassName="kb-md__link" />;
+  return <MarkdownView className="kb-md" pieces={pieces} slot={slot} linkClassName="kb-md__link"
+    mainHeadingClass="kb-reply-heading" />;
 }

@@ -1,5 +1,5 @@
 import { useReducedMotion } from '../ui/motionLevel';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { m } from 'motion/react';
 import { Button, EmptyState, Icon, IconButton } from '../ui';
 import { SPRING_LARGE, SPRING_SMALL } from '../ui/motion';
@@ -10,8 +10,8 @@ import { useOpenDocument } from '../state/document';
 import { useChats, useFold, useServices, useUi } from '../state/context';
 import { agentName } from '../chat/permission';
 import { RenameForm } from '../chat/ChatMenu';
-import type { KbPermissionPart } from '../api/permissions';
-import { MODE_LABEL, PLACE_LABEL, kindLabel, placeOf, studyApi, studyWhere, type KbStudyPart, type StudyPlace } from './api';
+import { MODE_LABEL, PLACE_LABEL, isAgentBasis, kindLabel, placeOf, studyApi, studyWhere } from './api';
+import type { KbStudyPart, StudyPlace } from './api';
 import { CardStack, pileOf } from './CardStack';
 import { TestRunner, QUESTION_LABEL } from './TestRunner';
 import { useStudyActions, useStudyPart, useStudyRoute } from './useStudy';
@@ -22,7 +22,7 @@ const SIZE: Record<StudyPlace, { icon: 'grow' | 'shrink'; label: string; to: Stu
   panel: { icon: 'shrink', label: 'Smaller — back into the chat', to: 'chat' },
 };
 
-const engineOf = (p: KbStudyPart) => (p.engine ?? 'codex') as KbPermissionPart['engine'];
+const engineOf = ({ engine }: KbStudyPart) => engine === 'hermes' || engine === 'opencode' || engine === 'claude_code' ? engine : 'codex';
 
 /**
  * Where keyboard focus lands after a move the user asked for: the block in its new place (chat or
@@ -31,7 +31,7 @@ const engineOf = (p: KbStudyPart) => (p.engine ?? 'codex') as KbPermissionPart['
 let focusAfterMove: string | null = null;
 const focusKey = (studyId: string, at: StudyPlace) => `${at}:${studyId}`;
 const takeFocus = (studyId: string, at: StudyPlace) => {
-  if (focusAfterMove !== focusKey(studyId, at)) return false;
+  if (focusAfterMove !== focusKey(studyId, at)) { return false; }
   focusAfterMove = null;
   return true;
 };
@@ -44,7 +44,7 @@ function moveWithFocus(route: ReturnType<typeof useStudyRoute>, part: KbStudyPar
 /**
  * A deck or test block (S5, W2): header (fold chevron in the chat, the title — click it to rename —
  * progress, and one size arrow: ⤢ beside the chat / ⤡ back into the chat), the stack or the test,
- * and the "Save to wiki" row. The same block in the chat or beside it — never in two places.
+ * and the "Save to Study" row. The same block in the chat or beside it — never in two places.
  */
 export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbStudyPart; where: StudyPlace }) {
   const { ui, client } = useServices();
@@ -54,6 +54,10 @@ export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbSt
   const ref = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLButtonElement | null>(null);
   const keys = useRef<((event: React.KeyboardEvent) => void) | null>(null);
+  const registerKeys = useCallback((handler: (event: React.KeyboardEvent) => void) => {
+    keys.current = handler;
+    return () => { if (keys.current === handler) { keys.current = null; } };
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   /** Rename ended from the keyboard (Enter, Esc): the title takes the focus back; a click elsewhere keeps it there. */
@@ -67,8 +71,10 @@ export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbSt
   const shown = Math.min(part.position + 1, total);
   // A deck (P3-d): the share of the pass gone through — the cards known this pass.
   const progress = total ? (deck ? Math.min(total - pileOf(part).queue.length, total) : part.result ? total : part.position) / total : 0;
-  const sources = useMemo(() => indexSources(deck ? part.cards.flatMap((c) => c.citations) : part.questions.flatMap((q) => q.citations)),
-    [deck, part.cards, part.questions]);
+  const sources = useMemo(() => indexSources(deck
+    ? part.cards.flatMap((c) => isAgentBasis(c) ? [] : c.citations)
+    : part.questions.flatMap((q) => isAgentBasis(q) ? [] : q.citations)),
+  [deck, part.cards, part.questions]);
   const size = SIZE[where];
   const ownChatOpen = useChats((s) => s.currentId === chatId);
   const chatInCentre = useUi((s) => s.center === 'chat');
@@ -80,12 +86,12 @@ export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbSt
   const move = async (to: StudyPlace) => {
     setError(null);
     const res = await moveWithFocus(route, part, to);
-    if (!res.ok) setError(res.error);
+    if (!res.ok) { setError(res.error); }
   };
   const startRename = () => { setError(null); setRenaming(true); };
-  useEffect(() => { if (takeFocus(part.id, where)) ref.current?.focus(); }, [part.id, where]);
+  useEffect(() => { if (takeFocus(part.id, where)) { ref.current?.focus(); } }, [part.id, where]);
   useEffect(() => {
-    if (renaming || !refocusTitle.current) return;
+    if (renaming || !refocusTitle.current) { return; }
     refocusTitle.current = false;
     titleRef.current?.focus();
   }, [renaming]);
@@ -96,22 +102,21 @@ export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbSt
       aria-label={`${kindLabel(part)}: ${part.title}`} layoutId={`study-${part.id}`}
       initial={reduced ? { opacity: 0 } : false} animate={{ opacity: 1, transition: reduced ? { duration: 0.14, ease: 'linear' } : SPRING_LARGE }}
       transition={SPRING_LARGE}
-      onFocusCapture={() => ui.getState().focusStudy(chatId, part.id)} onKeyDown={(e) => { if (!folded) keys.current?.(e); }}>
+      onFocusCapture={() => ui.getState().focusStudy(chatId, part.id)} onKeyDown={(e) => { if (!folded) { keys.current?.(e); } }}>
       <header className="kb-st-head" data-renaming={renaming || undefined}>
         {where === 'chat' && (
           <IconButton icon={folded ? 'chevronDown' : 'chevronUp'} label={folded ? 'Expand' : 'Collapse'} size="sm"
             className="kb-st-fold" aria-expanded={!folded} onClick={() => setFolded(!folded)} />
         )}
-        <Icon name={deck ? 'deck' : 'test'} size={15} />
         {/* Keys on the title and its rename field stay there: Space never flips the card, a letter never picks an answer. */}
-        <span className="kb-st-titlewrap" onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }}
-          onKeyDownCapture={(e) => { if (renaming && (e.key === 'Enter' || e.key === 'Escape')) refocusTitle.current = true; }}>
+        <span className="kb-st-titlewrap" onKeyDown={(e) => { if (e.key !== 'Escape') { e.stopPropagation(); } }}
+          onKeyDownCapture={(e) => { if (renaming && (e.key === 'Enter' || e.key === 'Escape')) { refocusTitle.current = true; } }}>
           {renaming ? (
             // U3-a: a new title without a new agent run; a saved block renames its page (links follow).
             <RenameForm title={part.title} label={deck ? 'Deck name' : 'Test name'} onCancel={() => setRenaming(false)}
               onSave={async (next) => {
                 const r = await actions.run(() => studyApi.rename(client, part.id, next));
-                if (!r.ok) return r.error;
+                if (!r.ok) { return r.error; }
                 setRenaming(false);
                 return null;
               }} />
@@ -153,8 +158,13 @@ export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbSt
           </div>
           <SourcesProvider index={sources}>
             {deck
-              ? <CardStack part={part} actions={actions} onError={setError} keys={keys} />
-              : <TestRunner part={part} actions={actions} onError={setError} keys={keys} />}
+            ? <CardStack part={part} actions={actions} onError={setError} registerKeys={registerKeys} />
+            : <TestRunner part={part} actions={actions} onError={setError} registerKeys={registerKeys}
+              onDone={() => {
+                if (where === 'chat') { setFolded(true); }
+                else if (where === 'panel') { ui.getState().closeDoc(); }
+                else { void move('chat'); }
+              }} />}
           </SourcesProvider>
           {error && <p className="kb-inline-error kb-st-error" role="alert">{error}</p>}
           {part.origin === 'agent' && <SaveRow chatId={chatId} part={part} />}
@@ -177,25 +187,25 @@ function SaveRow({ chatId, part }: { chatId: string; part: KbStudyPart }) {
     setError(null);
     const res = await actions.run(() => studyApi.save(client, part.id, decision));
     setBusy(null);
-    if (!res.ok) setError(res.error);
+    if (!res.ok) { setError(res.error); }
   };
-  const status = part.save.status;
+  const { status, page_id: pageId } = part.save;
   return (
     <div className="kb-st-save" data-status={status}>
       {status === 'saved' ? (
         <>
           <Icon name="allowed" size={15} />
-          <span>Saved to wiki</span>
+          <span>Saved to Study</span>
           <span className="kb-st-path"><PathText path={part.save.path} /></span>
-          {part.save.page_id && (
-            <span className="kb-st-sv"><Button size="sm" onClick={() => open({ type: 'page', id: part.save.page_id! })}>Open</Button></span>
+          {pageId && (
+            <span className="kb-st-sv"><Button size="sm" onClick={() => open({ type: 'page', id: pageId })}>Open</Button></span>
           )}
         </>
       ) : status === 'denied' ? (
         <>
           <Icon name="about" size={15} />
           <span className="kb-st-path">Not saved — this {deck ? 'deck' : 'test'} lives only in this chat{deck ? '; grades are not scheduled' : ''}.</span>
-          <span className="kb-st-sv"><Button size="sm" busy={busy === 'allow'} onClick={() => void decide('allow')}>Save to wiki</Button></span>
+          <span className="kb-st-sv"><Button size="sm" busy={busy === 'allow'} onClick={() => void decide('allow')}>Save to Study</Button></span>
         </>
       ) : (
         <>
@@ -204,7 +214,7 @@ function SaveRow({ chatId, part }: { chatId: string; part: KbStudyPart }) {
           <span className="kb-st-path"><PathText path={part.save.path} /></span>
           <span className="kb-st-sv">
             <Button size="sm" busy={busy === 'deny'} disabled={!!busy} onClick={() => void decide('deny')}>Deny</Button>
-            <Button size="sm" variant="fill" busy={busy === 'allow'} disabled={!!busy} onClick={() => void decide('allow')}>Save to wiki</Button>
+            <Button size="sm" variant="fill" busy={busy === 'allow'} disabled={!!busy} onClick={() => void decide('allow')}>Save to Study</Button>
           </span>
         </>
       )}
@@ -223,6 +233,10 @@ export function StudyPlaceholder({ chatId, part }: { chatId: string; part: KbStu
   const [error, setError] = useState<string | null>(null);
   const deck = part.kind === 'deck';
   const total = deck ? part.cards.length : part.questions.length;
+  const bringBack = async () => {
+    const result = await moveWithFocus(route, part, 'chat');
+    setError(result.ok ? null : result.error);
+  };
   return (
     <m.div className="kb-st-ph" role="group" aria-label={`${kindLabel(part)}: ${part.title}`} tabIndex={-1}
       data-place="panel" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0, transition: { ...SPRING_SMALL, delay: 0.12 } }}>
@@ -232,7 +246,7 @@ export function StudyPlaceholder({ chatId, part }: { chatId: string; part: KbStu
         {total} {deck ? (total === 1 ? 'card' : 'cards') : (total === 1 ? 'question' : 'questions')}
       </span>
       <span className="kb-st-ph__where"><Icon name="panelRight" size={12} />Open beside the chat</span>
-      <Button size="sm" onClick={async () => { const r = await moveWithFocus(route, part, 'chat'); setError(r.ok ? null : r.error); }}>Bring back</Button>
+      <Button size="sm" onClick={() => { void bringBack(); }}>Bring back</Button>
       {error && <p className="kb-inline-error" role="alert">{error}</p>}
     </m.div>
   );
@@ -243,7 +257,7 @@ export function StudyPlaceholder({ chatId, part }: { chatId: string; part: KbStu
  * A block stored in the retired own window (`window`) is shown here, in the chat.
  */
 export function StudyInChat({ chatId, part }: { chatId: string; part: KbStudyPart }) {
-  if (placeOf(part) === 'panel') return <StudyPlaceholder chatId={chatId} part={part} />;
+  if (placeOf(part) === 'panel') { return <StudyPlaceholder chatId={chatId} part={part} />; }
   return <StudyBlock chatId={chatId} part={part} where="chat" />;
 }
 

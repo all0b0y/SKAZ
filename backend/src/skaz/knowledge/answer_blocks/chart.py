@@ -1,6 +1,7 @@
 """``chart``: numbers compared as horizontal bars (SKAZ draws it; no chart library)."""
 from __future__ import annotations
 
+import math
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -49,10 +50,11 @@ class KbChartBlock(BaseModel):
 
 
 def number(value: float) -> str:
-    """``8.4``, ``1200`` — at most four decimals, no exponent."""
+    """``8.4``, ``1200`` — four decimals or four significant places for small numbers."""
     if value == int(value) and abs(value) < 1e15:
         return str(int(value))
-    return f"{value:.4f}".rstrip("0").rstrip(".")
+    places = max(4, 3 - math.floor(math.log10(abs(value)))) if abs(value) < 1 else 4
+    return f"{value:.{places}f}".rstrip("0").rstrip(".")
 
 
 def build(data: dict[str, Any], items: Items) -> KbChartBlock:
@@ -73,10 +75,11 @@ def markdown(block: KbChartBlock, refs: md.Refs) -> list[str]:
     rows: list[str] = []
     for bar in block.bars:
         label = md.cell(bar.label) + (" \u2020" if bar.alt and block.alt_label else "")
+        shown = number(bar.value) if 0 < abs(bar.value) < 1 else bar.display
         if sources:
-            rows.append(md.row([label, bar.display, md.cell(refs.of(bar).strip())]))
+            rows.append(md.row([label, shown, md.cell(refs.of(bar).strip())]))
         else:
-            rows.append(md.row([label, bar.display], "" if refs.cells else refs.of(bar)))
+            rows.append(md.row([label, shown], "" if refs.cells else refs.of(bar)))
     lines = [*md.title(block.title), *md.table(["", value, *(["Source"] if sources else [])], rows)]
     if block.alt_label:
         lines += ["", f"\u2020 {md.text(block.alt_label)}"]

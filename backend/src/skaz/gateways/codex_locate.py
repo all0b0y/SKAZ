@@ -13,6 +13,8 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from .desktop_cli import desktop_binary
+
 USER_PATH_ENV = "SKAZ_USER_PATH"
 
 
@@ -55,11 +57,22 @@ class CodexLocation:
         return os.pathsep.join(parts)
 
 
-def locate_codex(env: dict[str, str] | None = None, home: Path | None = None) -> CodexLocation | None:
-    path = search_path(env, home)
-    binary = shutil.which("codex", path=path)
-    if binary is None:
-        return None
+def locate_codex(env: dict[str, str] | None = None, home: Path | None = None, *,
+                 data_dir: Path | None = None) -> CodexLocation | None:
+    environment = os.environ if env is None else env
+    if environment.get("SKAZ_AGENT_RUNTIME") == "bb":
+        data = data_dir or Path(environment.get("SKAZ_DATA_DIR", ""))
+        selected = desktop_binary(data, "codex")
+        if selected is None:
+            return None
+        binary = str(selected)
+        path = search_path(env, home)
+    else:
+        path = search_path(env, home)
+        found = shutil.which("codex", path=path)
+        if found is None:
+            return None
+        binary = found
     # Prefer the Node beside the resolved script (nvm/npm prefix installs), then the search path.
     beside = Path(os.path.realpath(binary)).parent
     node = shutil.which("node", path=os.pathsep.join([str(beside), str(Path(binary).parent), path]))

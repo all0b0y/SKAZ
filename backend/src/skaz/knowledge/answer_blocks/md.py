@@ -61,6 +61,11 @@ def text(value: str) -> str:
     return " ".join(_PRIVATE.sub("", value).split())
 
 
+def markdown(value: str) -> str:
+    """Model Markdown kept as written, without the private-use characters saved pages use as slots."""
+    return _PRIVATE.sub("", value)
+
+
 def label(value: str) -> str:
     """Text inside a reference's ``[…]`` (a source label, a link title): it can't close the brackets."""
     return text(value).replace("[", "(").replace("]", ")")

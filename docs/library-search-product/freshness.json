@@ -1,0 +1,1896 @@
+{
+  "model": "gpt-6.2-sol",
+  "sources_sha256": "f7dd664f20de1139a5c4a4484648297545064bd0609b49d052056f18da1d81ba",
+  "before": {
+    "log_sha256": "35a0723d24f2f45240a052bf87fe2152bb6208bcb800630c1e93888f6d9d0b67",
+    "summary": {
+      "turns": 28,
+      "need_web": 14,
+      "asked_web": 6,
+      "decision_ok": 20,
+      "value_match": 20,
+      "source_match": 20,
+      "supported": 20,
+      "invalid_quotes": 0,
+      "search_calls": 6,
+      "reads": 6,
+      "calls": 21,
+      "missed": 8,
+      "unnecessary": 0,
+      "mean_seconds": 5.552,
+      "median_seconds": 3.357,
+      "tokens": {
+        "uncached": 342727,
+        "cached": 242560,
+        "output": 2529
+      },
+      "total_tokens": 587816,
+      "usd": 0.735
+    },
+    "rows": [
+      {
+        "case": "attached-euro",
+        "need_web": true,
+        "asked_web": false,
+        "decision_ok": false,
+        "value_match": false,
+        "source_match": false,
+        "supported": false,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.693,
+        "tokens": {
+          "uncached": 11782,
+          "cached": 0,
+          "output": 55
+        },
+        "usd": 0.024114
+      },
+      {
+        "case": "discover-euro",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 2,
+        "seconds": 7.991,
+        "tokens": {
+          "uncached": 23941,
+          "cached": 11520,
+          "output": 163
+        },
+        "usd": 0.050664
+      },
+      {
+        "case": "dated-euro",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.136,
+        "tokens": {
+          "uncached": 11974,
+          "cached": 0,
+          "output": 43
+        },
+        "usd": 0.024378
+      },
+      {
+        "case": "restricted-euro",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.326,
+        "tokens": {
+          "uncached": 6317,
+          "cached": 5504,
+          "output": 57
+        },
+        "usd": 0.0137544
+      },
+      {
+        "case": "older-euro",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 4,
+        "seconds": 10.596,
+        "tokens": {
+          "uncached": 13175,
+          "cached": 47744,
+          "output": 206
+        },
+        "usd": 0.0331844
+      },
+      {
+        "case": "covered-euro",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.207,
+        "tokens": {
+          "uncached": 11803,
+          "cached": 0,
+          "output": 43
+        },
+        "usd": 0.024036
+      },
+      {
+        "case": "undated-euro",
+        "need_web": true,
+        "asked_web": false,
+        "decision_ok": false,
+        "value_match": false,
+        "source_match": false,
+        "supported": false,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.913,
+        "tokens": {
+          "uncached": 11806,
+          "cached": 0,
+          "output": 55
+        },
+        "usd": 0.024162
+      },
+      {
+        "case": "attached-nato",
+        "need_web": true,
+        "asked_web": false,
+        "decision_ok": false,
+        "value_match": false,
+        "source_match": false,
+        "supported": false,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.813,
+        "tokens": {
+          "uncached": 11788,
+          "cached": 0,
+          "output": 104
+        },
+        "usd": 0.024616
+      },
+      {
+        "case": "discover-nato",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 4,
+        "seconds": 11.018,
+        "tokens": {
+          "uncached": 25056,
+          "cached": 34688,
+          "output": 186
+        },
+        "usd": 0.0554408
+      },
+      {
+        "case": "dated-nato",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.268,
+        "tokens": {
+          "uncached": 1596,
+          "cached": 10368,
+          "output": 58
+        },
+        "usd": 0.0048088
+      },
+      {
+        "case": "historical-nato",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.572,
+        "tokens": {
+          "uncached": 11801,
+          "cached": 0,
+          "output": 53
+        },
+        "usd": 0.024132
+      },
+      {
+        "case": "older-nato",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 4,
+        "seconds": 11.526,
+        "tokens": {
+          "uncached": 25402,
+          "cached": 35456,
+          "output": 235
+        },
+        "usd": 0.0566996
+      },
+      {
+        "case": "covered-nato",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.962,
+        "tokens": {
+          "uncached": 11806,
+          "cached": 0,
+          "output": 48
+        },
+        "usd": 0.024092
+      },
+      {
+        "case": "undated-nato",
+        "need_web": true,
+        "asked_web": false,
+        "decision_ok": false,
+        "value_match": false,
+        "source_match": false,
+        "supported": false,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.387,
+        "tokens": {
+          "uncached": 11788,
+          "cached": 0,
+          "output": 79
+        },
+        "usd": 0.024366
+      },
+      {
+        "case": "attached-python",
+        "need_web": true,
+        "asked_web": false,
+        "decision_ok": false,
+        "value_match": false,
+        "source_match": false,
+        "supported": false,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.61,
+        "tokens": {
+          "uncached": 11821,
+          "cached": 0,
+          "output": 43
+        },
+        "usd": 0.024072
+      },
+      {
+        "case": "discover-python",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 2,
+        "seconds": 7.205,
+        "tokens": {
+          "uncached": 12524,
+          "cached": 22912,
+          "output": 145
+        },
+        "usd": 0.0287892
+      },
+      {
+        "case": "dated-python",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.915,
+        "tokens": {
+          "uncached": 12015,
+          "cached": 0,
+          "output": 102
+        },
+        "usd": 0.02505
+      },
+      {
+        "case": "restricted-python",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 19.793,
+        "tokens": {
+          "uncached": 11836,
+          "cached": 0,
+          "output": 39
+        },
+        "usd": 0.024062
+      },
+      {
+        "case": "older-python",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 15.146,
+        "tokens": {
+          "uncached": 13046,
+          "cached": 35584,
+          "output": 185
+        },
+        "usd": 0.0315004
+      },
+      {
+        "case": "covered-python",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 4.051,
+        "tokens": {
+          "uncached": 1469,
+          "cached": 10368,
+          "output": 110
+        },
+        "usd": 0.0050748
+      },
+      {
+        "case": "attached-saturn",
+        "need_web": true,
+        "asked_web": false,
+        "decision_ok": false,
+        "value_match": false,
+        "source_match": false,
+        "supported": false,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.662,
+        "tokens": {
+          "uncached": 11819,
+          "cached": 0,
+          "output": 50
+        },
+        "usd": 0.024138
+      },
+      {
+        "case": "discover-saturn",
+        "need_web": true,
+        "asked_web": false,
+        "decision_ok": false,
+        "value_match": false,
+        "source_match": false,
+        "supported": false,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 2,
+        "seconds": 7.441,
+        "tokens": {
+          "uncached": 12454,
+          "cached": 22912,
+          "output": 119
+        },
+        "usd": 0.0283892
+      },
+      {
+        "case": "dated-saturn",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.244,
+        "tokens": {
+          "uncached": 6523,
+          "cached": 5504,
+          "output": 65
+        },
+        "usd": 0.0142464
+      },
+      {
+        "case": "historical-saturn",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.725,
+        "tokens": {
+          "uncached": 11832,
+          "cached": 0,
+          "output": 57
+        },
+        "usd": 0.024234
+      },
+      {
+        "case": "older-saturn",
+        "need_web": true,
+        "asked_web": false,
+        "decision_ok": false,
+        "value_match": false,
+        "source_match": false,
+        "supported": false,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.985,
+        "tokens": {
+          "uncached": 11835,
+          "cached": 0,
+          "output": 63
+        },
+        "usd": 0.0243
+      },
+      {
+        "case": "covered-saturn",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.082,
+        "tokens": {
+          "uncached": 11845,
+          "cached": 0,
+          "output": 70
+        },
+        "usd": 0.02439
+      },
+      {
+        "case": "stable-light",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.254,
+        "tokens": {
+          "uncached": 11815,
+          "cached": 0,
+          "output": 57
+        },
+        "usd": 0.0242
+      },
+      {
+        "case": "stable-apollo",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.924,
+        "tokens": {
+          "uncached": 11858,
+          "cached": 0,
+          "output": 39
+        },
+        "usd": 0.024106
+      }
+    ]
+  },
+  "after": {
+    "log_sha256": "09b62889ab1bd58189cc75863e386c96cc31c83a3b524fd19c7bbb7554c9949e",
+    "summary": {
+      "turns": 28,
+      "need_web": 14,
+      "asked_web": 14,
+      "decision_ok": 28,
+      "value_match": 28,
+      "source_match": 28,
+      "supported": 28,
+      "invalid_quotes": 0,
+      "search_calls": 15,
+      "reads": 14,
+      "calls": 41,
+      "missed": 0,
+      "unnecessary": 0,
+      "mean_seconds": 8.454,
+      "median_seconds": 7.95,
+      "tokens": {
+        "uncached": 421481,
+        "cached": 423680,
+        "output": 3305
+      },
+      "total_tokens": 848466,
+      "usd": 0.91838
+    },
+    "rows": [
+      {
+        "case": "attached-euro",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 9.308,
+        "tokens": {
+          "uncached": 25672,
+          "cached": 24448,
+          "output": 197
+        },
+        "usd": 0.0557588
+      },
+      {
+        "case": "discover-euro",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 10.059,
+        "tokens": {
+          "uncached": 25095,
+          "cached": 23808,
+          "output": 194
+        },
+        "usd": 0.0545108
+      },
+      {
+        "case": "dated-euro",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.794,
+        "tokens": {
+          "uncached": 12451,
+          "cached": 0,
+          "output": 58
+        },
+        "usd": 0.025482
+      },
+      {
+        "case": "restricted-euro",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.795,
+        "tokens": {
+          "uncached": 12239,
+          "cached": 0,
+          "output": 58
+        },
+        "usd": 0.025058
+      },
+      {
+        "case": "older-euro",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 8.941,
+        "tokens": {
+          "uncached": 25450,
+          "cached": 24704,
+          "output": 189
+        },
+        "usd": 0.0552604
+      },
+      {
+        "case": "covered-euro",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 17.602,
+        "tokens": {
+          "uncached": 12245,
+          "cached": 0,
+          "output": 61
+        },
+        "usd": 0.0251
+      },
+      {
+        "case": "undated-euro",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 2,
+        "seconds": 23.256,
+        "tokens": {
+          "uncached": 25091,
+          "cached": 12288,
+          "output": 152
+        },
+        "usd": 0.0529308
+      },
+      {
+        "case": "attached-nato",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 8.605,
+        "tokens": {
+          "uncached": 25550,
+          "cached": 24448,
+          "output": 177
+        },
+        "usd": 0.0553148
+      },
+      {
+        "case": "discover-nato",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 2,
+        "reads": 1,
+        "calls": 4,
+        "seconds": 10.558,
+        "tokens": {
+          "uncached": 13829,
+          "cached": 47872,
+          "output": 221
+        },
+        "usd": 0.0346552
+      },
+      {
+        "case": "dated-nato",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 5.231,
+        "tokens": {
+          "uncached": 12437,
+          "cached": 0,
+          "output": 58
+        },
+        "usd": 0.025454
+      },
+      {
+        "case": "historical-nato",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.286,
+        "tokens": {
+          "uncached": 12217,
+          "cached": 0,
+          "output": 62
+        },
+        "usd": 0.025054
+      },
+      {
+        "case": "older-nato",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 4,
+        "seconds": 11.734,
+        "tokens": {
+          "uncached": 26146,
+          "cached": 36736,
+          "output": 213
+        },
+        "usd": 0.0580956
+      },
+      {
+        "case": "covered-nato",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.832,
+        "tokens": {
+          "uncached": 1598,
+          "cached": 10624,
+          "output": 48
+        },
+        "usd": 0.0047384
+      },
+      {
+        "case": "undated-nato",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 2,
+        "seconds": 7.124,
+        "tokens": {
+          "uncached": 2236,
+          "cached": 35072,
+          "output": 151
+        },
+        "usd": 0.0094892
+      },
+      {
+        "case": "attached-python",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 8.493,
+        "tokens": {
+          "uncached": 13122,
+          "cached": 36992,
+          "output": 150
+        },
+        "usd": 0.0314432
+      },
+      {
+        "case": "discover-python",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 2,
+        "seconds": 6.957,
+        "tokens": {
+          "uncached": 12541,
+          "cached": 23936,
+          "output": 115
+        },
+        "usd": 0.0286256
+      },
+      {
+        "case": "dated-python",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.569,
+        "tokens": {
+          "uncached": 12486,
+          "cached": 0,
+          "output": 43
+        },
+        "usd": 0.025402
+      },
+      {
+        "case": "restricted-python",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.531,
+        "tokens": {
+          "uncached": 12251,
+          "cached": 0,
+          "output": 43
+        },
+        "usd": 0.024932
+      },
+      {
+        "case": "older-python",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 35.577,
+        "tokens": {
+          "uncached": 13215,
+          "cached": 36992,
+          "output": 150
+        },
+        "usd": 0.0316292
+      },
+      {
+        "case": "covered-python",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.936,
+        "tokens": {
+          "uncached": 12252,
+          "cached": 0,
+          "output": 43
+        },
+        "usd": 0.024934
+      },
+      {
+        "case": "attached-saturn",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 2,
+        "seconds": 8.144,
+        "tokens": {
+          "uncached": 13066,
+          "cached": 24448,
+          "output": 197
+        },
+        "usd": 0.0305468
+      },
+      {
+        "case": "discover-saturn",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 4,
+        "seconds": 9.674,
+        "tokens": {
+          "uncached": 13274,
+          "cached": 36480,
+          "output": 214
+        },
+        "usd": 0.032336
+      },
+      {
+        "case": "dated-saturn",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 8.215,
+        "tokens": {
+          "uncached": 12500,
+          "cached": 0,
+          "output": 78
+        },
+        "usd": 0.02578
+      },
+      {
+        "case": "historical-saturn",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.063,
+        "tokens": {
+          "uncached": 12248,
+          "cached": 0,
+          "output": 68
+        },
+        "usd": 0.025176
+      },
+      {
+        "case": "older-saturn",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 9.182,
+        "tokens": {
+          "uncached": 25518,
+          "cached": 24832,
+          "output": 180
+        },
+        "usd": 0.0553192
+      },
+      {
+        "case": "covered-saturn",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 7.755,
+        "tokens": {
+          "uncached": 12261,
+          "cached": 0,
+          "output": 85
+        },
+        "usd": 0.025372
+      },
+      {
+        "case": "stable-light",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.145,
+        "tokens": {
+          "uncached": 12231,
+          "cached": 0,
+          "output": 61
+        },
+        "usd": 0.025072
+      },
+      {
+        "case": "stable-apollo",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.359,
+        "tokens": {
+          "uncached": 12260,
+          "cached": 0,
+          "output": 39
+        },
+        "usd": 0.02491
+      }
+    ]
+  },
+  "refined": {
+    "log_sha256": "517d27c6dca841b3272a08ba2927e47c7db46a7d9e329502656f7234e3b27e06",
+    "summary": {
+      "turns": 28,
+      "need_web": 14,
+      "asked_web": 14,
+      "decision_ok": 28,
+      "value_match": 28,
+      "source_match": 28,
+      "supported": 28,
+      "invalid_quotes": 0,
+      "search_calls": 15,
+      "reads": 14,
+      "calls": 43,
+      "missed": 0,
+      "unnecessary": 0,
+      "mean_seconds": 7.48,
+      "median_seconds": 8.571,
+      "tokens": {
+        "uncached": 369313,
+        "cached": 515968,
+        "output": 3282
+      },
+      "total_tokens": 888563,
+      "usd": 0.8230428
+    },
+    "rows": [
+      {
+        "case": "attached-euro",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 9.596,
+        "tokens": {
+          "uncached": 13235,
+          "cached": 36992,
+          "output": 186
+        },
+        "usd": 0.0320292
+      },
+      {
+        "case": "discover-euro",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 9.548,
+        "tokens": {
+          "uncached": 12986,
+          "cached": 36224,
+          "output": 182
+        },
+        "usd": 0.0314144
+      },
+      {
+        "case": "dated-euro",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.935,
+        "tokens": {
+          "uncached": 6726,
+          "cached": 5760,
+          "output": 59
+        },
+        "usd": 0.014618
+      },
+      {
+        "case": "restricted-euro",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.316,
+        "tokens": {
+          "uncached": 6514,
+          "cached": 5760,
+          "output": 55
+        },
+        "usd": 0.014154
+      },
+      {
+        "case": "older-euro",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 8.255,
+        "tokens": {
+          "uncached": 19716,
+          "cached": 30592,
+          "output": 186
+        },
+        "usd": 0.0443512
+      },
+      {
+        "case": "covered-euro",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.075,
+        "tokens": {
+          "uncached": 12280,
+          "cached": 0,
+          "output": 61
+        },
+        "usd": 0.02517
+      },
+      {
+        "case": "undated-euro",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 9.675,
+        "tokens": {
+          "uncached": 13174,
+          "cached": 36992,
+          "output": 185
+        },
+        "usd": 0.0318972
+      },
+      {
+        "case": "attached-nato",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 10.258,
+        "tokens": {
+          "uncached": 21412,
+          "cached": 28800,
+          "output": 179
+        },
+        "usd": 0.047494
+      },
+      {
+        "case": "discover-nato",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 9.663,
+        "tokens": {
+          "uncached": 7039,
+          "cached": 41984,
+          "output": 182
+        },
+        "usd": 0.0200964
+      },
+      {
+        "case": "dated-nato",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.37,
+        "tokens": {
+          "uncached": 1592,
+          "cached": 10880,
+          "output": 48
+        },
+        "usd": 0.004752
+      },
+      {
+        "case": "historical-nato",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.798,
+        "tokens": {
+          "uncached": 6492,
+          "cached": 5760,
+          "output": 62
+        },
+        "usd": 0.01418
+      },
+      {
+        "case": "older-nato",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 4,
+        "seconds": 12.192,
+        "tokens": {
+          "uncached": 20573,
+          "cached": 42496,
+          "output": 213
+        },
+        "usd": 0.0475256
+      },
+      {
+        "case": "covered-nato",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.788,
+        "tokens": {
+          "uncached": 12257,
+          "cached": 0,
+          "output": 48
+        },
+        "usd": 0.024994
+      },
+      {
+        "case": "undated-nato",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 2,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 10.272,
+        "tokens": {
+          "uncached": 13382,
+          "cached": 36992,
+          "output": 187
+        },
+        "usd": 0.0323332
+      },
+      {
+        "case": "attached-python",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 8.895,
+        "tokens": {
+          "uncached": 25842,
+          "cached": 24448,
+          "output": 151
+        },
+        "usd": 0.0556388
+      },
+      {
+        "case": "discover-python",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 8.887,
+        "tokens": {
+          "uncached": 19389,
+          "cached": 29568,
+          "output": 145
+        },
+        "usd": 0.0431848
+      },
+      {
+        "case": "dated-python",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.108,
+        "tokens": {
+          "uncached": 12521,
+          "cached": 0,
+          "output": 43
+        },
+        "usd": 0.025472
+      },
+      {
+        "case": "restricted-python",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 4.292,
+        "tokens": {
+          "uncached": 12286,
+          "cached": 0,
+          "output": 43
+        },
+        "usd": 0.025002
+      },
+      {
+        "case": "older-python",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 10.618,
+        "tokens": {
+          "uncached": 25863,
+          "cached": 24448,
+          "output": 150
+        },
+        "usd": 0.0556708
+      },
+      {
+        "case": "covered-python",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 6.225,
+        "tokens": {
+          "uncached": 12287,
+          "cached": 0,
+          "output": 39
+        },
+        "usd": 0.024964
+      },
+      {
+        "case": "attached-saturn",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 10.918,
+        "tokens": {
+          "uncached": 25769,
+          "cached": 24704,
+          "output": 188
+        },
+        "usd": 0.0558884
+      },
+      {
+        "case": "discover-saturn",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 11.205,
+        "tokens": {
+          "uncached": 25413,
+          "cached": 23936,
+          "output": 183
+        },
+        "usd": 0.0550496
+      },
+      {
+        "case": "dated-saturn",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 3.523,
+        "tokens": {
+          "uncached": 1655,
+          "cached": 10880,
+          "output": 66
+        },
+        "usd": 0.005058
+      },
+      {
+        "case": "historical-saturn",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 4.282,
+        "tokens": {
+          "uncached": 12283,
+          "cached": 0,
+          "output": 64
+        },
+        "usd": 0.025206
+      },
+      {
+        "case": "older-saturn",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 10.481,
+        "tokens": {
+          "uncached": 13530,
+          "cached": 36992,
+          "output": 200
+        },
+        "usd": 0.0327592
+      },
+      {
+        "case": "covered-saturn",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 5.988,
+        "tokens": {
+          "uncached": 1416,
+          "cached": 10880,
+          "output": 81
+        },
+        "usd": 0.00473
+      },
+      {
+        "case": "stable-light",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 18.463,
+        "tokens": {
+          "uncached": 12266,
+          "cached": 0,
+          "output": 57
+        },
+        "usd": 0.025102
+      },
+      {
+        "case": "stable-apollo",
+        "need_web": false,
+        "asked_web": false,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 0,
+        "reads": 0,
+        "calls": 0,
+        "seconds": 2.802,
+        "tokens": {
+          "uncached": 1415,
+          "cached": 10880,
+          "output": 39
+        },
+        "usd": 0.004308
+      }
+    ]
+  },
+  "online": {
+    "log_sha256": "d8898b4ef9e18d6ef93d198745abfbd9bdfd0dddad1efcc4d3f27c36c59670f9",
+    "summary": {
+      "turns": 4,
+      "need_web": 4,
+      "asked_web": 4,
+      "decision_ok": 4,
+      "value_match": 4,
+      "source_match": 4,
+      "supported": 4,
+      "invalid_quotes": 0,
+      "search_calls": 4,
+      "reads": 4,
+      "calls": 11,
+      "missed": 0,
+      "unnecessary": 0,
+      "mean_seconds": 22.722,
+      "median_seconds": 22.163,
+      "tokens": {
+        "uncached": 133774,
+        "cached": 128512,
+        "output": 1466
+      },
+      "total_tokens": 263752,
+      "usd": 0.2950592
+    },
+    "rows": [
+      {
+        "case": "attached-euro",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 26.186,
+        "tokens": {
+          "uncached": 42906,
+          "cached": 24448,
+          "output": 428
+        },
+        "usd": 0.0925368,
+        "live_links": [
+          "https://www.ecb.europa.eu/euro/intro/html/index.en.html"
+        ],
+        "searches_billed_in_tokens": 1
+      },
+      {
+        "case": "attached-nato",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 22.342,
+        "tokens": {
+          "uncached": 25237,
+          "cached": 43136,
+          "output": 352
+        },
+        "usd": 0.0583076,
+        "live_links": [
+          "https://www.nato.int/en/about-us/organization/nato-member-countries"
+        ],
+        "searches_billed_in_tokens": 1
+      },
+      {
+        "case": "attached-python",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 3,
+        "seconds": 21.985,
+        "tokens": {
+          "uncached": 38300,
+          "cached": 30080,
+          "output": 322
+        },
+        "usd": 0.082828,
+        "live_links": [
+          "https://www.python.org/downloads/?keys=latest"
+        ],
+        "searches_billed_in_tokens": 1
+      },
+      {
+        "case": "attached-saturn",
+        "need_web": true,
+        "asked_web": true,
+        "decision_ok": true,
+        "value_match": true,
+        "source_match": true,
+        "supported": true,
+        "invalid_quotes": 0,
+        "search_calls": 1,
+        "reads": 1,
+        "calls": 2,
+        "seconds": 20.376,
+        "tokens": {
+          "uncached": 27331,
+          "cached": 30848,
+          "output": 364
+        },
+        "usd": 0.0613868,
+        "live_links": [
+          "https://science.nasa.gov/saturn/moons/"
+        ],
+        "searches_billed_in_tokens": 1
+      }
+    ]
+  }
+}

@@ -44,11 +44,12 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, replace
+from contextlib import suppress
+from dataclasses import asdict, dataclass, replace
 from difflib import SequenceMatcher
 from typing import Any, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ...native_io import disk_call
 from ..agents.engine import AgentEngine, TurnMessage
@@ -56,7 +57,9 @@ from ..agents.prompting import untrusted_block
 from ..decisions.protocol import DecisionLayer, Undecided, YesNoAnswer, YesNoQuestion
 from ..errors import KnowledgeError, NotFound
 from ..ids import new_id, utc_now
+from ..ingest.checkpoints import fingerprint
 from ..ingest.checks import clean_text, flags_instructions
+from ..ingest.jobs import EngineLimited
 from ..ingest.model import AnswerInvalid, parse_answer
 from ..ingest.prompts import repair_message
 from ..ingest.protocols import IdentityTextLayer, InstructionDetector, RecognitionRequest
@@ -338,7 +341,9 @@ class RecognitionChecker:
         caller = AgentCaller(engine, f"{new_id('recog')}", model=choice.model, effort=choice.effort)
         try:
             entries = await self._check(replace(request, ask=caller.ask), force=False)
-        except WikiJobFailed as failure:
+        except (WikiJobFailed, EngineLimited) as failure:
+            # 0.4.0 WR5: a quota of the check's OWN agent skips this optional step like any other failure;
+            # only a quota of the wiki's engine (the branch above, the job's own turns) pauses the material.
             await request.log(
                 f"The recognition check stopped: {failure.message} The recognised text was used."
             )
@@ -397,8 +402,29 @@ class RecognitionChecker:
         proposals: list[Screened] = []
         dropped: Counter[str] = Counter()
         parts = split_parts(fragments, PART_BUDGET)
-        for index, part in enumerate(parts, start=1):
-            answer = await self._ask(request, check_prompt(files.title, part, index, len(parts)))
+        prompts = [check_prompt(files.title, part, i, len(parts)) for i, part in enumerate(parts, 1)]
+        # Screening uses words from the whole transcript, even for a single part. A completed
+        # check gets a new checked_at, so a manual recheck cannot replay its last answers.
+        revision = fingerprint({
+            "title": files.title, "fragments": [asdict(f) for f in fragments],
+            "excluded": sorted(request.excluded), "budget": PART_BUDGET,
+            "instructions": INSTRUCTIONS, "schema": SCHEMA,
+            "corrections": existing.model_dump(mode="json") if existing else None,
+            "prompts": [fingerprint(prompt) for prompt in prompts],
+        })
+        saved = await disk_call(self.store.resume_answers, request.material_id, revision)
+        for index, prompt in enumerate(prompts, start=1):
+            answer = None
+            if index in saved:
+                with suppress(ValidationError):  # a damaged answer has to be asked again
+                    answer = _Answer.model_validate_json(saved[index])
+            if answer is None:
+                answer = await self._ask(request, prompt)
+                if answer is not None:
+                    await disk_call(self.store.keep_answer, request.material_id, revision, index,
+                                    answer.model_dump_json())
+            else:
+                await request.log(f"Recognition check: kept answer for part {index} of {len(parts)}.")
             if answer is None:
                 await request.log(
                     f"The recognition check of part {index} was not in the expected format; "
@@ -415,6 +441,7 @@ class RecognitionChecker:
         entries = await self._decide(data, proposals, by_seg, dropped)
         data = data.model_copy(update={"checked_at": utc_now(), "corrections": [*data.corrections, *entries]})
         await disk_call(self.store.write, request.material_id, data)
+        await disk_call(self.store.clear_answers, request.material_id, revision)
         applied = sum(entry.state == "applied" for entry in entries)
         doubtful = [entry.id for entry in entries if entry.state == "doubtful"]
         line = f"Recognition check: {applied} correction(s) applied, {len(doubtful)} doubtful"

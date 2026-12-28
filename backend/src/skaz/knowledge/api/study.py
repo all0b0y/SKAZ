@@ -2,26 +2,41 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from ...native_io import disk_call
 from ..chats.service import ChatService
 from ..errors import KnowledgeError
+from ..ids import new_id
 from ..markdown.page import Cite
+from ..study.activity import StudyAction, StudyActivity, StudyObserver
+from ..study.agent import StudyAgent
+from ..study.agent import choose as choose_agent
+from ..study.agent import chosen as chosen_agent
+from ..study.checks import Refused
+from ..study.plan import PlanIn, TestPlan
 from ..study.service import StudyService
 from ..study.store import StudyBlock
-from ..study.unclear import unclear_items
+from ..study.unclear import unclear_overview
+from ..wiki.jobs import JobContext
+from .ingest import job_view
 from .schemas import KbCitation
+from .schemas_ingest import KbJob
 from .schemas_study import (
+    KbDeckPreview,
+    KbDeckRequest,
     KbDeckStudy,
     KbDeckStudyResult,
     KbDeckView,
+    KbPreviewCard,
+    KbStudyAgent,
     KbStudyAlsoRight,
     KbStudyAnswerIn,
     KbStudyCard,
+    KbStudyChatRef,
     KbStudyCountIn,
     KbStudyGradeIn,
     KbStudyGroups,
@@ -32,6 +47,7 @@ from .schemas_study import (
     KbStudyModelPiece,
     KbStudyMove,
     KbStudyOption,
+    KbStudyOverview,
     KbStudyPart,
     KbStudyPassIn,
     KbStudyPile,
@@ -43,6 +59,7 @@ from .schemas_study import (
     KbStudyResultRow,
     KbStudyRetake,
     KbStudyReview,
+    KbStudyReviewStart,
     KbStudySave,
     KbStudySaveIn,
     KbStudySettings,
@@ -50,7 +67,10 @@ from .schemas_study import (
     KbStudyUnclearClear,
     KbStudyUnclearItem,
     KbStudyUnclearList,
+    KbTestPlan,
+    KbTestPlanView,
 )
+from .wiki import WikiDep
 
 router = APIRouter(prefix="/kb/study", tags=["kb"])
 CHECK_STOPPED = "The check stopped before the agent answered. Try again."
@@ -79,6 +99,7 @@ def _card(row: dict[str, Any], citation: CitationFn) -> KbStudyCard:
     intervals = row["intervals"]
     return KbStudyCard(
         id=row["id"], page_id=row["page_id"], question=row["question"], answer=row["answer"],
+        basis="agent" if row.get("basis") == "agent" else "source",
         citations=[citation(cite.material_id, cite.seg, cite.quote)
                    for cite in cast(tuple[Cite, ...], row["cites"])],
         explanation=row["explanation"], group=row["group"], state=row["state"], suspended=row["suspended"],
@@ -87,9 +108,18 @@ def _card(row: dict[str, Any], citation: CitationFn) -> KbStudyCard:
     )
 
 
-def _option(option: dict[str, str]) -> KbStudyOption:
-    return KbStudyOption(id=option["id"], text=option["text"],
-                         origin="agent" if option["origin"] == "agent" else "source")
+def _option(option: Mapping[str, Any]) -> KbStudyOption:
+    right = (
+        bool(option["right"])
+        if "right" in option
+        else (str(option.get("id", "")).startswith("r") or option.get("origin") == "source")
+    )
+    return KbStudyOption(
+        id=str(option["id"]),
+        text=str(option["text"]),
+        origin="agent" if option.get("origin") == "agent" else "source",
+        right=right,
+    )
 
 
 def _cites(cites: Any, citation: CitationFn) -> list[KbCitation]:
@@ -163,6 +193,7 @@ def study_part(study: StudyService, block: StudyBlock, citation: CitationFn) -> 
             ) if given else None
             questions.append(KbStudyQuestion(
                 id=question.id, type=question.type, question=question.question,
+                basis=question.basis,
                 options=[_option(option) for option in study.options(block, question)],
                 answers=list(question.answers),
                 citations=[citation(c.material_id, c.seg, c.quote) for c in question.cites],
@@ -172,6 +203,7 @@ def study_part(study: StudyService, block: StudyBlock, citation: CitationFn) -> 
     if block.kind == "deck":
         unclear = sum(1 for card in cards if card.unclear)
     result = study.result(block) if block.kind == "test" else None
+    made_in = study.made_in(block)
     return KbStudyPart(
         type="study", id=block.id, kind=block.kind, title=block.title, engine=block.engine,
         origin=block.origin,
@@ -183,6 +215,7 @@ def study_part(study: StudyService, block: StudyBlock, citation: CitationFn) -> 
                              partly=result["partly"],
                              rows=[KbStudyResultRow(**row) for row in result["rows"]]) if result else None,
         chat_id=block.chat_id, message_id=block.message_id, pile=_pile(study, block), unclear=unclear,
+        made_in=KbStudyChatRef(id=made_in[0], title=made_in[1]) if made_in else None,
     )
 
 
@@ -205,15 +238,91 @@ async def _view(study: StudyService, request: Request, block: StudyBlock) -> KbS
     return await disk_call(study_part, study, block, citation)
 
 
+def _outline(body: KbDeckRequest) -> TestPlan | None:
+    if body.plan is None:
+        return None
+    try:
+        return PlanIn(**body.plan.model_dump()).checked()
+    except Refused as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.post("/decks/plan")
+async def plan_test(body: KbDeckRequest, study: StudyDep) -> KbTestPlanView:
+    """What a test on these sources would be about: the user approves or changes it, then it is written."""
+    try:
+        title, plan = await study.plan_test(body.sources, body.count, body.instruction)
+    except KnowledgeError as error:
+        raise _http(error) from error
+    return KbTestPlanView(title=title, plan=KbTestPlan(
+        about=plan.about, topics=list(plan.topics), count=plan.count, types=list(plan.types)))
+
+
+@router.post("/decks/preview")
+async def preview_deck(body: KbDeckRequest, study: StudyDep, response: Response) -> KbDeckPreview:
+    try:
+        plan = await study.preview_deck(body.sources, body.count, body.kind, body.title,
+                                        make=body.make, instruction=body.instruction,
+                                        outline=_outline(body))
+    except KnowledgeError as error:
+        raise _http(error) from error
+    response.headers["ETag"] = plan.etag
+    return KbDeckPreview(title=plan.title, cards=[
+        KbPreviewCard(front=c.draft.question, back=c.draft.answer, source=c.source, kind=c.kind)
+        for c in plan.cards
+    ] + [
+        KbPreviewCard(front=q.item.question, back="; ".join(q.item.answers), source=q.source,
+                      kind=q.item.type, wrong=list(q.item.wrong))
+        for q in plan.questions
+    ])
+
+
+@router.post("/decks", status_code=202)
+async def create_deck(
+    body: KbDeckRequest, study: StudyDep, wiki: WikiDep, request: Request, response: Response,
+) -> KbJob:
+    try:
+        plan = await study.preview_deck(
+            body.sources, body.count, body.kind, body.title, make=body.make, instruction=body.instruction,
+            outline=_outline(body), create=True, if_match=request.headers.get("If-Match"),
+        )
+    except KnowledgeError as error:
+        raise _http(error) from error
+    page_id = new_id("pg")
+
+    async def save(job: JobContext) -> None:
+        await disk_call(study.publish_deck, plan, page_id)
+        await job.count(blocks_written=len(plan.cards) + len(plan.questions))
+
+    try:
+        job = await wiki.jobs.start("deck", page_id, "saving", save)
+        response.headers["Location"] = f"/kb/study/decks/{page_id}"
+        return job_view(job)
+    except KnowledgeError as error:
+        raise _http(error) from error
+
+
 @router.get("/settings")
 async def read_study_settings(study: StudyDep) -> KbStudySettings:
-    return KbStudySettings(new_per_day=await disk_call(study.new_per_day))
+    agent = await disk_call(chosen_agent, study.kb.settings)
+    return KbStudySettings(new_per_day=await disk_call(study.new_per_day),
+                           exam_date=await disk_call(study.exam_date),
+                           agent=None if agent is None else KbStudyAgent(
+                               engine=agent.engine, model=agent.model, effort=agent.effort))
 
 
 @router.patch("/settings")
 async def change_study_settings(body: KbStudySettingsPatch, study: StudyDep) -> KbStudySettings:
     try:
-        return KbStudySettings(new_per_day=await disk_call(study.set_new_per_day, body.new_per_day))
+        if body.new_per_day is not None:
+            await disk_call(study.set_new_per_day, body.new_per_day)
+        if "exam_date" in body.model_fields_set:
+            await disk_call(study.set_exam_date, body.exam_date)
+        if "agent" in body.model_fields_set:
+            agent = body.agent
+            await disk_call(choose_agent, study.kb.settings, None if agent is None else
+                            StudyAgent(agent.engine, agent.model, agent.effort))
+        return await read_study_settings(study)
     except KnowledgeError as error:
         raise _http(error) from error
 
@@ -226,14 +335,10 @@ async def read_unclear(study: StudyDep, chats: ChatsDep, chat_id: str | None = N
     if chat_id is not None:
         chat = await disk_call(chats.repo.get, chat_id)
         folders = tuple(chat.folder_ids) if chat is not None else ()
-    found = await disk_call(unclear_items, study, folders, page_id)
+    found = await disk_call(unclear_overview, study, folders, page_id)
     scope: Literal["folders", "library", "page"] = (
         "page" if page_id is not None else "folders" if folders else "library")
-    return KbStudyUnclearList(scope=scope, items=[
-        KbStudyUnclearItem(item_id=item["item_id"],
-                           kind="card" if item["kind"] == "flashcard" else "question",
-                           question=item["question"], title=item["in"], page_id=item["page_id"])
-        for item in found])
+    return KbStudyUnclearList(scope=scope, items=[KbStudyUnclearItem(**item) for item in found])
 
 
 @router.post("/unclear/clear")
@@ -278,6 +383,26 @@ async def study_deck(page_id: str, body: KbDeckStudy, study: StudyDep, chats: Ch
     return KbDeckStudyResult(chat_id=chat_id, study=await _view(study, request, block))
 
 
+@router.get("/overview")
+async def study_overview(study: StudyDep) -> KbStudyOverview:
+    try:
+        return KbStudyOverview.model_validate(await disk_call(study.overview))
+    except KnowledgeError as error:
+        raise _http(error) from error
+
+
+@router.post("/review")
+async def start_study_review(body: KbStudyReviewStart, study: StudyDep, chats: ChatsDep,
+                             request: Request) -> KbDeckStudyResult:
+    """Start a fresh pass from the same queue as the overview, beside the current chat."""
+    try:
+        chat_id, block = await chats.study_review(study, body.page_ids, body.mode, body.limit)
+        block = await disk_call(study.move, block.id, place="panel")
+    except KnowledgeError as error:
+        raise _http(error) from error
+    return KbDeckStudyResult(chat_id=chat_id, study=await _view(study, request, block))
+
+
 @router.get("/{block_id}")
 async def read_block(block_id: str, study: StudyDep, request: Request) -> KbStudyPart:
     try:
@@ -295,6 +420,21 @@ async def _act(request: Request, study: StudyService, call: Callable[[], StudyBl
     return await _view(study, request, block)
 
 
+async def _study_observer(study: StudyService) -> StudyObserver | None:
+    capture = study.capture_activity
+    return await capture() if capture is not None else None
+
+
+async def _observe_study(observer: StudyObserver | None, block: StudyBlock, *,
+                         item_id: str, kind: StudyAction) -> None:
+    if observer is None:
+        return
+    session = str(block.state.get("attempt") or block.id)
+    await observer(StudyActivity(
+        block.id, block.message_id or block.id, session, item_id, block.updated_at, kind,
+    ))
+
+
 @router.patch("/{block_id}")
 async def move_block(block_id: str, body: KbStudyMove, study: StudyDep, request: Request) -> KbStudyPart:
     return await _act(request, study, lambda: study.move(block_id, place=body.place, position=body.position,
@@ -309,7 +449,16 @@ async def grade_card(block_id: str, body: KbStudyGradeIn, study: StudyDep, reque
 @router.post("/{block_id}/pass")
 async def study_pass(block_id: str, body: KbStudyPassIn, study: StudyDep, request: Request) -> KbStudyPart:
     """P3-d: one step of a pass — «I know this», a skip, ← back, or «Go through again»."""
-    return await _act(request, study, lambda: study.study_pass(block_id, body.action, body.item_id))
+    if body.action not in ("skip", "restart"):
+        return await _act(request, study, lambda: study.study_pass(block_id, body.action, body.item_id))
+    observer = await _study_observer(study)
+    try:
+        block = await disk_call(study.study_pass, block_id, body.action, body.item_id)
+    except KnowledgeError as error:
+        raise _http(error) from error
+    await _observe_study(observer, block, item_id=body.item_id or block.id,
+                         kind="skip" if body.action == "skip" else "repeat")
+    return await _view(study, request, block)
 
 
 @router.post("/{block_id}/mark")
@@ -324,18 +473,25 @@ async def mark_cards(block_id: str, body: KbStudyMarkIn, study: StudyDep, reques
 @router.post("/{block_id}/answer")
 async def answer_question(block_id: str, body: KbStudyAnswerIn, study: StudyDep,
                           request: Request) -> KbStudyPart:
-    return await _act(request, study, lambda: study.answer(block_id, body.item_id, choices=body.choices,
-                                                           text=body.text))
+    observer = await _study_observer(study)
+    try:
+        block = await disk_call(study.answer, block_id, body.item_id, choices=body.choices, text=body.text)
+    except KnowledgeError as error:
+        raise _http(error) from error
+    await _observe_study(observer, block, item_id=body.item_id, kind="attempt")
+    return await _view(study, request, block)
 
 
 @router.post("/{block_id}/check-open")
 async def check_open_answer(block_id: str, body: KbStudyAnswerIn, study: StudyDep,
                             request: Request) -> KbStudyPart:
+    observer = await _study_observer(study)
     try:
-        block = await study.check_open(block_id, body.item_id, body.text or "")
+        async with study.checking_open(block_id, body.item_id, body.text or "") as block:
+            await _observe_study(observer, block, item_id=body.item_id, kind="attempt")
+            return await _view(study, request, block)
     except KnowledgeError as error:
         raise _http(error) from error
-    return await _view(study, request, block)
 
 
 @router.post("/{block_id}/recheck")
@@ -343,10 +499,10 @@ async def recheck_idea(block_id: str, body: KbStudyRecheckIn, study: StudyDep,
                        request: Request) -> KbStudyPart:
     """«I did say this» (P3-a 6a): the agent rechecks ONE key idea; its answer arrives as a block update."""
     try:
-        block = await study.recheck_idea(block_id, body.item_id, body.idea_id, body.words)
+        async with study.rechecking_idea(block_id, body.item_id, body.idea_id, body.words) as block:
+            return await _view(study, request, block)
     except KnowledgeError as error:
         raise _http(error) from error
-    return await _view(study, request, block)
 
 
 @router.post("/{block_id}/count")
@@ -363,7 +519,13 @@ async def finish_test(block_id: str, study: StudyDep, request: Request) -> KbStu
 
 @router.post("/{block_id}/retake")
 async def retake_test(block_id: str, body: KbStudyRetake, study: StudyDep, request: Request) -> KbStudyPart:
-    return await _act(request, study, lambda: study.retake(block_id, mistakes_only=body.mistakes_only))
+    observer = await _study_observer(study)
+    try:
+        block = await disk_call(study.retake, block_id, mistakes_only=body.mistakes_only)
+    except KnowledgeError as error:
+        raise _http(error) from error
+    await _observe_study(observer, block, item_id=block.id, kind="repeat")
+    return await _view(study, request, block)
 
 
 @router.post("/{block_id}/save")

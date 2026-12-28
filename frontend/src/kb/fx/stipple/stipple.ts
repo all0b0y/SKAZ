@@ -20,12 +20,12 @@ export const MIN_K = 0.03;
  * The resting field: a jittered 4.5-px grid, 55 % of the cells kept. Seeded by the box size, so a
  * given size always gives the same dots (mock: `mulberry(w + h)`).
  */
-export function stipplePoints(w: number, h: number): Pt[] {
+export function stipplePoints(w: number, h: number): Array<Pt> {
   const rnd = mulberry32(Math.round(w + h));
-  const out: Pt[] = [];
+  const out: Array<Pt> = [];
   for (let y = 2; y < h; y += 4.5) {
     for (let x = 2; x < w; x += 4.5) {
-      if (rnd() < 0.55) out.push([x + (rnd() - 0.5) * 3, y + (rnd() - 0.5) * 3]);
+      if (rnd() < 0.55) { out.push([x + (rnd() - 0.5) * 3, y + (rnd() - 0.5) * 3]); }
     }
   }
   return out;
@@ -45,15 +45,15 @@ export interface Lens {
 }
 
 /** Only the displaced dots: a dot outside the lens (or barely moved) is skipped, nothing is "ground". */
-export function lensDots(points: ReadonlyArray<Pt>, lens: Lens): StippleDot[] {
-  const out: StippleDot[] = [];
-  if (lens.amount <= 0 || lens.radius <= 0) return out;
+export function lensDots(points: ReadonlyArray<Pt>, lens: Lens): Array<StippleDot> {
+  const out: Array<StippleDot> = [];
+  if (lens.amount <= 0 || lens.radius <= 0) { return out; }
   for (const [x0, y0] of points) {
     const dx = x0 - lens.x;
     const dy = y0 - lens.y;
     const d = Math.hypot(dx, dy) || 1;
     const k = clamp(1 - d / lens.radius, 0, 1) * lens.amount * lens.kScale;
-    if (k < MIN_K) continue;
+    if (k < MIN_K) { continue; }
     out.push({ x: x0 + (dx / d) * k * lens.shift, y: y0 + (dy / d) * k * lens.shift, k });
   }
   return out;
@@ -82,7 +82,7 @@ const TOAST_GROW_S = 0.9;
 
 /** `age` = seconds since the toast appeared. null once the ~1 s shimmer is over. */
 export function toastLens(x: number, y: number, age: number): Lens | null {
-  if (age < 0 || age >= TOAST_DURATION_S) return null;
+  if (age < 0 || age >= TOAST_DURATION_S) { return null; }
   return {
     x,
     y,
@@ -99,10 +99,10 @@ export function toastLens(x: number, y: number, age: number): Lens | null {
 export const STRIP_HEIGHT = 6;
 
 /** Dots of the strip: ~one per 2.2 px of width, scattered over the height (mock: `mulberry(5)`). */
-export function stripPoints(w: number, h: number): Pt[] {
+export function stripPoints(w: number, h: number): Array<Pt> {
   const rnd = mulberry32(5);
-  const out: Pt[] = [];
-  for (let i = 0; i < w / 2.2; i++) out.push([rnd() * w, 1 + rnd() * (h - 2)]);
+  const out: Array<Pt> = [];
+  for (let i = 0; i < w / 2.2; i++) { out.push([rnd() * w, 1 + rnd() * (h - 2)]); }
   return out;
 }
 
@@ -114,11 +114,11 @@ export function stripBandX(t: number, w: number): number {
 
 /** How much a dot at x belongs to the band (gaussian, 0..1). */
 export function stripGain(x: number, bandX: number, w: number): number {
-  if (w <= 0) return 0;
+  if (w <= 0) { return 0; }
   return Math.exp(-((x - bandX) ** 2) / (w * w * 0.015));
 }
 
 /** Dot radius and alpha for a gain v: quiet ink at rest, larger and brighter inside the band. */
-export function stripDotStyle(v: number): { radius: number; alpha: number } {
+export function stripDotStyle(v: number) {
   return { radius: 0.8 + v * 0.4, alpha: 0.15 + 0.8 * v };
 }

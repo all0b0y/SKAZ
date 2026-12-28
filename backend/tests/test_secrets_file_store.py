@@ -104,3 +104,60 @@ def test_a_stored_value_wins_over_the_environment(vault_dir: Path) -> None:
     store.set("soniox", "sk-stored")
 
     assert store.get("soniox") == "sk-stored"
+
+
+def test_missing_decryption_key_never_creates_a_replacement_on_read(vault_dir: Path) -> None:
+    store = FileSecretStore(vault_dir, env={"SKAZ_ALLOW_ENV_KEYS": "1", "SONIOX_API_KEY": "ambient"})
+    store.set("account:one", "saved")
+    store.use_accounts({"soniox": "account:one"})
+    key = vault_dir / "secrets.key"
+    backup = vault_dir / "saved-key"
+    key.rename(backup)
+    before = (vault_dir / "secrets.json.enc").read_bytes()
+    assert store.get("soniox") is None
+    assert not key.exists()
+    with pytest.raises(OSError):
+        store.set("account:one", "replacement")
+    with pytest.raises(OSError):
+        FileSecretStore(vault_dir, env={}).set("soniox", "unmanaged-replacement")
+    assert not key.exists()
+    assert (vault_dir / "secrets.json.enc").read_bytes() == before
+    backup.rename(key)
+    assert store.get("soniox") == "saved"
+
+
+def test_inaccessible_vault_does_not_break_settings_or_mutate_on_write(
+    vault_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FileSecretStore(vault_dir, env={})
+    store.set("account:one", "saved")
+    store.use_accounts({"soniox": "account:one"})
+    original = Path.read_bytes
+
+    def locked(path: Path) -> bytes:
+        if path.name == "secrets.json.enc":
+            raise PermissionError("vault unavailable")
+        return original(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", locked)
+        assert store.get("soniox") is None
+        assert store.stored_values() == {}
+        with pytest.raises(OSError):
+            store.delete("account:one")
+    assert store.get("soniox") == "saved"
+
+
+def test_retiring_a_migrated_key_is_idempotent_and_never_follows_an_alias(vault_dir: Path) -> None:
+    vault = FileSecretStore(vault_dir, env={})
+    target = "account:legacy-soniox"
+    vault.set("soniox", "first")
+    vault.set(target, "first")
+    vault.use_accounts({"soniox": target})
+    vault.retire_legacy("soniox", target)
+    vault.retire_legacy("soniox", target)
+    assert vault.stored_values() == {target: "first"}
+    FileSecretStore(vault_dir, env={}).set("soniox", "another")
+    with pytest.raises(OSError):
+        vault.retire_legacy("soniox", target)
+    assert vault.stored_values() == {target: "first", "soniox": "another"}

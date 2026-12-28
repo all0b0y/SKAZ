@@ -3,8 +3,7 @@ import path from 'node:path';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FALL_DEPTH, LoadingTree, ROOT_PIXELS, VIEW_BOX } from './LoadingTree';
-import { CROWN_CIRCLES, ROOT_CELLS } from './treeGeometry';
-import { GROVE_CROWNS, rootColour } from './appIcon';
+import { CROWN_CIRCLES, GROVE_CROWNS, ROOT_CELLS, rootColour } from './treeGeometry';
 
 const css = readFileSync(path.join(__dirname, 'LoadingTree.css'), 'utf8');
 
@@ -69,7 +68,8 @@ describe('LoadingTree geometry (the icon\'s own tree, variant A)', () => {
   });
 
   it('the whole tree is centred in the frame and the roots end inside it, well above the bottom edge', () => {
-    const [x, y, w, h] = VIEW_BOX.split(' ').map(Number) as [number, number, number, number];
+    const [x, y, w, h] = VIEW_BOX.split(' ').map(Number);
+    if (x === undefined || y === undefined || w === undefined || h === undefined) { throw new Error('Incomplete viewBox'); }
     const circles = [...CROWN_CIRCLES, ...GROVE_CROWNS.flatMap((g) => g.circles)];
     const top = Math.min(...circles.map(([, cy, r]) => cy - r));
     const bottom = Math.max(...ROOT_CELLS.map((c) => c.y + c.size));
@@ -142,7 +142,7 @@ describe('LoadingTree states', () => {
 describe('LoadingTree styles (mockup loading-tree-v41, variant A)', () => {
   it('colours come from the theme tokens, never hard-coded', () => {
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-    for (const token of ['--kb-bg', '--kb-text', '--kb-folder-1', '--kb-folder-2', '--kb-folder-3', '--kb-warn']) expect(css).toContain(`var(${token})`);
+    for (const token of ['--kb-bg', '--kb-text', '--kb-folder-1', '--kb-folder-2', '--kb-folder-3', '--kb-warn']) { expect(css).toContain(`var(${token})`); }
   });
 
   it('starting: 3.6 s sap loop on the root pixels and the grove only; the crown and trunk stay still', () => {

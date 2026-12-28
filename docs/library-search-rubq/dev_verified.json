@@ -1,0 +1,92 @@
+{
+  "n": 2,
+  "unique_questions": 2,
+  "mode_counts": {
+    "search": {
+      "replayed_calls": 6,
+      "started_skaz_search": 2,
+      "first_hit_skaz_search": 2,
+      "hit_1": 0,
+      "hit_3": 1,
+      "hit_5": 2,
+      "correct": 1,
+      "shown_but_not_selected": 1,
+      "not_shown": 0,
+      "full_budget": 0,
+      "used_grep": 0,
+      "used_neighbors": 0,
+      "first_empty": 1,
+      "found_after_empty": 1,
+      "correct_after_empty": 1
+    },
+    "grep": {
+      "replayed_calls": 4,
+      "started_skaz_grep": 2,
+      "first_hit_skaz_grep": 2,
+      "hit_1": 2,
+      "hit_3": 2,
+      "hit_5": 2,
+      "correct": 1,
+      "shown_but_not_selected": 1,
+      "not_shown": 0,
+      "full_budget": 0,
+      "used_grep": 2,
+      "used_neighbors": 0
+    },
+    "both": {
+      "replayed_calls": 7,
+      "started_skaz_search": 2,
+      "first_hit_skaz_grep": 2,
+      "hit_1": 0,
+      "hit_3": 2,
+      "hit_5": 2,
+      "correct": 1,
+      "shown_but_not_selected": 1,
+      "not_shown": 0,
+      "full_budget": 0,
+      "used_grep": 2,
+      "used_neighbors": 0,
+      "first_empty": 1,
+      "found_after_empty": 1,
+      "correct_after_empty": 1
+    },
+    "related": {
+      "replayed_calls": 6,
+      "started_skaz_search": 2,
+      "first_hit_skaz_grep": 1,
+      "hit_1": 1,
+      "hit_3": 2,
+      "hit_5": 2,
+      "correct": 1,
+      "shown_but_not_selected": 1,
+      "not_shown": 0,
+      "full_budget": 0,
+      "used_grep": 1,
+      "used_neighbors": 0,
+      "first_empty": 1,
+      "found_after_empty": 1,
+      "correct_after_empty": 1,
+      "first_hit_skaz_search": 1
+    }
+  },
+  "direct_hits_same_questions": {
+    "1": 0,
+    "3": 0,
+    "8": 0
+  },
+  "median_tool_ms": {
+    "skaz_grep": 93.52,
+    "skaz_search": 4.515,
+    "skaz_read": 0.01
+  },
+  "correct_in_any": 1,
+  "correct_in_all": 1,
+  "shown_in_any": 2,
+  "paired_hit_5_search_vs_grep": {
+    "n": 2,
+    "wins": 0,
+    "losses": 0,
+    "ties": 2,
+    "mcnemar_exact_p": 1.0
+  }
+}

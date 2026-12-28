@@ -2,8 +2,10 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'electron-vite';
 import react from '@vitejs/plugin-react';
 
-// electron-vite bundles three targets. Main and preload are Node/Electron;
-// the renderer is the React app rooted in frontend/.
+// Keep the previous renderer available as an explicit fallback without mixing its
+// entry point, styles, providers or test harness with the standalone Paper app.
+const legacy = process.env.SKAZ_RENDERER === 'legacy';
+const renderer = resolve(__dirname, legacy ? 'frontend' : 'paper');
 export default defineConfig({
   main: {
     build: {
@@ -26,13 +28,33 @@ export default defineConfig({
     },
   },
   renderer: {
-    root: resolve(__dirname, 'frontend'),
+    root: renderer,
     resolve: {
       alias: { '@': resolve(__dirname, 'frontend/src') },
     },
     plugins: [react()],
+    // Preserve the paper stylesheet cascade and scale type without zooming canvas or pointer coordinates.
+    css: !legacy ? {} : {
+      postcss: {
+        plugins: [{
+          postcssPlugin: 'skaz-paper-type',
+          Declaration(decl) {
+            if (!/[/\\]kb[/\\]paper[/\\]/.test(decl.source?.input.file ?? '')) { return; }
+            if (decl.prop !== 'font-size' && decl.prop !== 'font') { return; }
+            if (decl.value.startsWith('clamp(')) {
+              decl.value = `calc(${decl.value} * var(--type-scale, 1))`;
+              return;
+            }
+            decl.value = decl.value.replace(/^((?:(?:var\([^)]+\)|\d+|italic|bold) )?)(\d+(?:\.\d+)?)px/,
+              '$1calc($2px * var(--type-scale, 1))');
+          },
+        }],
+      },
+    },
     build: {
       outDir: resolve(__dirname, 'dist/renderer'),
+      manifest: process.env.SKAZ_PAPER_CI_MANIFEST === '1',
+      sourcemap: process.env.SKAZ_PAPER_CI_MANIFEST === '1' ? 'hidden' : false,
       emptyOutDir: true,
       // electron-vite leaves the renderer unminified by default; the shipped
       // bundle was 1.66 MB of readable source parsed on every window load.
@@ -41,10 +63,11 @@ export default defineConfig({
       // font is under Vite's 4 KB inline limit).
       assetsInlineLimit: (file: string) => (/\.(woff2?|ttf|otf)$/.test(file) ? false : undefined),
       rollupOptions: {
-        input: resolve(__dirname, 'frontend/index.html'),
+        input: resolve(renderer, 'index.html'),
       },
     },
     server: {
+      host: process.platform === 'win32' ? '127.0.0.1' : 'localhost',
       port: 5273,
       strictPort: true,
     },

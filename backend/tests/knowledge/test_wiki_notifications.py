@@ -140,3 +140,29 @@ def test_an_older_database_gets_seq_and_the_new_columns(tmp_path: Path) -> None:
         assert db.schema_versions()["wiki2"] == 1
     finally:
         db.close()
+
+
+async def test_long_poll_sleeps_without_touching_the_database_and_wakes_on_a_write(
+    kb_app: Any, kb_client: httpx.AsyncClient
+) -> None:
+    await connect(kb_client)
+    kb: KnowledgeService = kb_app.state.runtime.kb
+    first = kb.notify("material_ready", "First")
+    reads = 0
+    original = kb.notification_repo.cursor
+
+    def counted() -> int:
+        nonlocal reads
+        reads += 1
+        return original()
+
+    kb.notification_repo.cursor = counted  # type: ignore[method-assign]
+    poll = asyncio.create_task(kb_client.get(f"/kb/notifications?after={first.seq}&wait=5"))
+    await asyncio.sleep(1.0)
+    assert not poll.done() and reads == 1
+    started = time.monotonic()
+    second = await asyncio.to_thread(kb.notify, "material_ready", "Second")
+    feed = (await poll).json()
+    assert time.monotonic() - started < 1.0
+    assert [item["id"] for item in feed["items"]] == [second.id]
+    assert reads == 3  # the wake-up check and the snapshot

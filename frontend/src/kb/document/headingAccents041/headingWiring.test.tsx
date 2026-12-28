@@ -1,0 +1,183 @@
+// r052 headings keep their own words for display, selection, search and copying.
+import { describe, expect, it } from 'vitest';
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { KbChat } from '../../../api/kb/types.gen';
+import { renderKb } from '../../test/renderKb';
+import { chatWorld, docWorld } from '../../test/fixtures';
+import { chatMessage } from '../../test/fakeKb';
+import { InlineMarkdown } from '../../chat/Markdown';
+import { plainText } from '../../chat/Message';
+import { AnswerMarkdown } from '../../ui/AnswerMarkdown';
+
+/** Every text node under `root` — the words a selection, a copy or the chat find walk can reach. */
+function textNodes(root: Element): Array<string> {
+  const out: Array<string> = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) { out.push(node.textContent ?? ''); }
+  return out;
+}
+
+/** A chat whose answer lays out its reply in Markdown headings, like the approved mock. */
+const REPLY = [
+  'Two different questions: what happens on a failure, and what parallel transactions see.',
+  '# Atomicity and rollback',
+  'A transaction applies every change or none of them.',
+  '## Example',
+  'If the second write fails, the first is not kept either.',
+].join('\n\n');
+
+function headingChatWorld() {
+  const world = chatWorld();
+  const at = new Date(Date.now() - 30 * 60_000).toISOString();
+  const chat: KbChat = {
+    id: 'c-ham', title: 'Transaction steps', pinned: false, engine: 'claude_code', model: 'claude-opus-5-5',
+    effort: 'medium', created_at: at, updated_at: at, last_preview: '', recording_material_id: null,
+    folder_ids: [], state: 'idle', unread: false, cursor: 0,
+    messages: [
+      chatMessage('ham-q', 1, 'user', at, [{ type: 'text', text: 'Lay out atomicity and isolation step by step.' }]),
+      chatMessage('ham-a', 2, 'assistant', at, [{ type: 'text', text: REPLY }]),
+    ],
+  };
+  world.chats.push(chat);
+  return world;
+}
+
+/** An answer the agent stopped mid-heading: the streamed opener `#` is the last token that arrived. */
+const STOPPED_REPLY = [
+  '# Atomicity and rollback',
+  'A transaction applies every change or none of them.',
+  '#',
+].join('\n\n');
+
+function stoppedChatWorld(opener: string) {
+  const world = chatWorld();
+  const at = new Date(Date.now() - 30 * 60_000).toISOString();
+  const chat: KbChat = {
+    id: 'c-ham-stop', title: 'Stopped mid-heading', pinned: false, engine: 'claude_code', model: 'claude-opus-5-5',
+    effort: 'medium', created_at: at, updated_at: at, last_preview: '', recording_material_id: null,
+    folder_ids: [], state: 'idle', unread: false, cursor: 0,
+    messages: [
+      chatMessage('ham-q', 1, 'user', at, [{ type: 'text', text: 'Lay out atomicity and isolation step by step.' }]),
+      chatMessage('ham-a', 2, 'assistant', at, [{ type: 'text', text: STOPPED_REPLY.slice(0, -1) + opener }], { state: 'cancelled' }),
+    ],
+  };
+  world.chats.push(chat);
+  return world;
+}
+
+/** The right panel with a document open, the way page.test.tsx opens one. */
+async function openDocument(id: string, type: 'page' | 'material' = 'page') {
+  const r = renderKb({ world: docWorld() });
+  await screen.findByRole('navigation', { name: 'Sections' });
+  act(() => r.services.ui.getState().openDocument({ type, id }));
+  const doc = await screen.findByRole('complementary', { name: 'Document' });
+  return { ...r, doc };
+}
+
+describe('G1: the open document titles (Wiki, Notes, Material)', () => {
+  it.each([
+    ['p-entropy', 'Entropy'],
+    ['p-note8', 'Notes: Lecture 8 — entropy'],
+  ] as const)('%s has text-only headings that remain readable when sections fold', async (id, name) => {
+    const user = userEvent.setup();
+    const { doc } = await openDocument(id);
+    const title = await within(doc).findByRole('heading', { level: 2, name });
+    expect(textNodes(title)).toEqual([name]);
+    expect(title.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+    const sections = doc.querySelectorAll('.kb-psec__toggle');
+    expect(sections.length).toBeGreaterThan(1);
+    for (const toggle of sections) {
+      const heading = toggle.closest('h3')!;
+      expect(heading.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+      expect(textNodes(heading)).toEqual([toggle.textContent]);
+      expect(toggle).toHaveAccessibleName(toggle.textContent);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(toggle.closest('section')!.querySelector('.kb-psec__body')).toBeNull();
+      expect(heading.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(toggle.closest('section')!.querySelector('.kb-psec__body')).toBeVisible();
+    }
+    if (id === 'p-entropy') {
+      for (const label of ['Related', 'Mentioned in']) {
+        expect(within(doc).getByRole('heading', { name: label }).querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+      }
+    }
+    for (const mark of document.querySelectorAll('.kb-ham')) { expect(doc.contains(mark)).toBe(true); }
+  });
+
+  it('an open material carries only the title words; fragments, chips and controls stay plain', async () => {
+    const { doc } = await openDocument('m-lec8', 'material');
+    const title = await within(doc).findByRole('heading', { level: 2, name: 'Lecture 8 — entropy' });
+    expect(title.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+    expect(title).toHaveAccessibleName('Lecture 8 — entropy');
+    expect(textNodes(title)).toEqual(['Lecture 8 — entropy']);
+    // The transcript below may hold its own headings; they are content, not reply headings.
+    expect(doc.querySelectorAll('.kb-ham')).toHaveLength(0);
+  });
+});
+
+describe('G1: the main headings of a chat answer', () => {
+  it('plain main and small headings, the words alone in names, selection and copy', async () => {
+    const user = userEvent.setup();
+    renderKb({ world: headingChatWorld() });
+    await user.click(await screen.findByRole('button', { name: /Transaction steps/ }));
+    const main = await screen.findByRole('heading', { level: 3, name: 'Atomicity and rollback' });
+    expect(main.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+    expect(main).toHaveClass('kb-reply-heading');
+    expect(textNodes(main)).toEqual(['Atomicity and rollback']);
+    // The smaller heading of the answer stays plain.
+    expect(screen.getByRole('heading', { level: 4, name: 'Example' }).querySelector('.kb-ham')).toBeNull();
+    // Everything a user can select, find or copy in the answer is words only.
+    const answer = screen.getByRole('article', { name: 'Answer' });
+    expect(textNodes(answer).join('')).not.toMatch(/@|\*|\//);
+    // Copy takes the source parts, which no mark ever touched.
+    expect(plainText([{ type: 'text', text: REPLY }])).toBe(REPLY.trim());
+    expect(answer.querySelectorAll('.kb-ham')).toHaveLength(0);
+  });
+
+  it.each(['#', '# ##'])('an answer stopped at %j keeps no empty heading or stand-alone `//`', async (opener) => {
+    const user = userEvent.setup();
+    renderKb({ world: stoppedChatWorld(opener) });
+    await user.click(await screen.findByRole('button', { name: /Stopped mid-heading/ }));
+    // The stop is settled in the conversation, so the incomplete opener is its final state.
+    expect(await screen.findByText('Stopped — the answer above is partial.'))
+      .toBeInTheDocument();
+    const answer = screen.getByRole('article', { name: 'Answer' });
+    const main = within(answer).getByRole('heading', { level: 3, name: 'Atomicity and rollback' });
+    // The populated main heading before the stop keeps its own words.
+    expect(main.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+    expect(main.textContent).toBe('Atomicity and rollback');
+    // The bare opener the answer stopped at has no heading words (or empty heading to navigate to).
+    expect(within(answer).queryAllByRole('heading')).toHaveLength(1);
+    expect(answer.querySelectorAll('.kb-ham')).toHaveLength(0);
+    await user.click(within(answer).getByRole('button', { name: 'Copy answer' }));
+    expect(await navigator.clipboard.readText()).toBe(STOPPED_REPLY.slice(0, -1) + opener);
+  });
+});
+
+describe('G1: the shared Markdown renderer keeps headings text-only', () => {
+  it('wiki text (blocks, index and log files) keeps its plain headings', () => {
+    const content = '# Only words\n\nA block of a wiki page.';
+    const { container } = render(
+      <AnswerMarkdown content={content} citations={[]} activeSessionId={null} onCite={() => undefined} />,
+    );
+    expect(container.querySelector('h3')?.textContent).toBe('Only words');
+    expect(container.querySelector('p')?.textContent).toBe('A block of a wiki page.');
+    expect(container.querySelector('.kb-ham')).toBeNull();
+  });
+
+  it('the chat reply host renders plain main and secondary headings', () => {
+    const pieces: Array<string | number> = ['# Only words\n\n## Small\n\nBody.'];
+    const { container } = render(<InlineMarkdown pieces={pieces} slot={() => null} />);
+    const heads = [...container.querySelectorAll('h3, h4')];
+    const [main, small] = heads;
+    if (!main || !small) { throw new Error("Expected both headings"); }
+    expect(main.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+    expect(main.textContent).toBe('Only words');
+    expect(small.querySelector('.kb-ham')).toBeNull();
+  });
+});

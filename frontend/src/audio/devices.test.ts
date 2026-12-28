@@ -7,11 +7,49 @@ import { listInputDevices } from './devices';
  * UI rendered as "Microphone 1" — a placeholder the user cannot map to hardware.
  */
 
-const device = (deviceId: string, label: string, kind = 'audioinput'): MediaDeviceInfo =>
-  ({ deviceId, label, kind, groupId: 'g' }) as MediaDeviceInfo;
+const device = (deviceId: string, label: string, kind: MediaDeviceKind = 'audioinput'): MediaDeviceInfo => {
+  const metadata = { deviceId, label, kind, groupId: 'g' };
+  return { ...metadata, toJSON: () => ({ ...metadata }) };
+};
 
-const grantedStream = (stop = vi.fn()) =>
-  ({ getTracks: () => [{ stop }] }) as unknown as MediaStream;
+function unsupportedMediaOperation(): never {
+  throw new Error('This fixture only supplies a stream with a stoppable audio track');
+}
+
+function grantedStream(stop = vi.fn()): MediaStream {
+  const track: MediaStreamTrack = Object.assign(new EventTarget(), {
+    id: 'probe-track',
+    kind: 'audio',
+    label: 'Probe microphone',
+    enabled: true,
+    muted: false,
+    readyState: 'live' as const,
+    contentHint: '',
+    onended: null,
+    onmute: null,
+    onunmute: null,
+    stop,
+    applyConstraints: unsupportedMediaOperation,
+    clone: unsupportedMediaOperation,
+    getCapabilities: unsupportedMediaOperation,
+    getConstraints: unsupportedMediaOperation,
+    getSettings: unsupportedMediaOperation,
+  });
+
+  return Object.assign(new EventTarget(), {
+    id: 'probe-stream',
+    active: true,
+    onaddtrack: null,
+    onremovetrack: null,
+    getTracks: () => [track],
+    getAudioTracks: unsupportedMediaOperation,
+    getVideoTracks: unsupportedMediaOperation,
+    getTrackById: unsupportedMediaOperation,
+    addTrack: unsupportedMediaOperation,
+    removeTrack: unsupportedMediaOperation,
+    clone: unsupportedMediaOperation,
+  });
+}
 
 describe('listInputDevices', () => {
   it('returns labelled devices without asking for permission again', async () => {
@@ -27,7 +65,7 @@ describe('listInputDevices', () => {
   it('asks for permission and re-enumerates when labels are hidden', async () => {
     const requestPermission = vi.fn(async () => grantedStream());
     const enumerate = vi
-      .fn<() => Promise<MediaDeviceInfo[]>>()
+      .fn<() => Promise<Array<MediaDeviceInfo>>>()
       .mockResolvedValueOnce([device('mic-1', '')])
       .mockResolvedValueOnce([device('mic-1', 'MacBook Pro Microphone')]);
 
@@ -40,7 +78,7 @@ describe('listInputDevices', () => {
   it('releases the probe stream so the mic indicator does not stay lit', async () => {
     const stop = vi.fn();
     const enumerate = vi
-      .fn<() => Promise<MediaDeviceInfo[]>>()
+      .fn<() => Promise<Array<MediaDeviceInfo>>>()
       .mockResolvedValueOnce([device('mic-1', '')])
       .mockResolvedValueOnce([device('mic-1', 'Real Name')]);
 

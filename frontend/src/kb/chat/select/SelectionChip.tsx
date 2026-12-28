@@ -25,7 +25,7 @@ export function SelectionChip({ selection }: { selection: KbSelection }) {
   const show = () => {
     const block = findBlock(selection);
     setGone(!block);
-    if (!block) return;
+    if (!block) { return; }
     block.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
     flashItems(block, selection.items.map((i) => i.id));
   };

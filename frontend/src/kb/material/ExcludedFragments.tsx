@@ -24,11 +24,13 @@ export function useMaterialGuard(materialId: string, count: number): MaterialGua
   const [state, setState] = useState<{ materialId: string; guard: KbMaterialGuard | null; error: string | null } | null>(null);
 
   useEffect(() => {
-    if (count <= 0) return undefined;
+    if (count <= 0) {
+      return undefined;
+    }
     let live = true;
     client.call('GET /kb/materials/{material_id}/excluded', { path: { material_id: materialId } }).then(
-      (guard) => { if (live) setState({ materialId, guard, error: null }); },
-      (e: unknown) => { if (live) setState({ materialId, guard: null, error: errorText(e) }); },
+      (guard) => { if (live) { setState({ materialId, guard, error: null }); } },
+      (error: unknown) => { if (live) { setState({ materialId, guard: null, error: errorText(error) }); } },
     );
     return () => { live = false; };
   }, [client, materialId, count]);
@@ -63,13 +65,15 @@ export function ExcludedFragments({ materialId, count, guard: state, onRestored 
     try {
       state.set(await client.call('POST /kb/materials/{material_id}/excluded/{seg}/restore', { path: { material_id: materialId, seg } }));
       onRestored();
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(null);
     }
   };
-  if (count <= 0) return null;
+  if (count <= 0) {
+    return null;
+  }
   return (
     <div className="kb-excl">
       <button type="button" className="kb-excl__toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>

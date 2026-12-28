@@ -1,12 +1,15 @@
 <div align="center">
 
-<img src="icon/icon.png" alt="SKAZ" width="128" height="128">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/skaz-pond-dark.webp">
+  <img src="docs/images/skaz-pond-light.webp" alt="SKAZ. A round character looks out of a pond with a butterfly on its head, carp swim below." width="880">
+</picture>
 
-# SKAZ
+### Most things you save just sink. Here they swim.
 
-### Turn information into knowledge you can build on
+SKAZ turns information into knowledge you can build on
 
-Organize and connect · understand and learn · revisit and explore
+[**Website**](https://all0b0y.github.io/SKAZ/) · [**Install**](#-install) · [**Agents**](#-agents-look-after-the-pond) · [**Features**](#-features) · [**Privacy**](#-privacy-and-data) · [**How it works**](#-how-it-works) · [**Contributing**](CONTRIBUTING.md)
 
 [![Release](https://img.shields.io/github/v/release/all0b0y/SKAZ?include_prereleases&label=release&color=2c2e31)](https://github.com/all0b0y/SKAZ/releases/latest)
 ![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple_Silicon-111111)
@@ -15,15 +18,17 @@ Organize and connect · understand and learn · revisit and explore
 
 **English** · [Русский](docs/i18n/README.ru.md) · [Español](docs/i18n/README.es.md) · [Deutsch](docs/i18n/README.de.md) · [简体中文](docs/i18n/README.zh-CN.md)
 
-<br>
+</div>
 
-<a href="docs/images/skaz-intro.mp4"><img src="docs/images/skaz-intro.webp" alt="SKAZ — read, save and collect" width="880"></a>
+```bash
+curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash
+```
 
-<sub>Silent introduction · <a href="docs/images/skaz-intro.mp4">MP4, 3 s</a></sub>
+<div align="center">
 
-<br><br>
+<a href="docs/images/skaz-film.mp4"><img src="docs/images/skaz-film.webp" alt="The film about SKAZ: notes fall into a pond, turn into fish and come back with the page they came from" width="880"></a>
 
-[**Install**](#-install) · [**Workflow**](#-from-information-to-knowledge) · [**Features**](#-features) · [**Privacy**](#-privacy-and-data) · [**How it works**](#-how-it-works) · [**Contributing**](CONTRIBUTING.md)
+<sub><a href="docs/images/skaz-film.mp4">Watch the whole film</a> · 55 s, with sound</sub>
 
 </div>
 
@@ -42,8 +47,6 @@ Your materials and wiki live as plain Markdown files in a folder you choose.
 > Intel Macs are not verified. The interface is English-only for now.
 
 ## 💡 Why SKAZ
-
-<p align="center"><a href="docs/images/skaz-forget.mp4"><img src="docs/images/skaz-forget.webp" alt="You forget most of it by tomorrow — words disappear from a book page" width="880"></a></p>
 
 Saving information does not make it easy to understand, remember or use. A useful explanation
 gets buried in a chat, notes lose their context, and a topic you once understood becomes hard to
@@ -83,64 +86,62 @@ separate from citations to your own library.
 
 ## 👀 See it in action
 
-<p align="center"><a href="docs/images/skaz-read.mp4"><img src="docs/images/skaz-read.webp" alt="You read everything — information becomes the starting point for knowledge" width="880"></a></p>
+### Ask, and it comes up with the source
 
-### Collect your sources
+A footnote opens the quoted passage next to the answer, so you can check it and read on.
 
-Add a PDF, web articles and your own text to the same library.
+<img src="docs/images/app-chat.webp" alt="A SKAZ chat: an answer about forgetting and, beside it, the highlighted passage from Ebbinghaus it stands on" width="880">
 
-<a href="docs/images/demo-collect.mp4"><img src="docs/images/demo-collect.webp" alt="Adding Ebbinghaus's book, articles and text to a SKAZ library" width="880"></a>
+### See what connects
 
-### Connect what you know
+Every folder is an island of pages. The lines show where one idea meets another.
 
-Explore source notes and linked concept pages. See what comes from a source and what the agent inferred.
+<img src="docs/images/app-graph.webp" alt="The SKAZ graph: islands for Memory, Sleep and Training joined by lines" width="880">
 
-<a href="docs/images/demo-connect.mp4"><img src="docs/images/demo-connect.webp" alt="Exploring connected wiki pages about memory and spaced repetition" width="880"></a>
+### Let what matters come back
 
-### Work through a question
+Cards made from your materials return when it is time to review them.
 
-Ask about your materials and follow an explanation with references to your sources.
+<img src="docs/images/app-study.webp" alt="The Study screen of SKAZ with cards that are ready for review" width="880">
 
-<a href="docs/images/demo-ask.mp4"><img src="docs/images/demo-ask.webp" alt="Asking about the forgetting curve and reading an answer with source references" width="880"></a>
+<sub>SKAZ 0.5.0 with an authored demonstration library. The notes, the answer and the cards were written for the pictures.</sub>
 
-### Check the source
+## 🫧 Agents look after the pond
 
-Open a citation at the quoted passage and read the original context.
+Explore is home to a round black character. Every topic you give it gets a specialist with a face and
+a memory of its own.
 
-<a href="docs/images/demo-source.mp4"><img src="docs/images/demo-source.webp" alt="Opening a citation at the quoted passage in Ebbinghaus's book" width="880"></a>
+<table>
+<tr>
+<td align="center" width="25%"><img src="docs/images/agent-finds.png" alt="" width="120"><br><b>Finds papers</b></td>
+<td align="center" width="25%"><img src="docs/images/agent-checks.png" alt="" width="120"><br><b>Checks quotes</b></td>
+<td align="center" width="25%"><img src="docs/images/agent-asks.png" alt="" width="120"><br><b>Asks you</b></td>
+<td align="center" width="25%"><img src="docs/images/agent-tidies.png" alt="" width="120"><br><b>Tidies at night</b></td>
+</tr>
+<tr>
+<td valign="top">Searches OpenAlex and arXiv in rounds, puts one paper first and says why it fits.</td>
+<td valign="top">A statement from a source needs its quote, word for word. No quote, no statement.</td>
+<td valign="top">When two sources disagree, shows both versions and leaves the decision to you.</td>
+<td valign="top">Merges repeats in a topic's notes and closes questions a later note has answered. You can undo it.</td>
+</tr>
+</table>
 
-### Refresh what you learned
-
-Make flashcards from your materials, reveal an answer and review what you know.
-
-<a href="docs/images/demo-learn.mp4"><img src="docs/images/demo-learn.webp" alt="Reviewing a flashcard about memory and revealing its answer" width="880"></a>
-
-<sub>Recordings of SKAZ 0.3.2 in an isolated demo profile. The notes, agent answers and cards are
-authored demonstration data, not live AI output. All animations and linked MP4s are silent;
-click a recording to open its full-size MP4.</sub>
+<img src="docs/images/app-explore.webp" alt="The Explore screen of SKAZ: the character, a field for a question and new papers in two topics" width="880">
 
 ## ✨ Features
 
-
 | | |
 |---|---|
-| 📚 **Bring your sources together** | PDFs, text and Markdown files, pasted text, web articles, audio and video files, and video links from YouTube, VK Video, RuTube and Vimeo. Use only material you are allowed to process. |
-| 🧠 **A connected knowledge base** | Source notes, shared concept pages across folders and saved analyses form one wiki. Source-backed statements, inferred connections and agent explanations are marked separately. When sources disagree, both versions are shown and you decide. |
-| 💬 **Understand, with sources** | Ask about the whole library, compare ideas or revisit an explanation. Citations open the relevant passage, document page or timestamp. Use **@** to point at a page, a material or a chat. Answers can include diagrams with a full-size viewer. |
-| 🃏 **Learn and revisit** | Create flashcards and tests from a page, a material or a chat, with correct answers backed by checked source quotes. Save decks and tests to the wiki; saved cards use **FSRS spaced repetition**. Review what is due, practice difficult cards or return to a topic. |
-| 🌐 **Explore beyond your library** | Search for additional sources from a chat. You see the exact query and choose Allow once, Allow in this chat or Deny; only the query is sent to the search. Review the results and add a chosen page to the library with one click. |
-| 🗂️ **Keep your knowledge accessible** | Your materials and wiki are a folder of `.md` files. Open it in **Obsidian**, or export as plain Markdown with source footnotes. Your own edits to wiki pages are protected from the agent. |
-| 🎙️ **Live recording** | Microphone, optionally with your Mac's sound (Zoom, videos; macOS 14.2+ and OS permission). Recognition with **Soniox** (cloud streaming, speaker separation, translation) or **Whisper on this computer** (works offline). SKAZ never silently switches services. |
-| 📚 **Any source** | PDF, documents, text and Markdown files, audio and video files, web articles (cleaned up), pasted text of any length, and video links from YouTube, VK Video, RuTube and Vimeo. Use only material you are allowed to process. |
+| 📚 **Any source** | PDFs, documents, text and Markdown files, pasted text of any length, cleaned up web articles, audio and video files, and video links from YouTube, VK Video, RuTube and Vimeo. Use only material you are allowed to process. |
 | 🧠 **A living wiki** | Notes for every source, one page per concept across all folders, and saved analyses. Each statement is marked: quoted from a source, a connection the agent inferred, or an agent's explanation. When sources disagree, both versions are shown and you decide. |
 | 💬 **Chats with footnotes** | Ask about the whole library or limit a chat to selected sources in **Search & sources**, with per-chat exclusions. Footnotes open the exact moment of a recording or the page of a document. Point at a page, a material or a chat with **@**. |
-| 🧱 **Structured answers** | Comparisons with resizable columns, timelines, steps, definitions, concept cards, key numbers and diagrams. Source links stay with the items they support. Copy a block as Markdown or select an item to ask about it. |
-| 🃏 **Cards and tests** | Ask for flashcards or a test on a page, a material or a chat. Every correct answer is backed by a checked quote. Cards are reviewed with FSRS spaced repetition; decks and tests can be saved to the wiki. |
-| 🌐 **Web search, with your OK** | See the exact query before it is sent and choose Allow once, Allow in this chat or Deny. Search results show the site rules in force; adding a page to the library remains your choice. |
+| 🧱 **Structured answers** | Comparisons with resizable columns, timelines, steps, definitions, concept cards, key numbers and diagrams with a full-size viewer. Source links stay with the items they support. Copy a block as Markdown or select an item to ask about it. |
+| 🃏 **Cards and tests** | Ask for flashcards or a test on a page, a material or a chat. Every correct answer is backed by a checked quote. Saved cards use **FSRS spaced repetition**: review what is due, practice difficult cards or return to a topic. |
+| 🌐 **Web search, with your OK** | See the exact query before it is sent and choose Allow once, Allow in this chat or Deny; only the query goes out. The agent can read public pages from approved results. **Add to library** is a separate action, and reading alone does not add a material. |
 | 🧪 **Search Beta** | Enable **Beta search features** in **Settings → Search** for **Only these sites** (a restriction) and **Prefer** (a hint). Off by default; turning it off pauses these rules for new searches but keeps your lists. **Never** and library source filters stay active. |
-| 📖 **Read web pages** | The agent can read public pages from approved search results without importing them first. Long pages are read in bounded parts from the same snapshot. **Add to library** is a separate action; reading alone does not add a material. |
-| 🤖 **Your agent** | **Codex**, **Claude Code**, **Hermes Agent** or **OpenCode**, with your own subscription or key; SKAZ can install them for you. Agents read the library through SKAZ's tools and change wiki pages only after you allow it, with Undo; your own notes are never touched. Pick a model per chat and star favorites. Small filing decisions can run on a local model or through OpenRouter. |
-| ✍️ **Recognition fixes** | An optional check finds likely recognition errors, fixes the confident ones and only highlights the doubtful ones. Every fix can be undone. |
+| 🤖 **Your agent** | Choose **Codex**, **Hermes Agent** or **OpenCode** in the desktop app. Sign in separately for each agent or assign a provider key. Pick a model per chat and star favorites. Agents read the library through SKAZ's tools and ask before editing wiki pages. You can undo those edits. Small filing decisions can run on a local model or through OpenRouter. |
+| 🎙️ **Live recording** | Microphone, optionally with your Mac's sound (Zoom, videos; macOS 14.2+ and OS permission). Recognition with **Soniox** (cloud streaming, speaker separation, translation) or **Whisper on this computer** (works offline). SKAZ never silently switches services. An optional check fixes confident recognition errors, highlights doubtful ones, and every fix can be undone. |
+| 🗂️ **Yours, in plain files** | Your materials and wiki are a folder of `.md` files. Open it in **Obsidian**, or export as plain Markdown with source footnotes. Your own edits to wiki pages are protected from the agent. |
 | 🔄 **Updates** | SKAZ checks GitHub releases at start and once a day and installs a verified update from **Settings → About**. |
 | 🎨 **Appearance** | Choose the light/dark base, accent, density, motion and optional interface sounds in **Settings → Appearance**. Presets give you a starting point; the controls remain independent. |
 
@@ -174,8 +175,9 @@ Want to run the current code instead? See the [development setup](CONTRIBUTING.m
 
 ### 🚀 First launch
 
-1. **Agent.** Choose Codex, Claude Code, Hermes Agent or OpenCode and sign in with your own account.
-   SKAZ can install the agent for you. Provider eligibility, limits and charges apply.
+1. **Agent.** Choose Codex, Hermes Agent or OpenCode. Install the agent in SKAZ or allow this
+   profile to use an installed program. Sign in inside SKAZ and check which subscription or key
+   is selected for each provider. Provider eligibility, limits and charges apply.
 2. **Speech (optional).** If you work with audio, add a Soniox key and allow sending audio to
    Soniox — or pick **Whisper on this computer** and download a speech model (its size is shown
    first; no key needed). Text materials do not require speech recognition.
@@ -187,6 +189,12 @@ Want to run the current code instead? See the [development setup](CONTRIBUTING.m
    for a review or a deeper explanation.
 
 Every choice can be changed later in **Settings**.
+
+**Settings → Defaults** controls new chats and background work. Explore uses the default agent
+and its last selected model for search terms and novelty checks. Study and memory can follow
+that choice or use their own models. Check the separate choices for wiki writing, filing decisions
+and diagram redraws before sharing materials. If a saved default is no longer supported, select
+a replacement before starting work that depends on it.
 
 > [!IMPORTANT]
 > Get consent before recording other people. Soniox, the agents and OpenRouter have their own

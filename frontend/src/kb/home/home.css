@@ -1,0 +1,10 @@
+.kb-home-scope { display: grid; max-height: 46vh; overflow-y: auto; padding: var(--kb-sp-6); }
+.kb-home-scope > * { padding: var(--kb-sp-10); border-radius: var(--kb-r-sm); }
+.kb-home-scope button { text-align: left; display: flex; justify-content: space-between; gap: var(--kb-sp-8); cursor: pointer; }
+.kb-home-scope small { color: var(--kb-muted); white-space: nowrap; }
+.kb-home-scope input, .kb-home-scope button:hover { background: var(--kb-accent-soft); }
+.hm-title button { pointer-events: auto; letter-spacing: inherit; }
+.kb-center[data-home] > .kb-chat__workspace { display: none; }
+.cmp-editor { position: relative; display: grid; min-width: 0; }
+.cmp-editor > .cmp__field { grid-area: 1 / 1; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; min-height: calc(1.5em + 16px); }
+.cmp-editor .cmp-hint { color: var(--kb-muted); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -126,6 +126,33 @@ class KbGraph(BaseModel):
     edges: list[KbGraphEdge]
 
 
+class KbGraphName(BaseModel):
+    id: str
+    name: str
+
+
+class KbGraphMaterial(BaseModel):
+    id: str
+    title: str
+    topic: int | None
+
+
+class KbCompactGraph(BaseModel):
+    """Parallel node columns and edges as pairs of zero-based indexes into those columns."""
+
+    ids: list[str]
+    titles: list[str]
+    kinds: list[KbNodeKind]
+    folders: list[list[str]]
+    hubs: list[bool]
+    edges: list[Annotated[list[int], Field(min_length=2, max_length=2)]]
+    lines: str
+    sources: list[list[int]]
+    materials: list[KbGraphMaterial]
+    topics: list[KbGraphName]
+    folder_names: list[KbGraphName]
+
+
 KbRecognitionEngine = Literal["same_as_wiki", "off", "codex", "claude_code", "hermes", "opencode"]
 
 
@@ -213,6 +240,27 @@ class KbPageRename(_Request):
     title: str = Field(min_length=1, max_length=200)
 
 
+class KbSourceKept(BaseModel):
+    id: str
+    title: str
+
+
+class KbPageVersion(BaseModel):
+    version: int
+    at: str
+    by: Literal["user", "agent"]
+    summary: str
+    added: list[str]
+    removed: list[str]
+    #: The materials an agent's change came from. Empty for the user's edits and for versions written
+    #: before SKAZ kept this.
+    materials: list[KbSourceKept]
+
+
+class KbPageHistory(BaseModel):
+    versions: list[KbPageVersion]
+
+
 class KbPageLinking(BaseModel):
     page: KbPageRef
     #: Links to the deleted page that get unlinked on this page.
@@ -221,18 +269,56 @@ class KbPageLinking(BaseModel):
     in_your_notes: int
 
 
-class KbSourceKept(BaseModel):
-    id: str
-    title: str
-
-
 class KbPageDeletePreview(BaseModel):
     """What deleting a page does (B20); the same shape answers the deletion itself."""
 
     page: KbPageRef
+    undo_id: str | None = None
     linking_pages: list[KbPageLinking]
     links_unlinked: int
     #: The user's own notes / edited statements on the page: they go with it.
     user_notes: int
     #: Materials the page cites: they stay in the library.
     sources: list[KbSourceKept]
+
+
+class KbDeletedPage(BaseModel):
+    undo_id: str
+    title: str
+
+
+class KbDeletedPages(BaseModel):
+    pages: list[KbDeletedPage]
+
+
+class KbPageRecovery(BaseModel):
+    warnings: list[str]
+
+
+class KbReviewPage(BaseModel):
+    id: str
+    title: str
+    material: str
+    statement: str
+    revision: str
+
+
+class KbReviewPages(BaseModel):
+    pages: list[KbReviewPage]
+
+
+class KbPageChoice(_Request):
+    choice: Literal["keep", "delete"]
+    revision: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+class KbPageDecision(BaseModel):
+    undo_id: str | None
+
+
+class KbPageMerge(_Request):
+    into_id: str = Field(min_length=1, max_length=128)
+
+
+class KbMergedPage(BaseModel):
+    undo_id: str

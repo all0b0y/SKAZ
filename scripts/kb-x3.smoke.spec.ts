@@ -1,4 +1,5 @@
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,7 +16,7 @@ const shots = process.env.SKAZ_X3_SHOTS ?? path.join(root, '.runtime', 'shots', 
 let app: ElectronApplication;
 let page: Page;
 let close: () => Promise<void>;
-const pageErrors: string[] = [];
+const pageErrors: Array<string> = [];
 
 async function setView(theme: 'light' | 'dark', reducedMotion: 'reduce' | 'no-preference' = 'no-preference') {
   await page.setViewportSize({ width: 1440, height: 860 });
@@ -25,7 +26,9 @@ async function setView(theme: 'light' | 'dark', reducedMotion: 'reduce' | 'no-pr
 /** What main sends the window when the backend changes phase. */
 async function sendStatus(status: { phase: string; detail?: string }) {
   await app.evaluate(({ BrowserWindow }, s) => {
-    BrowserWindow.getAllWindows()[0]!.webContents.send('backend:status-event', s);
+    const [win] = BrowserWindow.getAllWindows();
+    if (!win) { throw new Error('Missing smoke test window'); }
+    win.webContents.send('backend:status-event', s);
   }, status);
 }
 
@@ -55,8 +58,8 @@ async function animationOf(selector: string): Promise<string> {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, testInfo) => {
-  testInfo.setTimeout(120_000);
+test.beforeAll(async () => {
+  test.info().setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   ({ app, close } = await launchIsolatedSmoke('skaz-kb-x3-'));
   page = await app.firstWindow();
@@ -66,8 +69,8 @@ test.beforeAll(async ({}, testInfo) => {
   await expect(page.getByTestId('loading-tree')).toHaveCount(0, { timeout: 10_000 });
 });
 
-test.afterAll(async ({}, testInfo) => {
-  testInfo.setTimeout(60_000);
+test.afterAll(async () => {
+  test.info().setTimeout(60_000);
   await close?.();
 });
 
@@ -93,12 +96,16 @@ test('starting: the tree alone, centred, roots inside the window; sap on the roo
   }
 });
 
-test('reduced motion: nothing moves, the roots pulse slowly in opacity', async () => {
+test('reduced motion: the tree and roots stay completely still', async () => {
   await setView('light', 'reduce');
-  await expect(page.getByTestId('loading-tree')).toHaveAttribute('data-motion', 'reduced');
+  await sendStatus({ phase: 'starting' });
+  const tree = page.getByTestId('loading-tree');
+  await expect(tree).toHaveAttribute('data-phase', 'starting');
+  await expect(tree).toHaveAttribute('data-motion', 'reduced');
   expect(await animationOf('.skaz-loading__px')).toBe('none');
   expect(await animationOf('.skaz-loading__grove--blue')).toBe('none');
-  expect(await animationOf('.skaz-loading__roots')).toBe('skaz-loading-pulse');
+  expect(await animationOf('.skaz-loading__roots')).toBe('none');
+  expect(await tree.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
   await setView('light');
 });
 

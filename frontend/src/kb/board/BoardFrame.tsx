@@ -25,7 +25,7 @@ export function BoardFrame({ theme, size, tokensCss, cssFiles }: BoardFrameProps
   const audit = useMemo(() => auditCss(cssFiles), [cssFiles]);
 
   useEffect(() => {
-    if (typeof CSSStyleRule === 'undefined') return undefined;
+    if (typeof CSSStyleRule === 'undefined') { return undefined; }
     installForcedStates();
     // Vite injects/updates <style> tags on HMR: rebuild the forced copies when they change.
     const obs = new MutationObserver(() => installForcedStates());
@@ -35,7 +35,7 @@ export function BoardFrame({ theme, size, tokensCss, cssFiles }: BoardFrameProps
 
   useEffect(() => {
     // Tell the canvas how tall this frame is, so the iframe shows it whole.
-    if (window.parent === window || typeof ResizeObserver === 'undefined') return undefined;
+    if (window.parent === window || typeof ResizeObserver === 'undefined') { return undefined; }
     const send = () => window.parent.postMessage({ kbBoard: 'height', theme, size, height: document.documentElement.scrollHeight }, window.location.origin);
     const obs = new ResizeObserver(send);
     obs.observe(document.body);

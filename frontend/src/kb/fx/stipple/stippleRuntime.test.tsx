@@ -34,7 +34,8 @@ function frames() {
 
 function sized(w: number, h: number) {
   const ctx = fakeCtx();
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+  vi.mocked(HTMLCanvasElement.prototype.getContext, { partial: true }).mockReturnValue(ctx);
   vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({
     width: w, height: h, left: 0, top: 0, right: w, bottom: h, x: 0, y: 0, toJSON: () => ({}),
   });
@@ -60,7 +61,7 @@ describe('stipple runtime: loops stop when nothing changes, light backing stores
     run(100);
     rerender(<StippleGlobe complete />);
     expect(queue.size).toBe(1);
-    act(() => vi.advanceTimersByTime(1100));
+    void act(() => vi.advanceTimersByTime(1100));
     expect(queue.size).toBe(0);
   });
 

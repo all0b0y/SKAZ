@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { BackendStatus } from '../api/bridge';
 import { LoadingTree } from '../brand/LoadingTree';
 import { Banner, Button, Spinner } from './ui';
 import { MotionProvider } from './ui/motion';
-import { KbServicesProvider, useLibrary, usePrefs, useServices, useUi, type KbServices } from './state/context';
+import { KbServicesProvider, useLibrary, usePrefs, useServices, useUi } from './state/context';
+import type { KbServices } from './state/context';
 import { Shell } from './shell/Shell';
 import { useProblems } from './shell/problems';
 import type { SettingsSection } from './state/ui';
 import { EditModelsModal } from './composer/EditModels';
-import { SettingsModal } from './settings/SettingsModal';
 import { InstallProgressModal } from './settings/InstallProgress';
 import { LibrarySetupModal, Onboarding } from './onboarding/Onboarding';
 import { CommandK } from './search/CommandK';
@@ -28,14 +29,23 @@ function ThemeSync() {
   const density = usePrefs((s) => s.density);
   const motion = usePrefs((s) => s.motion);
   const sounds = usePrefs((s) => s.sounds);
+  const rows=usePrefs(s=>s.rows);
+  const glass=usePrefs(s=>s.glass);
+  const glassField=usePrefs(s=>s.glassField);
+  const measure=usePrefs(s=>s.readerMeasure);
+  const pi=usePrefs(s=>s.providerIcons);
   useEffect(() => {
     const html = document.documentElement;
     html.dataset.kbUi = '';
-    if (theme === 'system') delete html.dataset.theme;
-    else html.dataset.theme = theme;
+    html.toggleAttribute('data-native', !!window.skaz && /Mac|Windows/.test(navigator.userAgent) && !location.hash.startsWith('#design-board'));
+    html.toggleAttribute('data-mac', html.hasAttribute('data-native') && navigator.userAgent.includes('Mac'));
+    if (theme === 'system') { delete html.dataset.theme; }
+    else { html.dataset.theme = theme; }
     html.dataset.textSize = textSize;
-    Object.assign(html.dataset, { base, accent, density, motion, sounds });
-  }, [theme, textSize, base, accent, density, motion, sounds]);
+    Object.assign(html.dataset, { base, accent, density, motion, sounds, size: textSize, rows, measure, pi });
+    if (glass) {html.dataset.glass='on';} else {delete html.dataset.glass;}
+    if (glassField) {html.dataset.glassField='on';} else {delete html.dataset.glassField;}
+  }, [theme, textSize, base, accent, density, motion, sounds, rows, glass, glassField, measure, pi]);
   return null;
 }
 
@@ -56,36 +66,37 @@ function BackendGate({ children }: { children: ReactNode }) {
   const [gone, setGone] = useState(status?.phase === 'ready');
   const phase = status?.phase ?? 'starting';
   const failed = phase === 'error' || phase === 'stopped';
-  const previous = useRef(phase);
+  const [previousPhase, setPreviousPhase] = useState(phase);
   /** The service was up in this window once: a later failure is a stop, not a failed start (QA A16). */
-  const wasReady = useRef(phase === 'ready');
-  if (phase === 'ready') wasReady.current = true;
+  const [wasReady, setWasReady] = useState(phase === 'ready');
+  if (previousPhase !== phase) {
+    setPreviousPhase(phase);
+    if (phase === 'starting' && (previousPhase === 'error' || previousPhase === 'stopped')) {
+      setAttempt((n) => n + 1);
+    }
+    if (phase !== 'ready') { setGone(false); }
+    else { setWasReady(true); }
+  }
   useEffect(() => {
-    if (!bridge.getBackendStatus) return undefined;
+    if (!bridge.getBackendStatus) { return undefined; }
     let live = true;
     // An event is newer than the first answer if it comes first: the answer must not undo it.
     let heard = false;
-    void bridge.getBackendStatus().then((s) => { if (live && !heard) setStatus(s); });
+    void bridge.getBackendStatus().then((s) => { if (live && !heard) { setStatus(s); } });
     const off = bridge.onBackendStatus?.((s) => { heard = true; setStatus(s); });
     return () => { live = false; off?.(); };
   }, [bridge]);
   useEffect(() => {
-    const before = previous.current;
-    previous.current = phase;
-    if (phase === 'starting' && (before === 'error' || before === 'stopped')) setAttempt((n) => n + 1);
-    if (phase !== 'ready') {
-      setGone(false);
-      return undefined;
-    }
+    if (phase !== 'ready') { return undefined; }
     const timer = window.setTimeout(() => setGone(true), GATE_FADE_MS);
     return () => window.clearTimeout(timer);
   }, [phase]);
   const retry = () => {
-    wasReady.current = false; // a failure after Try again is a failed start again
+    setWasReady(false); // a failure after Try again is a failed start again
     setStatus({ phase: 'starting' });
     void bridge.restartBackend?.().then((restarted) => {
       // Nothing to retry (the start had not failed after all): show where it really is.
-      if (!restarted) void bridge.getBackendStatus?.().then(setStatus);
+      if (!restarted) { void bridge.getBackendStatus?.().then(setStatus); }
     });
   };
   // SKAZ is closing: the service stops on purpose. A plain spinner until the window closes —
@@ -102,14 +113,14 @@ function BackendGate({ children }: { children: ReactNode }) {
       {phase === 'ready' ? children : null}
       {phase === 'ready' && gone ? null : (
         <LoadingTree phase={failed ? 'error' : phase === 'ready' ? 'ready' : 'starting'} attempt={attempt}>
-          <Banner tone="error" title={wasReady.current || status?.stopped ? 'SKAZ’s local service stopped.' : 'SKAZ couldn’t start its local service.'}
+          <Banner tone="error" title={wasReady || status?.stopped ? 'SKAZ’s local service stopped.' : 'SKAZ couldn’t start its local service.'}
             actions={bridge.restartBackend || bridge.openLogsFolder ? (
               <>
                 {bridge.restartBackend && <Button variant="fill" icon="retry" onClick={retry}>Try again</Button>}
                 {bridge.openLogsFolder && <Button icon="folder" onClick={() => void bridge.openLogsFolder?.()}>Open logs folder</Button>}
               </>
             ) : undefined}>
-            {wasReady.current || status?.stopped ? 'Your materials, wiki and chats are safe on disk. Try again starts it again.' : status?.detail ?? ''}
+            {wasReady || status?.stopped ? 'Your materials, wiki and chats are safe on disk. Try again starts it again.' : status?.detail ?? ''}
           </Banner>
         </LoadingTree>
       )}
@@ -133,15 +144,16 @@ function useSettingsShortcut() {
   const { prefs } = useServices();
   // ⌘, opens where the gear would: the section with the most urgent problem (QA A33).
   const problems = useProblems();
-  const target = useRef<SettingsSection | undefined>(undefined);
-  target.current = problems[0]?.section;
+  const section = problems[0]?.section;
+  const target = useRef<SettingsSection | undefined>(section);
+  useLayoutEffect(() => { target.current = section; }, [section]);
   const openSettings = useUi((s) => s.openSettings);
   const setSearchOpen = useUi((s) => s.setSearchOpen);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) { return; }
       // First launch can't be dismissed: nothing opens over or instead of it (QA A32).
-      if (!prefs.getState().onboardingDone) return;
+      if (!prefs.getState().onboardingDone) { return; }
       if (event.key === ',') {
         event.preventDefault();
         openSettings(target.current);
@@ -182,7 +194,7 @@ function useLiveData() {
     return () => window.removeEventListener('focus', onFocus);
   }, [agents]);
   useEffect(() => {
-    if (!ready) return undefined;
+    if (!ready) { return undefined; }
     void chats.getState().loadList();
     void notifications.getState().refresh();
     const stopList = chats.getState().startListPoll();
@@ -204,7 +216,6 @@ function Workspace() {
   return (
     <>
       <Shell />
-      <SettingsModal />
       <EditModelsModal />
       <CommandK />
       <DecisionModal />

@@ -291,17 +291,24 @@ class CodexRpc:
                 try:
                     await asyncio.wait_for(process.wait(), timeout=TERMINATE_GRACE_S)
                 except TimeoutError:
-                    _signal_group(process, signal.SIGKILL)
+                    _signal_group(process, getattr(signal, "SIGKILL", signal.SIGTERM))
                     await process.wait()
         if self._process is not None:
             # The shim may be gone (or have crashed) while its native child still runs: end the rest
             # of the group too.
-            _signal_group(self._process, signal.SIGKILL)
+            _signal_group(self._process, getattr(signal, "SIGKILL", signal.SIGTERM))
         CHILDREN.discard(self._process)
 
 
 def _signal_group(process: asyncio.subprocess.Process, sig: int) -> None:
     """Signal the process's own group (``start_new_session``); the process alone if that fails."""
+    if not hasattr(os, "killpg"):
+        with suppress(ProcessLookupError):
+            if sig == signal.SIGTERM:
+                process.terminate()
+            else:
+                process.kill()
+        return
     try:
         os.killpg(process.pid, sig)
     except ProcessLookupError:

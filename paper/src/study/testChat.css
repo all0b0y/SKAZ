@@ -1,0 +1,19 @@
+/* The test stays on the left, the chat stands on the right. Both live in the same dialog, so Tab moves between them. */
+.tst { container: test / inline-size; }
+.tst[data-chat] { grid-template-columns: minmax(0, 1fr) clamp(380px, 42%, 520px); }
+.tst[data-chat] > .tst-top { grid-area: 1 / 1; }
+.tst[data-chat] > .tst-stage { grid-area: 2 / 1; }
+.tst-chat { grid-area: 1 / 2 / -1 / 3; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; outline: none;
+  border-left: 1px solid var(--kb-line); background: var(--kb-bg); }
+.sc-head { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 14px 14px 6px 20px; --is: 15px; }
+.sc-head .t { flex: 1; min-width: 0; overflow: hidden; color: var(--kb-muted-strong); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.sc-body { position: relative; min-width: 0; min-height: 0; }
+.tst-chat .ch :is(.ch-col, .ch-dock) { --ch-w: calc(100cqi - 40px); }
+.tst-chat .ch .ch-col { padding-top: 14px; }
+.tst-chat .ch .ch-dock { padding-inline: 12px; }
+.tst-chat .ch-rail { display: none; }
+/* Two columns need room. With less of it the chat covers the test until it is closed. */
+@container test (width < 780px) {
+  .tst-chat { grid-column: 1 / -1; border-left: 0; }
+  .tst[data-chat] > :is(.tst-top, .tst-stage) { visibility: hidden; }
+}

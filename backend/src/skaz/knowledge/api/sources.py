@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
-from typing import cast
+import logging
+from typing import Annotated, cast
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
-from ..errors import KnowledgeError
+from ..errors import KnowledgeError, NotFound
+from ..freshness.protocols import FreshnessService
 from ..library.library import INBOX_ID
+from ..logsafe import error_note
+from ..sources.intake import SourceRejected
 from ..sources.links import LinkInfo, classify_offline
+from ..sources.native_intake041 import MAX_IMAGE_BYTES
+from ..sources.saved_frames import read_saved_frame, saved_frames_for_material
 from ..sources.service import GuardReport, IntakeResult, SourceService, location_label
 from ..sources.web_page import WebPageUnavailable
 from ..speech.service import SpeechInvalid, SpeechService, SpeechView
 from ..wiki.service import WikiService
-from .deps import kb_call
+from .deps import kb_call, kb_file_import
 from .materials import material_summaries, material_view
 from .schemas import KbMaterial, KbMaterialSummary
 from .schemas_sources import (
@@ -26,12 +32,17 @@ from .schemas_sources import (
     KbExcludedFragment,
     KbFragmentLocation,
     KbHiddenFinding,
+    KbImagePreviewRequest,
     KbLinkInfo,
     KbMaterialAdded,
+    KbMaterialDisplay,
     KbMaterialGuard,
+    KbMaterialSavedFrame,
     KbRestoredFragment,
+    KbRetainedAnswerFrame,
     KbWebPageUnavailable,
 )
+from .schemas_wiki2 import KbPageFile
 
 router = APIRouter(tags=["kb"])
 NO_EMBEDDED_VIDEO = "This page has no video SKAZ can add (YouTube, VK Video, RuTube or Vimeo)."
@@ -39,6 +50,54 @@ NO_EMBEDDED_VIDEO = "This page has no video SKAZ can add (YouTube, VK Video, RuT
 
 def get_sources(request: Request) -> SourceService:
     return cast(SourceService, request.app.state.runtime.kb_sources)
+
+
+@router.get("/kb/materials/{material_id}/display")
+async def material_display(material_id: str, request: Request,
+                           page: Annotated[int | None, Query(ge=1)] = None) -> KbMaterialDisplay:
+    if page is not None:
+        html, count = await kb_call(get_sources(request).display_page, material_id, page)
+        return KbMaterialDisplay(format='document', content=html, page_count=count)
+    kind, content = await kb_call(get_sources(request).display_content, material_id)
+    return KbMaterialDisplay.model_validate({"format": kind, "content": content})
+
+
+_MAX_FRAME_PREVIEW_BYTES = 8 * 1024 * 1024
+
+
+def _saved_frame_list(sources: SourceService, material_id: str) -> list[KbMaterialSavedFrame]:
+    with sources.kb.writing(), sources.kb.db.read():
+        frames, _ = saved_frames_for_material(sources, material_id)
+        return [KbMaterialSavedFrame(frame_id=frame.frame_id, timestamp_ms=frame.locator.timestamp_ms,
+                                     pinned="pinned" in frame.retained_because)
+                for frame in frames if frame.locator.timestamp_ms is not None]
+
+
+@router.get("/kb/materials/{material_id}/saved-frames")
+async def material_saved_frames(material_id: str, request: Request) -> list[KbMaterialSavedFrame]:
+    """Metadata for previously retained frames of this linked video."""
+    return await kb_call(_saved_frame_list, get_sources(request), material_id)
+
+
+def _saved_frame_preview(sources: SourceService, material_id: str, frame_id: str) -> KbRetainedAnswerFrame:
+    with sources.kb.writing(), sources.kb.db.read():
+        frames, _ = saved_frames_for_material(sources, material_id)
+        frame = next((candidate for candidate in frames if candidate.frame_id == frame_id), None)
+        if frame is None:
+            raise NotFound("Saved frame not found.")
+        image = read_saved_frame(sources, material_id, frame, max_bytes=_MAX_FRAME_PREVIEW_BYTES)
+        return KbRetainedAnswerFrame.from_visual(frame_id, image)
+
+
+@router.get("/kb/materials/{material_id}/saved-frames/{frame_id}")
+async def material_saved_frame(material_id: str, frame_id: str, request: Request) -> KbRetainedAnswerFrame:
+    """Read one exact, validated picture from this material's local retained-frame store."""
+    return await kb_call(_saved_frame_preview, get_sources(request), material_id, frame_id)
+
+
+@router.get("/kb/materials/{material_id}/share-file")
+async def material_share_file(material_id: str, request: Request) -> KbPageFile:
+    return KbPageFile(path=str(await kb_call(get_sources(request).share_file, material_id)))
 
 
 def get_speech(request: Request) -> SpeechService:
@@ -52,12 +111,25 @@ async def _summary(sources: SourceService, material_id: str) -> KbMaterialSummar
     return (await kb_call(material_summaries, sources.kb, [record]))[0]
 
 
-async def _added(sources: SourceService, result: IntakeResult) -> KbMaterialAdded:
+async def _catalogue_date(request: Request, result: IntakeResult) -> None:
+    if not result.lookup_publication:
+        return
+    try:
+        service = cast(FreshnessService, request.app.state.runtime.kb_freshness)
+        await service.publication(result.material_id)
+    except Exception as error:
+        # Catalogue unavailability cannot undo an already completed local import.
+        logging.getLogger(__name__).warning("Could not resolve publication at intake: %s", error_note(error))
+
+
+async def _added(request: Request, sources: SourceService, result: IntakeResult) -> KbMaterialAdded:
+    await _catalogue_date(request, result)
     return KbMaterialAdded(
         material=await _summary(sources, result.material_id),
         excluded_count=result.excluded_count,
         hidden_count=result.hidden_count,
         failure_reason=result.failure,
+        saved_pdf_page_count=result.saved_pdf_page_count,
         video=None,
         video_failure_reason=None,
         already_in_library=result.existing,
@@ -128,18 +200,87 @@ async def add_text(payload: KbAddText, request: Request) -> KbMaterialAdded:
     sources = get_sources(request)
     result = await kb_call(sources.add_text, payload.text, payload.folder_id, payload.title,
                            to_wiki=payload.to_wiki)
-    return await _added(sources, result)
+    return await _added(request, sources, result)
 
 
 @router.post("/kb/materials/file", status_code=201)
 async def add_file(payload: KbAddFile, request: Request, response: Response) -> KbMaterialAdded:
     """201 = a new material; 200 = the same file is already in the library (N2, ``already_in_library``)."""
     sources = get_sources(request)
-    result = await kb_call(sources.add_file, payload.path, payload.folder_id, payload.title,
-                           to_wiki=payload.to_wiki)
+    result = await kb_file_import(
+        sources.add_file,
+        payload.path,
+        payload.folder_id,
+        payload.title,
+        to_wiki=payload.to_wiki,
+        selection_source=payload.selection_source or "picker",
+        expected_size=payload.expected_size,
+        expected_sha256=payload.expected_sha256,
+        image_ocr=payload.image_ocr,
+    )
     if result.existing:
         response.status_code = 200
-    return await _added(sources, result)
+    return await _added(request, sources, result)
+
+
+async def _read_bounded_image_body(request: Request) -> bytes:
+    limit_mb = MAX_IMAGE_BYTES // (1024 * 1024)
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > MAX_IMAGE_BYTES:
+        raise SourceRejected(f"This image is larger than {limit_mb} MB.")
+    parts: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_IMAGE_BYTES:
+            raise SourceRejected(f"This image is larger than {limit_mb} MB.")
+        parts.append(chunk)
+    return b"".join(parts)
+
+
+@router.post("/kb/materials/clipboard-image", status_code=201)
+async def add_clipboard_image(
+    request: Request,
+    response: Response,
+    folder_id: Annotated[str, Query(min_length=1, max_length=64)] = INBOX_ID,
+    file_name: Annotated[str, Query(min_length=1, max_length=255)] = "Screenshot",
+    title: Annotated[str | None, Query(max_length=255)] = None,
+) -> KbMaterialAdded:
+    """Import bounded clipboard image bytes sent by Electron main (no OCR or auto-wiki ingest)."""
+    sources = get_sources(request)
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    try:
+        data = await _read_bounded_image_body(request)
+    except SourceRejected as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+    result = await kb_call(
+        sources.add_clipboard_image,
+        data,
+        folder_id,
+        mime_type=content_type,
+        file_name=file_name,
+        title=title,
+    )
+    if result.existing:
+        response.status_code = 200
+    return await _added(request, sources, result)
+
+
+@router.post("/kb/materials/image-preview", response_class=Response)
+async def image_preview(payload: KbImagePreviewRequest, request: Request) -> Response:
+    """Decode an authorized disk or material image (including HEIC) into bounded PNG bytes."""
+    sources = get_sources(request)
+    if payload.path is not None:
+        png = await kb_call(
+            sources.preview_trusted_image,
+            payload.path,
+            expected_size=payload.expected_size,
+            expected_sha256=payload.expected_sha256,
+        )
+    else:
+        assert payload.material_id is not None
+        png = await kb_call(sources.preview_material_image, payload.material_id)
+    return Response(content=png, media_type="image/png")
 
 
 def _http(error: KnowledgeError) -> HTTPException:
@@ -187,7 +328,7 @@ async def add_link(payload: KbAddLink, request: Request, response: Response) -> 
             status_code=503,
             detail=f"SKAZ couldn't use the library folder: {error.strerror or error}.",
         ) from error
-    added = await _added(sources, result)
+    added = await _added(request, sources, result)
     if result.existing:
         response.status_code = 200
     if embedded is None:
@@ -239,6 +380,8 @@ async def add_web_page(
         ) from error
     if saved.existing:
         response.status_code = 200
+    elif saved.result:
+        await _catalogue_date(request, saved.result)
     wiki = cast(WikiService, request.app.state.runtime.kb_wiki)
     return await kb_call(material_view, sources.kb, saved.material_id, wiki)
 

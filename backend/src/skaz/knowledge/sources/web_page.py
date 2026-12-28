@@ -23,7 +23,7 @@ from ..markdown.source import Origin
 from .fetch import Fetched
 from .fragments import to_fragments
 from .html import ArticleExtraction, ArticleRejected, decode_html, extract_page
-from .intake import Original, Prepared, flag_instructions
+from .intake import Original, Prepared, article_metadata, flag_instructions
 from .links import domain_of
 
 ERROR_CODE = "web_page_unavailable"
@@ -104,6 +104,7 @@ def prepare_web_page(fetched: Fetched, url: str, *, fetched_at: str) -> Prepared
         "content_type": content_type or "text/html",
         "fetched_at": fetched_at,
         "snapshot": "page",
+        **article_metadata(extraction),
     })
     extra: dict[str, object] = {"fetched_at": fetched_at, "url": url, "final_url": fetched.url}
     if extraction.site_name:

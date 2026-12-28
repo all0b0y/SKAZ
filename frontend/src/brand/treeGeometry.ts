@@ -1,6 +1,6 @@
 /**
- * Geometry of the SKAZ tree mark, shared by the app icon generator
- * (`scripts/make-icon.mts`).
+ * Geometry of the SKAZ tree, drawn by the startup screen (`LoadingTree.tsx`). It was the app icon until
+ * 28 December 2026; the icon's own drawing is now in `pondGeometry.ts`.
  *
  * Coordinates live on a 1024-unit square canvas. The crown and trunk are one
  * solid silhouette; the roots are grid-snapped squares that shrink and thin
@@ -56,10 +56,10 @@ function rng(seed: number): () => number {
   let state = seed;
   return () => {
     state |= 0;
-    state = (state + 0x6d2b79f5) | 0;
+    state = (state + 0x6d_2b_79_f5) | 0;
     let t = Math.imul(state ^ (state >>> 15), 1 | state);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
   };
 }
 
@@ -87,7 +87,7 @@ function curveLength(curve: Curve): number {
 interface Root extends Curve { readonly width: number }
 interface Branch { readonly parent: number; readonly t: number; readonly c: Point; readonly p1: Point }
 
-const MAIN_ROOTS: readonly Root[] = [
+const MAIN_ROOTS: ReadonlyArray<Root> = [
   { p0: [512, 622], c: [518, 780], p1: [500, 936], width: 2 },
   { p0: [500, 622], c: [452, 700], p1: [330, 870], width: 2 },
   { p0: [524, 622], c: [572, 700], p1: [694, 870], width: 2 },
@@ -103,22 +103,23 @@ const SIDE_ROOTS: ReadonlyArray<Branch & { readonly width: number }> = [
   { parent: 4, t: 0.6, c: [784, 776], p1: [854, 852], width: 1 },
 ];
 
-function buildRoots(): RootCell[] {
+function buildRoots(): Array<RootCell> {
   const random = rng(7);
   const depthByCell = new Map<string, number>();
   const mark = (x: number, y: number) => {
     const cx = Math.floor(x / GRID);
     const cy = Math.floor(y / GRID);
-    if (cy * GRID < GROUND) return;
+    if (cy * GRID < GROUND) { return; }
     const depth = Math.min(1, Math.max(0, ((cy + 0.5) * GRID - GROUND) / (DEEP - GROUND)));
     const key = `${cx},${cy}`;
     const known = depthByCell.get(key);
-    if (known === undefined || known > depth) depthByCell.set(key, depth);
+    if (known === undefined || known > depth) { depthByCell.set(key, depth); }
   };
 
-  const roots: Root[] = [...MAIN_ROOTS];
+  const roots: Array<Root> = [...MAIN_ROOTS];
   for (const side of SIDE_ROOTS) {
-    const parent = roots[side.parent]!;
+    const parent = roots[side.parent];
+    if (!parent) { throw new Error('Missing parent root'); }
     roots.push({ p0: bezier(parent, side.t), c: side.c, p1: side.p1, width: side.width });
   }
   for (const root of roots) {
@@ -137,9 +138,8 @@ function buildRoots(): RootCell[] {
 
   // Fragmentation: deeper cells drop out more often (string order keeps the seed stable).
   const kept: Array<{ cx: number; cy: number; depth: number; fragment: boolean }> = [];
-  for (const key of [...depthByCell.keys()].sort()) {
-    const depth = depthByCell.get(key)!;
-    if (depth > 0.12 && random() > 1 - 0.5 * Math.pow(depth, 1.3)) continue;
+  for (const [key, depth] of [...depthByCell].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    if (depth > 0.12 && random() > 1 - 0.5 * Math.pow(depth, 1.3)) { continue; }
     const [cx = 0, cy = 0] = key.split(',').map(Number);
     kept.push({ cx, cy, depth, fragment: false });
   }
@@ -167,14 +167,14 @@ function buildRoots(): RootCell[] {
   });
 }
 
-const SAP_BRANCHES: readonly Curve[] = [
+const SAP_BRANCHES: ReadonlyArray<Curve> = [
   { p0: [512, 470], c: [512, 370], p1: [512, 214] },
   { p0: [512, 486], c: [456, 404], p1: [350, 314] },
   { p0: [512, 486], c: [568, 404], p1: [674, 314] },
   { p0: [508, 506], c: [416, 474], p1: [290, 420] },
   { p0: [516, 506], c: [608, 474], p1: [734, 420] },
 ];
-const SAP_TWIGS: readonly Branch[] = [
+const SAP_TWIGS: ReadonlyArray<Branch> = [
   { parent: 0, t: 0.55, c: [466, 252], p1: [414, 184] },
   { parent: 0, t: 0.55, c: [558, 252], p1: [610, 184] },
   { parent: 1, t: 0.6, c: [322, 326], p1: [264, 300] },
@@ -183,16 +183,16 @@ const SAP_TWIGS: readonly Branch[] = [
   { parent: 4, t: 0.5, c: [652, 476], p1: [624, 500] },
 ];
 
-function buildSap(): { trunk: SapCell[]; branches: SapCell[]; tips: SapCell[] } {
+function buildSap() {
   const seen = new Set<string>();
-  const trunk: SapCell[] = [];
-  const branches: SapCell[] = [];
-  const tips: SapCell[] = [];
-  const add = (list: SapCell[], x: number, y: number, step: number, size: number): SapCell | null => {
+  const trunk: Array<SapCell> = [];
+  const branches: Array<SapCell> = [];
+  const tips: Array<SapCell> = [];
+  const add = (list: Array<SapCell>, x: number, y: number, step: number, size: number): SapCell | null => {
     const cx = Math.floor(x / SAP_GRID);
     const cy = Math.floor(y / SAP_GRID);
     const key = `${cx},${cy}`;
-    if (seen.has(key)) return null;
+    if (seen.has(key)) { return null; }
     seen.add(key);
     const cell = { x: (cx + 0.5) * SAP_GRID, y: (cy + 0.5) * SAP_GRID, step, size };
     list.push(cell);
@@ -200,12 +200,13 @@ function buildSap(): { trunk: SapCell[]; branches: SapCell[]; tips: SapCell[] } 
   };
 
   let step = 0;
-  for (let y = 600; y >= 476; y -= SAP_GRID) add(trunk, 512, y, step++, 17);
+  for (let y = 600; y >= 476; y -= SAP_GRID) { add(trunk, 512, y, step++, 17); }
   const trunkSteps = step;
 
   const curves: Array<Curve & { base: number }> = SAP_BRANCHES.map((branch) => ({ ...branch, base: trunkSteps }));
   for (const twig of SAP_TWIGS) {
-    const parent = curves[twig.parent]!;
+    const parent = curves[twig.parent];
+    if (!parent) { throw new Error('Missing parent branch'); }
     curves.push({
       p0: bezier(parent, twig.t), c: twig.c, p1: twig.p1,
       base: parent.base + Math.round((twig.t * curveLength(parent)) / SAP_GRID),
@@ -218,12 +219,45 @@ function buildSap(): { trunk: SapCell[]; branches: SapCell[]; tips: SapCell[] } 
     for (let i = 0; i <= samples; i++) {
       const [x, y] = bezier(curve, i / samples);
       const cell = add(branches, x, y, curve.base + Math.round((i * length) / samples / SAP_GRID), 15);
-      if (cell) last = cell;
+      if (cell) { last = cell; }
     }
-    if (last) tips.push(last);
+    if (last) { tips.push(last); }
   }
   return { trunk, branches, tips };
 }
 
-export const ROOT_CELLS: readonly RootCell[] = buildRoots();
-export const SAP: { readonly trunk: readonly SapCell[]; readonly branches: readonly SapCell[]; readonly tips: readonly SapCell[] } = buildSap();
+export const ROOT_CELLS: ReadonlyArray<RootCell> = buildRoots();
+export const SAP: { readonly trunk: ReadonlyArray<SapCell>; readonly branches: ReadonlyArray<SapCell>; readonly tips: ReadonlyArray<SapCell> } = buildSap();
+
+export type FolderColour = 'blue' | 'purple' | 'olive';
+export const FOLDER_COLOURS: ReadonlyArray<FolderColour> = ['blue', 'purple', 'olive'];
+
+/** Grove crowns: the main crown scaled ×0.72 about (512, 400), shifted ±190 px sideways and 40 px down. */
+export const GROVE = { scale: 0.72, offset: 190, drop: 40, pivot: [512, 400] as const } as const;
+
+type Circle = readonly [number, number, number];
+
+/** One grove crown: the main crown's circles moved to the left (-1) or right (+1). */
+export function groveCrown(side: -1 | 1): Array<Circle> {
+  const [px, py] = GROVE.pivot;
+  return CROWN_CIRCLES.map(([cx, cy, r]) => [
+    round(px + side * GROVE.offset + GROVE.scale * (cx - px)),
+    round(py + GROVE.drop + GROVE.scale * (cy - py)),
+    round(GROVE.scale * r),
+  ] as const);
+}
+
+/** The grove: blue crown on the left, purple on the right. */
+export const GROVE_CROWNS: ReadonlyArray<{ readonly colour: FolderColour; readonly circles: ReadonlyArray<Circle> }> = [
+  { colour: 'blue', circles: groveCrown(-1) },
+  { colour: 'purple', circles: groveCrown(1) },
+];
+
+/** Root pixels take the folder colours in turn (blue, purple, olive, blue, …), as in the mockup. */
+export function rootColour(index: number): FolderColour {
+  return FOLDER_COLOURS[index % FOLDER_COLOURS.length] ?? 'blue';
+}
+
+function round(value: number): number {
+  return Math.round(value * 100) / 100;
+}

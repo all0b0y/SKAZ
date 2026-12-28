@@ -1,0 +1,11 @@
+.kb-inbox .nb-digest button { text-decoration:underline; text-underline-offset: 2px; }
+.kb-inbox .nb-log__t {text-align:left;}
+.kb-inbox :is(.nb-q,.nb-log__r) {position:relative;}
+.nb-dismiss {position:absolute; top:1px; right:2px; opacity:0; padding:3px;}
+:is(.nb-q,.nb-log__r):hover .nb-dismiss,.nb-dismiss:focus-visible {opacity:1;}
+.kb-inbox [role=alert] {grid-column:2/-1;}
+.kb-inbox .nb-q__more {overflow-wrap:anywhere;}
+.nb-q[data-kind=discrepancy] .nb-q__acts .ghost {order:-1;}
+.nb-corr footer {display:flex; gap:10px;justify-content:flex-end;}
+.nb-corr :is(audio,iframe) {width:100%;max-width:440px;}
+.nb-corr iframe {aspect-ratio:16/9;}

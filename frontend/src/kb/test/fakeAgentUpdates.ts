@@ -41,7 +41,9 @@ export function agentUpdateRoutes(fail: (status: number, detail: string) => neve
     }],
     'POST /kb/agents/{engine}/update': [202, (w, { path }) => {
       const a = find(w, path.engine);
-      if (!a.available) fail(409, `There is no newer ${a.name} to install.`);
+      if (!a.available) {
+        fail(409, `There is no newer ${a.name} to install.`);
+      }
       a.phase = a.busy ? 'queued' : 'updating';
       a.action = 'upgrade';
       return settle(updatesOf(w));
@@ -58,7 +60,9 @@ export function agentUpdateRoutes(fail: (status: number, detail: string) => neve
     }],
     'POST /kb/agents/{engine}/update/rollback': [202, (w, { path }) => {
       const a = find(w, path.engine);
-      if (a.failure?.rollback !== 'skaz') fail(409, `SKAZ can't roll ${a.name} back. Roll it back by hand.`);
+      if (a.failure?.rollback !== 'skaz') {
+        fail(409, `SKAZ can't roll ${a.name} back. Roll it back by hand.`);
+      }
       Object.assign(a, { phase: 'updating', action: 'rollback' });
       return settle(updatesOf(w));
     }],

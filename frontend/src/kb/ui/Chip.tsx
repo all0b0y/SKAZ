@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react';
-import { Icon, type IconName } from './Icon';
+import { Icon } from './Icon';
+import type { IconName } from './Icon';
 
 export type ChipKind = 'recording' | 'document' | 'wiki' | 'link' | 'video';
 

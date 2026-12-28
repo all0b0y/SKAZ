@@ -12,6 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..errors import KnowledgeError, NotFound
+from ..ids import utc_now
 from ..index import indexer
 from ..index.scanner import read_page
 from ..library.library import Library
@@ -54,13 +55,22 @@ def rewrite(library: Library, path: Path, build: Callable[[PageDocument], PageDo
     raise PageChanging(f"“{path.stem}” kept changing while SKAZ was writing it. Retry when it is saved.")
 
 
-def reindex(kb: KnowledgeService, library: Library, path: Path) -> None:
-    indexer.put_page(kb.db, read_page(library, path))
+def reindex(kb: KnowledgeService, library: Library, path: Path, *, expected: str | None = None) -> None:
+    # FileChange must be able to identify the exact bytes it wrote if SQLite rolls back.
+    # External edits still get user ownership in the index. The next ordinary scan marks the file.
+    scanned = read_page(library, path, mark_edits=expected is None)
+    if expected is not None and scanned.source != expected.encode():
+        raise PageChanging(f"“{path.stem}” changed during the operation. Please retry.")
+    indexer.put_page(kb.db, scanned)
 
 
 def forget_page(db: KnowledgeDatabase, page_id: str) -> None:
     with db.write() as connection:
         connection.execute("DELETE FROM pages WHERE id = ?", (page_id,))
+        connection.execute("DELETE FROM wiki_history WHERE page_id = ?", (page_id,))
+        connection.execute("""DELETE FROM material_relinks WHERE page_id=?
+                              AND library_id=(SELECT library_id FROM library_state WHERE id=1)""",
+                           (page_id,))
         connection.execute("DELETE FROM wiki_checked WHERE page_id = ?", (page_id,))
         # C1-a: what was checked about a page that is gone is never reused (rows of a page whose
         # index row is removed otherwise are pruned before the next connection run).
@@ -69,10 +79,28 @@ def forget_page(db: KnowledgeDatabase, page_id: str) -> None:
         connection.execute("DELETE FROM wiki_connection_pending WHERE page_id = ?", (page_id,))
 
 
-def forget_material(db: KnowledgeDatabase, material_id: str) -> None:
+def forget_material(db: KnowledgeDatabase, material_id: str, *, library_id: str | None = None) -> None:
     with db.write() as connection:
+        if library_id is not None:
+            for table in ("paper_reading", "paper_position", "publication_overrides",
+                          "material_activity", "material_relinks"):
+                connection.execute(f"DELETE FROM {table} WHERE library_id=? AND material_id=?",
+                                   (library_id, material_id))
+            connection.execute(
+                "INSERT OR REPLACE INTO citation_removals(library_id, material_id, deleted_at) "
+                "VALUES (?, ?, ?)",
+                (library_id, material_id, utc_now()),
+            )
         connection.execute("DELETE FROM materials WHERE id = ?", (material_id,))
         connection.execute("DELETE FROM corrections WHERE material_id = ?", (material_id,))
+        # Model outputs survive index rebuilds, but go with an explicitly deleted material.
+        connection.execute("DELETE FROM card_diagrams WHERE material_id = ?", (material_id,))
+        connection.execute("DELETE FROM wiki_checkpoints WHERE material_id = ?", (material_id,))
+        connection.execute("DELETE FROM recognition_answers WHERE material_id = ?", (material_id,))
+        connection.execute("DELETE FROM decision_answers WHERE material_id = ?", (material_id,))
+        connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?", (material_id,))
+        connection.execute("UPDATE explore_findings SET material_id = NULL WHERE material_id = ?",
+                           (material_id,))
 
 
 def is_user_part(part: object) -> bool:

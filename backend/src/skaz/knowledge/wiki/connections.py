@@ -3,8 +3,8 @@
 Candidates for one concept page are other concept pages that mention it
 (search) or share a source, other folders first, never ones already
 connected. Planning is code: each candidate pair is one unordered pair of pages
-with the first statements of *both* pages (``MAX_SIDE`` each, so the input of a
-pair is the same whichever page asked), fingerprinted together with the rules,
+with all statements of both pages. Long pairs are compared in windows of at
+most ``MAX_SIDE`` statements per page. Their full input is fingerprinted together with the rules,
 the wiki profile and the decision layer. A pair whose exact input was already
 checked without a connection is not asked again (``wiki_connection_checks``); a
 positive result is the connection block itself, so a connected pair is no
@@ -41,7 +41,9 @@ write finish (``native_io.drain_on_cancel``) and nothing is written between call
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+import logging
+import sqlite3
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 from uuid import uuid4
@@ -49,10 +51,13 @@ from uuid import uuid4
 from ...native_io import disk_call
 from ..agents.prompting import untrusted_block
 from ..ids import utc_now
+from ..index.search import fts_query
 from ..ingest.checkpoints import fingerprint
-from ..ingest.checks import clean_text
+from ..ingest.checks import clean_text, without_numbers
+from ..ingest.decision_answers import model_key, selected
 from ..ingest.pages import insert_into_section, spaced
 from ..ingest.prompts import instructions_for
+from ..logsafe import error_note
 from ..markdown.page import Block, Cite, PageDocument
 from ..store.database import KnowledgeDatabase
 from ..store.records import PageRecord
@@ -68,6 +73,8 @@ from .prompts import (
 )
 from .statements import Statement, page_statements
 
+logger = logging.getLogger(__name__)
+
 MAX_CANDIDATES = 4
 #: Statements of each page of a pair (the same for both pages: a pair's input doesn't depend on
 #: which page asked, so a check is reused from either side).
@@ -79,7 +86,7 @@ MAX_BATCH_CHARS = 24_000
 ANSWER_CHARS_PER_PAIR = 400
 MAX_BATCH_ANSWER_CHARS = 6_000
 #: Bumped when checking a pair changes in a way the prompt and schema don't show.
-RULES_VERSION = 1
+RULES_VERSION = 2
 #: Answers not in the expected format for one input of a pair before it is skipped (until it changes).
 MAX_ATTEMPTS = 3
 #: Block ids of the connections SKAZ writes (``Connections._block``).
@@ -108,13 +115,12 @@ def linked_pages(db: KnowledgeDatabase, page_id: str) -> set[PairIds]:
     """The pairs of this page's connections written by SKAZ (``c-link-*`` blocks) with the concept
     pages they link to, as the index has them now."""
     with db.read() as connection:
-        concepts = {row[0].removesuffix(".md"): row[1] for row in connection.execute(
-            "SELECT rel_path, id FROM pages WHERE kind = 'concept'")}
         rows = connection.execute(
             "SELECT text FROM blocks WHERE page_id = ? AND kind = 'connection' AND block_id LIKE ?",
             (page_id, f"{LINK_PREFIX}%")).fetchall()
-    return {unordered(page_id, concepts[target]) for row in rows for target in link_targets(row[0])
-            if concepts.get(target, page_id) != page_id}
+        paths = {target + ".md" for row in rows for target in link_targets(row[0])}
+        return {unordered(page_id, row[0]) for path in paths for row in connection.execute(
+            "SELECT id FROM pages WHERE rel_path=? AND kind='concept' AND id<>?", (path, page_id))}
 
 
 def remember_removed(db: KnowledgeDatabase, pairs: Iterable[PairIds]) -> None:
@@ -249,6 +255,20 @@ _FRAME_CHARS = len("Concept pages (statements are numbered across all pages):") 
 _PAIR_CHARS = len("Pair 9999: page 9999 — page 9999") + 1
 
 
+def _windows(side: Side) -> Iterator[Side]:
+    """Newest window first, keeping the earlier windows stable as statements are appended."""
+    budget = (MAX_BATCH_CHARS - _FRAME_CHARS - _PAIR_CHARS) // 2
+    for start in reversed(range(0, len(side.statements), MAX_SIDE)):
+        remaining = side.statements[start:start + MAX_SIDE]
+        while remaining:
+            # Include source names and the untrusted-data wrapper in each side's budget.
+            window = Side(side.page, remaining)
+            while len(window.statements) > 1 and _page_chars(window) > budget:
+                window = Side(side.page, window.statements[1:])
+            yield window
+            remaining = remaining[:-len(window.statements)]
+
+
 def _batch_pairs(attempts: int) -> int:
     """How many pairs share a batch: a batch whose answer was not in the expected format is split
     (halved) the next time, and a pair's last try is alone, so its failure is its own."""
@@ -304,35 +324,50 @@ class Connections:
         """Every candidate of ``page``, best first: mentions it or shares a source, other folders
         first, never one already connected."""
         kb = self.ctx.kb
-        concepts = {record.id: record for record in kb.pages(kind="concept")}
         connected = {
             edge.target if edge.source == page.id else edge.source
-            for edge in self.ctx.graph.edges()
-            if edge.kind == "connection" and page.id in (edge.source, edge.target)
+            for edge in self.ctx.graph.incident(page.id)
+            if edge.kind == "connection"
         }
         scored: dict[str, int] = {}
-        for name in dict.fromkeys((page.title, page.original or "", *page.aliases)):
-            if not name.strip():
-                continue
-            for hit in kb.search(name, limit=20).blocks:
-                if hit.page_id in concepts:
-                    scored[hit.page_id] = scored.get(hit.page_id, 0) + 2
-        for record in concepts.values():
-            if set(record.sources) & set(page.sources):
-                scored[record.id] = scored.get(record.id, 0) + 1
-        result = []
-        for page_id, _score in sorted(scored.items(), key=lambda item: -item[1]):
-            candidate = concepts.get(page_id)
-            if candidate is None or page_id == page.id or page_id in connected:
-                continue
-            result.append(candidate)
+        with kb.db.read() as connection:
+            # Only active mentions on other concepts should consume the limit.
+            # The agent doesn't need snippets, material results or title hits for this step.
+            for name in dict.fromkeys((page.title, page.original or "", *page.aliases)):
+                expression = fts_query(name.replace("ё", "е").replace("Ё", "Е"))
+                if expression is None:
+                    continue
+                try:
+                    hits = connection.execute(
+                        "SELECT p.id FROM blocks_fts JOIN blocks b ON b.rowid=blocks_fts.rowid "
+                        "JOIN pages p ON p.id=b.page_id WHERE blocks_fts MATCH ? "
+                        "AND b.retired=0 AND p.kind='concept' AND p.id<>? ORDER BY rank LIMIT 20",
+                        (expression, page.id),
+                    ).fetchall()
+                except sqlite3.OperationalError as error:
+                    logger.warning("Wiki mention search failed: %s", error_note(error))
+                    continue
+                for (target,) in hits:
+                    scored[target] = scored.get(target, 0) + 2
+            # A shared source counts once per page even if several materials overlap.
+            for (target,) in connection.execute(
+                "SELECT DISTINCT p.id FROM page_sources own "
+                "CROSS JOIN page_sources other ON other.material_id=own.material_id "
+                "CROSS JOIN pages p ON p.id=other.page_id WHERE own.page_id=? AND p.kind='concept' "
+                "ORDER BY p.title COLLATE NOCASE,p.rowid", (page.id,),
+            ):
+                scored[target] = scored.get(target, 0) + 1
+        ids = [target for target in sorted(scored, key=lambda item: -scored[item])
+               if target != page.id and target not in connected]
+        result = kb.page_repo.get_many(ids)
         result.sort(key=lambda record: bool(set(record.folders) & set(page.folders)))  # other folders first
         return result
 
     # -- bookkeeping (worker threads) ---------------------------------------------------------
 
     def _concept_ids(self) -> set[str]:
-        return {record.id for record in self.ctx.kb.pages(kind="concept")}
+        with self.ctx.kb.db.read() as connection:
+            return {row[0] for row in connection.execute("SELECT id FROM pages WHERE kind='concept'")}
 
     def _pending(self) -> list[str]:
         with self.ctx.kb.db.read() as connection:
@@ -423,10 +458,18 @@ class Connections:
 
         def side(record: PageRecord) -> Side:
             if record.id not in sides:
-                sides[record.id] = Side(record, tuple(page_statements(kb, record.id, limit=MAX_SIDE)))
+                sides[record.id] = Side(record, tuple(page_statements(kb, record.id)))
             return sides[record.id]
 
         checks = self._checks()
+        # Older keys knew only the provider. The runtime also wrote "local" when off.
+        # Adopt a matching old refusal once, so a later switch really invalidates it.
+        legacy: tuple[str | None, ...] = ()
+        if decider == "off":
+            legacy = (None, "local")
+        elif decider and ":" in decider:
+            legacy = (decider.partition(":")[0],)
+        adopted: list[tuple[str, str, str, str]] = []
         seen: set[PairIds] = set()
         decided: dict[PairIds, str] = {}
         todo: list[Pair] = []
@@ -458,6 +501,12 @@ class Connections:
                     continue
                 key = pair_key(own, other, language=language, profile=profile, decider=decider)
                 attempts = 0
+                if (check is not None and check.key != key and check.outcome in ("none", "declined")
+                        and any(check.key == pair_key(own, other, language=language, profile=profile,
+                                                      decider=old) for old in legacy)):
+                    adopted.append((key, *ids, check.key))
+                    decided[ids] = "reused"
+                    continue
                 if check is not None and check.key == key:
                     if check.outcome in ("none", "declined"):
                         decided[ids] = "reused"
@@ -470,19 +519,28 @@ class Connections:
                 seen.add(ids)
                 todo.append(Pair(own, other, language, key, attempts))
                 slots += 1
+        if adopted:
+            with kb.db.write() as connection:
+                connection.executemany(
+                    "UPDATE wiki_connection_checks SET input_key=? WHERE page_a=? AND page_b=? "
+                    "AND input_key=? AND outcome IN ('none','declined')", adopted)
         kinds = list(decided.values())
         return Plan(scope, tuple(todo), reused=kinds.count("reused"), skipped=kinds.count("skipped"),
                     removed=kinds.count("removed"))
 
     # -- the run ------------------------------------------------------------------------------------
 
+    def _decision_key(self) -> str:
+        layer = self.ctx.decisions()
+        current = selected(layer) if layer is not None else None
+        return "off" if current is None else model_key(current) or f"{current.id}:default"
+
     async def find(
         self, page_ids: Sequence[str] | None, caller: AgentCaller, log: Log, count: Count, *,
         profile: object,
     ) -> Outcome:
         """Find connections around ``page_ids`` (``None``: the whole wiki) plus any pages left pending."""
-        layer = self.ctx.decisions()
-        decider = str(layer.id) if layer is not None else None
+        decider = self._decision_key()
         plan = await disk_call(self.plan, page_ids, profile=profile, decider=decider)
         await disk_call(self._add_pending, plan.pages)
         outcome = Outcome(pages=len(plan.pages), pairs=plan.total, reused=plan.reused,
@@ -492,7 +550,7 @@ class Connections:
             await log(f"{plan.skipped} connection pair(s) skipped: no answer in the expected format "
                       f"{MAX_ATTEMPTS} times; they are checked again when a page's statements change.")
         try:
-            unfinished = await self._run(plan, caller, log, count, outcome)
+            unfinished = await self._run(plan, caller, log, count, outcome, profile, decider)
         except Exception:
             await log(f"Checked {outcome.settled} of {outcome.pairs} candidate pair(s) before the agent "
                       "stopped; the rest will be checked on the next run.")
@@ -502,51 +560,92 @@ class Connections:
         return outcome
 
     async def _run(self, plan: Plan, caller: AgentCaller, log: Log, count: Count,
-                   outcome: Outcome) -> set[str]:
+                   outcome: Outcome, profile: object, planned: str) -> set[str]:
         """Screen, then check the batches one by one; returns the pages with pairs left unchecked."""
         to_ask: list[Pair] = []
+        unfinished: set[str] = set()
         for item in plan.todo:
-            first, second = item.first, item.second
-            verdict = await self.ctx.confirm(
-                "\n".join([
-                    untrusted_block("concept A", f"{first.page.title}: {first.statements[0].text[:300]}"),
-                    untrusted_block("concept B", f"{second.page.title}: {second.statements[0].text[:300]}"),
-                ]),
-                QUESTION,
-            )
-            if verdict.answer is False:
+            # Settings can change between two questions in the same run.
+            decider = self._decision_key()
+            if decider != planned:
+                key = pair_key(item.first, item.second, language=item.language, profile=profile,
+                               decider=decider)
+                item = replace(item, key=key, attempts=0)
+            if max(len(item.first.statements), len(item.second.statements)) > MAX_SIDE:
+                unfinished |= await self._long_pair(item, caller, log, outcome, decider)
+                await count(outcome.counters())
+            elif await self._screen(item):
+                to_ask.append(item)
+            else:
                 await disk_call(self._remember, [item], "declined")
                 outcome.declined += 1
-                continue
-            to_ask.append(item)
         await count(outcome.counters())
-        unfinished: set[str] = set()
         for batch in batches(to_ask):
-            outcome.batches += 1
-            answered = await self._ask(batch, caller)
-            if answered is None:
-                unfinished |= await self._not_answered(batch, log, outcome)
-                await count(outcome.counters())
-                continue
-            found, invalid = answered
-            if invalid:  # malformed entries count against their own pairs only
+            connected, invalid = await self._check_batch(batch, caller, log, outcome)
+            if invalid:
                 unfinished |= await self._not_answered(invalid, log, outcome)
-            connected: set[tuple[str, str]] = set()
-            by_page: dict[str, list[Found]] = {}
-            for item, text, mine, theirs in found:
-                by_page.setdefault(item.first.page.id, []).append((item.second.page, text, mine, theirs))
-            for page_id, items in by_page.items():
-                targets = await disk_call(self._write, page_id, items)
-                connected |= {(min(page_id, target), max(page_id, target)) for target in targets}
-                outcome.written += len(targets)
-                if targets:
-                    record = next(item.first.page for item in batch if item.first.page.id == page_id)
-                    await log(f"“{record.title}”: {len(targets)} connection(s) written.")
             settled = [item for item in batch if item not in invalid]
             await disk_call(self._remember, [item for item in settled if item.ids not in connected], "none")
             outcome.checked += len(settled)
             await count(outcome.counters())
         return unfinished
+
+    async def _screen(self, item: Pair) -> bool:
+        def describe(side: Side) -> str:
+            return side.page.title + ": " + "\n".join(s.text[:300] for s in side.statements)
+
+        verdict = await self.ctx.confirm(
+            "\n".join([untrusted_block("concept A", describe(item.first)),
+                       untrusted_block("concept B", describe(item.second))]), QUESTION,
+        )
+        return verdict.answer is not False
+
+    async def _long_pair(self, item: Pair, caller: AgentCaller, log: Log, outcome: Outcome,
+                         decider: str) -> set[str]:
+        """Each window has its own statement numbers. Only the whole pair can be settled."""
+        asked = False
+        for first in _windows(item.first):
+            for second in _windows(item.second):
+                if self._decision_key() != decider:
+                    # No one model decided the entire pair. Leave it pending for the next run.
+                    outcome.unchecked += 1
+                    return {item.first.page.id}
+                window = replace(item, first=first, second=second)
+                if not await self._screen(window):
+                    continue
+                asked = True
+                connected, invalid = await self._check_batch([window], caller, log, outcome)
+                if invalid:
+                    return await self._not_answered([item], log, outcome)
+                if connected:
+                    outcome.checked += 1
+                    return set()
+        await disk_call(self._remember, [item], "none" if asked else "declined")
+        if asked:
+            outcome.checked += 1
+        else:
+            outcome.declined += 1
+        return set()
+
+    async def _check_batch(self, batch: Sequence[Pair], caller: AgentCaller, log: Log,
+                           outcome: Outcome) -> tuple[set[PairIds], Sequence[Pair]]:
+        outcome.batches += 1
+        answered = await self._ask(batch, caller)
+        if answered is None:
+            return set(), batch
+        found, invalid = answered
+        connected: set[PairIds] = set()
+        by_page: dict[str, list[Found]] = {}
+        for item, text, mine, theirs in found:
+            by_page.setdefault(item.first.page.id, []).append((item.second.page, text, mine, theirs))
+        for page_id, items in by_page.items():
+            targets = await disk_call(self._write, page_id, items)
+            connected |= {unordered(page_id, target) for target in targets}
+            outcome.written += len(targets)
+            if targets:
+                record = next(item.first.page for item in batch if item.first.page.id == page_id)
+                await log(f"“{record.title}”: {len(targets)} connection(s) written.")
+        return connected, invalid
 
     async def _not_answered(self, pairs: Sequence[Pair], log: Log, outcome: Outcome) -> set[str]:
         """Pairs whose answer was not in the expected format: one more attempt each, given up at
@@ -592,7 +691,7 @@ class Connections:
             first, second = pairs[found.pair - 1]
             mine = [flat[n - 1] for n in dict.fromkeys(found.first_side) if owner.get(n) == first]
             theirs = [flat[n - 1] for n in dict.fromkeys(found.second_side) if owner.get(n) == second]
-            text = clean_text(found.text)
+            text = without_numbers(clean_text(found.text), {*found.first_side, *found.second_side})
             if not mine or not theirs or not text:
                 malformed.add(found.pair)
                 continue
@@ -627,7 +726,8 @@ class Connections:
                 if target.id in targets or target.id in removed or self.ctx.graph.connected(
                         page_id, target.id):
                     continue  # one connection per pair, never a second one, never a deleted one
-                block = self._block(target, text, mine, theirs)
+                now = self.ctx.kb.page_repo.get(target.id)  # deleted or renamed while this run was asking
+                block = self._block(now, text, mine, theirs) if now is not None else None
                 if block is not None:
                     blocks.append(block)
                     targets.append(target.id)

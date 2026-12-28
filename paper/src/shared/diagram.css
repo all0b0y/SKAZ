@@ -1,0 +1,56 @@
+/* Pele follows the current Paper theme. Changing themes doesn't lay out another SVG. */
+.kb-diagram, .kb-dviewer__canvas {
+  --pele-bg: var(--kb-pane);
+  --pele-fg: var(--kb-text);
+  --pele-muted: var(--kb-muted);
+  --pele-line: var(--kb-muted-strong);
+  --pele-surface: var(--kb-pane);
+  --pele-surface-alt: var(--kb-side);
+  --pele-border: var(--kb-muted);
+  --pele-accent: var(--kb-accent);
+  --pele-error: var(--kb-danger);
+  --pele-font: var(--kb-font);
+  --pele-font-mono: var(--kb-font-mono);
+  --pele-radius: var(--r-ctl);
+  --pele-series-1: var(--kb-accent);
+  --pele-series-2: var(--kb-ok);
+  --pele-series-3: var(--kb-warn);
+  --pele-series-4: var(--kb-muted-strong);
+  --pele-series-5: var(--kb-danger);
+  --pele-series-6: var(--kb-muted);
+  --pele-series-7: var(--kb-accent-line);
+  --pele-series-8: var(--kb-fill);
+}
+.kb-diagram {
+  position: relative; min-width: 0; max-width: 100%; margin: 12px 0; padding: 12px;
+  background: var(--kb-pane); border: 1px solid var(--kb-line); border-radius: var(--r-card);
+}
+.kb-diagram__canvas { overflow-x: auto; min-width: 0; }
+.kb-diagram__canvas > svg { display: block; margin: 0 auto; max-width: 100%; height: auto; cursor: zoom-in; }
+.kb-diagram .kb-diagram__tools { position: absolute; top: 6px; right: 6px; background: var(--kb-pane); opacity: 0; }
+.kb-diagram:is(:hover, :focus-within) .kb-diagram__tools { opacity: 1; }
+@media (hover: none) { .kb-diagram .kb-diagram__tools { opacity: 1; } }
+.kb-diagram .kb-diagram__error { color: var(--kb-danger); font-size: 13px; overflow-wrap: anywhere; }
+.kb-diagram pre { max-height: 240px; overflow: auto; white-space: pre; }
+.dialog.kb-dviewer {
+  position: absolute; inset: var(--kb-titlebar-h) 16px 16px; width: auto; max-width: none;
+  max-height: none; padding: 0; overflow: hidden;
+}
+.kb-dviewer__body { display: flex; flex-direction: column; height: 100%; }
+.kb-dviewer__bar { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 10px 0 16px; }
+.kb-dviewer__title { flex: 1; font-size: 15px; }
+.kb-dviewer__pct { min-width: 46px; text-align: center; color: var(--kb-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.kb-dviewer__canvas {
+  --pele-bg: var(--kb-bg);
+  position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--kb-bg);
+  cursor: grab; touch-action: none; user-select: none;
+}
+.kb-dviewer__canvas:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--kb-text); }
+.kb-dviewer__canvas.is-dragging { cursor: grabbing; }
+.kb-dviewer__drawing { position: absolute; }
+.kb-dviewer__drawing > svg { display: block; max-width: none; }
+.kb-dviewer .kb-dviewer__hint {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); margin: 0;
+  padding: 4px 12px; border: 1px solid var(--kb-line); border-radius: 999px; background: var(--kb-pane);
+  color: var(--kb-muted); font-size: 12px; white-space: nowrap; pointer-events: none;
+}

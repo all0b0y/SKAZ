@@ -3,6 +3,24 @@
 // backend-status event.
 
 export const CHANNELS = {
+  paperTimings: 'paper:timings',
+  paperReadTimings: 'paper:read-timings',
+  paperDraft: 'paper:draft',
+  paperCopy: 'paper:copy',
+  paperSession: 'paper:session-ready',
+  paperHidden: 'paper:hidden',
+  paperPreferences: 'paper:preferences',
+  paperSetPreference: 'paper:set-preference',
+  paperSetTheme: 'paper:set-theme',
+  paperProject: 'paper:project',
+  bbExportItems: 'bb:export-items',
+  bbWatch: 'bb:watch',
+  bbChanged: 'bb:changed',
+  bbStatus: 'bb:status',
+  bbWarmup: 'bb:warmup',
+  bbChat: 'bb:chat',
+  bbProvider: 'bb:provider',
+  bbCapability: 'bb:capability',
   nativeOpen: 'backend:native-open',
   nativeAudio: 'backend:native-audio',
   nativeEnd: 'backend:native-end',
@@ -20,12 +38,25 @@ export const CHANNELS = {
   prepareQuit: 'app:prepare-quit',
   quitPrepared: 'app:quit-prepared',
   // Knowledge interface bridge (API-B2 §5).
+  checkToolSource: 'kb:check-tool-source',
+  connectToolSource: 'kb:connect-tool-source',
   dictate: 'kb:dictate',
   saveTextFile: 'app:save-text-file',
+  share: 'app:share',
   chooseMaterialFiles: 'app:choose-material-files',
+  chooseMaterialBatch: 'app:choose-material-batch',
+  droppedMaterialFiles: 'app:dropped-material-files',
+  validateClipboardImage: 'app:validate-clipboard-image',
+  importMaterialSelection: 'app:import-material-selection',
+  addChatFile: 'app:add-chat-file',
+  chatFilePicture: 'app:chat-file-picture',
+  saveChatFile: 'app:save-chat-file',
+  materialImagePreview: 'app:material-image-preview',
   // Library file actions (B20).
   chooseExportFolder: 'app:choose-export-folder',
   showInFinder: 'app:show-in-finder',
+  chooseMovedFile: 'app:choose-moved-file',
+  showMaterialFile: 'app:show-material-file',
   openInObsidian: 'app:open-in-obsidian',
   // Updates (B20).
   updateGet: 'app:update-get',
@@ -36,4 +67,13 @@ export const CHANNELS = {
   updateState: 'app:update-state',
   // macOS full screen hides the traffic lights: the title bar drops the room it keeps for them.
   fullScreen: 'app:full-screen',
+  // Settings → "Closing the window quits SKAZ" (decision 3f′).
+  closeQuitsGet: 'app:close-quits-get',
+  closeQuitsSet: 'app:close-quits-set',
+  // EX3: Explore's paper reader, a sandboxed view of its own over the page's reader slot.
+  paperShow: 'paper:show',
+  paperBounds: 'paper:bounds',
+  paperHide: 'paper:hide',
+  paperNavigate: 'paper:navigate',
+  paperState: 'paper:state',
 } as const;

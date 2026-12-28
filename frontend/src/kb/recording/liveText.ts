@@ -10,16 +10,16 @@ import type { KbFragment, KbLiveMonologue, KbRecordingLive } from '../../api/kb/
  */
 export interface LiveText {
   /** Final words, stable: they never change, they only move into the material when the monologue closes. */
-  monologues: KbLiveMonologue[];
+  monologues: Array<KbLiveMonologue>;
   /** Words the speech service may still revise (grey). */
   partial: { speaker: string | null; text: string; translation: string } | null;
 }
 
 export const EMPTY_LIVE: LiveText = { monologues: [], partial: null };
 
-export function lastSeg(fragments: readonly KbFragment[]): number {
+export function lastSeg(fragments: ReadonlyArray<KbFragment>): number {
   let seg = 0;
-  for (const f of fragments) if (f.seg > seg) seg = f.seg;
+  for (const f of fragments) { if (f.seg > seg) { seg = f.seg; } }
   return seg;
 }
 
@@ -33,8 +33,8 @@ export function lastSeg(fragments: readonly KbFragment[]): number {
  * the next answer rather than show twice.
  */
 export function liveAfter(live: KbRecordingLive, seg: number): LiveText | 'material-behind' {
-  if (live.after_seg > seg) return 'material-behind';
+  if (live.after_seg > seg) { return 'material-behind'; }
   const closed = seg - live.after_seg;
-  if (closed === 0) return { monologues: live.monologues, partial: live.partial };
+  if (closed === 0) { return { monologues: live.monologues, partial: live.partial }; }
   return { monologues: live.monologues.slice(closed), partial: null };
 }

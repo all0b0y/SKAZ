@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { m } from 'motion/react';
 import { Button, Icon, Spinner } from '../ui';
 import { SPRING_SMALL } from '../ui/motion';
 import { SourceMarks } from '../cite/SourceMarks';
 import { useServices } from '../state/context';
 import { agentName } from '../chat/permission';
-import { formatScore, studyApi, type KbStudyPart, type KbStudyQuestion } from './api';
+import { NOT_FROM_MATERIALS, formatScore, isAgentBasis, isRightOption, studyApi } from './api';
+import type { KbStudyPart, KbStudyQuestion } from './api';
 import type { StudyActions } from './useStudy';
-import type { KbPermissionPart } from '../api/permissions';
+import { isElement } from '../../lib/isDom';
 import { OpenCompact, OpenReport, STATUS_WORD, statusOf } from './OpenReview';
-import { DiscussUnclear, UnclearMark } from './Unclear';
+import { NewDeck } from './NewDeck';
+import { DiscussUnclear, UnclearMark, useOpenChatWith } from './Unclear';
 import { useAskAgent } from './AskAgent';
 
 export const QUESTION_LABEL: Record<KbStudyQuestion['type'], string> = {
@@ -21,8 +23,8 @@ export const optionKey = (i: number): string => String.fromCharCode(65 + i);
 
 /** Which option a key picks: A/B/C… or 1/2/3…; null for any other key. */
 function optionIndex(key: string): number | null {
-  if (/^[a-z]$/i.test(key)) return key.toUpperCase().charCodeAt(0) - 65;
-  if (/^[1-9]$/.test(key)) return Number(key) - 1;
+  if (/^[a-z]$/i.test(key)) { return key.toUpperCase().charCodeAt(0) - 65; }
+  if (/^[1-9]$/.test(key)) { return Number(key) - 1; }
   return null;
 }
 
@@ -32,54 +34,68 @@ function optionIndex(key: string): number | null {
  * not a fact. Wrong options are said to be made up by the agent once the answer is checked.
  * A/B/C… (or 1/2/3…) pick an option while the block has the focus and no text field does.
  */
-export function TestRunner({ part, actions, onError, keys }: {
+export function TestRunner({ part, actions, onError, registerKeys, onDone }: {
+  onDone: () => void;
   part: KbStudyPart; actions: StudyActions; onError: (e: string | null) => void;
   /** The block's key handler slot: keys reach the focused block, not this inner element. */
-  keys: { current: ((event: React.KeyboardEvent) => void) | null };
+  registerKeys: (handler: (event: React.KeyboardEvent) => void) => () => void;
 }) {
   const { client } = useServices();
   const askAgent = useAskAgent(part);
   /** Picks option `i` of the question on screen (set by it; null when there is nothing to pick). */
   const pick = useRef<((index: number) => boolean) | null>(null);
+  const registerPick = useCallback((handler: (index: number) => boolean) => {
+    pick.current = handler;
+    return () => { if (pick.current === handler) { pick.current = null; } };
+  }, []);
   const [busy, setBusy] = useState<string | null>(null);
   /** A question looked at again from the result (the attempt is finished; nothing is sent). */
   const [review, setReview] = useState<number | null>(null);
-  useEffect(() => { if (!part.result) setReview(null); }, [part.result]);
+  if (!part.result && review !== null) { setReview(null); }
   const total = part.questions.length;
   const index = review ?? Math.min(part.position, Math.max(0, total - 1));
   const question = part.questions[index] ?? null;
   const act = async (what: string, call: () => Promise<KbStudyPart>) => {
-    if (busy) return false;
+    if (busy) { return false; }
     setBusy(what);
     onError(null);
     const res = await actions.run(call);
     setBusy(null);
-    if (!res.ok) onError(res.error);
+    if (!res.ok) { onError(res.error); }
     return res.ok;
   };
+  const finish = () => void act('finish', () => studyApi.finish(client, part.id));
   const go = (position: number) => {
     const next = Math.max(0, Math.min(total - 1, position));
     if (review !== null) { setReview(next); return; }
-    if (next === part.position) return;
+    if (next === part.position) { return; }
     actions.optimistic({ ...part, position: next });
     void act('move', () => studyApi.move(client, part.id, { position: next }));
   };
 
-  keys.current = (event: React.KeyboardEvent) => {
-    const target = event.target as HTMLElement;
-    if (target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+  useLayoutEffect(() => registerKeys((event) => {
+    const target = event.target;
+    if (!isElement(target)) { return; }
+    if (target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) { return; }
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
+    if (event.key === 'Enter' && !target.closest('button') && question && !part.result && !busy) {
+      event.preventDefault();
+      if (!question.response?.checked) {
+        target.closest('.kb-st')?.querySelector<HTMLButtonElement>('.kb-st-check button')?.click();
+      } else if (index === total - 1) { finish(); }
+      else { go(index + 1); }
+      return;
+    }
     const i = optionIndex(event.key);
-    if (i !== null && pick.current?.(i)) event.preventDefault();
-  };
+    if (i !== null && pick.current?.(i)) { event.preventDefault(); }
+  }));
 
   if (part.result && review === null) {
-    pick.current = null;
-    return <TestResult part={part} busy={busy}
+    return <TestResult part={part} busy={busy} onDone={onDone}
       onRetake={(mistakes) => void act(mistakes ? 'mistakes' : 'retake', () => studyApi.retake(client, part.id, mistakes))}
       onReview={setReview} />;
   }
-  if (!question) return <div className="kb-st-stage"><p className="kb-st-empty">This test has no questions left.</p></div>;
+  if (!question) { return <div className="kb-st-stage"><p className="kb-st-empty">This test has no questions left.</p></div>; }
 
   const answeredAll = part.questions.every((q) => q.response?.checked || (q.type === 'open' && q.response?.text));
   const last = index === total - 1;
@@ -87,7 +103,7 @@ export function TestRunner({ part, actions, onError, keys }: {
     <div className="kb-st-stage">
       <m.div key={question.id} className="kb-st-face kb-st-face--flat" initial={{ opacity: 0, x: 24 }}
         animate={{ opacity: 1, x: 0, transition: SPRING_SMALL }}>
-        <QuestionView key={question.id} part={part} question={question} busy={review !== null ? (busy ?? 'review') : busy} pick={pick}
+        <QuestionView key={question.id} part={part} question={question} busy={review !== null ? (busy ?? 'review') : busy} registerPick={registerPick}
           onAnswer={(body) => act('check', () => studyApi.answer(client, part.id, { item_id: question.id, ...body }))}
           onAskAgent={(text) => act('judge', () => studyApi.checkOpen(client, part.id, question.id, text))}
           onRecheck={(ideaId, words) => act('recheck', () => studyApi.recheck(client, part.id, question.id, ideaId, words))}
@@ -103,21 +119,24 @@ export function TestRunner({ part, actions, onError, keys }: {
         {review !== null && <Button size="sm" variant="fill" onClick={() => setReview(null)}>Back to result</Button>}
         {review === null && (last || answeredAll) && (
           <Button size="sm" variant={last ? 'fill' : 'outline'} busy={busy === 'finish'} disabled={!!busy}
-            onClick={() => void act('finish', () => studyApi.finish(client, part.id))}>See result</Button>
+            onClick={finish}>See result</Button>
         )}
-        <button type="button" className="kb-st-ib" aria-label="Next question" disabled={last || !!busy} onClick={() => go(index + 1)}>
-          <Icon name="chevronRight" size={16} />
-        </button>
+        {review === null && !question.response?.checked && (
+          <Button size="sm" variant="quiet" disabled={!!busy || !!question.response?.checking}
+            onClick={() => last ? finish() : go(index + 1)}>Skip</Button>
+        )}
+        <Button size="sm" variant={question.response?.checked ? 'fill' : 'quiet'} disabled={last || !!busy}
+          onClick={() => go(index + 1)}>Next question</Button>
       </div>
     </div>
   );
 }
 
-interface AnswerBody { choices?: string[]; text?: string }
+interface AnswerBody { choices?: Array<string>; text?: string }
 
-function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRecheck, onCount, onUnclear, onAsk }: {
+function QuestionView({ part, question, busy, registerPick, onAnswer, onAskAgent, onRecheck, onCount, onUnclear, onAsk }: {
   part: KbStudyPart; question: KbStudyQuestion; busy: string | null;
-  pick: { current: ((index: number) => boolean) | null };
+  registerPick: (handler: (index: number) => boolean) => () => void;
   onAnswer: (body: AnswerBody) => Promise<boolean>; onAskAgent: (text: string) => Promise<boolean>;
   onRecheck: (ideaId: string, words: string) => Promise<boolean>; onCount: (ideaId: string, counted: boolean) => void;
   onUnclear: () => void; onAsk: () => void;
@@ -125,23 +144,29 @@ function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRech
   const [reviewOpen, setReviewOpen] = useState(false);
   const response = question.response;
   const checked = !!response?.checked;
-  const [picked, setPicked] = useState<string[]>(response?.choices ?? []);
+  const [picked, setPicked] = useState<Array<string>>(response?.choices ?? []);
   const [text, setText] = useState(response?.text ?? '');
-  useEffect(() => { if (response?.choices) setPicked(response.choices); }, [response?.choices]);
+  const [serverChoices, setServerChoices] = useState(response?.choices);
+  if (response?.choices !== serverChoices) {
+    setServerChoices(response?.choices);
+    if (response?.choices) { setPicked(response.choices); }
+  }
   const choose = (id: string) => {
-    if (checked) return;
+    if (checked) { return; }
     setPicked((now) => (question.type === 'multi' ? (now.includes(id) ? now.filter((x) => x !== id) : [...now, id]) : [id]));
   };
-  const agent = agentName((part.engine ?? 'codex') as KbPermissionPart['engine']);
+  const { engine } = part;
+  const agent = agentName(engine === 'hermes' || engine === 'opencode' || engine === 'claude_code' ? engine : 'codex');
+  const agentBasis = isAgentBasis(question);
   const multi = question.type === 'multi';
   const options = question.type === 'choice' || multi ? question.options : [];
   // The keyboard picks what a click would: nothing once checked or while a request runs.
-  pick.current = (index) => {
+  useLayoutEffect(() => registerPick((index) => {
     const option = options[index];
-    if (!option || checked || busy) return false;
+    if (!option || checked || busy) { return false; }
     choose(option.id);
     return true;
-  };
+  }));
 
   return (
     <>
@@ -154,11 +179,13 @@ function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRech
         </button>
       </div>
       <p className="kb-st-tq" id={`q-${question.id}`}>{question.question}</p>
+      {agentBasis && <p className="kb-st-basis" data-basis="agent">{NOT_FROM_MATERIALS}</p>}
       {(question.type === 'choice' || multi) && (
         <div className="kb-st-opts" role={multi ? 'group' : 'radiogroup'} aria-labelledby={`q-${question.id}`}>
           {question.options.map((o, i) => {
             const sel = picked.includes(o.id);
-            const right = o.origin === 'source';
+            const right = isRightOption(question, o);
+            const fromSource = !agentBasis && o.origin === 'source';
             const state = !checked ? (sel ? 'sel' : '') : right ? 'ok' : sel ? 'bad' : '';
             return (
               <button key={o.id} type="button" className={`kb-st-opt${state ? ` is-${state}` : ''}${sel ? ' is-picked' : ''}`}
@@ -168,8 +195,15 @@ function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRech
                 <span className="kb-st-opt__text">{o.text}</span>
                 {checked && (
                   <span className="kb-st-tag">
-                    {right ? <><Icon name="allowed" size={13} />{sel || !multi ? 'Correct · from source' : 'Also right · from source'}</>
-                      : sel ? <><Icon name="denied" size={13} />Your pick · {agent} made this one up</> : `made up by ${agent}`}
+                    {right ? (
+                      <><Icon name="allowed" size={13} />{sel || !multi
+                        ? (fromSource ? 'Correct · from source' : 'Correct')
+                        : (fromSource ? 'Also right · from source' : 'Also right')}</>
+                    ) : sel ? (
+                      <><Icon name="denied" size={13} />{agentBasis ? 'Your pick' : `Your pick · ${agent} made this one up`}</>
+                    ) : (
+                      agentBasis ? null : `made up by ${agent}`
+                    )}
                   </span>
                 )}
               </button>
@@ -189,12 +223,18 @@ function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRech
 
       {checked && question.type !== 'open' && (
         // «Not yet» is neutral, as for an open answer (decision 3); only the options keep their colours.
-        <div className={`kb-st-res ${response!.score === 1 ? 'is-ok' : 'is-not'}`} role="status">
-          <Icon name={response!.score === 1 ? 'allowed' : 'minus'} size={16} />
+        <div className={`kb-st-res ${response.score === 1 ? 'is-ok' : 'is-not'}`} role="status">
+          <Icon name={response.score === 1 ? 'allowed' : 'minus'} size={16} />
           <div>
-            <span className="kb-st-rt">{response!.score === 1 ? 'Got it.' : 'Not yet.'}</span>{' '}
-            {question.type === 'short' ? <>The source says: «{question.answers[0]}»</> : <>From the source</>}
-            <SourceMarks citations={question.citations} />
+            <span className="kb-st-rt">{response.score === 1 ? 'Got it.' : 'Not yet.'}</span>{' '}
+            {agentBasis
+              ? (question.type === 'short' ? <>Answer: «{question.answers[0]}»</> : <>{question.answers.join(' · ')}</>)
+              : (
+                <>
+                  {question.type === 'short' ? <>The source says: «{question.answers[0]}»</> : <>From the source</>}
+                  <SourceMarks citations={question.citations} />
+                </>
+              )}
           </div>
         </div>
       )}
@@ -210,7 +250,9 @@ function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRech
           {reviewOpen && response.review && (
             <OpenReport review={response.review} response={response} busy={!!busy && busy !== 'review'}
               who={response.checked_by ? `Opinion of ${response.checked_by}` : `${agent}’s opinion`}
-              source={<>Source: «{question.answers[0]}»<SourceMarks citations={question.citations} /></>}
+              source={agentBasis
+                ? <>Answer: «{question.answers[0]}» · {NOT_FROM_MATERIALS}</>
+                : <>Source: «{question.answers[0]}»<SourceMarks citations={question.citations} /></>}
               onRecheck={onRecheck} onCount={onCount}
               footer={<div className="kb-st-rv__foot"><Button size="sm" icon="askAgent" onClick={onAsk}>Ask the agent</Button></div>} />
           )}
@@ -235,11 +277,19 @@ function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRech
   );
 }
 
-function TestResult({ part, busy, onRetake, onReview }: {
+function TestResult({ part, busy, onRetake, onReview, onDone }: {
+  onDone: () => void;
   part: KbStudyPart; busy: string | null; onRetake: (mistakesOnly: boolean) => void; onReview: (index: number) => void;
 }) {
-  const result = part.result!;
+  const openWith = useOpenChatWith();
+  const [makeCards, setMakeCards] = useState(false);
+  const { result } = part;
+  if (!result) { return null; }
   const byId = new Map(part.questions.map((q, i) => [q.id, { q, i }]));
+  const missed = result.rows.flatMap((row) => {
+    const hit = byId.get(row.id);
+    return hit && (row.status ? row.status !== 'got' : row.score !== 1) ? [hit.q.question] : [];
+  });
   return (
     <div className="kb-st-stage">
       <p className="kb-st-big">{formatScore(result.correct)} of {result.total}</p>
@@ -248,6 +298,17 @@ function TestResult({ part, busy, onRetake, onReview }: {
           {result.partly === 1 ? 'One open answer is' : `${result.partly} open answers are`} almost there, in the agent’s opinion.
         </p>
       )}
+      <div className="kb-st-tact">
+        <Button size="sm" variant="fill" onClick={onDone}>Done</Button>
+        {missed.length > 0 && <>
+          <Button size="sm" variant="outline" disabled={!!busy} onClick={() => setMakeCards(true)}>Make cards from the misses</Button>
+          <Button size="sm" variant="quiet" onClick={() => openWith(part.chat_id, [
+            ...(part.save.page_id ? [{ kind: 'mention' as const, ref: { type: 'page' as const, id: part.save.page_id, title: part.title } }] : []),
+            { kind: 'text', text: ` Help me understand the questions I missed in “${part.title}”.\n${missed.join('\n')}` },
+          ])}>Ask about the misses</Button>
+          {makeCards && <NewDeck initial={[{ id: part.id, title: part.title }]} misses onClose={() => setMakeCards(false)} />}
+        </>}
+      </div>
       <ul className="kb-st-sum" aria-label="Answers">
         {result.rows.map((row) => {
           const hit = byId.get(row.id);
@@ -260,7 +321,12 @@ function TestResult({ part, busy, onRetake, onReview }: {
           return (
             <li key={row.id} className={`kb-st-sr kb-st-sr--${kind}`}>
               <Icon name={icon} size={15} label={said} />
-              <span>{hit?.q.question ?? 'Question removed'}</span>
+              <div className="kb-st-sr__question">
+                <span>{hit?.q.question ?? 'Question removed'}</span>
+                {hit && isAgentBasis(hit.q) && (
+                  <p className="kb-st-basis" data-basis="agent">{NOT_FROM_MATERIALS}</p>
+                )}
+              </div>
               {hit && <Button size="sm" onClick={() => onReview(hit.i)}>Review</Button>}
             </li>
           );

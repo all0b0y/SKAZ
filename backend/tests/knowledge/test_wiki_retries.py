@@ -71,7 +71,8 @@ async def _run(kb_app: Any, kb_client: httpx.AsyncClient,
     runtime.kb_ingest.detector = PatternDetector()
     saved = await kb_client.put("/kb/settings/wiki", json={"wiki_engine": "codex",
                                                             "wiki_model": "retry-model",
-                                                            "wiki_effort": "low"})
+                                                            "wiki_effort": "low",
+                                                            "write_notes_automatically": True})
     assert saved.status_code == 200, saved.text
     material_id = add_material(runtime.kb, "Physics", title, kind="pdf")
     job = (await kb_client.post(f"/kb/materials/{material_id}/ingest")).json()
@@ -122,7 +123,8 @@ async def test_a_crash_mid_answer_continues_once_from_the_finished_sections_then
     assert failed["state"] == "failed"
     assert len(turns) == 2
     # The retry continued from the finished section instead of starting over.
-    assert json.loads(turns[1].messages[1].content)["sections"][0]["title"] == "Энтропия"
+    assert [m.role for m in turns[1].messages] == ["user"]  # WR2: a new request, not the old answer
+    assert "Энтропия" in turns[1].messages[0].content.split("Sections already written for this part")[1]
     assert "Retry continues from them" in failed["error"]
 
 

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { migrateLegacyProfile, resolveStorageProfile } from './storageProfile';
 
-const roots: string[] = [];
+const roots: Array<string> = [];
 function home(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), 'skaz-profile-'));
   roots.push(root);

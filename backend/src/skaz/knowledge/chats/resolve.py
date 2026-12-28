@@ -8,29 +8,95 @@ part of the fragment as the wiki sees it (corrections applied, layer 4).
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from typing import Any
 
 from ..agents.mcp_access import tool_name
+from ..agents.prompting import UNTRUSTED_HEADER
+from ..answer_blocks.part import QuoteStatus
 from ..errors import KnowledgeError
 from ..ingest.checks import MIN_QUOTE_CHARS, clean_text
 from ..ingest.protocols import IdentityTextLayer, TextLayer
-from ..ingest.sources import ExclusionsUnreadable, IngestSource, load_source
+from ..ingest.sources import ExclusionsUnreadable, IngestSource, load_source, visible_source
 from ..markdown.source import Fragment
 from ..markdown.text import normalize_text, quote_in_fragment
 from ..service import KnowledgeService
-from .model import CitePart, ConnectionPart, ConnectionSide, PagePart, TextPart, ToolPart
-from .parsing import CiteToken, PageToken, parse_token, strip_tokens
+from .material_cache import MaterialCache
+from .model import CitePart, ConnectionPart, ConnectionSide, PagePart, TextPart, ToolPart, WebCitePart
+from .parsing import CiteToken, PageToken, WebCiteToken, parse_token, strip_tokens
 
 MAX_SIDE_CHARS = 1_000
 MAX_INFERENCE_CHARS = 2_000
 MAX_SIDES = 8
 
 
+_TYPE = str.maketrans({
+    "ё": "е", "Ё": "Е", **dict.fromkeys("‐‑‒–—―", "-"),
+    **dict.fromkeys('«»“”„‟', '"'), **dict.fromkeys("‘’‚‛", "'"),
+    "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st",
+})
+_PRINT = re.compile(r"(?P<join>(?<=[^\W\d_])[-‐\u00ad][ \t]*\r?\n[ \t]*(?=[^\W\d_])|\u00ad)"
+                    r"|\s+|.[\u0300-\u036f]*", re.S)
+
+
+def _printed(text: str) -> tuple[str, list[int]]:
+    """Keep a map to the original glyphs. Do not fold case, digits or general punctuation."""
+    glyphs: list[str] = []
+    offsets: list[int] = []
+    for token in _PRINT.finditer(text):
+        if token.lastgroup == "join":
+            continue
+        value = token[0]
+        if value.isspace():
+            if not glyphs or glyphs[-1] == " ":
+                continue
+            value = " "
+        else:
+            value = unicodedata.normalize("NFC", value).translate(_TYPE)
+        glyphs.append(value)
+        offsets.extend([token.start()] * len(value))
+    offsets.append(len(text))
+    return "".join(glyphs).rstrip(), offsets
+
+
+def chat_quote(quote: str | None, text: str) -> tuple[QuoteStatus, str | None]:
+    if not quote or not quote.strip():
+        return "missing", None
+    needle = _printed(quote)[0]
+    if not needle:
+        return "mismatch", None
+    printed, offsets = _printed(text)
+    start = printed.find(needle)
+    while start >= 0:
+        end = start + len(needle)
+        if not ((start and offsets[start - 1] == offsets[start]) or offsets[end - 1] == offsets[end]
+                or (start and needle[0].isdigit() and printed[start - 1].isdigit())
+                or (end < len(printed) and needle[-1].isdigit() and printed[end].isdigit())):
+            original = text[offsets[start]:offsets[end]].strip()
+            return ("short" if len(normalize_text(quote)) < MIN_QUOTE_CHARS else "matched"), original
+        start = printed.find(needle, start + 1)
+    return "mismatch", None
+
+
+def quote_status(quote: str | None, text: str, *, strict: bool = False) -> QuoteStatus:
+    if not strict:
+        return chat_quote(quote, text)[0]
+    if not quote or not quote.strip():
+        return "missing"
+    if not quote_in_fragment(quote, text):
+        return "mismatch"
+    return "short" if len(normalize_text(quote)) < MIN_QUOTE_CHARS else "matched"
+
+
 class MaterialReader:
     """Material fragments as the wiki sees them, cached for one answer or one save."""
 
-    def __init__(self, kb: KnowledgeService, text_layer: TextLayer | None = None) -> None:
+    def __init__(self, kb: KnowledgeService, text_layer: TextLayer | None = None, *,
+                 cache: MaterialCache | None = None) -> None:
+        self.cache = cache
         self.kb = kb
         self.text_layer = text_layer or IdentityTextLayer()
         self._sources: dict[str, IngestSource | None] = {}
@@ -45,6 +111,8 @@ class MaterialReader:
         if record is None:
             return None
         try:
+            if self.cache:
+                return visible_source(self.cache.read(self.kb, record), self.text_layer)
             return load_source(self.kb.require(), material_id, record.rel_dir, self.text_layer)
         except (KnowledgeError, ExclusionsUnreadable, OSError, ValueError):
             return None  # unreadable now: nothing of it is cited or quoted
@@ -66,17 +134,34 @@ class MaterialReader:
 
 
 class Resolver:
-    def __init__(self, kb: KnowledgeService, reader: MaterialReader) -> None:
+    def __init__(self, kb: KnowledgeService, reader: MaterialReader,
+                 *, library_allows: Callable[[str], bool] | None = None) -> None:
         self.kb = kb
         self.reader = reader
+        self.library_allows = library_allows
+        self._found: set[str] = set()
+        self._read: set[str] = set()
 
     def cite(self, token: CiteToken) -> CitePart | None:
-        if self.reader.fragment(token.material_id, token.seg) is None:
+        if self.library_allows is not None and not self.library_allows(token.material_id):
             return None
-        return CitePart(token.material_id, token.seg,
-                        self.reader.checked_quote(token.material_id, token.seg, token.quote))
+        fragment = self.reader.fragment(token.material_id, token.seg)
+        if fragment is None:
+            return None
+        status, words = chat_quote(token.quote, fragment.text)
+        if status == "short":
+            # Legacy chat accepts a short quote if it is the whole short fragment.
+            words = self.reader.checked_quote(token.material_id, token.seg, words)
+        return CitePart(token.material_id, token.seg, words)
+
+    def web_cite(self, token: WebCiteToken, chat_id: str) -> WebCitePart | None:
+        from ..permissions.web_citations import resolve_passage
+
+        return resolve_passage(self.kb, chat_id, token.id)
 
     def page(self, token: PageToken) -> PagePart | None:
+        if self.library_allows is not None and not self.library_allows(token.page_id):
+            return None
         record = self.kb.page_repo.get(token.page_id)
         if record is None:
             return None
@@ -105,7 +190,9 @@ class Resolver:
         if len(sides) < 2:
             return TextPart(_fallback_text(data, payload))
         page_id = data.get("page_id")
-        page = self.kb.page_repo.get(page_id) if isinstance(page_id, str) else None
+        page = None
+        if isinstance(page_id, str) and (self.library_allows is None or self.library_allows(page_id)):
+            page = self.kb.page_repo.get(page_id)
         return ConnectionPart(tuple(sides), inference, page.id if page else None)
 
     def _side(self, item: Any) -> ConnectionSide | None:
@@ -127,9 +214,45 @@ class Resolver:
 
     def tool(self, name: str, arguments: Mapping[str, Any]) -> ToolPart:
         short = tool_name(name)
+        source_id = arguments.get("material_id") if short in _MATERIAL_TOOLS else arguments.get("page_id")
+        if self.library_allows and isinstance(source_id, str) and not self.library_allows(source_id):
+            return ToolPart(short, tool_label(short))
         labeller = _TOOL_LABELS.get(short)
         label = labeller(self, arguments) if labeller is not None else tool_label(short)
         return ToolPart(short, _clip(label, 160), self.target(short, arguments))
+
+    def tool_progress(self, part: ToolPart, output: str) -> ToolPart:
+        """A successful SKAZ result is already scoped by the registry. Never save its contents."""
+        if part.name not in _MATERIAL_TOOLS | _SEARCH_TOOLS or len(output) > 64_000:
+            return part
+        start = f'{UNTRUSTED_HEADER}\n<untrusted-data label="skaz tool {part.name}">\n'
+        end = "\n</untrusted-data>"
+        if not output.startswith(start) or not output.endswith(end):
+            return part
+        try:
+            payload = json.loads(output[len(start):-len(end)])
+        except (ValueError, RecursionError):
+            return part
+        if not isinstance(payload, dict):
+            return part
+        if part.name in _SEARCH_TOOLS:
+            materials, fragments = payload.get("materials"), payload.get("fragments", [])
+            if not isinstance(materials, list) or not isinstance(fragments, list):
+                return part
+            for rows, key in ((materials, "id"), (fragments, "material_id")):
+                for row in rows:
+                    mid = row.get(key) if isinstance(row, dict) else None
+                    if isinstance(mid, str) and mid and (not self.library_allows or self.library_allows(mid)):
+                        self._found.add(mid)
+            return replace(part, found_materials=len(self._found))
+        material = payload.get("material")
+        passages = [payload["fragment"]] if "fragment" in payload else payload.get("fragments")
+        if (not part.target or not isinstance(material, dict) or material.get("id") != part.target[1]
+                or not isinstance(passages, list)):
+            return part
+        if any(isinstance(row, dict) and row.get("text") for row in passages):
+            self._read.add(part.target[1])
+        return replace(part, read_materials=len(self._read))
 
     def target(self, name: str, arguments: Mapping[str, Any]) -> tuple[str, str] | None:
         """N8: the material or page a read tool opened (only ids the library has), for «Looked at»."""
@@ -183,6 +306,12 @@ def _search_label(_resolver: Resolver, arguments: Mapping[str, Any]) -> str:
     return f"Searched “{query}”" if isinstance(query, str) and query.strip() else "Searched the library"
 
 
+def _grep_label(_resolver: Resolver, arguments: Mapping[str, Any]) -> str:
+    pattern = arguments.get("pattern")
+    return (f"Searched for text “{pattern}”" if isinstance(pattern, str) and pattern.strip()
+            else "Looked for matching text")
+
+
 def _recent_label(resolver: Resolver, arguments: Mapping[str, Any]) -> str:
     minutes = arguments.get("minutes")
     span = f"the last {minutes} min of " if isinstance(minutes, int) else "the latest part of "
@@ -191,13 +320,22 @@ def _recent_label(resolver: Resolver, arguments: Mapping[str, Any]) -> str:
 
 #: N8: read tools whose ``material_id`` names what the agent looked at.
 _MATERIAL_TOOLS = frozenset({"skaz_read_material", "skaz_recent_speech", "skaz_get_fragment"})
+_SEARCH_TOOLS = frozenset({"skaz_search", "skaz_grep", "skaz_list_materials"})
 
 #: Argument-free titles also project old generic labels without modifying saved history.
 _TOOL_ACTIONS: dict[str, str] = {
     "skaz_wiki_index": "Browse Wiki Index",
     "skaz_read_page": "Read Wiki Page",
     "skaz_search": "Search Library",
+    "skaz_grep": "Find Matching Text",
+    "skaz_neighbors": "Explore Linked Pages",
+    "skaz_research_status": "Review Evidence",
     "skaz_read_material": "Read Material",
+    "skaz_read_file": "Read Attached File",
+    "skaz_chat_history": "Search Earlier Chats",
+    "skaz_topics": "Look at Topics",
+    "skaz_topic_paper": "Read Paper",
+    "skaz_topic_note": "Update Dossier",
     "skaz_list_materials": "List Materials",
     "skaz_list_folders": "List Folders",
     "skaz_recent_speech": "Read Recent Speech",
@@ -208,15 +346,26 @@ _TOOL_ACTIONS: dict[str, str] = {
     "skaz_wiki_rename_page": "Rename Wiki Page",
     "skaz_wiki_delete_page": "Delete Wiki Page",
     "skaz_wiki_propose_fix": "Propose Wiki Fix",
+    "skaz_study_plan_test": "Plan Practice Test",
     "skaz_study_make_deck": "Create Flashcards",
     "skaz_study_make_test": "Create Practice Test",
     "skaz_study_read": "Read Flashcards or Test",
     "skaz_study_show": "Show Flashcards or Test",
     "skaz_study_unclear": "Read Unclear Study Items",
+    "skaz_study_past_questions": "Read Past Study Questions",
+    "skaz_study_mistakes": "Read Study Mistakes",
     "skaz_me_edit": "Edit Me Profile or Skill",
     "skaz_me_skill": "Read Me Skill",
+    "skaz_me_search": "Search Me Preferences",
+    "skaz_skill_install": "Install Skill",
+    "skaz_skill_read": "Read Skill Instructions",
+    "skaz_mcp_list": "List MCP Tools",
+    "skaz_mcp_propose": "Propose MCP Connection",
+    "skaz_mcp_call": "Call MCP Tool",
     "skaz_ask_user": "Ask Question",
+    "skaz_calculate": "Run Python Code",
     "skaz_web_search": "Search Web",
+    "skaz_science_search": "Search Scientific Publications",
     "skaz_web_read": "Read Web Page",
     "WebSearch": "Search Web",
 }
@@ -234,6 +383,9 @@ _TOOL_LABELS: dict[str, Callable[[Resolver, Mapping[str, Any]], str]] = {
     "skaz_wiki_index": lambda _r, _a: "Looked through the wiki index",
     "skaz_read_page": lambda r, a: f"Read page {r.page_title(a)}",
     "skaz_search": _search_label,
+    "skaz_grep": _grep_label,
+    "skaz_neighbors": lambda r, a: f"Explored pages linked to {r.page_title(a)}",
+    "skaz_research_status": lambda _r, _a: "Reviewed evidence and open questions",
     "skaz_read_material": lambda r, a: f"Read {r.material_title(a)}",
     "skaz_list_materials": lambda _r, _a: "Listed materials",
     "skaz_list_folders": lambda _r, _a: "Listed folders",

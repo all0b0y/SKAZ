@@ -1,0 +1,34 @@
+.kb-thought__materials {
+  margin: 4px 8px 6px;
+  color: var(--kb-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.th__mark, .th__sum > .dot-sep, .th__sum > .chev { flex: none; }
+.th__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.th__time { white-space: nowrap; }
+.th[data-level=calm] .th__fold, .th[data-level=off] .th__fold,
+.th[data-level=calm] .chev, .th[data-level=off] .chev { transition: none; }
+.th[data-level=calm] .th__mark--live i, .th[data-level=off] .th__mark--live i,
+.th[data-level=calm] .call .spin, .th[data-level=off] .call .spin { animation: none; }
+.th:is([data-level=calm], [data-level=off]) .shimmer {
+  animation: none;
+  background: none;
+  color: var(--kb-muted);
+}
+
+.kb-msg__body .kb-bb-inline-calls { padding: 0; }
+.kb-msg__body .kb-bb-inline-calls .call { margin: 0; }
+.kb-msg--assistant:has(> .th[data-open=false]) .kb-bb-inline-calls { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .th .th__fold, .th .chev { transition: none; }
+  .th .th__mark--live i, .th .call .spin, .th .shimmer { animation: none; }
+  .th .shimmer { background: none; color: var(--kb-muted); }
+}

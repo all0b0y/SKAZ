@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -29,6 +30,7 @@ from ..agents.engine import (
     Failed,
     RunResult,
     TextDelta,
+    background_effort,
     collect,
 )
 from ..agents.registry import EngineUnavailable
@@ -205,6 +207,21 @@ class ExecutionScope:
         self._add(stage, changes)
 
 
+@dataclass(frozen=True)
+class DraftExecution(ExecutionScope):
+    """Apply the same profile checks and budget as a wiki job without a persistent execution row."""
+
+    totals: Counter[str] = field(default_factory=Counter, compare=False, repr=False)
+
+    def _add(self, stage: str, changes: Mapping[str, int]) -> None:
+        self.totals.update(changes)
+
+    def spent(self) -> tuple[int, int]:
+        characters = sum(self.totals[key] for key in (
+            "instruction_characters", "message_characters", "output_characters"))
+        return characters, self.totals["completed_calls"]
+
+
 _CURRENT: ContextVar[ExecutionScope | None] = ContextVar("skaz_wiki_execution", default=None)
 
 
@@ -234,7 +251,7 @@ def stored_scope(db: KnowledgeDatabase, job_id: str) -> ExecutionScope | None:
 
 
 #: A break the next call would repeat (limit, sign-in, incompatible agent) or the user's stop: no retry.
-STOP_KINDS = frozenset({"cancelled", "limit", "auth", "incompatible"})
+STOP_KINDS = frozenset({"cancelled", "limit", "context_limit", "auth", "incompatible"})
 #: Retries of a call that failed before it was sent (user decision 2026-10-20); one after possible dispatch.
 UNSENT_RETRIES = 3
 #: Seconds before each retry (the last value repeats).
@@ -291,6 +308,10 @@ async def run_wiki_turn(engine: AgentEngine, turn: AgentTurn, on_text: OnText | 
     if scope is not None and engine.id == scope.profile.engine:
         turn = replace(turn, model=turn.model if turn.model is not None else scope.profile.model,
                        effort=turn.effort if turn.effort is not None else scope.profile.effort)
+    # Previously queued jobs may still carry ACP's literal "default".
+    level = background_effort(engine.id, turn.effort)
+    if level != turn.effort:
+        turn = replace(turn, effort=level)
     if scope is not None and engine.id == scope.profile.engine and turn.model is not None:
         key = (engine.id, turn.model, turn.effort)
         if key not in scope.checked_models:
@@ -302,10 +323,10 @@ async def run_wiki_turn(engine: AgentEngine, turn: AgentTurn, on_text: OnText | 
             chosen = next((model for model in models if model.id == turn.model), None)
             if chosen is None:
                 raise EngineUnavailable(engine.id, "The selected wiki model isn’t available. "
-                                        "Choose another in Settings → Models.", "check")
+                                        "Choose another in Settings → Defaults → Wiki model.", "check")
             if turn.effort is not None and turn.effort not in chosen.efforts:
                 raise EngineUnavailable(engine.id, "The wiki model doesn’t support this reasoning. "
-                                        "Choose a supported level in Settings → Models.", "check")
+                                        "Choose a level in Settings → Defaults → Wiki model.", "check")
             scope.checked_models.add(key)
     schema: Mapping[str, Any] = turn.response_schema or {}
     stage = str(schema.get("title", "wiki"))[:128]
@@ -320,19 +341,25 @@ async def run_wiki_turn(engine: AgentEngine, turn: AgentTurn, on_text: OnText | 
 
     async def counted(text: str) -> None:
         nonlocal streamed
-        # Checked before each new piece: an answer that arrives in one piece is never thrown away.
-        if budget is not None and spent + size + streamed > budget:
-            raise BudgetReached(budget, spent + size + streamed, progressed=completed > 0)
+        # Charge every piece we received, including the one that stops the stream. A reply
+        # delivered in a single piece is already complete, so keep it and refuse the next turn.
+        continuing = streamed > 0
         streamed += len(text)
-        assert on_text is not None
-        await on_text(text)
+        if budget is not None and continuing and text and spent + size + streamed > budget:
+            raise BudgetReached(budget, spent + size + streamed, progressed=completed > 0)
+        if on_text is not None:
+            await on_text(text)
 
     if scope is not None:
         await disk_call(scope.begin, stage, turn)
     started = monotonic()
     result: RunResult | None = None
     try:
-        result = await (collect(engine.run(turn)) if on_text is None else _streamed(engine, turn, counted))
+        # A structured answer (e.g. a deck preview) can stream even without a live consumer.
+        if on_text is not None or budget is not None:
+            result = await _streamed(engine, turn, counted)
+        else:
+            result = await collect(engine.run(turn))
         return result
     finally:
         if scope is not None:

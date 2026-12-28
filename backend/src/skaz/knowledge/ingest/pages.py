@@ -14,7 +14,7 @@ Ownership rules (decisions 6, 22; B3):
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from uuid import uuid4
 
@@ -30,7 +30,8 @@ from ..markdown.page import (
     citation_link,
     section_title,
 )
-from ..markdown.text import format_timestamp, name_key, normalize_text
+from ..markdown.text import format_timestamp, normalize_text
+from ..markdown.text import match_key as match_key
 from .checks import CheckedBlock
 from .merged import take_material
 
@@ -50,11 +51,6 @@ _LINK = re.compile(r"\[\[([^\]|\n]+)\|([^\]\n]+)\]\]")
 
 def nav_title(key: str, language: str) -> str:
     return NAV_TITLES.get(language, NAV_TITLES["en"])[key]
-
-
-def match_key(text: str) -> str:
-    """Concept matching key: NFC, whitespace-collapsed, case-folded, ё = е."""
-    return name_key(normalize_text(text)).replace("ё", "е")
 
 
 # -- references ---------------------------------------------------------------
@@ -116,6 +112,11 @@ def render_statement(block: CheckedBlock, source: SourceRef, links: Sequence[Pag
     return Block.create(new_block_id(source.material_id), block.kind, " ".join(pieces), cites=cites)
 
 
+def statement_text(body: str) -> str:
+    """Only the links appended by render_statement follow the last word of the statement."""
+    return re.sub(r"(?: \[\[[^\[\]\n]+\]\])+$", "", body) or body
+
+
 def page_links(body: str) -> list[PageRef]:
     return [PageRef(match.group(1), match.group(2)) for match in _LINK.finditer(body)]
 
@@ -152,14 +153,19 @@ def spaced(parts: Iterable[Part]) -> list[Part]:
             continue
         piece = part.render()
         is_new = getattr(part, "raw", "") is None
+        out_norm = out.replace("\r\n", "\n")
+        piece_norm = piece.replace("\r\n", "\n")
         if not is_new:
-            ends_blank = out.endswith("\n\n") or (out.endswith("\n") and piece.startswith("\n"))
+            ends_blank = (
+                out_norm.endswith("\n\n")
+                or (out_norm.endswith("\n") and piece_norm.startswith("\n"))
+            )
             if not ends_blank:
-                filler = "\n" if out.endswith("\n") else "\n\n"
+                filler = "\n" if out_norm.endswith("\n") else "\n\n"
                 result.append(RawText(filler))
                 out += filler
-        elif not out.endswith("\n\n"):
-            out += "\n" if out.endswith("\n") else "\n\n"
+        elif not out_norm.endswith("\n\n"):
+            out += "\n" if out_norm.endswith("\n") else "\n\n"
         result.append(part)
         out += piece
     return result
@@ -361,7 +367,7 @@ def without_citation_links(body: str, rel_dir: str | None) -> str:
 
 
 def strip_material(document: PageDocument, material_id: str,
-                   rel_dir: str | None = None) -> tuple[PageDocument, int]:
+                   rel_dir: str | None = None, *, keep: Collection[str] = ()) -> tuple[PageDocument, int]:
     """Remove this material's agent blocks (re-ingest); returns the document and how many changed.
 
     N2 (a repeat strengthens): a plain statement that rests on other sources too — another source's
@@ -377,7 +383,7 @@ def strip_material(document: PageDocument, material_id: str,
     parts: list[Part] = []
     changed = 0
     for part in document.parts:
-        if _is_agent(part) and isinstance(part, Block):
+        if _is_agent(part) and isinstance(part, Block) and part.id not in keep:
             # A repeat merged into a statement (N2): this material's share comes off exactly; when the
             # statement is this material's own, the repeats come back as their own paragraphs.
             unmerged = take_material(part, material_id, author=part.id.startswith(prefix), present=present)
@@ -426,20 +432,20 @@ def cites_material(document: PageDocument, material_id: str) -> bool:
 def merge_concept(document: PageDocument, update: ConceptUpdate | None, *, material_id: str,
                   folders_of: Callable[[Sequence[str]], tuple[str, ...]],
                   folders_body: Callable[[PageMeta], str | None],
-                  rel_dir: str | None = None) -> PageDocument:
-    """Drop this material's previous agent blocks, add the new ones, refresh meta and navigation.
+                  rel_dir: str | None = None, keep: Collection[str] = ()) -> PageDocument:
+    """Replace the superseded blocks of this material, refresh meta and navigation.
 
     ``folders`` of a concept page are derived from its sources (where the
     concept occurs, decision 10); ``aliases`` only grow.
     """
-    document, _removed = strip_material(document, material_id, rel_dir)
+    document, _removed = strip_material(document, material_id, rel_dir, keep=keep)
     meta = document.meta
     language = meta.language or "en"
     parts = list(document.parts)
     sources = tuple(source for source in meta.sources if source != material_id)
     if update is not None:
         for kind in ("from_source", "connection", "explanation"):
-            added = [block for block in update.blocks if block.kind == kind]
+            added = [block for block in update.blocks if block.kind == kind and block.id not in keep]
             insert_into_section(parts, kind, language, added)
         alias_keys = {match_key(alias) for alias in meta.aliases} | {match_key(meta.title)}
         aliases = list(meta.aliases)
@@ -461,6 +467,11 @@ def merge_concept(document: PageDocument, update: ConceptUpdate | None, *, mater
     _set_nav(parts, NAV_FOLDERS_ID, "folders", language, folders_body(meta))
     _set_nav(parts, NAV_RELATED_ID, "related", language,
              ", ".join(ref.link() for ref in related) if related else None)
+    # A disagreement is meaningful only while both of its local links still have targets.
+    present = {part.id for part in parts if isinstance(part, Block)}
+    parts = [part for part in parts if not (
+        isinstance(part, Block) and _is_agent(part) and part.id.startswith("c-disc-")
+        and any(ref not in present for ref in re.findall(r"\[\[#\^([^|]+)\|", part.body)))]
     return replace(document, meta=meta, parts=spaced(parts))
 
 

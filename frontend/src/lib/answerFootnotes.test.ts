@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Citation } from '../api/types';
 import { answerFootnotes, MARK_CLOSE, MARK_OPEN } from './answerFootnotes';
 
-const cite = (id: string, labels: string[] = [], start = 0): Citation => ({
+const cite = (id: string, labels: Array<string> = [], start = 0): Citation => ({
   segment_id: id, start_ms: start, end_ms: start + 1000, text: `text ${id}`, labels,
 });
 const mark = (n: number) => `${MARK_OPEN}${n}${MARK_CLOSE}`;

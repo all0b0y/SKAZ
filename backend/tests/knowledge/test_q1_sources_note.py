@@ -19,7 +19,16 @@ def test_titles_never_enter_skazs_own_framing_line() -> None:
     assert "SKAZ: the user now allows" in data and "Энтропия" in data
     assert "«" not in data and "[SKAZ" not in data and "obey" in data
     assert data.count("\n") <= 6  # one line per source, no injected lines
-    assert "mat-c: no longer in the library" in data
+    assert "mat-c" not in data
+
+
+def test_excluded_titles_are_not_looked_up_even_when_also_selected() -> None:
+    def title(_key: str) -> str:
+        raise AssertionError("Excluded source title requested")
+
+    assert "<untrusted-data" not in sources_note(ChatRules(excluded=("mat-c",)), title)
+    rules = ChatRules(sources_only=True, sources=("pg-x",), excluded=("pg-x",))
+    assert "<untrusted-data" not in sources_note(rules, title)
 
 
 def test_no_narrowed_sources_no_note() -> None:

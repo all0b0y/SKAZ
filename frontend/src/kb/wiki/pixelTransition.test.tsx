@@ -33,7 +33,8 @@ function agentRewrites(fake: Awaited<ReturnType<typeof openPage>>['fake'], text:
 
 async function askRecheck(doc: HTMLElement) {
   const user = userEvent.setup();
-  const block = (await within(doc).findByText(/Boltzmann’s and Shannon’s formulas/)).closest('[data-block-id]') as HTMLElement;
+  const block = (await within(doc).findByText(/Boltzmann’s and Shannon’s formulas/)).closest<HTMLElement>('[data-block-id]');
+    if (!block) { throw new Error('Missing wiki block'); }
   await user.click(within(block).getByRole('button', { name: 'Edit block' }));
   await user.click(within(block).getByRole('button', { name: /Ask the agent to re-check/ }));
 }
@@ -75,9 +76,10 @@ describe('PixelTransition on the open wiki page', () => {
     const { doc, fake } = await openPage('p-entropy');
     await askRecheck(doc);
     await waitFor(() => expect(fake.calls.some((c) => c.method === 'GET' && c.path.startsWith('/kb/jobs/'))).toBe(true), { timeout: 4000 });
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => { setTimeout(r, 300); });
     expect(doc.querySelector('.kb-pxstage')).not.toHaveAttribute('data-px');
-    const block = within(doc).getByText(/Boltzmann’s and Shannon’s formulas/).closest('[data-block-id]') as HTMLElement;
+    const block = within(doc).getByText(/Boltzmann’s and Shannon’s formulas/).closest<HTMLElement>('[data-block-id]');
+    if (!block) { throw new Error('Missing wiki block'); }
     await user.click(within(block).getByRole('button', { name: 'Edit block' }));
     const box = within(block).getByRole('textbox', { name: 'Block text' });
     await user.clear(box);

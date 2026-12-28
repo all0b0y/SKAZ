@@ -5,20 +5,20 @@ describe('SampleTimeline', () => {
   it('uses delivered sample counts instead of delayed wall-clock messages', () => {
     const timeline = new SampleTimeline(48_000);
     timeline.accept(48_000);
-    expect(timeline.rangeFor(48_000)).toEqual({ startMs: 0, endMs: 1_000 });
+    expect(timeline.rangeFor(48_000)).toEqual({ startMs: 0, endMs: 1000 });
     // A worklet message may arrive much later than capture; its wall-clock
     // delivery time must not stretch or overlap the audio timeline.
     timeline.accept(24_000);
-    expect(timeline.elapsedMs()).toBe(1_500);
-    expect(timeline.rangeFor(24_000)).toEqual({ startMs: 1_000, endMs: 1_500 });
+    expect(timeline.elapsedMs()).toBe(1500);
+    expect(timeline.rangeFor(24_000)).toEqual({ startMs: 1000, endMs: 1500 });
   });
 
   it('stays contiguous across a pause/resume boundary', () => {
     const timeline = new SampleTimeline(16_000);
-    timeline.accept(8_000);
-    expect(timeline.rangeFor(8_000)).toEqual({ startMs: 0, endMs: 500 });
-    timeline.accept(4_000);
-    expect(timeline.rangeFor(4_000)).toEqual({ startMs: 500, endMs: 750 });
+    timeline.accept(8000);
+    expect(timeline.rangeFor(8000)).toEqual({ startMs: 0, endMs: 500 });
+    timeline.accept(4000);
+    expect(timeline.rangeFor(4000)).toEqual({ startMs: 500, endMs: 750 });
   });
 });
 
@@ -39,11 +39,11 @@ describe('RecordingClock', () => {
     clock.start();
     now = 5000; // recorded 5s
     clock.pause();
-    now = 20000; // 15s of paused wall time
+    now = 20_000; // 15s of paused wall time
     expect(clock.elapsedMs()).toBe(5000);
     expect(clock.state).toBe('paused');
     clock.resume();
-    now = 23000; // +3s recorded
+    now = 23_000; // +3s recorded
     expect(clock.elapsedMs()).toBe(8000);
   });
 
@@ -70,7 +70,7 @@ describe('RecordingClock', () => {
     now = 7000;
     clock.stop();
     expect(clock.elapsedMs()).toBe(7000);
-    now = 99999;
+    now = 99_999;
     expect(clock.elapsedMs()).toBe(7000);
     expect(clock.state).toBe('stopped');
   });

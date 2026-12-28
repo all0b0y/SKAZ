@@ -30,10 +30,10 @@ describe('SKAZ tree geometry', () => {
 
   it('runs the sap only inside the tree silhouette, trunk first', () => {
     const cells = [...SAP.trunk, ...SAP.branches];
-    for (const { x, y } of cells) expect(insideTrunk(x, y) || insideCrown(x, y)).toBe(true);
+    for (const { x, y } of cells) { expect(insideTrunk(x, y) || insideCrown(x, y)).toBe(true); }
     const lastTrunkStep = Math.max(...SAP.trunk.map((c) => c.step));
     expect(Math.min(...SAP.branches.map((c) => c.step))).toBeGreaterThan(lastTrunkStep);
     expect(SAP.tips.length).toBeGreaterThanOrEqual(5);
-    for (const tip of SAP.tips) expect(SAP.branches).toContain(tip);
+    for (const tip of SAP.tips) { expect(SAP.branches).toContain(tip); }
   });
 });

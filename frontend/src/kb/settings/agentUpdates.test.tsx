@@ -13,8 +13,8 @@ import type { KbAgentUpdate } from '../../api/kb/types.gen';
 const openAccounts = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
-  fireEvent.click(within(dialog).getByRole('button', { name: /^Accounts & keys/ }));
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
+  fireEvent.click(within(dialog).getByRole('button', { name: /^Agents & models/ }));
   return dialog;
 };
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
@@ -33,14 +33,16 @@ const OFFER: Partial<KbAgentUpdate> = { channel: 'npm', installed: '0.160.0', la
 
 afterEach(() => { vi.restoreAllMocks(); });
 
+const centre = () => screen.getByRole('region', { name: 'Chat' });
+
 describe('Agent updates (U1)', () => {
-  it('a dot on Settings until the offer is seen; Settings opens on Accounts & keys, which clears it', async () => {
+  it('a dot on Settings until the offer is seen; Settings opens on Agents & models, which clears it', async () => {
     const { fake } = renderKb({ world: withUpdate(OFFER) });
     const settings = await screen.findByRole('button', { name: 'Settings, agent update available' });
     expect(within(settings).getByTestId('settings-update-dot')).toBeInTheDocument();
     fireEvent.click(settings);
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
-    expect(within(dialog).getByRole('heading', { name: 'Accounts & keys' })).toBeInTheDocument();
+    const dialog = await screen.findByRole('region', { name: 'Settings' });
+    expect(within(dialog).getByRole('heading', { name: 'Agents & models' })).toBeInTheDocument();
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/agents/updates/seen' })));
     await waitFor(() => expect(screen.queryByTestId('settings-update-dot')).not.toBeInTheDocument());
     // No popup and no Health problem: nothing else asks for attention.
@@ -101,12 +103,11 @@ describe('Agent updates (U1)', () => {
     world.hold = true;
     world.agentUpdates = emptyAgentUpdates();
     const { services, fake } = renderKb({ world });
-    const centre = () => screen.getByRole('region', { name: 'Chat' });
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     await within(centre()).findByRole('article', { name: 'Answer' });
     await user.click(screen.getByTestId('message-input'));
     await user.keyboard('And the base of the logarithm?{Enter}');
-    await within(centre()).findByText('Writing an answer…');
+    await within(centre()).findByText('Reading the session');
     const chat = fake.world.chats.find((c) => c.title.startsWith('Why is there a logarithm'))!;
     const answerId = centre().querySelector('article[data-state="streaming"]')!.getAttribute('data-message-id')!;
     const answer = { id: answerId };
@@ -114,14 +115,14 @@ describe('Agent updates (U1)', () => {
     // Another agent's update names this id: nothing changes here (the answer is Claude Code's).
     Object.assign(of(chat.engine === 'codex' ? 'opencode' : 'codex'), { phase: 'updating', action: 'upgrade', waiting: [answer.id] });
     await act(() => services.agentUpdates.getState().load());
-    expect(within(centre()).getByText('Writing an answer…')).toBeInTheDocument();
+    expect(within(centre()).getByText('Reading the session')).toBeInTheDocument();
     Object.assign(of(chat.engine), { phase: 'queued', action: 'upgrade', waiting: [answer.id] });
     await act(() => services.agentUpdates.getState().load());
     const name = of(chat.engine).name;
     expect(await within(centre()).findByText(`Waiting for the ${name} update…`)).toBeInTheDocument();
     Object.assign(of(chat.engine), { phase: 'idle', action: null, waiting: [] });
     await act(() => services.agentUpdates.getState().load());
-    expect(await within(centre()).findByText('Writing an answer…')).toBeInTheDocument();
+    expect(await within(centre()).findByText('Reading the session')).toBeInTheDocument();
   });
 
   it('a refused update shows its output and the exact Terminal command; a failed one offers Roll back where possible', async () => {

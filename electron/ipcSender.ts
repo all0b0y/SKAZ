@@ -15,7 +15,7 @@ export function isTrustedFrame(ctx: FrameContext): boolean {
   return ctx.expectedId !== null && ctx.senderId === ctx.expectedId && ctx.isMainFrame === true;
 }
 
-const RECORDER_STATES: readonly CaptureProtectionState['recorderState'][] = [
+const RECORDER_STATES: ReadonlyArray<CaptureProtectionState['recorderState']> = [
   'idle',
   'recording',
   'paused',
@@ -31,7 +31,7 @@ function isBoundedCount(value: unknown): value is number {
 }
 
 function isRecorderState(value: unknown): value is CaptureProtectionState['recorderState'] {
-  return typeof value === 'string' && (RECORDER_STATES as readonly string[]).includes(value);
+  return typeof value === 'string' && (RECORDER_STATES as ReadonlyArray<string>).includes(value);
 }
 
 /**
@@ -39,9 +39,9 @@ function isRecorderState(value: unknown): value is CaptureProtectionState['recor
  * object with only the known fields, or null when the payload is untrustworthy.
  */
 export function validateCaptureState(payload: unknown): CaptureProtectionState | null {
-  if (typeof payload !== 'object' || payload === null) return null;
+  if (typeof payload !== 'object' || payload === null) { return null; }
   const raw = payload as { recorderState?: unknown; pending?: unknown; failed?: unknown };
-  if (!isRecorderState(raw.recorderState)) return null;
-  if (!isBoundedCount(raw.pending) || !isBoundedCount(raw.failed)) return null;
+  if (!isRecorderState(raw.recorderState)) { return null; }
+  if (!isBoundedCount(raw.pending) || !isBoundedCount(raw.failed)) { return null; }
   return { recorderState: raw.recorderState, pending: raw.pending, failed: raw.failed };
 }

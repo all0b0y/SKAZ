@@ -35,4 +35,4 @@ export function ChartBlock({ block }: { block: KbChartBlock }) {
   );
 }
 
-export const chartItems = (block: KbChartBlock): BlockItemData[] => block.bars;
+export const chartItems = (block: KbChartBlock): Array<BlockItemData> => block.bars;

@@ -18,8 +18,8 @@ const RUNNING: Record<KbInstallTask['action'], string> = {
   install: 'Installing…', update: 'Updating…', upgrade: 'Updating…', rollback: 'Rolling back…', first_check: 'Checking…', repair: 'Repairing…',
 };
 export function installStatus(task: KbInstallTask): string {
-  if (task.state === 'running') return task.stages?.find((s) => s.state === 'running')?.label ?? RUNNING[task.action];
-  if (task.state === 'succeeded') return `Done${task.version ? ` · ${task.version}` : ''}`;
+  if (task.state === 'running') { return task.stages?.find((s) => s.state === 'running')?.label ?? RUNNING[task.action]; }
+  if (task.state === 'succeeded') { return `Done${task.version ? ` · ${task.version}` : ''}`; }
   return task.state === 'cancelled' ? 'Cancelled' : 'Failed';
 }
 
@@ -30,7 +30,7 @@ export function InstallSummary({ engine }: { engine: EngineId }) {
   const error = useAgents((s) => s.installErrors[engine]);
   const update = useAgentUpdates((s) => updateOf(s.view, engine));
   if (!view || (update && update.phase !== 'idle' && update.task_id !== view.task.id)
-    || (update?.failure && (view.task.action === 'upgrade' || view.task.action === 'rollback'))) return null;
+    || (update?.failure && (view.task.action === 'upgrade' || view.task.action === 'rollback'))) { return null; }
   const running = view.task.state === 'running' && !error;
   return (
     <div className="kb-install-summary">
@@ -84,14 +84,14 @@ function InstallProgress({ engine, kind }: { engine: EngineId; kind: Kind }) {
     : starting ? 'Starting update…' : failed ? 'Failed' : task ? installStatus(task) : 'Reading progress…';
   const from = Date.parse(task?.started_at ?? '');
   const run = async (what: 'cancel' | 'retry' | 'rollback' | 'check') => {
-    if (busy) return;
+    if (busy) { return; }
     setBusy(what); setError(null);
     const result = what === 'check' ? await agents.getState().check(engine)
       : what === 'rollback' ? await agentUpdates.getState().rollback(engine)
         : what === 'cancel' ? (kind === 'update' ? await agentUpdates.getState().cancel(engine) : await agents.getState().cancelInstall(engine))
           : kind === 'update' ? await agentUpdates.getState().update(engine)
             : await agents.getState().install(engine, task?.action === 'first_check' || task?.action === 'repair' || task?.action === 'update' ? task.action : 'install');
-    if (!result.ok) setError(result.error);
+    if (!result.ok) { setError(result.error); }
     setBusy(null);
   };
   return (
@@ -114,7 +114,8 @@ function InstallProgress({ engine, kind }: { engine: EngineId; kind: Kind }) {
           </ol>
         )}
         {failed && <>
-          <p className="kb-inline-error kb-inline-error--flat" role="alert">{failure?.reason ?? task?.reason ?? 'The task did not complete.'}</p>
+          <FailureFeedback attempt={task?.id ?? failure?.reason}><p className="kb-inline-error kb-inline-error--flat" role="alert">
+            {failure?.reason ?? task?.reason ?? 'The task did not complete.'}</p></FailureFeedback>
           <p className="kb-muted">An unsuccessful installer does not confirm whether the agent still works.</p>
           {agent && <p className="kb-muted">Last checked: {agent.state === 'ready' ? `Connected${agent.version ? ` · ${agent.version}` : ''}` : agent.reason ?? agent.state}</p>}
           <Button size="sm" variant="quiet" disabled={!!busy} busy={busy === 'check'} onClick={() => void run('check')}>Check agent</Button>
@@ -122,7 +123,7 @@ function InstallProgress({ engine, kind }: { engine: EngineId; kind: Kind }) {
         {progressError && <p role="alert" className="kb-inline-error kb-inline-error--flat">{progressError} The task may still be running.
           {' '}<Button size="sm" variant="quiet" onClick={() => {
             const id = view?.task.id ?? agent?.install_task;
-            if (id) agents.getState().followInstall(engine, id);
+            if (id) { agents.getState().followInstall(engine, id); }
           }}>Read progress again</Button>
         </p>}
         <button type="button" className="kb-install-progress__fold" aria-label={output ? 'Hide output' : 'Show output'} aria-expanded={output} onClick={() => setOutput((v) => !v)}>
@@ -134,7 +135,7 @@ function InstallProgress({ engine, kind }: { engine: EngineId; kind: Kind }) {
         {failed && command && <div className="kb-install-progress__manual">
           <p>Run it yourself in Terminal:</p><code>{command}</code>
           <Button size="sm" variant="quiet" onClick={() => void copyToClipboard(command).then((ok) => {
-            if (ok) setCopied(command); else setError('Could not copy the command. Select it and copy manually.');
+            if (ok) { setCopied(command); } else { setError('Could not copy the command. Select it and copy manually.'); }
           })}>{copied === command ? 'Copied' : 'Copy command'}</Button>
         </div>}
         {failed && docs && <a className="kb-md__link" href={docs} target="_blank" rel="noreferrer noopener">instructions</a>}
@@ -143,7 +144,7 @@ function InstallProgress({ engine, kind }: { engine: EngineId; kind: Kind }) {
           <Button size="sm" disabled={!!busy} busy={busy === 'rollback'} onClick={() => void run('rollback')}>Roll back to {failure.previous}</Button>
           {engine === 'claude_code' && <p className="kb-muted">Claude Code may update itself again.</p>}
         </>}
-        {error && <p className="kb-inline-error kb-inline-error--flat" role="alert">{error}</p>}
+        {error && <FailureFeedback attempt={error}><p className="kb-inline-error kb-inline-error--flat" role="alert">{error}</p></FailureFeedback>}
       </div>
       <footer className="kb-install-progress__foot">
         {active ? <>
@@ -157,3 +158,4 @@ function InstallProgress({ engine, kind }: { engine: EngineId; kind: Kind }) {
     </>
   );
 }
+import { FailureFeedback } from '../ui/FailureFeedback';

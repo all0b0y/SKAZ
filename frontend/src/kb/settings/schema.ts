@@ -8,36 +8,51 @@ export interface SectionDef {
   icon: IconName;
 }
 
+export const SECTION_LABEL: Record<SettingsSection, string> = {
+  conn: 'Agents & models',
+  local: 'On this computer',
+  lang: 'Language',
+  window: 'Window',
+  models: 'Defaults',
+  rec: 'Recording & speech',
+  wiki: 'Wiki',
+  skills: 'Tools',
+  me: 'ME Graph',
+  storage: 'Storage',
+  privacy: 'Privacy',
+  look: 'Appearance',
+  about: 'About',
+  search: 'Search',
+};
+
 /** Menu groups (decisions 30/31/34, v17 + v21). */
 export const NAV: ReadonlyArray<{ group: string; items: ReadonlyArray<SectionDef> }> = [
-  { group: 'Connections', items: [{ id: 'conn', label: 'Accounts & keys', icon: 'link' }] },
+  { group: 'Connections', items: [{ id: 'conn', label: SECTION_LABEL.conn, icon: 'link' }, {id:'local',label:SECTION_LABEL.local,icon:'link'}] },
   {
     group: 'Work',
     items: [
-      { id: 'models', label: 'Models', icon: 'models' },
-      { id: 'rec', label: 'Recording & speech', icon: 'mic' },
-      { id: 'wiki', label: 'Wiki', icon: 'wiki' },
-      { id: 'skills', label: 'Skills', icon: 'skills' },
+      { id: 'models', label: SECTION_LABEL.models, icon: 'models' },
+      { id: 'rec', label: SECTION_LABEL.rec, icon: 'mic' },
+      { id: 'wiki', label: SECTION_LABEL.wiki, icon: 'wiki' },
+      { id: 'skills', label: SECTION_LABEL.skills, icon: 'skills' },
       // N6 decision 1: «Я» — one place for what agents know about you and how to work with you.
-      { id: 'me', label: 'Me', icon: 'me' },
+      { id: 'me', label: SECTION_LABEL.me, icon: 'me' },
     ],
   },
   {
     group: 'App',
     items: [
-      { id: 'storage', label: 'Storage', icon: 'storage' },
-      { id: 'privacy', label: 'Privacy', icon: 'privacy' },
-      { id: 'look', label: 'Appearance', icon: 'appearance' },
-      { id: 'about', label: 'About', icon: 'about' },
+      { id: 'storage', label: SECTION_LABEL.storage, icon: 'storage' },
+      { id: 'privacy', label: SECTION_LABEL.privacy, icon: 'privacy' },
+      { id: 'look', label: SECTION_LABEL.look, icon: 'appearance' },
+      {id:'lang',label:SECTION_LABEL.lang,icon:'wiki'},
+      {id:'window',label:SECTION_LABEL.window,icon:'settings'},
+      { id: 'about', label: SECTION_LABEL.about, icon: 'about' },
       // N7: the last section of the menu — the global rules every chat's web search starts from.
-      { id: 'search', label: 'Search', icon: 'web' },
+      { id: 'search', label: SECTION_LABEL.search, icon: 'web' },
     ],
   },
 ];
-
-export const SECTION_LABEL: Record<SettingsSection, string> = Object.fromEntries(
-  NAV.flatMap((g) => g.items.map((i) => [i.id, i.label])),
-) as Record<SettingsSection, string>;
 
 export interface RowDef {
   id: string;
@@ -62,8 +77,8 @@ export const ROWS: ReadonlyArray<RowDef> = [
   { id: 'agent-updates', section: 'conn', group: 'Agent', label: 'Check for agent updates automatically', hint: 'Once a day while SKAZ is open; only version numbers are asked for', keywords: 'update updates upgrade new version codex claude hermes opencode skip' },
   { id: 'key-openrouter', section: 'conn', group: 'API keys', label: 'OpenRouter', hint: 'Other models with an API key', keywords: 'key token jev' },
   { id: 'key-soniox', section: 'conn', group: 'API keys', label: 'Soniox', hint: 'Live recording and translation', keywords: 'key speech asr' },
-  { id: 'local-whisper', section: 'conn', group: 'On this computer', label: 'Whisper on this computer', hint: 'Works without internet', keywords: 'local offline speech asr download' },
-  { id: 'local-decisions', section: 'conn', group: 'On this computer', label: 'Decision model on this computer', hint: 'Where to file, whether to merge pages — without sending data', keywords: 'local download llama' },
+  { id: 'local-whisper', section: 'local', group: 'On this computer', label: 'Whisper on this computer', hint: 'Works without internet', keywords: 'local offline speech asr download' },
+  { id: 'local-decisions', section: 'local', group: 'On this computer', label: 'Decision model on this computer', hint: 'Where to file, whether to merge pages — without sending data', keywords: 'local download llama' },
   // Models
   // Models screen v2 (2026-10-20): grouped by purpose — Chats / Wiki / Recordings.
   { id: 'default-agent', section: 'models', group: 'Chats', label: 'Default agent', hint: 'For new chats; any chat can change it', keywords: 'codex claude hermes engine' },
@@ -85,6 +100,7 @@ export const ROWS: ReadonlyArray<RowDef> = [
   { id: 'wiki-language', section: 'wiki', group: 'Content', label: 'Wiki language', hint: 'Original terms stay in brackets', keywords: 'language' },
   { id: 'auto-files', section: 'wiki', group: 'Content', label: 'New files and links → wiki', keywords: 'automatic add' },
   { id: 'auto-text', section: 'wiki', group: 'Content', label: 'Pasted text → wiki', keywords: 'automatic add' },
+  { id: 'auto-notes', section: 'wiki', group: 'Content', label: 'Write notes automatically', hint: 'You can write notes later from the material', keywords: 'notes automatic write' },
   { id: 'auto-fix', section: 'wiki', group: 'Upkeep', label: 'Fix recognition automatically', hint: 'Doubtful places are only highlighted', keywords: 'corrections' },
   { id: 'bg-links', section: 'wiki', group: 'Upkeep', label: 'Find connections in the background', hint: 'When the app is idle, with your permission', keywords: 'links graph' },
   { id: 'links-now', section: 'wiki', group: 'Upkeep', label: 'Find connections now', keywords: 'links graph run' },
@@ -112,31 +128,48 @@ export const ROWS: ReadonlyArray<RowDef> = [
   { id: 'p-sessions', section: 'privacy', group: 'Chats', label: 'Agent conversations', hint: 'Each agent keeps a copy of a chat’s conversation in SKAZ’s folder while the chat exists; deleting the chat deletes it.', keywords: 'privacy session sessions history chat delete codex claude hermes opencode copy' },
   { id: 'log', section: 'privacy', group: '', label: 'Activity log', hint: 'Without conversation text or keys', keywords: 'logs' },
   // Appearance
+  { id:'provider-icons',section:'look',group:'Look',label:'Model icons',hint:'In colour, in the accent colour, or plain',keywords:'icons logos provider model colour accent' },
   { id: 'theme', section: 'look', group: 'Look', label: 'Theme', keywords: 'dark light mode colour color appearance' },
   { id: 'base', section: 'look', group: 'Look', label: 'Base', hint: 'The surfaces of both themes', keywords: 'background surface palette milk paper slate sand colour color appearance preset' },
   { id: 'accent', section: 'look', group: 'Look', label: 'Accent', hint: 'Focus, buttons and active items; links keep their underline', keywords: 'colour color highlight ink clay petrol plum slate appearance preset' },
   { id: 'text-size', section: 'look', group: 'Look', label: 'Text size', keywords: 'font scale zoom' },
+  { id: 'chat-text-size', section: 'look', group: 'Look', label: 'Chat text size', hint: 'Messages, replies and the message field', keywords: 'font scale zoom composer draft chat' },
   { id: 'density', section: 'look', group: 'Look', label: 'Density', hint: 'Spacing, row height and reading line height', keywords: 'compact spacious comfortable spacing padding rows appearance preset' },
+  {id:'reader-view',section:'look',group:'Reader',label:'Reading view',keywords:'article book reading'},
+  {id:'animals',section:'look',group:'Animals',label:'Animals',hint:'On the home screen, empty pages, the window edges and in Study. Off removes them everywhere.',keywords:'butterflies moths koi animals'},
+  {id:'species',section:'look',group:'Animals',label:'Which animals',hint:'Only these appear anywhere in SKAZ',keywords:'butterflies moths koi jellyfish dragonflies cranes'},
+  {id:'animal-size',section:'look',group:'Animals',label:'Animal size',hint:'Each animal is drawn large and laid onto the grid at this size',keywords:'animals size'},
+  {id:'animal-count',section:'look',group:'Animals',label:'How many animals',keywords:'animals count'},
   { id: 'motion', section: 'look', group: 'Motion & sound', label: 'Motion', hint: 'Off also stops transitions. The system’s Reduce motion always wins', keywords: 'animation animations reduce reduced calm transitions effects appearance preset' },
   { id: 'sounds', section: 'look', group: 'Motion & sound', label: 'Sounds', hint: 'Answer ready, import done, errors. Never while recording the computer’s sound', keywords: 'sound sounds audio notification chime appearance' },
-  { id: 'ui-language', section: 'look', group: '', label: 'Interface language', hint: 'Answer and wiki language are set separately', keywords: 'english' },
+  { id: 'ui-language', section: 'lang', group: '', label: 'Interface language', hint: 'Answer and wiki language are set separately', keywords: 'english' },
   // About
+  {id:'glass',section:'window',group:'Frame',label:'See-through frame',hint:'The sidebar and title bar let your desktop show through, softly blurred. The page you read stays solid.',keywords:'transparent translucent vibrancy'},
+  {id:'glass-field',section:'window',group:'Frame',label:'Glass message field',hint:'Answers stay visible as they scroll under the field',keywords:'transparent blur composer'},
+  {id:'measure',section:'window',group:'Reading',label:'Line length',hint:'How wide text runs in chats, the wiki and the reader',keywords:'width narrow wide'},
+  {id:'rows',section:'window',group:'Reading',label:'Rows',keywords:'table rectangle card'},
+  { id: 'close-quits', section: 'window', group: 'Window', label: 'Closing the window quits SKAZ', hint: 'Off: SKAZ keeps running in the menu bar or tray; quit it from there', keywords: 'tray menu bar background close quit exit window hide' },
   { id: 'version', section: 'about', group: '', label: 'Version', keywords: 'about' },
   { id: 'updates', section: 'about', group: '', label: 'Updates', hint: 'From GitHub releases, checked at start and once a day', keywords: 'update check new version install download release' },
   { id: 'github', section: 'about', group: '', label: 'GitHub', keywords: 'source code repository' },
+  // Science & Explore (0.4.0 F4)
+  { id: 'science-enabled', section: 'search', group: 'Scientific sources', label: 'Scientific papers & preprints', hint: 'OpenAlex, arXiv and Crossref. Only topics, DOIs and IDs leave this computer — never your notes, chats or material text.', keywords: 'science openalex arxiv crossref preprints papers articles consent egress privacy research explore' },
+  { id: 'openalex-key', section: 'search', group: 'Scientific sources', label: 'OpenAlex key', hint: 'Optional free key for full text · stored in your secret store', keywords: 'openalex key api token tei full text secret' },
+  { id: 'science-journal', section: 'search', group: 'Scientific sources', label: 'Requests journal', hint: 'What was sent to OpenAlex, arXiv and Crossref — topics, DOIs and IDs only', keywords: 'journal requests egress log history outgoing outbound science openalex arxiv crossref' },
+  { id: 'weekly-check', section: 'search', group: 'Weekly check', label: 'Weekly check', hint: 'Checks scientific sources and your wiki once a week · new versions, retractions, contradictions', keywords: 'weekly check schedule maintenance updates retractions versions contradictions background freshness' },
   // Search (N7): every chat starts from these; a chat changes them from the message field.
-  { id: 'search-beta', section: 'search', group: 'Experimental', label: 'Beta search features', hint: 'When off, these rules are paused for new searches. Your lists are kept.', keywords: 'only only these sites prefer preferred preferred sites beta experimental web search' },
+  { id: 'search-beta', section: 'search', group: 'Experimental', label: 'Beta search features', hint: 'Turn on Only these sites and Preferred sites for all chats. Switching off pauses these rules and keeps your lists.', keywords: 'only only these sites prefer preferred preferred sites beta experimental web search' },
   { id: 'search-never', section: 'search', group: 'Never search', label: 'Blocked sites', hint: 'Always, in every chat. Links from these sites are removed before the agent sees them.', keywords: 'web search block blocked forbid never sites domains internet' },
-  { id: 'search-only', section: 'search', group: 'Search only', label: 'Only these sites', hint: 'Links from other sites are removed. A chat can change this from the message field.', keywords: 'web search allow allowed only list sites domains internet' },
+  { id: 'search-only', section: 'search', group: 'Search only', label: 'Only these sites', hint: 'Set a default list for chats. You can change it for one chat from the message field.', keywords: 'web search allow allowed only list sites domains internet' },
   { id: 'search-prefer', section: 'search', group: 'Prefer', label: 'Preferred sites', hint: 'A hint to the agent, shown on the search card. It may still search elsewhere.', keywords: 'web search prefer preferred favourite favorite sites scholar arxiv internet' },
 ];
 
-const fold = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase();
+const fold = (text: string) => text.normalize('NFKD').replaceAll(/\p{M}/gu, '').toLocaleLowerCase();
 
 /** Rows whose label, hint, group, section or keywords contain every word of the query. */
-export function searchRows(query: string): RowDef[] {
+export function searchRows(query: string): Array<RowDef> {
   const words = fold(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
+  if (words.length === 0) { return []; }
   return ROWS.filter((row) => {
     const hay = fold([row.label, row.hint ?? '', row.group, SECTION_LABEL[row.section], row.keywords ?? ''].join(' '));
     return words.every((w) => hay.includes(w));

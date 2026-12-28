@@ -1,8 +1,7 @@
 """Hermes providers in SKAZ's own Hermes folder (decisions K1, K3; 2026-10-18 Q2/Q3/Q13).
 
-SKAZ never sees a key or a sign-in. Adding a provider (and signing in again) opens Hermes' own
-``hermes auth add <provider> --type oauth|api-key`` in Terminal, with ``HERMES_HOME`` = SKAZ's
-folder: the user types the key or finishes the browser sign-in in Hermes itself. SKAZ then reads
+SKAZ passes shared API keys to Hermes on stdin (see hermes_delivery). Browser sign-ins stay with
+Hermes. Legacy Terminal commands below run with ``HERMES_HOME`` = SKAZ's folder. SKAZ then reads
 what Hermes keeps with ``hermes auth list`` (text: labels, types, ids, priorities and exhaustion
 status — never a secret) and the order Hermes tries providers in with ``hermes config get``.
 Removing a credential and changing its priority carry no secret, so SKAZ runs ``hermes auth
@@ -294,9 +293,10 @@ def add_command(provider: CatalogProvider) -> TerminalCommand:
                                "Choose it in the list; Hermes asks for its settings.", (("model",),),
                                provider.id)
     kind = "oauth" if provider.group == "subscription" else "api-key"
-    what = "Finish signing in in your browser" if kind == "oauth" else "Paste the key when Hermes asks"
+    what = ("Finish signing in in your browser. SKAZ never sees it." if kind == "oauth"
+            else "Paste the key when Hermes asks.")
     return TerminalCommand(f"hermes-provider-add-{provider.id}",
-                           f"SKAZ opened Hermes to add {provider.name}. {what}; SKAZ never sees it.",
+                           f"SKAZ opened Hermes to add {provider.name}. {what}",
                            (("auth", "add", provider.id, "--type", kind),), provider.id,
                            done_note=SIGNED_IN_NOTE if kind == "oauth" else KEY_ADDED_NOTE)
 
@@ -305,7 +305,7 @@ def add_key_command(provider: str, name: str, label: str) -> TerminalCommand:
     """Another named API key for a provider: Hermes asks for the key itself (``--label`` only names it)."""
     return TerminalCommand(f"hermes-provider-key-{provider}",
                            f"SKAZ opened Hermes to add the {name} key “{label}”. Paste the key when Hermes "
-                           "asks; SKAZ never sees it.",
+                           "asks.",
                            (("auth", "add", provider, "--type", "api-key", "--label", label),), provider,
                            done_note=KEY_ADDED_NOTE)
 
@@ -317,16 +317,17 @@ def sign_in_again_command(pool: ProviderPool, credential: Credential) -> Termina
     add: tuple[str, ...] = ("auth", "add", pool.id, "--type", kind, "--priority", place)
     if credential.label:
         add += ("--label", credential.label)
-    return TerminalCommand(f"hermes-provider-signin-{pool.id}",
-                           f"SKAZ opened Hermes to sign in to {pool.name} again. The old sign-in is "
-                           "removed only after the new one works; SKAZ never sees either.",
+    message = (f"SKAZ opened Hermes to sign in to {pool.name} again. The old sign-in is "
+               "removed only after the new one works. SKAZ never sees either." if kind == "oauth"
+               else f"SKAZ opened Hermes to replace the {pool.name} key.")
+    return TerminalCommand(f"hermes-provider-signin-{pool.id}", message,
                            (add, ("auth", "remove", pool.id, credential.id)), pool.id,
                            done_note=SIGNED_IN_NOTE if kind == "oauth" else KEY_ADDED_NOTE)
 
 
 def other_command() -> TerminalCommand:
     return TerminalCommand("hermes-provider-other", "SKAZ opened Hermes' credential manager. Choose "
-                           "“Add a credential” and the provider; SKAZ never sees the key.", (("auth",),))
+                           "“Add a credential” and the provider.", (("auth",),))
 
 
 def order_command() -> TerminalCommand:

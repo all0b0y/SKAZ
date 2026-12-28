@@ -33,7 +33,10 @@ class Case:
 
 
 async def _failed_once(kb_app: Any, kb_client: httpx.AsyncClient, profile: dict[str, Any]) -> Case:
-    """The first ingest fails on Concepts with a model limit; Notes were already answered."""
+    """The first ingest stops on Concepts (sign-in expired); Notes were already answered.
+
+    0.4.0 WR5: a quota no longer ends the job — it pauses the engine's queue and Continue keeps the
+    checkpoint (test_wr5_engine_queue.py). A stop that ends the job is what Retry is for here."""
     await kb_client.post("/kb/library", json={})
     runtime = kb_app.state.runtime
     concept_attempts = 0
@@ -45,7 +48,7 @@ async def _failed_once(kb_app: Any, kb_client: httpx.AsyncClient, profile: dict[
         if title == prompts.CONCEPTS_SCHEMA_TITLE:
             concept_attempts += 1
             if concept_attempts == 1:
-                return [Failed("", "limit", "Authored fixture: this turn reached a model limit.")]
+                return [Failed("", "auth", "Authored fixture: the sign-in expired.")]
             result = CONCEPTS_OK
         elif title == prompts.NOTES_SCHEMA_TITLE:
             result = NOTES_OK
@@ -57,7 +60,10 @@ async def _failed_once(kb_app: Any, kb_client: httpx.AsyncClient, profile: dict[
                         models=[ModelOption("checkpoint-model", "Checkpoint model", ("low", "high"), "low")])
     runtime.kb_ingest.engines = lambda _engine: engine
     runtime.kb_ingest.detector = PatternDetector()
-    saved = await kb_client.put("/kb/settings/wiki", json={"wiki_engine": "codex", **profile})
+    # EX2: these count the Notes/Concepts calls; the topic label call is tested in test_ex2_topics.
+    runtime.kb_ingest.topics = None
+    saved = await kb_client.put("/kb/settings/wiki", json={"wiki_engine": "codex", **profile,
+                                                           "write_notes_automatically": True})
     assert saved.status_code == 200, saved.text
     material_id = add_material(runtime.kb, "Physics", "Checkpoint material", kind="pdf")
     first = (await kb_client.post(f"/kb/materials/{material_id}/ingest")).json()
@@ -81,7 +87,7 @@ async def test_retry_reuses_the_finished_notes_after_the_concept_model_hit_a_lim
     done = await _retry(case, kb_client)
     assert len(case.notes_turns()) == 1  # the ready notes are not generated again on Retry
     assert done["execution"]["usage"]["cache_hits"] == 1
-    assert done["execution"]["usage"]["calls"] == 1
+    assert done["execution"]["usage"]["calls"] == 3  # Concepts, the check of statements, their pages
 
 
 async def test_another_reasoning_level_after_a_stop_keeps_the_finished_notes_and_says_who_wrote_them(

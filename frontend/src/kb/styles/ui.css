@@ -223,23 +223,9 @@ button.kb-chip:active { background: var(--kb-accent-press); }
   font-weight: 600;
 }
 
-/* ---- Banners: the only coloured spot ---- */
-.kb-banner {
-  display: flex;
-  gap: var(--kb-sp-10);
-  align-items: flex-start;
-  padding: var(--kb-sp-10) var(--kb-sp-12);
-  border-radius: var(--kb-r-lg);
-  line-height: 1.45;
-  flex: none;
-}
-.kb-banner__icon { margin-top: 1px; }
-.kb-banner--warning { background: var(--kb-warn-soft); }
-.kb-banner--warning .kb-banner__icon { color: var(--kb-warn); }
-.kb-banner--error { background: var(--kb-danger-soft); }
-.kb-banner--error .kb-banner__icon { color: var(--kb-danger); }
-.kb-banner--progress { background: var(--kb-accent-soft); }
-.kb-banner--progress .kb-banner__icon { color: var(--kb-accent); }
+/* ---- Inline notices ---- */
+.kb-banner { padding: 10px 0; line-height: 1.45; color: var(--kb-muted-strong); }
+.kb-banner__text b { display: block; font-weight: 600; color: var(--kb-text); }
 .kb-banner__body { display: flex; flex-direction: column; gap: var(--kb-sp-8); min-width: 0; flex: 1; }
 .kb-banner__text { overflow-wrap: anywhere; }
 .kb-banner__actions { display: flex; flex-wrap: wrap; gap: var(--kb-sp-6); align-items: center; }
@@ -274,7 +260,7 @@ button.kb-chip:active { background: var(--kb-accent-press); }
 .kb-status { min-width: 0; }
 .kb-status .kb-path { max-width: 340px; font-weight: 500; }
 .kb-status--ok { color: var(--kb-accent); }
-.kb-status--warn, .kb-warn-text { color: var(--kb-warn); font-weight: 600; }
+.kb-status--warn, .kb-warn-text { color: var(--kb-muted-strong); font-weight: 560; }
 .kb-status--err { color: var(--kb-danger); }
 
 /* N9 work indicators: same FxCanvas runtime, no CSS spin or simulated percentage. */
@@ -381,10 +367,6 @@ button.kb-chip:active { background: var(--kb-accent-press); }
   flex-direction: column;
   max-width: calc(100vw - 48px);
   max-height: calc(100vh - 48px);
-  background: var(--kb-pane);
-  border: 1px solid var(--kb-line);
-  border-radius: var(--kb-r-xl);
-  box-shadow: var(--kb-shadow-pop);
   overflow: hidden;
   pointer-events: auto;
 }
@@ -407,17 +389,6 @@ button.kb-chip:active { background: var(--kb-accent-press); }
   letter-spacing: -0.01em;
 }
 
-.kb-popover {
-  position: fixed;
-  z-index: 60;
-  min-width: 180px;
-  max-width: 320px;
-  padding: var(--kb-sp-6);
-  background: var(--kb-pane);
-  border: 1px solid var(--kb-line);
-  border-radius: var(--kb-r-lg);
-  box-shadow: var(--kb-shadow-pop);
-}
 .kb-popover:focus-visible { outline: none; }
 .kb-menu__list { display: flex; flex-direction: column; gap: 1px; }
 .kb-menu__item {

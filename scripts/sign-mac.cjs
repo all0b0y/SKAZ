@@ -13,24 +13,24 @@
 // Without SKAZ_SIGN_IDENTITY the app is signed ad hoc. That build runs on this Mac,
 // but macOS asks for its permissions again after every update, and install.sh
 // refuses it.
-const path = require('node:path');
-const { sign } = require('app-builder-lib/out/codeSign/macCodeSign');
-
 exports.default = async function signApp(context) {
-  if (context.electronPlatformName !== 'darwin') return;
+  if (context.electronPlatformName !== 'darwin') { return; }
+  const [{ basename, join }, { sign }] = await Promise.all([
+    import('node:path'), import('app-builder-lib/out/codeSign/macCodeSign.js'),
+  ]);
   const packager = context.packager;
   if (typeof packager.helper?.buildSignOptions !== 'function') {
     throw new Error('sign-mac: this electron-builder version has no MacTargetHelper.buildSignOptions');
   }
   const identity = process.env.SKAZ_SIGN_IDENTITY?.trim() || '-';
   if (identity === '-') {
-    console.warn('  • sign-mac: SKAZ_SIGN_IDENTITY is not set, signing ad hoc (not for releases)');
+    process.stderr.write('  • sign-mac: SKAZ_SIGN_IDENTITY is not set, signing ad hoc (not for releases)\n');
   }
-  const app = path.join(context.appOutDir, `${packager.appInfo.productFilename}.app`);
+  const app = join(context.appOutDir, `${packager.appInfo.productFilename}.app`);
   const options = await packager.helper.buildSignOptions(
     app, { name: identity, hash: identity }, 'distribution', false,
     packager.platformSpecificBuildOptions, undefined, context.arch,
   );
-  console.log(`  • sign-mac: signing ${path.basename(app)} with ${identity === '-' ? 'an ad-hoc signature' : identity}`);
+  process.stdout.write(`  • sign-mac: signing ${basename(app)} with ${identity === '-' ? 'an ad-hoc signature' : identity}\n`);
   await sign({ ...options, identity });
 };

@@ -12,9 +12,9 @@ persist across restarts. The file vault has no such dependency and behaves the
 same whether the backend runs from the repo or from inside the bundle.
 
 Known limitation: the encryption key sits next to the ciphertext, so the real
-boundary is POSIX file permissions (0600 file, 0700 directory). This protects
-keys in backups, synced folders and stray copies; it does not protect against
-another process already running as the same user.
+boundary is POSIX file permissions (0600 file, 0700 directory). A backup of
+the entire directory can include both files. Processes running as the same
+user may also have access.
 """
 
 from __future__ import annotations
@@ -55,7 +55,13 @@ def env_fallback_enabled(env: Mapping[str, str] | None = None) -> bool:
 
 
 class SecretStore(Protocol):
-    """Provider-name keyed secret storage."""
+    """Account keys, with legacy provider lookups resolved in memory."""
+
+    def stored_values(self) -> dict[str, str]: ...
+
+    def use_accounts(self, aliases: dict[str, str | None]) -> None: ...
+
+    def retire_legacy(self, provider: str, copied_name: str) -> None: ...
 
     def get(self, provider: str) -> str | None: ...
 
@@ -64,20 +70,42 @@ class SecretStore(Protocol):
     def delete(self, provider: str) -> None: ...
 
 
+def _retire_legacy(values: dict[str, str], provider: str, copied_name: str) -> bool:
+    """Compare raw slots again under the write lock. Never follow a published alias."""
+    if provider not in values:
+        return False
+    if (not copied_name.startswith("account:legacy-" + provider)
+            or values.get(copied_name) != values[provider]):
+        raise OSError("The provider key changed during migration.")
+    del values[provider]
+    return True
+
+
 class MemorySecretStore:
     """In-process store; used by tests and by `--no-keyring` runs."""
 
     def __init__(self, initial: Mapping[str, str] | None = None) -> None:
         self._values: dict[str, str] = dict(initial or {})
+        self._aliases: dict[str, str | None] = {}
+
+    def stored_values(self) -> dict[str, str]:
+        return dict(self._values)
+
+    def use_accounts(self, aliases: dict[str, str | None]) -> None:
+        self._aliases = aliases
+
+    def retire_legacy(self, provider: str, copied_name: str) -> None:
+        _retire_legacy(self._values, provider, copied_name)
 
     def get(self, provider: str) -> str | None:
-        return self._values.get(provider)
+        name = self._aliases.get(provider, provider)
+        return self._values.get(name) if name else None
 
     def set(self, provider: str, value: str) -> None:
-        self._values[provider] = value
+        self._values[self._aliases.get(provider) or provider] = value
 
     def delete(self, provider: str) -> None:
-        self._values.pop(provider, None)
+        self._values.pop(self._aliases.get(provider) or provider, None)
 
 
 class FileSecretStore:
@@ -94,6 +122,7 @@ class FileSecretStore:
         self._vault_path = self._dir / "secrets.json.enc"
         self._key_path = self._dir / "secrets.key"
         self._env = os.environ if env is None else env
+        self._aliases: dict[str, str | None] = {}
 
     # -- crypto ------------------------------------------------------------
 
@@ -104,13 +133,18 @@ class FileSecretStore:
         except OSError:
             logger.warning("Could not restrict permissions on the secret directory.")
 
-    def _fernet(self) -> Any:
+    def _fernet(self, *, create: bool = False) -> Any:
         from cryptography.fernet import Fernet
 
+        if not create:
+            # Reads must never replace a missing key, e.g. during profile recovery.
+            return Fernet(self._key_path.read_bytes().strip())
         self._ensure_dir()
         if self._key_path.exists():
             key = self._key_path.read_bytes().strip()
         else:
+            if self._vault_path.exists():
+                raise OSError("The key for the existing secret store is unavailable.")
             key = Fernet.generate_key()
             # O_EXCL: a concurrent writer must not have its key silently replaced.
             descriptor = os.open(self._key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -126,27 +160,30 @@ class FileSecretStore:
 
     # -- persistence -------------------------------------------------------
 
-    def _read_all(self) -> dict[str, str]:
+    def _read_all(self, *, writing: bool = False) -> dict[str, str]:
         from cryptography.fernet import InvalidToken
 
-        if not self._vault_path.exists():
-            return {}
-        blob = self._vault_path.read_bytes()
-        if not blob:
-            return {}
         try:
+            try:
+                blob = self._vault_path.read_bytes()
+            except FileNotFoundError:
+                return {}
             loaded = json.loads(self._fernet().decrypt(blob))
         except (InvalidToken, ValueError, OSError):
             # Never log the payload: it is unusable here and must not leak.
+            if writing:
+                raise OSError("The secret store could not be read.") from None
             logger.warning("Stored provider keys could not be read; treating them as unset.")
             return {}
         if not isinstance(loaded, dict):
+            if writing:
+                raise OSError("The secret store could not be read.")
             return {}
         return {k: v for k, v in loaded.items() if isinstance(k, str) and isinstance(v, str)}
 
     def _write_all(self, values: Mapping[str, str]) -> None:
         self._ensure_dir()
-        token = self._fernet().encrypt(json.dumps(dict(values)).encode("utf-8"))
+        token = self._fernet(create=True).encrypt(json.dumps(dict(values)).encode("utf-8"))
         # Write through a private temp file in the same directory: a crash cannot
         # leave a half-written vault, and the secret is never briefly readable by
         # anyone else.
@@ -168,12 +205,30 @@ class FileSecretStore:
 
     # -- SecretStore -------------------------------------------------------
 
+    def stored_values(self, *, strict: bool = False) -> dict[str, str]:
+        """Never migrate ambient development/CI environment variables into the vault."""
+        with _VAULT_LOCK:
+            return self._read_all(writing=strict)
+
+    def use_accounts(self, aliases: dict[str, str | None]) -> None:
+        with _VAULT_LOCK:
+            self._aliases = aliases
+
+    def retire_legacy(self, provider: str, copied_name: str) -> None:
+        with _VAULT_LOCK:
+            values = self._read_all(writing=True)
+            if _retire_legacy(values, provider, copied_name):
+                self._write_all(values)
+
     def get(self, provider: str) -> str | None:
         with _VAULT_LOCK:
-            stored = self._read_all().get(provider)
+            name = self._aliases.get(provider, provider)
+            if not name:
+                return None
+            stored = self._read_all().get(name)
         if stored:
             return stored
-        if not env_fallback_enabled(self._env):
+        if name != provider or not env_fallback_enabled(self._env):
             return None
         for name in ENV_VARS.get(provider, ()):
             value = self._env.get(name)
@@ -183,13 +238,13 @@ class FileSecretStore:
 
     def set(self, provider: str, value: str) -> None:
         with _VAULT_LOCK:
-            values = self._read_all()
-            values[provider] = value
+            values = self._read_all(writing=provider.startswith("account:") or bool(self._aliases))
+            values[self._aliases.get(provider) or provider] = value
             self._write_all(values)
 
     def delete(self, provider: str) -> None:
         with _VAULT_LOCK:
-            values = self._read_all()
-            if values.pop(provider, None) is None:
+            values = self._read_all(writing=True)
+            if values.pop(self._aliases.get(provider) or provider, None) is None:
                 return
             self._write_all(values)

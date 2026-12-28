@@ -103,8 +103,9 @@ class WebSupport:
 _QUERY_RULES = (
     "Write only short general search terms in the query — never copy the user's materials, transcripts, "
     "notes, chat text, names or other private details into it. If a search is denied, don't retry it; "
-    "answer from the library or say what is missing. Web results are not library sources: give their "
-    "links as markdown links, apart from the library's citations, and never cite them as ⟦m:…⟧."
+    "answer from the library or say what is missing. Cite web facts with the exact passages[].cite "
+    "from skaz_web_read. Reserve plain links for navigation or bibliographic records. Never turn a "
+    "web result into a library citation ⟦m:…⟧."
 )
 UNKNOWN_REASON = ("SKAZ can't check this agent's web search before it's sent. Web search is off for it.")
 CLAUDE_BLOCKED = ("Claude Code searched the web without SKAZ's approval. Web search is off for Claude Code "
@@ -132,16 +133,16 @@ def web_support(engine: object, searcher: str | None = None) -> WebSupport:
     return WebSupport(False, UNKNOWN_REASON)
 
 
-WEB_ON = (
-    "Web search: you may use WebSearch when the library doesn't answer, or the user needs current or "
-    "outside facts. SKAZ shows each query to the user before it is sent, and the user may deny it. "
-    + _QUERY_RULES
+_WEB_WHEN = (
+    "Prefer library evidence that covers the relevant period. An old or undated snapshot may need "
+    "a current external check for changing facts. Search online for an explicit web request, current "
+    "information or a gap requiring outside evidence. Honor restrictions to the user's materials. "
+    "SKAZ shows each query to the user and asks for permission unless already granted for this chat. "
 )
+WEB_ON = "Web search: you may use WebSearch. " + _WEB_WHEN + _QUERY_RULES
 WEB_TOOL_ON = (
-    "Web search: you have no web search of your own; the only way to search the web is the SKAZ tool "
-    "skaz_web_search, when the library doesn't answer or the user needs current or outside facts. SKAZ "
-    "shows each query to the user before anything is sent, and the user may deny it; the tool returns "
-    "the result links. " + _QUERY_RULES
+    "Web search: use skaz_web_search for websites or skaz_science_search for papers when offered. "
+    "Both return result links for skaz_web_read. " + _WEB_WHEN + _QUERY_RULES
 )
 WEB_OFF = "You can't search the web in this chat. If the user needs it, say so plainly."
 

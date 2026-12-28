@@ -5,6 +5,7 @@ hashed every indexed page each time to see whether the wiki changed.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -26,20 +27,24 @@ def test_the_signature_hashes_the_pages_only_after_the_index_changed(ready: Know
         _page(ready, index)
     graph = GraphIndex(ready.db)
     reads: list[str] = []
-    with ready.db.read() as connection:
-        connection.set_trace_callback(
-            lambda sql: reads.append(sql) if "file_sha256 FROM pages" in sql else None)
-    try:
-        first = graph.signature()
-        for _ in range(5):  # five idle ticks
-            assert graph.signature() == first
-        assert len(reads) == 1
-        _page(ready, 3)
-        changed = graph.signature()
-        assert changed != first and len(reads) == 2
-    finally:
+    page_query = re.compile(r"\bFROM\s+pages\b", re.IGNORECASE)
+
+    def signature() -> str:
+        # Count reads performed by the signature, independent of its column list and page writes.
         with ready.db.read() as connection:
-            connection.set_trace_callback(None)
+            connection.set_trace_callback(lambda sql: reads.append(sql) if page_query.search(sql) else None)
+            try:
+                return graph.signature()
+            finally:
+                connection.set_trace_callback(None)
+
+    first = signature()
+    for _ in range(5):  # five idle ticks
+        assert signature() == first
+    assert len(reads) == 1
+    _page(ready, 3)
+    changed = signature()
+    assert changed != first and len(reads) == 2
 
 
 def test_opening_a_page_reindexes_it_only_after_its_file_changed(ready: KnowledgeService,

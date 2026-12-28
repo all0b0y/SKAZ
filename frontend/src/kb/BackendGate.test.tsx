@@ -16,19 +16,22 @@ async function renderGate(options: { initial?: BackendStatus; restart?: boolean;
   localStorage.setItem(PREFS_KEY, JSON.stringify({ onboardingDone: true }));
   const fake = createFakeBridge();
   let listener: ((s: BackendStatus) => void) | null = null;
-  let answer: (s: BackendStatus) => void = () => undefined;
-  const first = new Promise<BackendStatus>((resolve) => { answer = resolve; });
+  let resolveStatus: (status: BackendStatus) => void;
+  const first = new Promise<BackendStatus>((resolve) => { resolveStatus = resolve; });
+  const answer = (status: BackendStatus) => resolveStatus(status);
   const restartBackend = vi.fn(async () => true);
   const openLogsFolder = vi.fn(async () => true);
   Object.assign(fake.bridge, {
     getBackendStatus: vi.fn(() => first),
     onBackendStatus: (fn: (s: BackendStatus) => void) => { listener = fn; return () => { listener = null; }; },
-    ...(options.restart === false ? {} : { restartBackend }),
-    ...(options.logs === false ? {} : { openLogsFolder }),
   });
+  if (options.restart !== false) { Object.assign(fake.bridge, { restartBackend }); }
+  if (options.logs !== false) { Object.assign(fake.bridge, { openLogsFolder }); }
   const services = createServices(fake.bridge, localStorage, { capture: null });
   const view = render(<KbApp services={services} />);
-  if (options.initial) await act(async () => { answer(options.initial!); await first; });
+  if (options.initial) {
+    await act(async () => { answer(options.initial!); await first; });
+  }
   const emit = (s: BackendStatus) => act(() => listener?.(s));
   return { ...view, emit, answer, restartBackend, openLogsFolder };
 }

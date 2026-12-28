@@ -1,0 +1,102 @@
+/* Chat tabs and empty-tab state (0.4.1 B2), using only tokens.css variables. */
+.kb-head__title > .kb-chattabs__dot { display: inline-block; margin-inline-end: var(--kb-sp-6); vertical-align: middle; }
+
+.kb-chattabs {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: var(--kb-sp-4);
+}
+.kb-chattabs__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--kb-r-pill);
+  flex: none;
+}
+
+.kb-chattabs__dot--working {
+  background: var(--kb-fx-accent);
+}
+
+.kb-chattabs__dot--waiting {
+  background: var(--kb-warn);
+}
+
+.kb-chattabs__dot--unread {
+  background: var(--kb-accent);
+}
+
+.kb-chattabs__empty {
+  align-self: center;
+  padding-left: var(--kb-sp-8);
+  color: var(--kb-muted);
+  font-size: var(--t-sm);
+  white-space: nowrap;
+}
+
+.kb-chattabs__overflow {
+  display: flex;
+  align-items: center;
+  gap: var(--kb-sp-2);
+  flex: none;
+}
+
+.kb-chattabs__count {
+  font-size: var(--t-badge);
+  font-variant-numeric: tabular-nums;
+  color: var(--kb-muted-strong);
+}
+
+.kb-chattabs__menu-btn {
+  width: auto;
+  min-width: 24px;
+  padding: 0 var(--kb-sp-4);
+  gap: var(--kb-sp-2);
+}
+
+.kb-chat__workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.kb-chat__workspace[hidden] {
+  display: none;
+}
+
+/* Empty workspace after closing the last open chat */
+.kb-chattabs-empty {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: var(--kb-sp-28);
+  text-align: center;
+}
+
+.kb-chattabs-empty__title {
+  font-size: var(--t-lg);
+  font-weight: 600;
+  margin: 0 0 var(--kb-sp-8);
+  color: var(--kb-text);
+}
+
+.kb-chattabs-empty__text {
+  max-width: 34ch;
+  margin: 0 0 var(--kb-sp-16);
+  color: var(--kb-muted);
+  font-size: var(--t-sm);
+  line-height: var(--kb-lh-read);
+}
+
+.kb-chattabs-empty__actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--kb-sp-8);
+}

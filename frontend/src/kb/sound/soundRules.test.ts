@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { answerDone, answerRunning, finished, materialDone, materialRunning, shouldPlay, type Tracked } from './soundRules';
+import { answerDone, answerRunning, finished, materialDone, materialRunning, shouldPlay } from './soundRules';
+import type { Tracked } from './soundRules';
 
 const ctx = { enabled: true, focused: true, tookMs: 0, capturingSystemAudio: false };
 

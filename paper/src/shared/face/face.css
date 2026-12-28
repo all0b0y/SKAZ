@@ -1,0 +1,12 @@
+.fc { display: inline-block; flex: none; line-height: 0; }
+.fc svg { display: block; overflow: visible; }
+.fc-shade { fill: var(--kb-text); opacity: .07; }
+/* As wide as the other icons of the panel, so the names stay in one line. */
+.sb-row > .fc { margin: -4px; }
+.kb-rail__item > .fc { margin: -4px; }
+.kb-rail__label .fc { margin: -2px; }
+.sb-find__f > .fc { margin: -2px; }
+/* A small character in a row opens its own look. */
+.fc-own { position: relative; }
+.fc-spot { position: absolute; top: 50%; left: 4px; width: 32px; height: 32px; margin-top: -16px; padding: 0; border-radius: calc(11px * var(--sqk)); corner-shape: squircle; cursor: pointer; }
+.fc-spot:hover { background: color-mix(in oklab, var(--kb-text) 9%, transparent); }

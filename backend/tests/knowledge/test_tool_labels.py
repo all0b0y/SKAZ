@@ -46,6 +46,17 @@ async def test_every_registered_tool_has_a_readable_action(env: Env) -> None:
         assert part.label != "Use Tool", name  # registry additions need an explicit, meaningful action
 
 
+async def test_search_activity_labels_use_tool_specific_inputs_and_respect_source_scope(env: Env) -> None:
+    kb = env.chats.kb
+    resolver = Resolver(kb, MaterialReader(kb))
+    assert resolver.tool("skaz_grep", {"pattern": "heat"}).label == "Searched for text “heat”"
+    assert resolver.tool("skaz_search", {"query": "energy"}).label == "Searched “energy”"
+    page = {"page_id": env.library.concept}
+    assert resolver.tool("skaz_neighbors", page).label == "Explored pages linked to Энтропия"
+    restricted = Resolver(kb, MaterialReader(kb), library_allows=lambda _: False)
+    assert restricted.tool("skaz_neighbors", page).label == "Explore Linked Pages"
+
+
 @pytest.mark.parametrize("name", ["skaz_web_read", "mcp__skaz__skaz_web_read"])
 async def test_old_generic_labels_are_projected_readably_without_rewriting_history(
         env: Env, name: str) -> None:

@@ -7,8 +7,17 @@ titles, times and availability are looked up again whenever the message is shown
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Literal
+
+QuoteStatus = Literal["matched", "short", "mismatch", "missing", "unavailable", "out_of_focus"]
+
+
+def saved_quote_status(value: object) -> QuoteStatus | None:
+    if value in ("matched", "short", "mismatch", "missing", "unavailable", "out_of_focus"):
+        return value
+    return None
+
 
 BlockState = Literal["drawing", "ready", "broken"]
 #: The raw data kept with a broken block (shown under "Show the data", sent with "Ask the agent to fix").
@@ -25,6 +34,7 @@ class MaterialSource:
     seg: int
     #: Verbatim words of the fragment (checked), ``None`` = the whole fragment.
     quote: str | None = None
+    quote_status: QuoteStatus | None = None
 
 
 @dataclass(frozen=True)
@@ -37,11 +47,28 @@ class PageSource:
 
 
 @dataclass(frozen=True)
+class WebCitePart:
+    """A verified passage shared between inline references and structured answer items."""
+
+    id: str
+    title: str
+    url: str
+    text: str
+    fetched_at: str
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> WebCitePart:
+        return cls(str(data["id"]), str(data["title"]), str(data["url"]), str(data["text"]),
+                   str(data["fetched_at"]))
+
+
+@dataclass(frozen=True)
 class WebSource:
     """A result link of a web search made in this chat (only those can be cited)."""
 
     url: str
     title: str
+    passage: WebCitePart | None = None
 
 
 BlockSource = MaterialSource | PageSource | WebSource
@@ -72,24 +99,28 @@ class BlockPart:
 
 def source_to_json(source: BlockSource) -> dict[str, Any]:
     if isinstance(source, MaterialSource):
-        return {"type": "cite", "material_id": source.material_id, "seg": source.seg, "quote": source.quote}
+        return {"type": "cite", "material_id": source.material_id, "seg": source.seg, "quote": source.quote,
+                **({"quote_status": source.quote_status} if source.quote_status else {})}
     if isinstance(source, PageSource):
         return {"type": "page", "page_id": source.page_id, "block_id": source.block_id, "title": source.title,
                 "kind": source.kind}
-    return {"type": "web", "url": source.url, "title": source.title}
+    return {"type": "web", "url": source.url, "title": source.title,
+            **({"passage": asdict(source.passage)} if source.passage else {})}
 
 
 def source_from_json(data: Mapping[str, Any]) -> BlockSource | None:
     kind = data.get("type")
     if kind == "cite":
         quote = data.get("quote")
-        return MaterialSource(str(data["material_id"]), int(data["seg"]), _optional(quote))
+        return MaterialSource(str(data["material_id"]), int(data["seg"]), _optional(quote),
+                              saved_quote_status(data.get("quote_status")))
     if kind == "page":
         block_id = data.get("block_id")
         return PageSource(str(data["page_id"]), None if block_id is None else str(block_id),
                           str(data.get("title", "")), str(data.get("kind", "concept")))
     if kind == "web":
-        return WebSource(str(data["url"]), str(data.get("title", "")))
+        return WebSource(str(data["url"]), str(data.get("title", "")),
+                         WebCitePart.from_json(data["passage"]) if data.get("passage") else None)
     return None
 
 

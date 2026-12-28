@@ -80,7 +80,7 @@ def _send(child: _Child, sig: int) -> None:
         deliver(sig)
         return
     pid = child.process.pid
-    if child.group:
+    if child.group and hasattr(os, "killpg"):
         try:
             os.killpg(pid, sig)
             return

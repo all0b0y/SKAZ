@@ -1,0 +1,11 @@
+.kb-reader-note { padding: var(--kb-sp-16); overflow: auto; }
+.kb-reader-note, .kb-reader-note label { display: grid; gap: var(--kb-sp-8); min-width: 0; }
+.kb-reader-note input, .kb-reader-note textarea {
+  padding: var(--kb-sp-10);
+  background: var(--kb-bg);
+  border: 1px solid var(--kb-line);
+  border-radius: var(--kb-r-sm);
+  line-height: 1.55;
+  resize: vertical;
+}
+.kb-reader-note footer { display: flex; justify-content: end; gap: var(--kb-sp-8); }

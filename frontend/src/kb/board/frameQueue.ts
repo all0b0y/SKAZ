@@ -18,19 +18,22 @@ interface QueueState {
  * How many frames of `order` may have an address: AT_ONCE, one more per stall, and one more per
  * frame that is ready among those already let in (counted until nothing changes).
  */
-export function allowedCount(order: readonly string[], ready: ReadonlySet<string>, stalls: number): number {
+export function allowedCount(order: ReadonlyArray<string>, ready: ReadonlySet<string>, stalls: number): number {
   let n = Math.min(order.length, AT_ONCE + stalls);
   for (;;) {
     let r = 0;
-    for (let i = 0; i < n; i++) if (ready.has(order[i]!)) r++;
+    for (let i = 0; i < n; i++) {
+      const hash = order[i];
+      if (hash !== undefined && ready.has(hash)) { r++; }
+    }
     const next = Math.min(order.length, AT_ONCE + stalls + r);
-    if (next <= n) return n;
+    if (next <= n) { return n; }
     n = next;
   }
 }
 
 /** The state for a new order: only frames that stay loaded through the change keep their ready. */
-function startOver(order: readonly string[], reset: string, ready: ReadonlySet<string>): QueueState {
+function startOver(order: ReadonlyArray<string>, reset: string, ready: ReadonlySet<string>): QueueState {
   const n = allowedCount(order, ready, 0);
   return { reset, ready: new Set(order.slice(0, n).filter((h) => ready.has(h))), stalls: 0 };
 }
@@ -43,7 +46,7 @@ function startOver(order: readonly string[], reset: string, ready: ReadonlySet<s
  * once and only from a frame that is loaded now, so readies of an earlier canvas never open frames
  * of this one; the stall timer runs only while frames still wait. Dev-only (kb/board).
  */
-export function useFrameQueue(order: readonly string[]): (hash: string) => boolean {
+export function useFrameQueue(order: ReadonlyArray<string>): (hash: string) => boolean {
   const reset = order.join('\n');
   const [state, setState] = useState<QueueState>(() => ({ reset, ready: new Set(), stalls: 0 }));
   // React's «adjust state while rendering»: this render already uses the new order's queue.
@@ -56,14 +59,15 @@ export function useFrameQueue(order: readonly string[]): (hash: string) => boole
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
-      const d = event.data as { kbBoard?: string; hash?: unknown };
-      if (d?.kbBoard !== 'ready' || typeof d.hash !== 'string') return;
+      if (event.origin !== window.location.origin) { return; }
+      const d: unknown = event.data;
+      if (!d || typeof d !== 'object' || !('kbBoard' in d) || d.kbBoard !== 'ready'
+        || !('hash' in d) || typeof d.hash !== 'string') { return; }
       const hash = d.hash;
       setState((now) => {
-        if (now.reset !== reset || now.ready.has(hash)) return now;
+        if (now.reset !== reset || now.ready.has(hash)) { return now; }
         const at = order.indexOf(hash);
-        if (at < 0 || at >= allowedCount(order, now.ready, now.stalls)) return now;
+        if (at < 0 || at >= allowedCount(order, now.ready, now.stalls)) { return now; }
         return { ...now, ready: new Set(now.ready).add(hash) };
       });
     };
@@ -73,7 +77,7 @@ export function useFrameQueue(order: readonly string[]): (hash: string) => boole
 
   // One timer at a time, re-armed by every step of the queue, none once every frame may load.
   useEffect(() => {
-    if (allowed >= order.length) return undefined;
+    if (allowed >= order.length) { return undefined; }
     const timer = window.setTimeout(() => {
       setState((now) => (now.reset === reset ? { ...now, stalls: now.stalls + 1 } : now));
     }, STALL_MS);

@@ -20,12 +20,54 @@ const openFeed = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('Notification feed', () => {
-  it('the bell counts unread; opening the feed reads it', async () => {
+  it('[feature:notifications.rules] persists just the changed event and keeps decisions visible', async () => {
+    const user = userEvent.setup();
+    const { fake } = renderKb({ world: chatWorld() });
+    const feed = await openFeed(user);
+    const toggle = await screen.findByRole('switch', { name: 'New connections' });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/settings/notifications',
+      body: { kind: 'connections', on: true } }));
+    await user.click(screen.getByRole('switch', { name: 'Decisions' }));
+    expect(within(feed).getByText('Sources disagree in “Entropy”')).toBeVisible();
+  });
+  it('[feature:notifications.feed] expands a decision, plays its source and preserves unchecked words', async () => {
+    const user = userEvent.setup();
+    const world = chatWorld();
+    world.playback = { m1: { kind: 'file', file_state: 'found', url: 'skaz-media://local/m1', path: '/Lecture.mp3',
+      stills: 'not_allowed', duration_ms: 3_000_000, chapters: [] } };
+    const { fake } = renderKb({ world });
+    const feed = within(await openFeed(user));
+    expect(feed.getByRole('heading', { name: 'Needs you' })).toBeVisible();
+    await user.click(feed.getByRole('button', { name: '2 doubtful corrections' }));
+    const review = within(await feed.findByRole('group', { name: 'Corrections' }));
+    await user.click(review.getByRole('checkbox', { name: /Boltzmann-Adar/ }));
+    expect(fake.calls.some((r) => r.path.endsWith('/playback'))).toBe(false);
+    await user.click(review.getByRole('button', { name: 'Play at 43:20' }));
+    expect(await review.findByLabelText('Listen in context')).toHaveAttribute('src', 'skaz-media://local/m1');
+    await user.click(review.getByRole('button', { name: 'Accept 1' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+      path: '/kb/notifications/n2/resolve', body: { action: 'accept_all', text: null },
+    })));
+    expect(fake.calls).toContainEqual(expect.objectContaining({ path: '/kb/corrections/k1/keep', method: 'POST' }));
+    expect(fake.world.corrections.find((c) => c.id === 'k1')?.state).toBe('kept');
+    expect(fake.world.corrections.find((c) => c.id === 'k2')?.state).toBe('applied');
+  });
+
+  it('the log reads updates and only Mark all read clears pending decisions from the bell', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const bell = await screen.findByRole('button', { name: 'Notifications, 5 unread' });
     expect(bell).toHaveTextContent('5');
     await openFeed(user);
+    // r052 keeps the unread count for 2400 ms, then fades the dots for 900 ms.
+    const markAll = await screen.findByRole('button', { name: 'Mark all read' });
+    expect(markAll).toBeEnabled();
+    await waitFor(() => expect(bell).toHaveAccessibleName('Notifications, 4 unread'), { timeout: 4300 });
+    expect(fake.calls.some(c => c.path === '/kb/notifications/read')).toBe(false);
+    await user.click(markAll);
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/notifications/read', body: { up_to_seq: 7 } })));
     await waitFor(() => expect(screen.getByRole('button', { name: /^Notifications/ })).toHaveAccessibleName('Notifications'));
   });
@@ -38,18 +80,19 @@ describe('Notification feed', () => {
     expect(await within(feed).findByRole('region', { name: 'Today' })).toBeInTheDocument();
     expect(within(feed).getByRole('region', { name: 'Yesterday' })).toHaveTextContent('Textbook added to the wiki');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await user.click(within(feed).getByRole('radio', { name: 'Decide, 4' }));
+    await user.click(within(feed).getByRole('tab', { name: 'Decisions 4' }));
     await waitFor(() => expect(within(feed).queryByText('Notes ready')).not.toBeInTheDocument());
     expect(within(feed).getByText('Sources disagree in “Entropy”')).toBeInTheDocument();
   });
 
-  it('dismiss removes an item; a quick action decides in place', async () => {
+  it('[feature:notifications.feed] dismiss removes an item; a quick action decides in place', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const feed = await openFeed(user);
     await user.click(await within(feed).findByRole('button', { name: 'Dismiss “Notes ready”' }));
     await waitFor(() => expect(within(feed).queryByText('Notes ready')).not.toBeInTheDocument());
-    const row = within(feed).getByText('Couldn’t open a link').closest('li') as HTMLElement;
+    const row = within(feed).getByText('Couldn’t open a link').closest('li');
+    if (!row) { throw new Error('Notification list item missing'); }
     await user.click(within(row).getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ path: '/kb/notifications/n3/resolve', body: { action: 'retry', text: null } })));
     await waitFor(() => expect(within(row).getByText('Retry')).toBeInTheDocument());

@@ -30,7 +30,7 @@ export class SampleTimeline {
     return Math.round((this.acceptedSamples / this.sampleRate) * 1000);
   }
 
-  rangeFor(sampleCount: number): { startMs: number; endMs: number } {
+  rangeFor(sampleCount: number) {
     if (!Number.isInteger(sampleCount) || sampleCount < 0) {
       throw new Error('sampleCount must be a non-negative integer');
     }
@@ -62,21 +62,27 @@ export class RecordingClock {
   }
 
   start(): void {
-    if (this._state !== 'idle') return;
+    if (this._state !== 'idle') {
+      return;
+    }
     this.accumulatedMs = 0;
     this.segmentStart = this.now();
     this._state = 'recording';
   }
 
   pause(): void {
-    if (this._state !== 'recording') return;
+    if (this._state !== 'recording') {
+      return;
+    }
     this.accumulatedMs += this.now() - (this.segmentStart ?? this.now());
     this.segmentStart = null;
     this._state = 'paused';
   }
 
   resume(): void {
-    if (this._state !== 'paused') return;
+    if (this._state !== 'paused') {
+      return;
+    }
     this.segmentStart = this.now();
     this._state = 'recording';
   }

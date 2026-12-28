@@ -7,15 +7,16 @@ import { springEasing } from './ActiveTab';
 
 /* GlideSelect (stage 6, B1): one highlight glides between menu rows under the pointer and the arrow keys. */
 
-interface FakeAnimation { el: HTMLElement; frames: Keyframe[]; opts: KeyframeAnimationOptions; cancel: () => void }
+interface FakeAnimation { el: HTMLElement; frames: Array<Keyframe>; opts: KeyframeAnimationOptions; cancel: () => void }
 
 function stubAnimate() {
-  const played: FakeAnimation[] = [];
-  (HTMLElement.prototype as unknown as { animate?: unknown }).animate = function animate(this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+  const played: Array<FakeAnimation> = [];
+  function animate(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
     const a: FakeAnimation = { el: this, frames, opts, cancel: vi.fn() };
     played.push(a);
     return a;
-  };
+  }
+  Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, writable: true, value: animate });
   return played;
 }
 
@@ -28,13 +29,13 @@ beforeEach(() => {
     const i = LABELS.indexOf(this.textContent ?? '');
     const top = i >= 0 ? i * ROW_H : 0;
     const height = i >= 0 ? ROW_H : 0;
-    return { left: 0, right: 200, top, bottom: top + height, width: 200, height, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    return { left: 0, right: 200, top, bottom: top + height, width: 200, height, x: 0, y: top, toJSON: () => ({}) };
   });
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
-  delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate;
+  Reflect.deleteProperty(HTMLElement.prototype, 'animate');
   delete document.documentElement.dataset.motion;
 });
 
@@ -63,7 +64,130 @@ async function openMenu() {
   return { menu, glide, row };
 }
 
-const glideAnims = (played: FakeAnimation[]) => played.filter((a) => a.el.classList.contains('kb-glide'));
+const glideAnims = (played: Array<FakeAnimation>) => played.filter((a) => a.el.classList.contains('kb-glide'));
+
+const byDomOrder = () => vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+  const rows = this.classList.contains('kb-menu__item') && this.parentElement
+    ? Array.from(this.parentElement.querySelectorAll('.kb-menu__item')) : [];
+  const i = rows.indexOf(this);
+  const top = i >= 0 ? i * ROW_H : 0;
+  const height = i >= 0 ? ROW_H : 0;
+  return { left: 0, right: 200, top, bottom: top + height, width: 200, height, x: 0, y: top, toJSON: () => ({}) };
+});
+
+function Rows({ rows }: { rows: Array<string> }) {
+  return (
+    <div className="kb-menu__list">
+      {rows.map((r) => <button key={r} type="button" role="menuitem" tabIndex={-1} className="kb-menu__item">{r}</button>)}
+    </div>
+  );
+}
+
+function Inner({ next }: { next: Array<string> }) {
+  const [mine, setMine] = useState(['Rename', 'Move', 'Delete']);
+  return <><Rows rows={mine} /><button type="button" onClick={() => setMine(next)}>change</button></>;
+}
+
+function Live({ own, next }: { own: boolean; next: Array<string> }) {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const [rows, setRows] = useState(['Rename', 'Move', 'Delete']);
+  return (
+    <>
+      <button ref={ref} type="button">Anchor</button>
+      {!own && <button type="button" onClick={() => setRows(next)}>change</button>}
+      <Popover open onClose={() => undefined} anchorRef={ref} label="Live" role="menu" autoFocus={false}>
+        {own ? <Inner next={next} /> : <Rows rows={rows} />}
+      </Popover>
+    </>
+  );
+}
+
+const settle = () => act(async () => { await new Promise((r) => { setTimeout(r, 20); }); });
+
+function Flip() {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const [off, setOff] = useState(false);
+  return (
+    <>
+      <button ref={ref} type="button" onClick={() => setOff(true)}>disable</button>
+      <Popover open onClose={() => undefined} anchorRef={ref} label="Flip" role="menu" autoFocus={false}>
+        <div className="kb-menu__list">
+          <button type="button" role="menuitem" tabIndex={-1} className="kb-menu__item">Rename</button>
+          <button type="button" role="menuitem" tabIndex={-1} aria-disabled={off || undefined} className="kb-menu__item">Move</button>
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+function Spied({ picks }: { picks: Record<string, () => void> }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement | null>(null);
+  return (
+    <>
+      <button ref={ref} type="button" onClick={() => setOpen(true)}>Actions</button>
+      <Menu open={open} onClose={() => setOpen(false)} anchorRef={ref} label="Folder"
+        items={[
+          { id: 'r', label: 'Rename', onSelect: picks.Rename! },
+          { id: 'm', label: 'Move', onSelect: picks.Move! },
+          { id: 'd', label: 'Delete', disabled: true, onSelect: picks.Delete! },
+        ]} />
+    </>
+  );
+}
+
+async function openByKeyboard() {
+  const picks = { Rename: vi.fn(), Move: vi.fn(), Delete: vi.fn() };
+  const user = userEvent.setup();
+  render(<Spied picks={picks} />);
+  screen.getByRole('button', { name: 'Actions' }).focus();
+  await user.keyboard('{Enter}');
+  const menu = await screen.findByRole('menu', { name: 'Folder' });
+  const row = (name: string) => within(menu).getByRole('menuitem', { name });
+  await waitFor(() => expect(row('Rename')).toHaveFocus());
+  return { user, picks, menu, row, glide: menu.querySelector<HTMLElement>('.kb-glide')! };
+}
+
+function Search() {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  return (
+    <>
+      <button ref={ref} type="button">Anchor</button>
+      <Popover open onClose={() => undefined} anchorRef={ref} label="Models" role="menu">
+        <input type="search" aria-label="Search models" />
+        <div className="kb-menu__list">
+          <button type="button" role="menuitem" tabIndex={-1} className="kb-menu__item">Rename</button>
+          <button type="button" role="menuitem" tabIndex={-1} className="kb-menu__item">Move</button>
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+function Drop() {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const [rows, setRows] = useState(['Rename', 'Move']);
+  return (
+    <>
+      <button ref={ref} type="button" onClick={() => setRows(['Rename'])}>drop</button>
+      <Popover open onClose={() => undefined} anchorRef={ref} label="Drop" role="menu" autoFocus={false}>
+        <div className="kb-menu__list">
+          {rows.map((r) => <button key={r} type="button" role="menuitem" tabIndex={-1} className="kb-menu__item">{r}</button>)}
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+function Dialog() {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  return (
+    <>
+      <button ref={ref} type="button">Anchor</button>
+      <Popover open onClose={() => undefined} anchorRef={ref} label="Info"><p>Text</p></Popover>
+    </>
+  );
+}
 
 describe('GlideSelect (B1)', () => {
   it('a menu has one decorative highlight that sits on the hovered row and fades in from nowhere', async () => {
@@ -150,42 +274,9 @@ describe('GlideSelect (B1)', () => {
 
   describe('rows that change while the menu is open (FIX2 C-M1)', () => {
     /* Rows sit where they are in the DOM: a removed row moves the ones after it up. */
-    const byDomOrder = () => vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      const rows = this.classList.contains('kb-menu__item') && this.parentElement
-        ? Array.from(this.parentElement.querySelectorAll('.kb-menu__item')) : [];
-      const i = rows.indexOf(this);
-      const top = i >= 0 ? i * ROW_H : 0;
-      const height = i >= 0 ? ROW_H : 0;
-      return { left: 0, right: 200, top, bottom: top + height, width: 200, height, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
-    });
 
-    function Rows({ rows }: { rows: string[] }) {
-      return (
-        <div className="kb-menu__list">
-          {rows.map((r) => <button key={r} type="button" role="menuitem" tabIndex={-1} className="kb-menu__item">{r}</button>)}
-        </div>
-      );
-    }
-    function Inner({ next }: { next: string[] }) {
-      const [mine, setMine] = useState(['Rename', 'Move', 'Delete']);
-      return <><Rows rows={mine} /><button type="button" onClick={() => setMine(next)}>change</button></>;
-    }
     /** `own`: the rows' state lives under Popover (Popover itself does not re-render), as a picker's
      *  inner component; otherwise in Popover's parent (the model-picker search re-renders Popover). */
-    function Live({ own, next }: { own: boolean; next: string[] }) {
-      const ref = useRef<HTMLButtonElement | null>(null);
-      const [rows, setRows] = useState(['Rename', 'Move', 'Delete']);
-      return (
-        <>
-          <button ref={ref} type="button">Anchor</button>
-          {!own && <button type="button" onClick={() => setRows(next)}>change</button>}
-          <Popover open onClose={() => undefined} anchorRef={ref} label="Live" role="menu" autoFocus={false}>
-            {own ? <Inner next={next} /> : <Rows rows={rows} />}
-          </Popover>
-        </>
-      );
-    }
-    const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 
     for (const own of [false, true]) {
       const where = own ? 'below Popover' : 'in Popover’s parent (Popover re-renders)';
@@ -221,21 +312,6 @@ describe('GlideSelect (B1)', () => {
 
     it('a hovered row that turns disabled loses the highlight', async () => {
       stubAnimate();
-      function Flip() {
-        const ref = useRef<HTMLButtonElement | null>(null);
-        const [off, setOff] = useState(false);
-        return (
-          <>
-            <button ref={ref} type="button" onClick={() => setOff(true)}>disable</button>
-            <Popover open onClose={() => undefined} anchorRef={ref} label="Flip" role="menu" autoFocus={false}>
-              <div className="kb-menu__list">
-                <button type="button" role="menuitem" tabIndex={-1} className="kb-menu__item">Rename</button>
-                <button type="button" role="menuitem" tabIndex={-1} aria-disabled={off || undefined} className="kb-menu__item">Move</button>
-              </div>
-            </Popover>
-          </>
-        );
-      }
       render(<Flip />);
       const menu = await screen.findByRole('menu', { name: 'Flip' });
       await act(async () => undefined);
@@ -249,32 +325,6 @@ describe('GlideSelect (B1)', () => {
   });
 
   describe('one current row: focus and highlight never part (FIX2 C-M2)', () => {
-    function Spied({ picks }: { picks: Record<string, () => void> }) {
-      const [open, setOpen] = useState(false);
-      const ref = useRef<HTMLButtonElement | null>(null);
-      return (
-        <>
-          <button ref={ref} type="button" onClick={() => setOpen(true)}>Actions</button>
-          <Menu open={open} onClose={() => setOpen(false)} anchorRef={ref} label="Folder"
-            items={[
-              { id: 'r', label: 'Rename', onSelect: picks.Rename! },
-              { id: 'm', label: 'Move', onSelect: picks.Move! },
-              { id: 'd', label: 'Delete', disabled: true, onSelect: picks.Delete! },
-            ]} />
-        </>
-      );
-    }
-    async function openByKeyboard() {
-      const picks = { Rename: vi.fn(), Move: vi.fn(), Delete: vi.fn() };
-      const user = userEvent.setup();
-      render(<Spied picks={picks} />);
-      screen.getByRole('button', { name: 'Actions' }).focus();
-      await user.keyboard('{Enter}');
-      const menu = await screen.findByRole('menu', { name: 'Folder' });
-      const row = (name: string) => within(menu).getByRole('menuitem', { name });
-      await waitFor(() => expect(row('Rename')).toHaveFocus());
-      return { user, picks, menu, row, glide: menu.querySelector<HTMLElement>('.kb-glide')! };
-    }
 
     it('hovering a row moves real focus to it, so Enter chooses the highlighted row', async () => {
       stubAnimate();
@@ -339,21 +389,6 @@ describe('GlideSelect (B1)', () => {
     it('hovering never pulls focus out of a text field in the menu (the model-picker search)', async () => {
       stubAnimate();
       const user = userEvent.setup();
-      function Search() {
-        const ref = useRef<HTMLButtonElement | null>(null);
-        return (
-          <>
-            <button ref={ref} type="button">Anchor</button>
-            <Popover open onClose={() => undefined} anchorRef={ref} label="Models" role="menu">
-              <input type="search" aria-label="Search models" />
-              <div className="kb-menu__list">
-                <button type="button" role="menuitem" tabIndex={-1} className="kb-menu__item">Rename</button>
-                <button type="button" role="menuitem" tabIndex={-1} className="kb-menu__item">Move</button>
-              </div>
-            </Popover>
-          </>
-        );
-      }
       render(<Search />);
       const menu = await screen.findByRole('menu', { name: 'Models' });
       const field = within(menu).getByRole('searchbox', { name: 'Search models' });
@@ -367,40 +402,17 @@ describe('GlideSelect (B1)', () => {
     it('a focused row that is removed hands focus to the menu, not to the page', async () => {
       stubAnimate();
       const user = userEvent.setup();
-      function Drop() {
-        const ref = useRef<HTMLButtonElement | null>(null);
-        const [rows, setRows] = useState(['Rename', 'Move']);
-        return (
-          <>
-            <button ref={ref} type="button" onClick={() => setRows(['Rename'])}>drop</button>
-            <Popover open onClose={() => undefined} anchorRef={ref} label="Drop" role="menu" autoFocus={false}>
-              <div className="kb-menu__list">
-                {rows.map((r) => <button key={r} type="button" role="menuitem" tabIndex={-1} className="kb-menu__item">{r}</button>)}
-              </div>
-            </Popover>
-          </>
-        );
-      }
       render(<Drop />);
       const menu = await screen.findByRole('menu', { name: 'Drop' });
       await user.hover(within(menu).getByRole('menuitem', { name: 'Move' }));
       expect(within(menu).getByRole('menuitem', { name: 'Move' })).toHaveFocus();
       fireEvent.click(screen.getByRole('button', { name: 'drop' })); // a click without moving focus
-      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+      await act(async () => { await new Promise((r) => { setTimeout(r, 20); }); });
       expect(menu).toHaveFocus();
     });
   });
 
   it('only menus glide: a dialog popover has no highlight', async () => {
-    function Dialog() {
-      const ref = useRef<HTMLButtonElement | null>(null);
-      return (
-        <>
-          <button ref={ref} type="button">Anchor</button>
-          <Popover open onClose={() => undefined} anchorRef={ref} label="Info"><p>Text</p></Popover>
-        </>
-      );
-    }
     render(<Dialog />);
     const dialog = await screen.findByRole('dialog', { name: 'Info' });
     await act(async () => undefined);

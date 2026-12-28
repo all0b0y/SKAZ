@@ -1,0 +1,8 @@
+[
+  {"label":"implicit plot","valid":true,"component":{"id":"root","component":"Chart","xRange":[0,1],"series":[{"name":"F","expr":"x"}]}},
+  {"label":"explicit line","valid":true,"component":{"id":"root","component":"Chart","variant":"line","xRange":[0,1],"series":[{"name":"F","expr":"x"}]}},
+  {"label":"unknown chart","valid":false,"component":{"id":"root","component":"Chart","variant":"round","xRange":[0,1],"series":[{"name":"F","expr":"x"}]}},
+  {"label":"null variant","valid":false,"component":{"id":"root","component":"Chart","variant":null,"xRange":[0,1],"series":[{"name":"F","expr":"x"}]}},
+  {"label":"formula bar","valid":false,"component":{"id":"root","component":"Chart","variant":"bar","xRange":[0,1],"series":[{"name":"F","expr":"x"}]}},
+  {"label":"duplicate choice","valid":false,"component":{"id":"root","component":"Choice","value":{"@path":"/v"},"options":[{"label":"Red","value":"r"},{"label":"Green","value":"r"}]}}
+]

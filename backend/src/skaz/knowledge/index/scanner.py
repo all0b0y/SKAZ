@@ -31,8 +31,8 @@ from typing import TypeVar
 
 from ..errors import LibraryUnavailable, NotFound
 from ..library.fsio import entry_kind
-from ..library.layout import WIKI_SUBDIRS
-from ..library.library import FolderEntry, Library, MaterialFiles
+from ..library.layout import PAGE_FOLDERS
+from ..library.library import FolderEntry, Library, MaterialFiles, material_stamp, source_stamp_is_recent
 from ..markdown.page import Block, PageFormatError, PageMeta, UserParagraph, parse_page, render_page
 from ..markdown.text import block_hash
 
@@ -56,6 +56,7 @@ class IndexedBlock:
     marked: bool
     #: (material id, seg, exact quote or None)
     cites: tuple[tuple[str, int, str | None], ...] = ()
+    retired: bool = False
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,7 @@ class ScannedPage:
     file_sha256: str
     blocks: tuple[IndexedBlock, ...]
     edited_blocks: tuple[str, ...] = ()
+    source: bytes = field(default=b"", repr=False, compare=False)
 
 
 @dataclass
@@ -78,6 +80,10 @@ class ScanResult:
     skipped: list[str] = field(default_factory=list)
     #: Library-relative paths that could not be read; the index keeps its rows under them.
     unreadable: list[str] = field(default_factory=list)
+    reused: set[str] = field(default_factory=set)
+    incremental: bool = False
+    #: Temporary source digests verified after the filesystem clock tick ended.
+    settled_revisions: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -87,6 +93,8 @@ class KnownPaths:
     folders: Mapping[str, str] = field(default_factory=dict)
     materials: Mapping[str, str] = field(default_factory=dict)
     pages: Mapping[str, str] = field(default_factory=dict)
+    # Previous directory -> (material id, folder id, source file, file pair identity, recent digest).
+    cached: Mapping[str, tuple[str, str, str, str, str | None]] = field(default_factory=dict)
 
 
 T = TypeVar("T")
@@ -119,7 +127,7 @@ def _pick(candidates: Mapping[str, Sequence[T]], known: Mapping[str, str],
     return chosen
 
 
-def read_page(library: Library, path: Path) -> ScannedPage:
+def read_page(library: Library, path: Path, *, mark_edits: bool = True) -> ScannedPage:
     """Parse one page; rewrite marker lines of externally edited blocks.
 
     Raises ``PageFormatError``/``UnicodeDecodeError`` for files that are not
@@ -133,7 +141,7 @@ def read_page(library: Library, path: Path) -> ScannedPage:
             owner = "user_edited" if block.owner == "agent" else block.owner
             document = document.with_block(block.remarked(owner=owner))
             edited.append(block.id)
-    if edited and library.rewrite_page(path, data, render_page(document)):
+    if edited and mark_edits and library.rewrite_page(path, data, render_page(document)):
         data = path.read_bytes()
     blocks = []
     for ordinal, entry in enumerate(document.entries(), start=1):
@@ -143,6 +151,7 @@ def read_page(library: Library, path: Path) -> ScannedPage:
                 block_id=item.id, ordinal=ordinal, section=entry.section, kind=item.kind, owner=item.owner,
                 hash=item.hash, text=item.body, marked=True,
                 cites=tuple((cite.material_id, cite.seg, cite.quote) for cite in item.cites),
+                retired=item.retired,
             ))
         else:
             assert isinstance(item, UserParagraph)
@@ -150,18 +159,28 @@ def read_page(library: Library, path: Path) -> ScannedPage:
                 block_id=item.id, ordinal=ordinal, section=entry.section, kind="user_note", owner="user",
                 hash=block_hash(item.text), text=item.text, marked=False,
             ))
+    title = path.name.removesuffix(".md")
+    reader_title = document.meta.extra.get("skaz_reader_title")
+    if document.meta.kind == "note" and title == document.meta.title and isinstance(reader_title, str):
+        title = reader_title
     return ScannedPage(
-        meta=document.meta, title=path.name.removesuffix(".md"), rel_path=library.relative(path),
+        meta=document.meta, title=title, rel_path=library.relative(path),
         file_sha256=hashlib.sha256(data).hexdigest(), blocks=tuple(blocks), edited_blocks=tuple(edited),
+        source=data,
     )
 
 
+# True verifies every reused marker. A path set verifies previously unreadable materials and
+# materials inside a previously unreadable folder. False leaves the normal stamp fast path.
+ManifestVerification = bool | frozenset[str]
+
+
 def scan_library(library: Library, known: KnownPaths | None = None, *,
-                 stop: StopCheck | None = None) -> ScanResult:
+                 stop: StopCheck | None = None, verify_manifests: ManifestVerification = False) -> ScanResult:
+    result = ScanResult(incremental=known is not None)
     known = known or KnownPaths()
-    result = ScanResult()
     try:
-        _scan(library, known, result, stop)
+        _scan(library, known, result, stop, verify_manifests=verify_manifests)
     except OSError as error:
         where = error.filename or library.root
         raise LibraryUnavailable(
@@ -170,7 +189,8 @@ def scan_library(library: Library, known: KnownPaths | None = None, *,
     return result
 
 
-def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopCheck | None) -> None:
+def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopCheck | None, *,
+          verify_manifests: ManifestVerification) -> None:
     if not library.materials_dir.is_dir() or not library.wiki_dir.is_dir():
         raise LibraryUnavailable(f"The library layout is incomplete: {library.root}")
 
@@ -183,7 +203,9 @@ def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopChe
     result.folder_paths = {entry.id: library.relative(entry.path) for entry in result.folders}
 
     materials_by_id: dict[str, list[ScannedMaterial]] = defaultdict(list)
+    verify_paths = verify_manifests if isinstance(verify_manifests, frozenset) else frozenset()
     for folder in result.folders:
+        verify_folder = verify_manifests is True or result.folder_paths[folder.id] in verify_paths
         try:
             names = sorted(os.listdir(folder.path))
         except OSError:
@@ -199,6 +221,39 @@ def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopChe
                     continue
                 if entry_kind(directory / ".skaz" / "material.json") != "file":
                     continue
+                rel_dir = library.relative(directory)
+                previous = known.cached.get(rel_dir)
+                if previous is not None and previous[1] == folder.id:
+                    mid, _, old_source, stamp, revision = previous
+                    path = library.root / old_source
+                    preferred = directory / f'{directory.name}.md'
+                    reuse = ((preferred == path or not preferred.is_file()) and path.is_file()
+                             and material_stamp(directory, path) == stamp)
+                    if reuse and revision is not None:
+                        # Capture this before reading: the clock can advance during a slow read.
+                        settled = not source_stamp_is_recent(stamp)
+                        try:
+                            with path.open("rb") as stream:
+                                reuse = hashlib.file_digest(stream, "sha256").hexdigest() == revision
+                        except OSError:
+                            # An unreadable original retains its ID and is checked again later.
+                            result.unreadable.append(rel_dir)
+                            result.reused.add(mid)
+                            continue
+                        if reuse and settled:
+                            result.settled_revisions[mid] = revision
+                    if reuse:
+                        # A syncing marker can keep its file stamp and still fail a read.
+                        # Verify the marker without reading the source Markdown.
+                        if verify_folder or rel_dir in verify_paths:
+                            try:
+                                library.read_material_marker(directory)
+                            except OSError:
+                                # A syncing original still owns its cached ID; a duplicate
+                                # that happens to be readable must not replace it.
+                                result.unreadable.append(rel_dir)
+                        result.reused.add(mid)
+                        continue
                 files = library.load_material(directory, folder.id)
             except (ValueError, NotFound, UnicodeDecodeError):
                 result.skipped.append(library.relative(directory))
@@ -207,13 +262,17 @@ def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopChe
                 result.unreadable.append(library.relative(directory))
                 continue
             materials_by_id[files.manifest.id].append(ScannedMaterial(
-                files, library.relative(directory), library.relative(files.source_path),
+                files, rel_dir, library.relative(files.source_path),
             ))
+    # A duplicate never displaces the still-readable indexed location.
+    for mid in result.reused:
+        result.skipped.extend(m.rel_dir for m in materials_by_id.pop(mid, ()))
     result.materials = _pick(materials_by_id, known.materials, lambda m: m.rel_dir, result.skipped)
 
+    indexed_pages = set(known.pages.values())
     pages_by_id: dict[str, list[ScannedPage]] = defaultdict(list)
-    for subdir in WIKI_SUBDIRS.values():
-        directory = library.wiki_dir / subdir
+    for page_folder in PAGE_FOLDERS:
+        directory = library.root / page_folder
         try:
             if entry_kind(directory) != "dir":
                 continue
@@ -231,7 +290,13 @@ def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopChe
                     continue
                 page = read_page(library, path)
             except (PageFormatError, UnicodeDecodeError):
-                continue  # not a SKAZ page: neither shown nor touched
+                # Unknown Markdown belongs to the user. A formerly indexed page,
+                # however, may be only partly synchronized. Do not prune its
+                # history and links as if it had been explicitly deleted.
+                relative = library.relative(path)
+                if relative in indexed_pages:
+                    result.unreadable.append(relative)
+                continue
             except OSError:
                 result.unreadable.append(library.relative(path))
                 continue

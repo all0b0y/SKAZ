@@ -12,7 +12,7 @@ export interface MediaRequestContext {
   /** sender webContents === main window's webContents */
   fromTrustedWebContents: boolean;
   requestingUrl: string | undefined;
-  mediaTypes: string[] | undefined;
+  mediaTypes: Array<string> | undefined;
 }
 
 export interface MediaCheckContext {
@@ -25,8 +25,8 @@ export interface MediaCheckContext {
 }
 
 function urlMatches(actual: string | undefined, expected: string): boolean {
-  if (!actual) return false;
-  if (actual === expected) return true;
+  if (!actual) { return false; }
+  if (actual === expected) { return true; }
   try {
     const a = new URL(actual);
     const e = new URL(expected);
@@ -37,8 +37,8 @@ function urlMatches(actual: string | undefined, expected: string): boolean {
 }
 
 function originMatches(actual: string | undefined, expected: string): boolean {
-  if (!actual) return false;
-  if (actual === expected) return true;
+  if (!actual) { return false; }
+  if (actual === expected) { return true; }
   // The file scheme is opaque: `new URL('file:///x').origin` is the string
   // "null", so the parsed comparison below can never match it. Chromium spells
   // the renderer's origin 'file:///' while `expected` is derived as 'file://';
@@ -46,7 +46,7 @@ function originMatches(actual: string | undefined, expected: string): boolean {
   // wrong denies every permission CHECK — capture still works (the request
   // handler matches the full URL) but Chromium then hides device labels, so the
   // picker can only show "Microphone 1".
-  if (expected === 'file://') return actual === 'file://' || actual === 'file:///';
+  if (expected === 'file://') { return actual === 'file://' || actual === 'file:///'; }
   try {
     return new URL(actual).origin === expected;
   } catch {
@@ -61,12 +61,12 @@ function originMatches(actual: string | undefined, expected: string): boolean {
  * `displayMediaGrant`, which never hands out video.
  */
 export function isTrustedMediaRequest(ctx: MediaRequestContext, expectedUrl: string): boolean {
-  if (ctx.permission !== 'media') return false;
-  if (!ctx.fromTrustedWebContents) return false;
-  if (!urlMatches(ctx.requestingUrl, expectedUrl)) return false;
+  if (ctx.permission !== 'media') { return false; }
+  if (!ctx.fromTrustedWebContents) { return false; }
+  if (!urlMatches(ctx.requestingUrl, expectedUrl)) { return false; }
   const types = ctx.mediaTypes;
-  if (!types) return false; // unknown media types → deny by default
-  if (types.length === 0) return true; // display-media probe; gated by displayMediaGrant
+  if (!types) { return false; } // unknown media types → deny by default
+  if (types.length === 0) { return true; } // display-media probe; gated by displayMediaGrant
   return types.includes('audio') && !types.includes('video');
 }
 
@@ -84,9 +84,9 @@ export interface DisplayMediaContext {
  * Null means deny.
  */
 export function displayMediaGrant(ctx: DisplayMediaContext, expectedOrigin: string): { audio: 'loopback' } | null {
-  if (!ctx.fromTrustedFrame) return null;
-  if (!originMatches(ctx.securityOrigin, expectedOrigin)) return null;
-  if (ctx.videoRequested || !ctx.audioRequested) return null;
+  if (!ctx.fromTrustedFrame) { return null; }
+  if (!originMatches(ctx.securityOrigin, expectedOrigin)) { return null; }
+  if (ctx.videoRequested || !ctx.audioRequested) { return null; }
   return { audio: 'loopback' };
 }
 
@@ -97,10 +97,10 @@ export function displayMediaGrant(ctx: DisplayMediaContext, expectedOrigin: stri
  * non-audio subtype is denied.
  */
 export function isTrustedMediaCheck(ctx: MediaCheckContext, expectedOrigin: string): boolean {
-  if (ctx.permission !== 'media') return false;
-  if (!ctx.fromTrustedWebContents) return false;
-  if (ctx.isMainFrame === false) return false;
-  if (!originMatches(ctx.requestingOrigin, expectedOrigin)) return false;
-  if (ctx.mediaType !== undefined && ctx.mediaType !== 'audio') return false;
+  if (ctx.permission !== 'media') { return false; }
+  if (!ctx.fromTrustedWebContents) { return false; }
+  if (ctx.isMainFrame === false) { return false; }
+  if (!originMatches(ctx.requestingOrigin, expectedOrigin)) { return false; }
+  if (ctx.mediaType !== undefined && ctx.mediaType !== 'audio') { return false; }
   return true;
 }

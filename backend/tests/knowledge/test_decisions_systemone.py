@@ -26,9 +26,9 @@ from skaz.knowledge.decisions.protocol import (
 )
 from skaz.knowledge.decisions.systemone import (
     JEV_MODEL,
-    OPENROUTER_SYSTEMONE_URL,
+    OPENROUTER_DECISIONS_URL,
     UNREADABLE,
-    OpenRouterJevDecider,
+    OpenRouterDecider,
     WireRequest,
     build_request,
     group_by_state,
@@ -65,6 +65,21 @@ def test_build_request_follows_the_documented_shape() -> None:
     with pytest.raises(ValueError, match="share the state"):
         build_request([CHOICE, YesNoQuestion("other", "?")], model=None)
     assert "model" not in build_request([NOUL], model=None).body
+
+
+def test_a_choice_without_probabilities_counts_with_its_confidence() -> None:
+    """OpenRouter: ``probabilities`` is optional, some decision models give only ``confidence``."""
+    request = build_request([CHOICE], model="cloudflare/clef-2")
+
+    def answer(**fields: Any) -> Answer:
+        given = {"type": "choice", "choice": "option_1", **fields}
+        return parse_response(request, {"answers": {"q1": given}})[0]
+
+    sure = answer(confidence=0.9)
+    assert isinstance(sure, ChoiceAnswer) and sure.option == "Ohm's law"
+    assert sure.probabilities == {"Ohm's law": 0.9, "Photosynthesis": 0.0, "New page": 0.0}
+    bare = answer()  # neither: never above any threshold
+    assert isinstance(bare, ChoiceAnswer) and bare.probabilities["Ohm's law"] == 0.0
 
 
 def test_parse_documented_responses() -> None:
@@ -120,11 +135,11 @@ class Recorder:
 
 
 def decider(handler: Any, *, key: str | None = "sk-or-test", consent: bool = True,
-            thresholds: Thresholds = LOW) -> tuple[OpenRouterJevDecider, Recorder, list[tuple[str, Answer]]]:
+            thresholds: Thresholds = LOW) -> tuple[OpenRouterDecider, Recorder, list[tuple[str, Answer]]]:
     recorder = Recorder(handler)
     events: list[tuple[str, Answer]] = []
     client = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
-    layer = OpenRouterJevDecider(
+    layer = OpenRouterDecider(
         client, api_key=lambda: key, consent=lambda: consent, thresholds=thresholds,
         observer=lambda decider, primitive, answer, ms: events.append((primitive, answer)))
     return layer, recorder, events
@@ -152,7 +167,7 @@ async def test_success_sends_one_request_per_state_with_the_key() -> None:
     answers = await layer.ask_many([CHOICE, other, NOUL, SCORE])
     assert len(recorder.requests) == 2
     first = recorder.requests[0]
-    assert str(first.url) == OPENROUTER_SYSTEMONE_URL
+    assert str(first.url) == OPENROUTER_DECISIONS_URL
     assert first.headers["Authorization"] == "Bearer sk-or-test"
     sent = json.loads(first.content)
     assert sent["model"] == JEV_MODEL and sent["state"] == STATE
@@ -177,7 +192,7 @@ async def test_thresholds_turn_unsure_answers_into_undecided() -> None:
     (401, "OpenRouter rejected the API key. Check the key in Settings."),
     (429, "OpenRouter's rate limit was reached. Try again later."),
     (402, "OpenRouter declined the request for this account (payment required)."),
-    (503, "OpenRouter or Jev is unavailable right now (HTTP 503)."),
+    (503, "OpenRouter or the decision model is unavailable right now (HTTP 503)."),
     (400, "OpenRouter rejected the decision request (HTTP 400)."),
 ])
 async def test_http_errors_become_plain_reasons_without_retry(status: int, reason: str) -> None:
@@ -202,6 +217,20 @@ async def test_timeout_and_network_errors() -> None:
     assert await layer.ask(NOUL) == Undecided(offline_reason)
     layer, _, _ = decider(lambda request: httpx.Response(200, content=b"<html>"))
     assert await layer.ask(NOUL) == Undecided(UNREADABLE)
+
+
+async def test_an_outage_is_not_waited_out_for_every_question() -> None:
+    questions = [YesNoQuestion(f"State {number}", "Is it physics?") for number in range(40)]
+    layer, recorder, events = decider(lambda request: httpx.Response(503))
+    answers = await layer.ask_many(questions)
+    assert {type(answer) for answer in answers} == {Undecided} and len(events) == 40
+    assert len(recorder.requests) < 12
+    # The next batch tries again, and a failure now and then stops nothing.
+    turns = iter(range(100))
+    recorder.handler = lambda request: httpx.Response(503) if next(turns) % 3 == 0 else ok_body(request)
+    recorder.requests.clear()
+    answers = await layer.ask_many(questions)
+    assert len(recorder.requests) == 40 and answers.count(YesNoAnswer(0.12)) == 26
 
 
 async def test_without_consent_or_key_openrouter_is_never_called() -> None:

@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from ...native_io import disk_call
 from ..errors import KnowledgeError, NotFound
@@ -34,6 +34,9 @@ LATE = "Answer to the question: {answer}"
 MAX_OPTIONS = 4
 MAX_ANSWER = 10_000
 ANSWERED = "This question is already answered."
+STUDY_CONSENT = "q-study-"
+#: The plan of a test the agent wants to make (``study/plan.py``): approve, change in words or cancel.
+STUDY_PLAN = "q-plan-"
 
 
 class QuestionInvalid(KnowledgeError):
@@ -44,7 +47,7 @@ class QuestionInvalid(KnowledgeError):
 class Reply:
     """What the waiting agent gets."""
 
-    status: Literal["answered", "cancelled"]
+    status: Literal["answered", "cancelled", "timed_out"]
     #: The chosen option's label, the user's own answer, or "The user didn't pick an option and wrote: …".
     text: str | None
     option_index: int | None = None
@@ -84,7 +87,9 @@ class QuestionBroker:
         """Questions of a chat that some run still waits for (an answer can still reach the agent)."""
         return any(record.id in self._futures for record in self.store.pending_questions(chat_id=chat_id))
 
-    async def ask(self, run: RunRef, question: str, options: Sequence[QuestionOption]) -> Reply:
+    async def ask(self, run: RunRef, question: str, options: Sequence[QuestionOption],
+                  *, wait_s: float | None = None, study_consent: bool = False, deck: bool = False,
+                  plan: Mapping[str, Any] | None = None) -> Reply:
         text = " ".join(question.split())
         if not text:
             raise QuestionInvalid("The question is empty.")
@@ -93,16 +98,29 @@ class QuestionBroker:
                       for option in options if option.label.strip())[:MAX_OPTIONS]
         # The recommended option comes first (Q-A3).
         clean = tuple(sorted(clean, key=lambda option: not option.recommended))
-        record = QuestionRecord(id=new_id("q"), chat_id=run.chat_id, message_id=run.message_id,
+        if wait_s is not None and len(clean) < 2:
+            raise QuestionInvalid("Provide two to four non-empty choices.")
+        record = QuestionRecord(id=new_id("q-study" if study_consent else "q-plan" if plan else "q"),
+                                chat_id=run.chat_id, message_id=run.message_id,
                                 run_id=run.run_id, engine=run.engine, question=text[:4_000], options=clean,
-                                status="pending", answer=None, created_at=self._clock(), answered_at=None)
+                                status="pending", answer=None, created_at=self._clock(), answered_at=None,
+                                detail={"deck": True} if study_consent and deck else plan)
         future: asyncio.Future[Reply] = asyncio.get_running_loop().create_future()
         self._futures[record.id] = future
-        await disk_call(self.store.add_question, record)
-        log.info("Question %s (%s) waits for the user", record.id, run.engine)
         self.waits.begin(run.run_id)
         try:
+            if not await disk_call(self.store.add_question, record, single=wait_s is not None):
+                raise QuestionInvalid("The previous question is still open.")
+            log.info("Question %s (%s) waits for the user", record.id, run.engine)
             self._notify(record)
+            if wait_s is not None and not (await asyncio.wait({future}, timeout=wait_s))[0]:
+                # The answer and timeout race on the same conditional UPDATE. If the answer
+                # won, its callback will complete the future. Never deliver the answer twice.
+                late = await disk_call(self.store.update_question, record.id, expect=("pending",),
+                                       status="cancelled" if study_consent else "superseded")
+                if late is not None:
+                    self._notify(late)
+                    return Reply("timed_out", None)
             return await future
         except asyncio.CancelledError:
             stopped = self.store.update_question(record.id, expect=("pending",), status="cancelled",
@@ -114,29 +132,40 @@ class QuestionBroker:
             self.waits.end(run.run_id)
             self._futures.pop(record.id, None)
 
-    async def answer(self, question_id: str, *, option_index: int | None = None,
-                     text: str | None = None) -> QuestionRecord:
-        record = await disk_call(self.get, question_id)
+    @staticmethod
+    def choice(record: QuestionRecord, option_index: int | None, text: str | None) -> str:
         if (option_index is None) == (text is None or not text.strip()):
             raise QuestionInvalid("Pick one option or write an answer.")
         if option_index is not None and not 0 <= option_index < len(record.options):
             raise QuestionInvalid("There is no such option.")
         if record.status == "answered":
             raise PermissionConflict(ANSWERED, "ALREADY_ANSWERED")
-        chosen = record.options[option_index].label if option_index is not None else " ".join(
+        return record.options[option_index].label if option_index is not None else " ".join(
             (text or "").split())[:MAX_ANSWER]
+
+    async def answer(self, question_id: str, *, option_index: int | None = None,
+                     text: str | None = None, live_only: bool = False) -> QuestionRecord:
+        record = await disk_call(self.get, question_id)
+        if record.id.startswith(STUDY_CONSENT):
+            if option_index not in (0, 1) or text is not None:
+                raise QuestionInvalid("Choose one option on the study consent card.")
+            live_only = True
+        chosen = self.choice(record, option_index, text)
         future = self._futures.get(question_id)
         if record.status == "pending" and future is not None and not future.done():
             updated = await disk_call(self.store.update_question, question_id, expect=("pending",),
+                                      accepted_plan=(record.id.startswith(STUDY_PLAN) and option_index == 0
+                                                     and text is None),
                                       status="answered", answer=chosen, answered_at=self._clock())
             if updated is None:
                 raise PermissionConflict(ANSWERED, "ALREADY_ANSWERED")
-            future.set_result(Reply("answered", chosen, option_index))
+            if not future.done():
+                future.set_result(Reply("answered", chosen, option_index))
             log.info("Question %s answered", question_id)
             self._notify(updated)
             return updated
         # Nobody waits any more (the user wrote their own message, or the answer stopped): a new message.
-        if self.late_answer is None:
+        if live_only or self.late_answer is None:
             raise PermissionConflict("The agent is no longer waiting for this answer.", "NOT_WAITING")
         await self.late_answer(record.chat_id, LATE.format(answer=chosen))
         updated = await disk_call(self.store.update_question, question_id,
@@ -153,12 +182,16 @@ class QuestionBroker:
         closed: list[QuestionRecord] = []
         for record in await disk_call(self.store.pending_questions, chat_id=chat_id):
             future = self._futures.get(record.id)
-            updated = await disk_call(self.store.update_question, record.id, expect=("pending",),
-                                      status="superseded", answered_at=self._clock())
+            consent = record.id.startswith(STUDY_CONSENT)
+            updated = await disk_call(
+                self.store.update_question, record.id, expect=("pending",),
+                status="cancelled" if consent else "superseded", answered_at=self._clock(),
+            )
             if updated is None:
                 continue
             if future is not None and not future.done():
-                future.set_result(Reply("answered", OWN_WORDS.format(text=text)))
+                future.set_result(Reply("cancelled", None) if consent
+                                  else Reply("answered", OWN_WORDS.format(text=text)))
             log.info("Question %s closed by the user's own message", record.id)
             self._notify(updated)
             closed.append(updated)

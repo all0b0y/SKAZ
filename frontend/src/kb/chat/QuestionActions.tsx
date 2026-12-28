@@ -1,7 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import type { KbMessageInput } from '../../api/kb/types.gen';
 import { copyToClipboard } from '../../lib/clipboard';
-import { Button, IconButton, useCopied, useIconPlay, useIconPlayHold, type IconName } from '../ui';
+import { Button, IconButton, useCopied, useIconPlay, useIconPlayHold } from '../ui';
+import type { IconName } from '../ui';
 import { Tooltip } from '../ui/Tooltip';
 import { caretToEnd, fillEditor, insertText, serialize } from '../composer/editor';
 
@@ -15,19 +17,21 @@ export interface QuestionActions {
   waitReason: string | null;
   /** Resolves null when the edited question went, else why not (the field stays open). */
   onEdit: (input: KbMessageInput) => Promise<string | null>;
+  canEdit?: boolean;
+  onRetry?: () => void;
   onResend: () => void;
   /** Why the last Resend didn't start, shown under the message. */
   error?: string | null;
 }
 
-export const EDIT_NOTE = 'Answers after this question are removed and it is answered again.';
+export const EDIT_NOTE = 'Sending replaces the answer below. Later messages are removed.';
 
 /** An action that waits: still focusable, says why (aria-disabled + description), does nothing. */
 function WaitingButton({ icon, iconPlay, label, reason, onClick }: {
   icon: IconName; iconPlay?: number; label: string; reason: string | null; onClick: () => void;
 }) {
   const id = useId();
-  if (!reason) return <IconButton icon={icon} iconPlay={iconPlay} label={label} size="sm" onClick={onClick} />;
+  if (!reason) { return <IconButton icon={icon} iconPlay={iconPlay} label={label} size="sm" onClick={onClick} />; }
   return (
     <>
       <Tooltip text={reason}>
@@ -45,14 +49,16 @@ export function QuestionActionsRow({ text, actions, onEdit }: { text: string; ac
   const [copyPlay, replayCopy] = useIconPlay();
   const [resendPlay, replayResend] = useIconPlay();
   return (
-    <div className="kb-msg__actions kb-msg__actions--user" role="group" aria-label="Message actions">
-      <IconButton icon={copied ? 'check' : 'copy'} iconPlay={copyPlay} label={copied ? 'Copied' : 'Copy'} size="sm"
-        onClick={async () => {
-          const ok = await copyToClipboard(text);
-          setCopied(ok);
-          if (ok) replayCopy();
+    <div className="msg__acts" role="group" aria-label="Message actions">
+      <IconButton icon={copied ? 'check' : 'copy'} iconPlay={copyPlay} label={copied ? 'Copied' : 'Copy question'} size="sm"
+        onClick={() => {
+          void copyToClipboard(text).then((ok) => {
+            setCopied(ok);
+            if (ok) { replayCopy(); }
+          });
         }} />
-      <WaitingButton icon="pencil" label="Edit" reason={actions.waitReason} onClick={onEdit} />
+      {actions.canEdit !== false && <WaitingButton icon="pencil" label="Edit question" reason={actions.waitReason} onClick={onEdit} />}
+      {actions.onRetry && <WaitingButton icon="retry" label="Retry this message" reason={actions.waitReason} onClick={actions.onRetry} />}
       <WaitingButton icon="retry" iconPlay={resendPlay} label="Resend" reason={actions.waitReason}
         onClick={() => { replayResend(); actions.onResend(); }} />
     </div>
@@ -79,7 +85,7 @@ export function QuestionEditor({ input, onSend, onCancel }: {
 
   useLayoutEffect(() => {
     const root = ref.current;
-    if (!root) return;
+    if (!root) { return; }
     fillEditor(root, input);
     root.focus({ preventScroll: true });
     caretToEnd(root);
@@ -89,20 +95,20 @@ export function QuestionEditor({ input, onSend, onCancel }: {
 
   const send = async () => {
     const root = ref.current;
-    if (!root || sending) return;
+    if (!root || sending) { return; }
     const value = serialize(root);
-    if (!value.text.trim()) return;
+    if (!value.text.trim()) { return; }
     setSending(true);
     setError(null);
     arrow.replay();
     const failed = await onSend({ ...value, attachments: input.attachments });
-    if (!live.current) return;
+    if (!live.current) { return; }
     setSending(false);
-    if (failed) setError(failed);
+    if (failed) { setError(failed); }
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onCancel(); return; }
+    if (event.key === 'Escape' && !sending) { event.preventDefault(); event.stopPropagation(); onCancel(); return; }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void send();
@@ -111,20 +117,20 @@ export function QuestionEditor({ input, onSend, onCancel }: {
 
   return (
     <div className="kb-msg__edit">
-      <div ref={ref} className="kb-msg__editfield" contentEditable suppressContentEditableWarning role="textbox"
-        aria-multiline="true" aria-label="Edit your question" tabIndex={0} onKeyDown={onKeyDown}
+      <div ref={ref} className="kb-msg__editfield" contentEditable={!sending} suppressContentEditableWarning role="textbox"
+        aria-multiline="true" aria-label="Edit message" tabIndex={0} onKeyDown={onKeyDown}
         onInput={() => setEmpty(!ref.current || !serialize(ref.current).text.trim())}
         onPaste={(event) => {
           // Only plain text comes in, as in the message field.
           event.preventDefault();
-          if (ref.current) insertText(ref.current, event.clipboardData.getData('text/plain'));
+          if (ref.current) { insertText(ref.current, event.clipboardData.getData('text/plain')); }
           setEmpty(!ref.current || !serialize(ref.current).text.trim());
         }} />
       {error && <p className="kb-inline-error kb-inline-error--flat" role="alert">{error}</p>}
       <div className="kb-msg__editfoot">
         <small>{EDIT_NOTE}</small>
-        <Button size="sm" onClick={onCancel}>Cancel</Button>
-        <Button size="sm" variant="fill" icon="send" iconPlay={arrow.play} busy={sending && !arrow.held} disabled={empty} onClick={() => void send()}>Send</Button>
+        <Button size="sm" variant="quiet" disabled={sending} onClick={onCancel}>Cancel</Button>
+        <Button size="sm" variant="fill" icon="send" iconPlay={arrow.play} busy={sending && !arrow.held} disabled={empty || sending} onClick={() => void send()}>Send</Button>
       </div>
     </div>
   );

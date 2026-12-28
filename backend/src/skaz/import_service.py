@@ -175,6 +175,7 @@ class ImportService:
             # The provider is fixed now and recorded on the import; a later settings
             # change never silently moves this file to another provider.
             await disk_call(check_import, self._runtime, settings, translate=request.translate)
+        info: dict[str, Any] = {}
         duration = request.declared_duration_ms
         if request.url:
             # Any host of the video table (decision 40). The stored kind stays "youtube":
@@ -205,7 +206,7 @@ class ImportService:
             declared_duration_ms=duration,
         )
         self._spawn(record)
-        return record
+        return replace(record, chapters=tuple(info.get("chapters") or ()))
 
     def resume(self) -> None:
         """Mark unfinished jobs interrupted (only an explicit retry resumes them) and drop the
@@ -222,9 +223,13 @@ class ImportService:
         removed = 0
         for session_id in self.temp.sessions():
             record = self.store.get(session_id)
-            if record is not None and record.status not in ("completed", "cancelled"):
-                continue
             try:
+                if record is not None and record.status not in ("completed", "cancelled"):
+                    if record.status in ("failed", "interrupted"):
+                        self.temp.discard_pcm(session_id)
+                        if record.source.url:
+                            self.temp.discard_link_downloads(session_id)
+                    continue
                 self.temp.remove(session_id)
             except (OSError, ValueError) as error:
                 logger.warning("Temporary import media of %s not removed: %s", session_id, error_note(error))
@@ -397,13 +402,17 @@ class ImportService:
         path = await self._audio_path(record)
         await disk_call(self.store.stage, session_id, "preparing")
         directory = await disk_call(self.temp.directory, session_id)
-        pcm = await media_tools.decode_pcm16k(path, directory)
-        await disk_call(self.store.stage, session_id, "processing")
-        target, languages = await disk_call(self.store.recognition_settings, session_id)
-        transcript = await transcribe_import(
-            self._runtime, record.model, pcm, languages=languages,
-            translation_target=target if record.translate else None,
-        )
+        try:
+            pcm = await media_tools.decode_pcm16k(path, directory)
+            await disk_call(self.store.stage, session_id, "processing")
+            target, languages = await disk_call(self.store.recognition_settings, session_id)
+            transcript = await transcribe_import(
+                self._runtime, record.model, pcm, languages=languages,
+                translation_target=target if record.translate else None,
+            )
+        finally:
+            with contextlib.suppress(OSError, ValueError):
+                await disk_call(self.temp.discard_pcm, session_id)
         await disk_call(self.temp.remove, session_id)
         await disk_call(
             self.store.apply_transcript, session_id, tokens=transcript.tokens,
@@ -419,14 +428,21 @@ class ImportService:
             return Path(record.source.path)
         directory = await disk_call(self.temp.directory, record.session_id)
         ready = directory / "ready.m4a"
+        if record.source.url:
+            await disk_call(self.temp.discard_link_downloads, record.session_id)
         if ready.is_file() and not ready.is_symlink():
             return ready
-        source = Path(record.source.path)
         if record.source.url:
-            await disk_call(self.store.stage, record.session_id, "downloading")
-            source = await media_tools.download_audio(record.source.url, directory)
-        await disk_call(self.store.stage, record.session_id, "preparing")
-        audio = await media_tools.extract_audio(source, directory)
+            try:
+                await disk_call(self.store.stage, record.session_id, "downloading")
+                source = await media_tools.download_audio(record.source.url, directory)
+                await disk_call(self.store.stage, record.session_id, "preparing")
+                audio = await media_tools.extract_audio(source, directory)
+            finally:
+                await disk_call(self.temp.discard_link_downloads, record.session_id)
+        else:
+            await disk_call(self.store.stage, record.session_id, "preparing")
+            audio = await media_tools.extract_audio(Path(record.source.path), directory)
         await disk_call(audio.replace, ready)
         return ready
 

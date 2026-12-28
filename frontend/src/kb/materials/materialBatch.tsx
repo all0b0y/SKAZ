@@ -1,4 +1,7 @@
-import { useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react';
+import { useFolderDirectory } from '../library/folderDirectory';
+import { PageControls } from '../ui/cursorPage';
+import { useEffect, useRef, useState } from 'react';
+import type { DragEvent, ReactNode, RefObject } from 'react';
 import { useMakeStudy } from '../study/makeFrom';
 import type { KbDeletePreview, KbFolder, KbMaterialSummary } from '../../api/kb/types.gen';
 import { Icon, Popover } from '../ui';
@@ -6,10 +9,8 @@ import { PageChip } from '../document/parts';
 import { plural } from '../document/text';
 import { NameField } from '../library/NameField';
 import { useLibrary, useServices } from '../state/context';
-import {
-  BatchDeleteDialog, ContextMenu, SelectionBar, ShortcutsPopover, countOf, endItemsDrag, namesList, resultText, runOneByOne,
-  startItemsDrag, useListSelection, type BatchResult, type ListSelection, type SelectionAction, type SelectionSet,
-} from '../ui/listSelection';
+import { BatchDeleteDialog, ContextMenu, SelectionBar, ShortcutsPopover, countOf, endItemsDrag, namesList, resultText, runOneByOne, startItemsDrag, useListSelection } from '../ui/listSelection';
+import type { BatchResult, ListSelection, SelectionAction, SelectionSet } from '../ui/listSelection';
 import type { MenuItem } from '../ui/Popover';
 import { useExportItems } from '../document/exportItems';
 import { KIND_LABEL } from '../library/materialMeta';
@@ -21,31 +22,36 @@ import { KIND_LABEL } from '../library/materialMeta';
 
 /** Rows that can't be selected or dragged, with the reason shown on them (contract F4). */
 export function materialReason(m: Pick<KbMaterialSummary, 'status' | 'wiki_state'>): string | null {
-  if (m.status === 'recording') return 'Being recorded — can’t be selected yet';
-  if (m.wiki_state === 'processing') return 'Being added to the wiki — wait until it’s done';
+  if (m.status === 'recording') { return 'Being recorded — can’t be selected yet'; }
+  if (m.wiki_state === 'processing') { return 'Being added to the wiki — wait until it’s done'; }
   return null;
 }
 
 /** Why a dragged material can't go into a folder, or null. */
 export function dragBlockReason(m: Pick<KbMaterialSummary, 'status' | 'wiki_state'>): string | null {
-  if (m.status === 'recording') return 'Being recorded — can’t be moved yet';
-  if (m.wiki_state === 'processing') return 'Being added to the wiki — can’t be moved yet';
+  if (m.status === 'recording') { return 'Being recorded — can’t be moved yet'; }
+  if (m.wiki_state === 'processing') { return 'Being added to the wiki — can’t be moved yet'; }
   return null;
 }
 
-/** Ready and not in the wiki yet (or the last try failed): "Add to wiki · N" counts these. */
-export const canAddToWiki = (m: KbMaterialSummary) => m.status === 'ready' && (m.wiki_state === 'not_in_wiki' || m.wiki_state === 'failed');
+/** Ready and not in the wiki yet (or the last try failed): "Add to wiki · N" counts these (images have no extracted text). */
+export const canAddToWiki = (m: KbMaterialSummary) =>
+  m.kind !== 'image' && m.status === 'ready' && (m.wiki_state === 'not_in_wiki' || m.wiki_state === 'failed');
 
 export interface MovedMaterial { id: string; from: string }
+
+function missingSourceFolder(id: string): never {
+  throw new Error(`No source folder for material ${id}`);
+}
 
 export function useMaterialBatch() {
   const { client, library, ui, composer } = useServices();
   const nameOf = (folderId: string) => library.getState().folders.find((f) => f.id === folderId)?.name ?? 'the folder';
 
-  const undo = async (moved: MovedMaterial[]) => {
+  const undo = async (moved: Array<MovedMaterial>) => {
     const from = new Map(moved.map((m) => [m.id, m.from]));
     const res = await runOneByOne(moved.map((m) => m.id), (id) => client.call('PATCH /kb/materials/{material_id}', {
-      path: { material_id: id }, body: { folder_id: from.get(id)! },
+      path: { material_id: id }, body: { folder_id: from.get(id) ?? missingSourceFolder(id) },
     }));
     await library.getState().loadContent();
     ui.getState().showToast(res.skipped.length
@@ -66,7 +72,7 @@ export function useMaterialBatch() {
       path: { material_id: id }, body: { folder_id: folderId },
     }));
     await library.getState().loadContent();
-    const moved = res.done.map((id) => ({ id, from: from.get(id)! }));
+    const moved = res.done.map((id) => ({ id, from: from.get(id) ?? missingSourceFolder(id) }));
     ui.getState().showToast({
       text: res.skipped.length ? resultText('Moved', res, 'material') : `Moved ${countOf(moved.length, 'material')} to «${name}»`,
       tone: res.skipped.length ? 'problem' : 'done',
@@ -77,16 +83,16 @@ export function useMaterialBatch() {
 
   /** "Ask in chat" / ⌘↩: the materials become @-mentions in the current chat's field. */
   const ask = (list: ReadonlyArray<Pick<KbMaterialSummary, 'id' | 'title'>>) => {
-    if (!list.length) return;
+    if (!list.length) { return; }
     const s = ui.getState();
-    if (s.center !== 'chat') s.showCenter('chat');
-    if (s.docExpanded) s.toggleDocExpanded();
+    if (s.center !== 'chat') { s.showCenter('chat'); }
+    if (s.docExpanded) { s.toggleDocExpanded(); }
     composer.getState().push(list.map((m) => ({ kind: 'mention' as const, ref: { type: 'material' as const, id: m.id, title: m.title } })), { focus: true });
   };
 
   const addToWiki = async (list: ReadonlyArray<KbMaterialSummary>) => {
     const todo = list.filter(canAddToWiki);
-    if (!todo.length) return;
+    if (!todo.length) { return; }
     const res = await runOneByOne(todo.map((m) => m.id), (id) => client.call('POST /kb/materials/{material_id}/ingest', { path: { material_id: id } }));
     await library.getState().loadContent();
     ui.getState().showToast(res.skipped.length
@@ -97,12 +103,13 @@ export function useMaterialBatch() {
   return { move, ask, addToWiki, undo };
 }
 
+const uniq = <T extends { id: string }>(xs: Array<T>) => [...new Map(xs.map((x) => [x.id, x])).values()];
+
 /** Preview of deleting several materials: the per-material previews, summed. */
 export async function materialsDeletePreview(client: ReturnType<typeof useServices>['client'], list: ReadonlyArray<KbMaterialSummary>) {
-  const previews: KbDeletePreview[] = [];
-  for (const m of list) previews.push(await client.call('GET /kb/materials/{material_id}/delete-preview', { path: { material_id: m.id } }));
+  const previews: Array<KbDeletePreview> = [];
+  for (const m of list) { previews.push(await client.call('GET /kb/materials/{material_id}/delete-preview', { path: { material_id: m.id } })); }
   const claims = previews.reduce((n, p) => n + p.claims_removed, 0);
-  const uniq = <T extends { id: string }>(xs: T[]) => [...new Map(xs.map((x) => [x.id, x])).values()];
   const removed = uniq(previews.flatMap((p) => p.pages_removed));
   const changed = uniq(previews.flatMap((p) => p.pages_changed)).filter((p) => !removed.some((r) => r.id === p.id));
   return (
@@ -142,9 +149,9 @@ export function DeleteMaterialsDialog({ list, open, onClose, onDone }: {
       onDelete={async () => {
         const res = await runOneByOne(list.map((m) => m.id), (id) => client.call('DELETE /kb/materials/{material_id}', { path: { material_id: id } }));
         onClose();
-        for (const id of res.done) void library.getState().forgetMaterial(id);
+        for (const id of res.done) { void library.getState().forgetMaterial(id); }
         const opened = ui.getState().docMaterialId;
-        if (opened && res.done.includes(opened)) ui.getState().closeDoc();
+        if (opened && res.done.includes(opened)) { ui.getState().closeDoc(); }
         ui.getState().showToast({ text: resultText('Deleted', res, 'material'), tone: res.skipped.length ? 'problem' : 'done' });
         onDone(res);
       }} />
@@ -162,7 +169,8 @@ export function MoveToMenu({ open, onClose, anchorRef, count, onPick }: {
   count: number;
   onPick: (folderId: string) => void;
 }) {
-  const folders = useLibrary((s) => s.folders);
+  const directory = useFolderDirectory(open);
+  const folders = directory.rows;
   const { library } = useServices();
   const [creating, setCreating] = useState(false);
   const close = () => { setCreating(false); onClose(); };
@@ -170,12 +178,13 @@ export function MoveToMenu({ open, onClose, anchorRef, count, onPick }: {
     <Popover open={open} onClose={close} anchorRef={anchorRef} label="Move to" placement="top-start" width={260} className="kb-moveto"
       onKeyDown={(e) => {
         // ↑↓ through the folders, as in every menu.
-        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') { return; }
         const all = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
-        if (!all.length) return;
+        if (!all.length) { return; }
         e.preventDefault();
-        const i = all.indexOf(document.activeElement as HTMLElement);
-        all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]!.focus();
+        const candidates: ReadonlyArray<Element | null> = all;
+        const i = candidates.indexOf(document.activeElement);
+        all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
       }}>
       <p className="kb-moveto__head">Move {countOf(count, 'material')} to</p>
       <div role="menu" aria-label="Folders" className="kb-menu__list">
@@ -193,6 +202,7 @@ export function MoveToMenu({ open, onClose, anchorRef, count, onPick }: {
           </button>
         )}
       </div>
+      <PageControls label="Move folders" page={directory} />
       {creating && (
         <NameField label="New folder name" placeholder="Folder name"
           onSubmit={async (name) => {
@@ -217,7 +227,7 @@ export function materialActions(list: ReadonlyArray<KbMaterialSummary>, run: {
   move: () => void; ask: () => void; addToWiki: () => void; exportMd: (() => void) | null; remove: () => void;
   /** 0.3.1 S3: "Make cards / a test from these" — the request goes into the message field. */
   cards?: () => void; test?: () => void;
-}): Record<'full' | 'compact', { bar: SelectionAction[]; more: SelectionAction[] }> & { menu: MenuItem[] } {
+}): Record<'full' | 'compact', { bar: Array<SelectionAction>; more: Array<SelectionAction> }> & { menu: Array<MenuItem> } {
   const toWiki = list.filter(canAddToWiki).length;
   const move: SelectionAction = { id: 'move', label: 'Move to…', icon: 'folder', shortcut: '⌘⇧M', onSelect: run.move };
   const ask: SelectionAction = { id: 'ask', label: 'Ask in chat', icon: 'mention', shortcut: '⌘↩', onSelect: run.ask };
@@ -227,11 +237,11 @@ export function materialActions(list: ReadonlyArray<KbMaterialSummary>, run: {
     disabled: !run.exportMd, note: run.exportMd ? undefined : 'In the desktop app',
   };
   const del: SelectionAction = { id: 'delete', label: 'Delete', icon: 'trash', shortcut: '⌘⌫', danger: true, onSelect: run.remove };
-  const study: SelectionAction[] = [
+  const study: Array<SelectionAction> = [
     ...(run.cards ? [{ id: 'cards', label: 'Make cards from these', icon: 'deck' as const, onSelect: run.cards }] : []),
     ...(run.test ? [{ id: 'test', label: 'Make a test from these', icon: 'test' as const, onSelect: run.test }] : []),
   ];
-  const menu: MenuItem[] = [
+  const menu: Array<MenuItem> = [
     { id: 'move', label: 'Move to…', icon: 'folder', note: '⌘⇧M', onSelect: run.move },
     { id: 'ask', label: 'Ask in chat', icon: 'mention', note: '⌘↩', onSelect: run.ask },
     ...(toWiki ? [{ id: 'wiki', label: `Add to wiki · ${toWiki}`, icon: 'saveWiki' as const, onSelect: run.addToWiki }] : []),
@@ -248,6 +258,8 @@ export function materialActions(list: ReadonlyArray<KbMaterialSummary>, run: {
   };
 }
 
+interface MaterialSelection { sel: ListSelection; overlays: ReactNode; dragProps: (m: KbMaterialSummary) => DragRowProps }
+
 /**
  * Everything a materials list needs to select several (0.3.1 F2/F3/F4): the hook, the bar,
  * Move to…, the delete window, the right-click menu, ⌘/ and dragging rows out.
@@ -257,17 +269,21 @@ export function useMaterialSelection({ rows, resetKey, variant, onOpen }: {
   resetKey?: unknown;
   variant: 'full' | 'compact';
   onOpen: (id: string) => void;
-}): { sel: ListSelection; overlays: ReactNode; dragProps: (m: KbMaterialSummary) => DragRowProps } {
+}): MaterialSelection {
   const batch = useMaterialBatch();
   const make = useMakeStudy();
   const exp = useExportItems();
   // Export .md (F5), or null where the host can't choose a folder.
-  const exportMd = exp.run ? (list: KbMaterialSummary[]) => { exp.run!(list.map((m) => ({ type: 'material' as const, id: m.id }))); } : null;
+  const runExport = exp.run;
+  const exportMd = runExport ? (list: Array<KbMaterialSummary>) => { runExport(list.map((m) => ({ type: 'material' as const, id: m.id }))); } : null;
   const byId = new Map(rows.map((m) => [m.id, m]));
-  const pick = (ids: string[]) => ids.map((id) => byId.get(id)).filter((m): m is KbMaterialSummary => Boolean(m));
-  const [moveIds, setMoveIds] = useState<string[] | null>(null);
-  const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
-  const [menu, setMenu] = useState<{ ids: string[]; at: { x: number; y: number } } | null>(null);
+  const pick = (ids: Array<string>) => ids.flatMap((id) => {
+    const material = byId.get(id);
+    return material ? [material] : [];
+  });
+  const [moveIds, setMoveIds] = useState<Array<string> | null>(null);
+  const [deleteIds, setDeleteIds] = useState<Array<string> | null>(null);
+  const [menu, setMenu] = useState<{ ids: Array<string>; at: { x: number; y: number } } | null>(null);
   const [anchor, setAnchor] = useAnchor();
   const sel = useListSelection({
     ids: rows.map((m) => m.id),
@@ -278,21 +294,21 @@ export function useMaterialSelection({ rows, resetKey, variant, onOpen }: {
     onMove: (ids) => openMove(ids),
     onDelete: (ids) => setDeleteIds(ids),
     onExport: exportMd ? (ids) => exportMd(pick(ids)) : undefined,
-    onContextMenu: (ids, at) => { if (ids.length) setMenu({ ids, at }); },
+    onContextMenu: (ids, at) => { if (ids.length) { setMenu({ ids, at }); } },
   });
-  function openMove(ids: string[]) {
-    // Next to the bar's "Move to…", else the list itself.
-    const fromBar = sel.controlsRef.current?.querySelector<HTMLElement>('[data-action="move"]');
+  function openMove(ids: Array<string>) {
+    // Next to the selection's Actions trigger, else the list itself.
+    const fromBar = sel.controlsRef.current?.querySelector<HTMLElement>('[data-sel-actions]');
     setAnchor(fromBar ?? sel.listRef.current);
     setMoveIds(ids);
   }
   // Keep the target branch's partial-failure behaviour with the shared selection module.
   const keepSkipped = (result: BatchResult) => {
     sel.clear();
-    for (const { id } of result.skipped) sel.toggle(id);
+    for (const { id } of result.skipped) { sel.toggle(id); }
   };
   const selectedList = pick(sel.ordered);
-  const run = (ids: () => string[]) => ({
+  const run = (ids: () => Array<string>) => ({
     move: () => openMove(ids()),
     ask: () => { batch.ask(pick(ids())); sel.clear(); },
     addToWiki: () => { void batch.addToWiki(pick(ids())).then(sel.clear); },
@@ -301,28 +317,35 @@ export function useMaterialSelection({ rows, resetKey, variant, onOpen }: {
     cards: () => { make('cards', pick(ids()).map((m) => ({ type: 'material' as const, id: m.id, title: m.title }))); sel.clear(); },
     test: () => { make('test', pick(ids()).map((m) => ({ type: 'material' as const, id: m.id, title: m.title }))); sel.clear(); },
   });
-  const basis = useRef<KbMaterialSummary | null>(null);
-  const wasSelecting = useRef(false);
-  if (!sel.selecting || !wasSelecting.current) basis.current = byId.get(sel.reference ?? sel.focus ?? '') ?? rows[0] ?? null;
-  wasSelecting.current = sel.selecting;
-  const reference = basis.current;
+  const [selectionBasis, setSelectionBasis] = useState<{ material: KbMaterialSummary | null } | null>(null);
+  const focusedMaterial = byId.get(sel.reference ?? sel.focus ?? '') ?? rows[0] ?? null;
+  if (sel.selecting && !selectionBasis) { setSelectionBasis({ material: focusedMaterial }); }
+  if (!sel.selecting && selectionBasis) { setSelectionBasis(null); }
+  const reference = sel.selecting && selectionBasis ? selectionBasis.material : focusedMaterial;
   const folders = useLibrary((s) => s.folders);
   const folderName = reference?.folder_name || folders.find((f) => f.id === reference?.folder_id)?.name || '';
-  const week = new Date();
-  const now = week.getTime();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!sel.selecting) { return undefined; }
+    let active = true;
+    const update = () => { if (active) { setNow(Date.now()); } };
+    queueMicrotask(update);
+    const timer = setInterval(update, 10_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [sel.selecting]);
+  const week = new Date(now);
   week.setHours(0, 0, 0, 0);
   week.setDate(week.getDate() - (week.getDay() + 6) % 7);
-  const sets: SelectionSet[] = [
+  const sets: Array<SelectionSet> = [
     { id: 'all', label: 'All', ids: rows.map((m) => m.id) },
     { id: 'kind', label: reference ? `Same kind as focused · ${KIND_LABEL[reference.kind]}` : 'Same kind',
-      shortLabel: reference ? KIND_LABEL[reference.kind] : 'Same kind',
       ids: rows.filter((m) => m.kind === reference?.kind).map((m) => m.id) },
     { id: 'week', label: 'This week', ids: rows.filter((m) => {
       const created = Date.parse(m.created_at);
       return created >= week.getTime() && created <= now;
     }).map((m) => m.id) },
     { id: 'folder', label: folderName ? `In this folder · ${folderName}` : 'In this folder',
-      shortLabel: folderName || 'Folder', ids: rows.filter((m) => m.folder_id === reference?.folder_id).map((m) => m.id) },
+      ids: rows.filter((m) => m.folder_id === reference?.folder_id).map((m) => m.id) },
   ];
   const barActions = materialActions(selectedList, run(() => sel.ordered))[variant];
   const menuItems = menu ? materialActions(pick(menu.ids), run(() => menu.ids)).menu : [];
@@ -334,10 +357,10 @@ export function useMaterialSelection({ rows, resetKey, variant, onOpen }: {
       const ids = sel.selected.has(m.id) ? sel.ordered : [m.id];
       const list = pick(ids);
       const blocked = list.map(dragBlockReason).find(Boolean) ?? null;
-      startItemsDrag(e.dataTransfer, { items: list.map((x) => ({ type: 'material', id: x.id, title: x.title })), title: m.title, blocked }, e.currentTarget);
+      startItemsDrag(e.dataTransfer, { items: list.map((x) => ({ type: 'material', id: x.id, title: x.title, folderId: x.folder_id })), title: m.title, blocked }, e.currentTarget);
     },
     // Dropped somewhere that took it (a folder, the message field): the action is done, the selection goes.
-    onDragEnd: (e) => { const took = endItemsDrag(); if (took || (e.dataTransfer && e.dataTransfer.dropEffect !== 'none')) sel.clear(); },
+    onDragEnd: (e) => { const took = endItemsDrag(); if (took || (e.dataTransfer && e.dataTransfer.dropEffect !== 'none')) { sel.clear(); } },
   });
 
   const overlays = (

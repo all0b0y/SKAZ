@@ -1,0 +1,3 @@
+/* Wiki proposal marker from the supplied src/r047.css. */
+.wk-pend { margin-left: 10px; color: var(--kb-muted); font-size: 12px; font-style: normal; font-weight: 500; white-space: nowrap; }
+.wk-pend::before { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 6px 2px 0; border-radius: 50%; background: var(--kb-muted); }

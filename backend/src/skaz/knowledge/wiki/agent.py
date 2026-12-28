@@ -16,18 +16,22 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
+from ...native_io import disk_call
 from ..agents.engine import AgentEngine, AgentTurn, Failed, TurnMessage
 from ..ingest.execution import (
     RETRY_DELAYS_S,
     STOP_KINDS,
     UNSENT_RETRIES,
+    current_execution,
     never_sent,
     retry_unsent,
     run_wiki_turn,
 )
-from ..ingest.jobs import agent_failure_code, agent_failure_text
+from ..ingest.jobs import EngineLimited, agent_failure_code, agent_failure_text
 from ..ingest.model import AnswerInvalid, parse_answer
 from ..ingest.prompts import repair_message
+from ..ingest.settings import read_engine_pauses
+from ..store.repositories import SettingsRepository
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -62,21 +66,31 @@ class AgentCaller:
                 f" It should work again after {terminal.retry_at.isoformat()}." if terminal.retry_at else ""
             )
             reason = agent_failure_text(terminal.kind, terminal.message) + when
+            if terminal.kind == "limit":
+                raise EngineLimited(self.engine.id, terminal.retry_at)
             delays = self.retry_delays_s
-            if terminal.kind not in STOP_KINDS and retry_unsent(terminal) and unsent < UNSENT_RETRIES:
+            can_retry = not terminal.retry_blocked and terminal.kind not in STOP_KINDS
+            if can_retry and retry_unsent(terminal) and unsent < UNSENT_RETRIES:
                 await asyncio.sleep(delays[min(unsent, len(delays) - 1)])
                 unsent += 1
                 continue
-            if terminal.kind not in STOP_KINDS and not never_sent(terminal):
+            if can_retry and not never_sent(terminal):
                 if not sent_again:
                     sent_again = True
                     await asyncio.sleep(delays[0])
                     continue
                 reason += " SKAZ tried once more and it stopped again."
-            raise WikiJobFailed(reason, agent_failure_code(terminal.kind))
+            raise WikiJobFailed(terminal.message if terminal.code else reason,
+                                terminal.code or agent_failure_code(terminal.kind))
 
     async def _once(self, instructions: str, messages: Sequence[TurnMessage],
                     schema: dict[str, Any]) -> tuple[Failed | None, str]:
+        scope = current_execution()
+        if scope is not None:
+            pauses = await disk_call(read_engine_pauses, SettingsRepository(scope.db))
+            pause = pauses.get(self.engine.id)
+            if pause is not None:
+                raise EngineLimited(pause.engine, pause.retry_at)
         self._runs += 1
         run_id = f"{self.prefix}-{self._runs}"
         turn = AgentTurn(

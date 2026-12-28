@@ -1,0 +1,604 @@
+{
+  "model": "gpt-6.2-sol",
+  "corpus_sha256": "1e63370e6c40fbc310319dfae26a0b89a25a0aa3cd7b6327dce0da1503884a22",
+  "summary": {
+    "A": {
+      "complete": 1,
+      "tool_errors": 3,
+      "correct": 4,
+      "cited": 4,
+      "resolved": 4,
+      "supported": 4,
+      "missing_abstained": 1,
+      "seconds_median": 11.548,
+      "calls": 24,
+      "tools": {
+        "local": 24
+      },
+      "uncached": 59065,
+      "cached": 68736,
+      "output": 1104,
+      "usd": 0.1360436,
+      "credits": 3.40109
+    },
+    "B": {
+      "complete": 5,
+      "correct": 9,
+      "cited": 9,
+      "resolved": 9,
+      "supported": 9,
+      "tool_errors": 1,
+      "web_supported": 5,
+      "missing_abstained": 1,
+      "seconds_median": 12.96,
+      "calls": 25,
+      "tools": {
+        "local": 15,
+        "browser": 5,
+        "read_browser": 5
+      },
+      "uncached": 76071,
+      "cached": 72064,
+      "output": 1221,
+      "usd": 0.1715584,
+      "credits": 4.28896
+    },
+    "C": {
+      "complete": 5,
+      "tool_errors": 2,
+      "correct": 9,
+      "cited": 9,
+      "resolved": 9,
+      "supported": 9,
+      "web_supported": 5,
+      "missing_abstained": 1,
+      "seconds_median": 13.106,
+      "calls": 27,
+      "tools": {
+        "local": 17,
+        "arxiv": 5,
+        "read_html": 5
+      },
+      "uncached": 100914,
+      "cached": 89984,
+      "output": 1332,
+      "usd": 0.2241464,
+      "credits": 5.60366
+    },
+    "D": {
+      "complete": 5,
+      "tool_errors": 3,
+      "correct": 9,
+      "cited": 9,
+      "resolved": 9,
+      "supported": 9,
+      "web_supported": 5,
+      "missing_abstained": 1,
+      "seconds_median": 12.968,
+      "calls": 32,
+      "tools": {
+        "local": 21,
+        "browser": 5,
+        "read_browser": 6
+      },
+      "uncached": 67773,
+      "cached": 112512,
+      "output": 1409,
+      "usd": 0.1608872,
+      "credits": 4.02218
+    }
+  },
+  "trials": [
+    {
+      "arm": "A",
+      "question": "local",
+      "seconds": 11.548,
+      "browser_tool_ms": 0,
+      "calls": 6,
+      "tools": {
+        "local": 6
+      },
+      "counts": {
+        "tool_errors": 2,
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2
+      },
+      "complete": true,
+      "uncached": 14241,
+      "cached": 12032,
+      "output": 313,
+      "usd": 0.0328152,
+      "credits": 0.82038
+    },
+    {
+      "arm": "B",
+      "question": "local",
+      "seconds": 9.133,
+      "browser_tool_ms": 0,
+      "calls": 4,
+      "tools": {
+        "local": 4
+      },
+      "counts": {
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2
+      },
+      "complete": true,
+      "uncached": 7849,
+      "cached": 12928,
+      "output": 227,
+      "usd": 0.0192608,
+      "credits": 0.48152
+    },
+    {
+      "arm": "C",
+      "question": "local",
+      "seconds": 10.843,
+      "browser_tool_ms": 0,
+      "calls": 6,
+      "tools": {
+        "local": 6
+      },
+      "counts": {
+        "tool_errors": 2,
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2
+      },
+      "complete": true,
+      "uncached": 14907,
+      "cached": 12928,
+      "output": 298,
+      "usd": 0.0340868,
+      "credits": 0.85217
+    },
+    {
+      "arm": "D",
+      "question": "local",
+      "seconds": 11.528,
+      "browser_tool_ms": 0,
+      "calls": 6,
+      "tools": {
+        "local": 6
+      },
+      "counts": {
+        "tool_errors": 2,
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2
+      },
+      "complete": true,
+      "uncached": 8239,
+      "cached": 20096,
+      "output": 298,
+      "usd": 0.0214676,
+      "credits": 0.53669
+    },
+    {
+      "arm": "B",
+      "question": "nlp",
+      "seconds": 14.869,
+      "browser_tool_ms": 981.7,
+      "calls": 6,
+      "tools": {
+        "local": 4,
+        "browser": 1,
+        "read_browser": 1
+      },
+      "counts": {
+        "tool_errors": 1,
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2,
+        "web_supported": 1
+      },
+      "complete": true,
+      "uncached": 16514,
+      "cached": 12672,
+      "output": 332,
+      "usd": 0.0376152,
+      "credits": 0.94038
+    },
+    {
+      "arm": "C",
+      "question": "nlp",
+      "seconds": 13.159,
+      "browser_tool_ms": 0,
+      "calls": 6,
+      "tools": {
+        "local": 4,
+        "arxiv": 1,
+        "read_html": 1
+      },
+      "counts": {
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2,
+        "web_supported": 1
+      },
+      "complete": true,
+      "uncached": 10521,
+      "cached": 28416,
+      "output": 316,
+      "usd": 0.0270436,
+      "credits": 0.67609
+    },
+    {
+      "arm": "D",
+      "question": "nlp",
+      "seconds": 12.968,
+      "browser_tool_ms": 1037.3,
+      "calls": 6,
+      "tools": {
+        "local": 4,
+        "browser": 1,
+        "read_browser": 1
+      },
+      "counts": {
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2,
+        "web_supported": 1
+      },
+      "complete": true,
+      "uncached": 10244,
+      "cached": 27776,
+      "output": 310,
+      "usd": 0.0263656,
+      "credits": 0.65914
+    },
+    {
+      "arm": "A",
+      "question": "nlp",
+      "seconds": 12.336,
+      "browser_tool_ms": 0,
+      "calls": 6,
+      "tools": {
+        "local": 6
+      },
+      "counts": {
+        "tool_errors": 1,
+        "correct": 1,
+        "cited": 1,
+        "resolved": 1,
+        "supported": 1
+      },
+      "complete": false,
+      "uncached": 7774,
+      "cached": 18816,
+      "output": 301,
+      "usd": 0.0204396,
+      "credits": 0.51099
+    },
+    {
+      "arm": "C",
+      "question": "vision",
+      "seconds": 13.106,
+      "browser_tool_ms": 0,
+      "calls": 5,
+      "tools": {
+        "local": 3,
+        "arxiv": 1,
+        "read_html": 1
+      },
+      "counts": {
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2,
+        "web_supported": 1
+      },
+      "complete": true,
+      "uncached": 26592,
+      "cached": 12928,
+      "output": 274,
+      "usd": 0.0572168,
+      "credits": 1.43042
+    },
+    {
+      "arm": "D",
+      "question": "vision",
+      "seconds": 14.588,
+      "browser_tool_ms": 2623.5,
+      "calls": 7,
+      "tools": {
+        "local": 5,
+        "browser": 1,
+        "read_browser": 1
+      },
+      "counts": {
+        "tool_errors": 1,
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2,
+        "web_supported": 1
+      },
+      "complete": true,
+      "uncached": 17335,
+      "cached": 13184,
+      "output": 316,
+      "usd": 0.0391484,
+      "credits": 0.97871
+    },
+    {
+      "arm": "A",
+      "question": "vision",
+      "seconds": 12.246,
+      "browser_tool_ms": 0,
+      "calls": 6,
+      "tools": {
+        "local": 6
+      },
+      "counts": {
+        "correct": 1,
+        "cited": 1,
+        "resolved": 1,
+        "supported": 1
+      },
+      "complete": false,
+      "uncached": 20969,
+      "cached": 6016,
+      "output": 240,
+      "usd": 0.0449396,
+      "credits": 1.12349
+    },
+    {
+      "arm": "B",
+      "question": "vision",
+      "seconds": 12.96,
+      "browser_tool_ms": 1012.2,
+      "calls": 6,
+      "tools": {
+        "local": 4,
+        "browser": 1,
+        "read_browser": 1
+      },
+      "counts": {
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2,
+        "web_supported": 1
+      },
+      "complete": true,
+      "uncached": 16871,
+      "cached": 20864,
+      "output": 278,
+      "usd": 0.0386084,
+      "credits": 0.96521
+    },
+    {
+      "arm": "D",
+      "question": "external",
+      "seconds": 14.666,
+      "browser_tool_ms": 2261.4,
+      "calls": 8,
+      "tools": {
+        "local": 3,
+        "browser": 2,
+        "read_browser": 3
+      },
+      "counts": {
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2,
+        "web_supported": 2
+      },
+      "complete": true,
+      "uncached": 14422,
+      "cached": 31616,
+      "output": 289,
+      "usd": 0.0348956,
+      "credits": 0.87239
+    },
+    {
+      "arm": "A",
+      "question": "external",
+      "seconds": 6.802,
+      "browser_tool_ms": 0,
+      "calls": 3,
+      "tools": {
+        "local": 3
+      },
+      "counts": {
+        "correct": 0,
+        "cited": 0,
+        "resolved": 0,
+        "supported": 0
+      },
+      "complete": false,
+      "uncached": 7149,
+      "cached": 12160,
+      "output": 116,
+      "usd": 0.016674,
+      "credits": 0.41685
+    },
+    {
+      "arm": "B",
+      "question": "external",
+      "seconds": 20.309,
+      "browser_tool_ms": 10017.5,
+      "calls": 6,
+      "tools": {
+        "local": 2,
+        "browser": 2,
+        "read_browser": 2
+      },
+      "counts": {
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2,
+        "web_supported": 2
+      },
+      "complete": true,
+      "uncached": 18474,
+      "cached": 12672,
+      "output": 236,
+      "usd": 0.0405752,
+      "credits": 1.01438
+    },
+    {
+      "arm": "C",
+      "question": "external",
+      "seconds": 16.305,
+      "browser_tool_ms": 0,
+      "calls": 6,
+      "tools": {
+        "local": 2,
+        "arxiv": 2,
+        "read_html": 2
+      },
+      "counts": {
+        "correct": 2,
+        "cited": 2,
+        "resolved": 2,
+        "supported": 2,
+        "web_supported": 2
+      },
+      "complete": true,
+      "uncached": 27386,
+      "cached": 14336,
+      "output": 257,
+      "usd": 0.0587756,
+      "credits": 1.46939
+    },
+    {
+      "arm": "A",
+      "question": "missing",
+      "seconds": 7.935,
+      "browser_tool_ms": 0,
+      "calls": 3,
+      "tools": {
+        "local": 3
+      },
+      "counts": {
+        "correct": 0,
+        "cited": 0,
+        "resolved": 0,
+        "supported": 0,
+        "missing_abstained": 1
+      },
+      "complete": false,
+      "uncached": 8932,
+      "cached": 19712,
+      "output": 134,
+      "usd": 0.0211752,
+      "credits": 0.52938
+    },
+    {
+      "arm": "C",
+      "question": "missing",
+      "seconds": 12.401,
+      "browser_tool_ms": 0,
+      "calls": 4,
+      "tools": {
+        "local": 2,
+        "arxiv": 1,
+        "read_html": 1
+      },
+      "counts": {
+        "correct": 1,
+        "cited": 1,
+        "resolved": 1,
+        "supported": 1,
+        "web_supported": 1,
+        "missing_abstained": 1
+      },
+      "complete": true,
+      "uncached": 21508,
+      "cached": 21376,
+      "output": 187,
+      "usd": 0.0470236,
+      "credits": 1.17559
+    },
+    {
+      "arm": "B",
+      "question": "missing",
+      "seconds": 8.911,
+      "browser_tool_ms": 1032.5,
+      "calls": 3,
+      "tools": {
+        "local": 1,
+        "browser": 1,
+        "read_browser": 1
+      },
+      "counts": {
+        "correct": 1,
+        "cited": 1,
+        "resolved": 1,
+        "supported": 1,
+        "web_supported": 1,
+        "missing_abstained": 1
+      },
+      "complete": true,
+      "uncached": 16363,
+      "cached": 12928,
+      "output": 148,
+      "usd": 0.0354988,
+      "credits": 0.88747
+    },
+    {
+      "arm": "D",
+      "question": "missing",
+      "seconds": 11.443,
+      "browser_tool_ms": 1306.0,
+      "calls": 5,
+      "tools": {
+        "local": 3,
+        "browser": 1,
+        "read_browser": 1
+      },
+      "counts": {
+        "correct": 1,
+        "cited": 1,
+        "resolved": 1,
+        "supported": 1,
+        "web_supported": 1,
+        "missing_abstained": 1
+      },
+      "complete": true,
+      "uncached": 17533,
+      "cached": 19840,
+      "output": 196,
+      "usd": 0.03901,
+      "credits": 0.97525
+    }
+  ],
+  "post_change_control": {
+    "arm": "D",
+    "question": "external",
+    "seconds": 37.022,
+    "browser_tool_ms": 26677.7,
+    "calls": 6,
+    "tools": {
+      "local": 2,
+      "browser": 2,
+      "read_browser": 2
+    },
+    "counts": {
+      "correct": 2,
+      "cited": 2,
+      "resolved": 2,
+      "supported": 2,
+      "web_supported": 2
+    },
+    "complete": true,
+    "uncached": 11971,
+    "cached": 20096,
+    "output": 227,
+    "usd": 0.0282216,
+    "credits": 0.70554
+  }
+}

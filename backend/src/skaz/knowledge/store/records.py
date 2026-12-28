@@ -85,6 +85,7 @@ class BlockRecord:
     text: str
     marked: bool
     citations: tuple[CitationRecord, ...] = field(default_factory=tuple)
+    retired: bool = False
 
 
 @dataclass(frozen=True)

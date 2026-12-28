@@ -8,7 +8,8 @@ from __future__ import annotations
 import re
 import threading
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, cast
 
 from ..ids import new_id, utc_now
@@ -94,9 +95,21 @@ class MeStore:
                           "edits": [edit for edit in loaded.get("edits") or () if isinstance(edit, dict)]}
         return self._data
 
+    @contextmanager
+    def _legacy_writer(self) -> Iterator[None]:
+        from .graph import MeGraphStore
+
+        graph = MeGraphStore(self.vault.dir)
+        with graph._locked(legacy=True):
+            if graph._ready.exists() or graph._erasing.exists():
+                self._data = None
+                raise MeConflict("This profile has switched to ME Graph.")
+            yield
+
     def _save(self) -> None:
         assert self._data is not None
-        self.vault.write(self._data)
+        with self._legacy_writer():
+            self.vault.write(self._data)
 
     def _raw(self, skill_id: str, *, deleted: bool = False) -> dict[str, Any]:
         for skill in self._state()["skills"]:
@@ -352,7 +365,7 @@ class MeStore:
 
     def erase(self) -> None:
         """"Delete everything": «Я» is gone from disk and from memory."""
-        with self._lock:
+        with self._lock, self._legacy_writer():
             self.vault.erase()
             self._data = None
 

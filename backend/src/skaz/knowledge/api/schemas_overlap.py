@@ -22,8 +22,8 @@ class KbMaterialOverlap(BaseModel):
     #: The material's cited statements on concept pages.
     total: int
     pages: list[KbOverlapPage]
-    #: Notes sections with at least one statement the wiki didn't have ("what's new").
+    #: Notes or source sections with at least one statement the wiki didn't have ("what's new").
     new_sections: list[str]
-    #: Notes sections every statement of which the wiki already had.
+    #: Notes or source sections every statement of which the wiki already had.
     repeated_sections: list[str]
 

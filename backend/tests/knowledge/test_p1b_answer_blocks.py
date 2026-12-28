@@ -45,10 +45,11 @@ def _markdown(data: dict[str, Any], refs: Refs | None = None) -> str:
 # -- the catalog -----------------------------------------------------------------------------
 
 
-def test_the_catalog_has_the_fifteen_blocks_of_decision_4_with_valid_examples() -> None:
+def test_the_catalog_has_the_original_fifteen_blocks_and_seven_paper_blocks_with_valid_examples() -> None:
     assert list(BLOCKS) == ["compare", "pros_cons", "verdict", "timeline", "steps", "cause_chain",
                             "definition", "concept_cards", "hierarchy", "glossary", "key_numbers", "chart",
-                            "quote", "disagreement", "action_items"]
+                            "quote", "disagreement", "action_items", "line_chart", "formula", "data_table",
+                            "page_region", "moment", "self_check", "gaps"]
     for spec in BLOCKS.values():
         spec.schema.model_validate(spec.example)
         assert 4 <= len(spec.when.split()) <= 22, spec.name  # decision 3: one short line in the index
@@ -86,6 +87,31 @@ class _Everything(FakeChecker):
 
     def timed(self, index: int) -> bool:
         return True
+
+    def page_region(self, index: int, material_id: str, page: int) -> bool:
+        return index < len(self.sources) and page > 0
+
+    def moment(self, index: int, material_id: str, start_ms: int, end_ms: int, text: str) -> bool:
+        return index < len(self.sources) and 0 <= start_ms < end_ms and bool(text.strip())
+
+
+@pytest.mark.parametrize("name", ["line_chart", "formula", "data_table", "page_region", "moment",
+                                  "self_check", "gaps"])
+def test_paper_blocks_can_be_stored_copied_and_returned_to_the_agent(name: str) -> None:
+    checker = _Everything()
+    spec = BLOCKS[name]
+    built = build_block(json.dumps(spec.example), checker)
+    sources = tuple(MaterialSource(mid, int(seg)) for _, mid, seg in
+                    (ref.split("|")[0].split(":") for ref in checker.sources))
+    part = BlockPart("blk-paper", "ready", name, built.data, sources)
+    assert part_from_json(part_to_json(part)) == part
+    assert block_markdown(part, Refs(["[source]"] * len(sources), ["18:22"] * len(sources))).strip()
+    replay = json.loads(block_agent_text(part).splitlines()[2])
+    spec.schema.model_validate(replay)
+    assert replay["type"] == name
+    assert build_block(json.dumps(replay), _Everything()).data == built.data
+    if name == "data_table":
+        assert replay["columns"] == spec.example["columns"]
 
 
 # -- each block: valid items drawn, invalid or unsourced ones hidden ---------------------------
@@ -354,11 +380,9 @@ def test_hierarchies_and_cause_chains_are_blocks_and_the_layout_rule_is_in_the_t
     from skaz.knowledge.chats.context import instructions
 
     full = instructions(None)
-    mermaid = full[full.index("Diagrams:"):full.index("Answer blocks:")]
+    mermaid = full[full.index("Diagrams:"):full.index("<canvas>")]
     assert "- hierarchy" not in mermaid  # decision 9: not a Mermaid type
-    assert "not plain steps" in mermaid and "a hierarchy (those are answer blocks)" in mermaid
-    rules = full[full.index("Answer blocks:"):]
-    assert "a timeline, steps, a hierarchy or a cause chain is a block" in rules
+    assert "not plain steps" in mermaid and "a hierarchy (those are text or a canvas)" in mermaid
     layout = next(rule for rule in BLOCK_RULES if rule.startswith("Layout"))
     assert '"beside": true' in layout and '"link"' in layout and "no text between" in layout
 
@@ -398,7 +422,7 @@ async def test_a_block_comes_with_its_markdown_its_place_and_its_folders(env: En
     # The chemistry folder is cited only inside a block: the chat still belongs to it.
     chat = (await env.client.get(f"/kb/chats/{chat_id}")).json()
     assert set(chat["folder_ids"]) == {lib.physics, lib.chemistry}
-    exported = (await env.client.get(f"/kb/chats/{chat_id}/export")).json()["markdown"]
+    exported = (await env.client.get(f"/kb/chats/{chat_id}/export")).json()["content"]
     assert "- **2**: Начала термодинамики [Лекция 8 · 01:00]" in exported
     assert "- **Энтропия**: Мера беспорядка [Учебник химии · p. 10]" in exported
     assert "skaz-block" not in exported
@@ -409,7 +433,7 @@ async def test_a_broken_block_has_no_markdown_and_is_left_out_of_the_export(env:
     chat_id, message = await env.answered("Блок?")
     (block,) = chips(message, "answer_block")
     assert block["state"] == "broken" and block["markdown"] is None
-    exported = (await env.client.get(f"/kb/chats/{chat_id}/export")).json()["markdown"]
+    exported = (await env.client.get(f"/kb/chats/{chat_id}/export")).json()["content"]
     assert "oops" not in exported and "До." in exported and "После." in exported
 
 

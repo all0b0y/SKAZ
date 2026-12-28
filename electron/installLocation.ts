@@ -38,7 +38,7 @@ export function readDeclinedForever(userDataDir: string): boolean {
 
 export function writeDeclinedForever(userDataDir: string): void {
   try {
-    if (!existsSync(userDataDir)) mkdirSync(userDataDir, { recursive: true });
+    if (!existsSync(userDataDir)) { mkdirSync(userDataDir, { recursive: true }); }
     writeFileSync(path.join(userDataDir, PREF_FILE), JSON.stringify({ declined: true }));
   } catch {
     // Not worth failing startup over: the offer simply appears again next time.

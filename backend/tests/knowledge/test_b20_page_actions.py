@@ -133,6 +133,17 @@ async def test_rename_refuses_taken_and_bad_names_and_rolls_back(
     monkeypatch.setattr(library, "rewrite_page", real)
     assert all_files(world) == snapshot  # nothing renamed, nothing rewritten
 
+    def typed_meanwhile(path: Any, expected: bytes, text: str) -> bool:
+        with path.open("a", encoding="utf-8") as file:
+            file.write("\nTyped in Obsidian just now.\n")
+        monkeypatch.setattr(library, "rewrite_page", real)
+        return False
+
+    monkeypatch.setattr(library, "rewrite_page", typed_meanwhile)
+    with pytest.raises(PageChanging):
+        world.service.rename_page(temperature, "Температура газа")
+    assert "Typed in Obsidian just now." in page_text(world, temperature)  # and it is not lost either
+
 
 async def test_delete_preview_then_delete_unlinks_and_keeps_sources(ready: Any) -> None:
     world = await two_sources(ready, conflict=False)

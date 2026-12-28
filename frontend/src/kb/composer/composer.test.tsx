@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { addMaterial, chooseMaterial } from '../test/addMaterial';
 import { renderKb } from '../test/renderKb';
 import { chatWorld } from '../test/fixtures';
 import { quoteAttrs, readSelectionQuote } from '../ui/Selection';
 import { insertToken, serialize } from './editor';
 
 const capture = { stop: vi.fn(async () => ({ wav: new ArrayBuffer(48), seconds: 2 })), cancel: vi.fn() };
-vi.mock('./dictation', async (load) => ({
-  ...(await load<typeof import('./dictation')>()),
+vi.mock(import('./dictation'), async (load) => ({
+  ...(await load()),
   startCapture: vi.fn(async () => capture),
 }));
 
@@ -17,13 +18,38 @@ const ready = async () => {
   return screen.getByTestId('message-input');
 };
 const sentBody = (calls: Array<{ method: string; path: string; body?: unknown }>) =>
-  calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).at(-1)?.body as Record<string, unknown> | undefined;
+  calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).at(-1)?.body;
+
+const notes = () => screen.queryAllByRole('note').map((n) => n.textContent ?? '');
 
 describe('Message field', () => {
+  it('lets the user queue three SDK messages in order while the first turn is active', async () => {
+    const user = userEvent.setup();
+    const { services } = renderKb({ world: chatWorld() });
+    await user.click(await screen.findByRole('button', { name: /Why is there a logarithm/ }));
+    const store = services.chats;
+    await waitFor(() => expect(store.getState().chats.c1?.chat?.messages.length).toBeGreaterThan(0));
+    const open = store.getState().chats.c1!;
+    const send = vi.fn<ReturnType<typeof store.getState>['send']>().mockResolvedValue({ ok: true, value: 'c1' });
+    act(() => store.setState({ send, chats: { ...store.getState().chats, c1: {
+      ...open, bbSource: 'bb', chat: { ...open.chat!, state: 'answering' },
+    } } }));
+    expect(screen.getByRole('button', { name: 'Stop the answer' })).toBeEnabled();
+    const editor = screen.getByTestId('message-input');
+    const questions = ['Read the next passage', 'Compare the two examples', 'List the sources'];
+    for (const question of questions) {
+      editor.textContent = question;
+      fireEvent.input(editor);
+      await user.click(screen.getByRole('button', { name: 'Queue message' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Stop the answer' })).toBeEnabled());
+    }
+    expect(send.mock.calls.map(([message]) => message.text)).toEqual(questions);
+  });
+
   beforeEach(() => { capture.stop.mockClear(); capture.cancel.mockClear(); });
 
   it('↑/↓ in the @ list keep the highlighted reference on screen (bug 8, 2026-10-26)', async () => {
-    const scrolled: string[] = [];
+    const scrolled: Array<string> = [];
     const original = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this.id); };
     try {
@@ -43,7 +69,7 @@ describe('Message field', () => {
     }
   });
 
-  it('@ suggests Wiki · Materials · Chats; the choice becomes a token and is sent as a mention', async () => {
+  it('[feature:chat.mention] @ suggests Wiki · Materials · Chats; the choice becomes a token and is sent as a mention', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const input = await ready();
@@ -52,7 +78,11 @@ describe('Message field', () => {
     const popup = await screen.findByTestId('mention-popup');
     const list = within(popup).getByRole('listbox', { name: 'References' });
     await waitFor(() => expect(within(list).getAllByRole('option').length).toBeGreaterThan(0));
-    expect(within(popup).getByText('Wiki')).toBeInTheDocument();
+    expect(within(list).getByRole('option', { name: /^Wiki\s*Entropy\s*concept/i })).toBeInTheDocument();
+    expect(within(list).getAllByRole('option', { name: /^Material/ }).length).toBeGreaterThan(0);
+    expect(within(list).getByRole('option', { name: /^Chat/ })).toBeInTheDocument();
+    await user.click(within(popup).getByRole('tab', { name: 'Wiki' }));
+    expect(within(list).getByRole('option', { name: /^Wiki\s*Entropy\s*concept/i, selected: true })).toBeInTheDocument();
     expect(input).toHaveAttribute('aria-activedescendant');
     await user.keyboard('{Enter}');
     expect(screen.queryByTestId('mention-popup')).not.toBeInTheDocument();
@@ -62,27 +92,50 @@ describe('Message field', () => {
     await user.keyboard('please{Enter}');
     await waitFor(() => expect(sentBody(fake.calls)).toBeDefined());
     expect(sentBody(fake.calls)).toMatchObject({
-      text: 'Explain @Entropy please',
+      text: 'Explain Entropy please',
       mentions: [{ type: 'page', id: 'p-entropy', title: 'Entropy' }],
     });
   });
 
-  it('agent picker lists only connected agents as choosable; switching in a chat leaves a record', async () => {
+  it('[feature:chat.mention] filters @ references by type and removes the picked token from the sent message', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
+    const input = await ready();
+    await user.click(input);
+    await user.keyboard('Please explain @entr');
+    const popup = within(await screen.findByTestId('mention-popup'));
+    await popup.findByRole('option', { name: /^Material\s*Lecture 8 — entropy/ });
+    await user.keyboard('{Tab}');
+    expect(popup.getByRole('tab', { name: 'Materials' })).toHaveAttribute('aria-selected', 'true');
+    expect(popup.queryByRole('option', { name: /^Wiki/ })).toBeNull();
+    await user.click(popup.getByRole('tab', { name: 'Wiki' }));
+    await user.keyboard('{Enter}');
+    await user.click(within(input).getByRole('button', { name: 'Remove Entropy' }));
+    expect(input.querySelector('.kb-token--mention')).toBeNull();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(sentBody(fake.calls)).toMatchObject({ mentions: [], text: 'Please explain ' }));
+  });
+
+  it('agent picker lists only connected agents as choosable; switching in a chat leaves a record', async () => {
+    const user = userEvent.setup();
+    const { fake, services } = renderKb({ world: chatWorld() });
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     const picker = await screen.findByTestId('agent-picker');
     await waitFor(() => expect(picker).toHaveAccessibleName(/Claude Code, Opus 5\.5/));
     await user.click(picker);
     const menu = await screen.findByRole('menu', { name: 'Agent and model' });
-    const hermes = within(menu).getByRole('group', { name: 'Hermes Agent' });
-    expect(within(hermes).getByText('not installed')).toBeInTheDocument();
-    expect(within(hermes).getByRole('menuitemradio')).toHaveAttribute('aria-disabled', 'true');
+    const agents = within(within(menu).getByRole('group', { name: 'Agent' }));
+    const hermes = agents.getByRole('button', { name: 'Hermes Agent', pressed: false });
+    expect(hermes).toHaveTextContent(/Hermes Agent isn.t installed/i);
     expect(within(menu).getByText('A new agent gets this whole chat as context.')).toBeInTheDocument();
-    await user.click(within(menu).getByRole('menuitemradio', { name: 'GPT-5.6-luna' }));
+    await user.click(agents.getByRole('button', { name: 'Codex' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PATCH', path: '/kb/chats/c1', body: { engine: 'codex', model: 'gpt-5.6-luna', effort: 'medium' } })));
     expect(await screen.findByText('Switched to Codex', {}, { timeout: 3000 })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Effort: Medium' })).toBeInTheDocument();
+    expect(within(menu).getByRole('radio', { name: 'Medium', checked: true })).toBeInTheDocument();
+    expect(within(menu).getByRole('button', { name: 'GPT-5.6-luna', pressed: true })).toBeInTheDocument();
+    await user.click(hermes);
+    expect(services.ui.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'conn' });
+    expect(fake.calls.filter((c) => c.method === 'PATCH' && c.path === '/kb/chats/c1')).toHaveLength(1);
   });
 
   it('a model change leaves a record in the chat; an effort change leaves none (2026-10-21)', async () => {
@@ -91,14 +144,14 @@ describe('Message field', () => {
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     const picker = await screen.findByTestId('agent-picker');
     await waitFor(() => expect(picker).toHaveAccessibleName(/Claude Code, Opus 5\.5/));
-    const notes = () => screen.queryAllByRole('note').map((n) => n.textContent ?? '');
-    await user.click(screen.getByRole('button', { name: 'Effort: Medium' }));
-    await user.click(within(await screen.findByRole('menu', { name: 'Effort' })).getByRole('menuitemradio', { name: 'High' }));
-    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PATCH', path: '/kb/chats/c1', body: expect.objectContaining({ effort: 'high' }) })));
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument();
-    expect(notes().filter((t) => /effort/i.test(t))).toEqual([]);
     await user.click(picker);
-    await user.click(within(await screen.findByRole('menu', { name: 'Agent and model' })).getByRole('menuitemradio', { name: 'Sonnet 5.5' }));
+    const reasoning = within(await screen.findByRole('radiogroup', { name: 'Reasoning' }));
+    expect(reasoning.getByRole('radio', { name: 'Medium' })).toBeChecked();
+    await user.click(reasoning.getByRole('radio', { name: 'High' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PATCH', path: '/kb/chats/c1', body: expect.objectContaining({ effort: 'high' }) })));
+    await waitFor(() => expect(reasoning.getByRole('radio', { name: 'High' })).toBeChecked());
+    expect(notes().filter((t) => /effort/i.test(t))).toEqual([]);
+    await user.click(within(screen.getByRole('group', { name: 'Model' })).getByRole('button', { name: 'Sonnet 5.5' }));
     expect(await screen.findByText('Model changed to claude-sonnet-5-5', {}, { timeout: 3000 })).toBeInTheDocument();
     expect(notes().filter((t) => /effort/i.test(t))).toEqual([]);
   });
@@ -111,11 +164,13 @@ describe('Message field', () => {
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     const picker = await screen.findByTestId('agent-picker');
     await waitFor(() => expect(picker).toHaveTextContent('Codex · GPT-5.6-luna'));
-    await user.click(screen.getByRole('button', { name: 'Effort: Medium' }));
-    await user.click(within(await screen.findByRole('menu', { name: 'Effort' })).getByRole('menuitemradio', { name: 'High' }));
+    await user.click(picker);
+    const reasoning = within(await screen.findByRole('radiogroup', { name: 'Reasoning' }));
+    expect(reasoning.getByRole('radio', { name: 'Medium' })).toBeChecked();
+    await user.click(reasoning.getByRole('radio', { name: 'High' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
       method: 'PATCH', path: '/kb/chats/c1', body: { engine: 'codex', model: null, effort: 'high' } })));
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument();
+    await waitFor(() => expect(reasoning.getByRole('radio', { name: 'High' })).toBeChecked());
   });
 
   it('an agent that can’t answer is refused with its reason; nothing is swapped silently', async () => {
@@ -126,8 +181,9 @@ describe('Message field', () => {
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     const picker = await screen.findByTestId('agent-picker');
     await user.click(picker);
-    const codex = within(await screen.findByRole('menu')).getByRole('group', { name: 'Codex' });
-    await user.click(within(codex).getAllByRole('menuitemradio')[0]!);
+    const codex = within(await screen.findByRole('menu', { name: 'Agent and model' })).getByRole('button', { name: 'Codex' });
+    expect(codex).toHaveTextContent(/sign/i);
+    await user.click(codex);
     expect(fake.calls.some((c) => c.method === 'PATCH')).toBe(false);
     expect(picker).toHaveAccessibleName(/Claude Code/);
   });
@@ -203,25 +259,59 @@ describe('Message field', () => {
     expect(services.ui.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'conn' });
   });
 
-  it('"+" → File: saved to Materials (Inbox) at once and held; "In wiki" on from Settings, sent at send; the message carries its id', async () => {
+  it('[feature:chat.send] collects several references before inserting them into one sent message', async () => {
+    const user = userEvent.setup();
+    const { fake } = renderKb({ world: chatWorld() });
+    const editor = await ready();
+    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add to the message' }));
+    await user.click(await dialog.findByRole('option', { name: /^Entropy concept/ }));
+    await user.click(dialog.getByRole('option', { name: /^Lecture 8 — entropy/ }));
+    expect(dialog.getByText('2 selected')).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Reference' }));
+    expect(editor.querySelectorAll('.kb-token--mention')).toHaveLength(2);
+    await user.click(editor);
+    await user.keyboard('Compare{Enter}');
+    await waitFor(() => expect(sentBody(fake.calls)).toMatchObject({ mentions: [
+      { type: 'page', id: 'p-entropy' }, { type: 'material', id: 'm1' },
+    ] }));
+  });
+
+  it('[feature:chat.send] lets a staged file be removed before Add and reference saves it', async () => {
+    const user = userEvent.setup();
+    const { fake } = renderKb({ world: chatWorld() });
+    await ready();
+    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add to the message' }));
+    await user.click(dialog.getByRole('tab', { name: 'New material' }));
+    const choose = dialog.getByRole('button', { name: /Drop files here/ });
+    await user.click(choose);
+    await user.click(await dialog.findByRole('button', { name: 'Remove paper.pdf' }));
+    expect(fake.calls.some((call) => call.path === '/kb/materials/file')).toBe(false);
+    await user.click(choose);
+    await user.click(dialog.getByRole('button', { name: 'Add and reference' }));
+    expect(await screen.findByRole('list', { name: 'Draft attachments' })).toHaveTextContent('paper.pdf');
+  });
+
+  it('[feature:chat.send] "+" → File: saved to Materials (Inbox) at once and held; "In wiki" on from Settings, sent at send; the message carries its id', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const input = await ready();
-    await user.click(screen.getByRole('button', { name: 'Add a file, link or text' }));
-    await user.click(screen.getByRole('menuitem', { name: 'File…' }));
-    const chips = await screen.findByRole('list', { name: 'Attachments' });
+    await chooseMaterial(user);
+    await addMaterial(user);
+    const chips = await screen.findByRole('list', { name: 'Draft attachments' });
     expect(within(chips).getByText('paper.pdf')).toBeInTheDocument();
     // Held out of the wiki until the message is sent: the switch decides then (decision 15).
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/materials/file', body: { path: '/Users/me/Downloads/paper.pdf', folder_id: 'inbox', to_wiki: false } })));
     // Settings → Wiki add files automatically: that is the default, and it stays switchable.
-    const inWiki = within(chips).getByRole('checkbox', { name: 'In wiki' });
+    const inWiki = within(chips).getByRole('checkbox', { name: 'In wiki: paper.pdf' });
     expect(inWiki).toBeChecked();
     expect(inWiki).toBeEnabled();
     await user.click(input);
     await user.keyboard('Summarise it{Enter}');
     await waitFor(() => expect(sentBody(fake.calls)).toMatchObject({ attachments: [expect.stringMatching(/^m-new/)] }));
     await waitFor(() => expect(fake.calls.some((c) => /\/kb\/materials\/m-new\d+\/ingest/.test(c.path))).toBe(true));
-    expect(screen.queryByRole('list', { name: 'Attachments' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Draft attachments' })).not.toBeInTheDocument();
   });
 
   it('"+" → File: the Materials lists show the new material at once (QA B7)', async () => {
@@ -229,8 +319,8 @@ describe('Message field', () => {
     const { services } = renderKb({ world: chatWorld() });
     await ready();
     const before = services.library.getState().materials.length;
-    await user.click(screen.getByRole('button', { name: 'Add a file, link or text' }));
-    await user.click(screen.getByRole('menuitem', { name: 'File…' }));
+    await chooseMaterial(user);
+    await addMaterial(user);
     await waitFor(() => expect(services.library.getState().materials.some((m) => m.title === 'paper')).toBe(true));
     expect(services.library.getState().materials).toHaveLength(before + 1);
   });
@@ -239,76 +329,75 @@ describe('Message field', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const input = await ready();
-    await user.click(screen.getByRole('button', { name: 'Add a file, link or text' }));
-    await user.click(screen.getByRole('menuitem', { name: 'File…' }));
-    const chips = await screen.findByRole('list', { name: 'Attachments' });
+    await chooseMaterial(user);
+    await addMaterial(user);
+    const chips = await screen.findByRole('list', { name: 'Draft attachments' });
     await waitFor(() => expect(fake.calls.some((c) => c.path === '/kb/materials/file')).toBe(true));
-    await user.click(within(chips).getByRole('checkbox', { name: 'In wiki' }));
-    expect(within(chips).getByRole('checkbox', { name: 'In wiki' })).not.toBeChecked();
+    const inWiki = within(chips).getByRole('checkbox', { name: 'In wiki: paper.pdf' });
+    await user.click(inWiki);
+    expect(inWiki).not.toBeChecked();
     await user.click(input);
     await user.keyboard('Summarise it{Enter}');
     await waitFor(() => expect(sentBody(fake.calls)).toMatchObject({ attachments: [expect.stringMatching(/^m-new/)] }));
     expect(fake.calls.some((c) => /\/ingest$/.test(c.path))).toBe(false);
   });
 
-  it('"+" → Paste text: "In wiki" is off by default and switching it on sends the material to the wiki', async () => {
+  it('pastes a video locally and sends the selected label and timestamp', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const input = await ready();
-    await user.click(screen.getByRole('button', { name: 'Add a file, link or text' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Paste text…' }));
-    await user.type(await screen.findByLabelText('Any text — it is saved to Materials'), 'Lecture notes about entropy');
-    await user.click(screen.getByRole('button', { name: 'Add' }));
-    const chips = await screen.findByRole('list', { name: 'Attachments' });
-    const inWiki = within(chips).getByRole('checkbox', { name: 'In wiki' });
-    expect(inWiki).not.toBeChecked();
-    await user.click(inWiki);
-    await waitFor(() => expect(fake.calls.some((c) => c.path === '/kb/materials/text')).toBe(true));
     await user.click(input);
-    await user.keyboard('Check{Enter}');
-    await waitFor(() => expect(fake.calls.some((c) => /\/kb\/materials\/m-new\d+\/ingest/.test(c.path))).toBe(true));
+    await user.keyboard('lecture');
+    const range = document.createRange();
+    range.selectNodeContents(input);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    await user.paste('https://youtu.be/example?t=42');
+    expect(within(input).getByRole('button', { name: 'Edit link: lecture' })).toHaveAttribute('data-platform', 'YouTube');
+    expect(fake.calls.some((call) => call.path === '/kb/materials/link')).toBe(false);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(sentBody(fake.calls)).toMatchObject({ text: '[lecture](<https://youtu.be/example?t=42>)', attachments: [] }));
   });
 
-  it('"+" → Link already in the library: the chip says so, keeps its link icon and is not added to the wiki again (Q1 n2 L2)', async () => {
-    const user = userEvent.setup();
-    const { fake } = renderKb({ world: chatWorld() });
-    const input = await ready();
-    const original = fake.bridge.request;
-    fake.bridge.request = (async (req) => {
-      const res = await original(req);
-      if (req.path !== '/kb/materials/link' || !res.ok) return res;
-      return { ...res, status: 200, data: { ...(res.data as object), already_in_library: true } };
-    }) as typeof original;
-    await user.click(screen.getByRole('button', { name: 'Add a file, link or text' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Link…' }));
-    await user.type(await screen.findByLabelText('Link to an article or a video'), 'https://blog.example/boiling');
-    await user.click(screen.getByRole('button', { name: 'Add' }));
-    const chips = await screen.findByRole('list', { name: 'Attachments' });
-    expect(await within(chips).findByText('Already in your library')).toBeInTheDocument();
-    expect(chips.querySelector('[data-icon="link"]')).not.toBeNull();
-    expect(within(chips).queryByRole('checkbox', { name: 'In wiki' })).not.toBeInTheDocument();
-    await user.click(input);
-    await user.keyboard('Summarise it{Enter}');
-    await waitFor(() => expect(sentBody(fake.calls)).toMatchObject({ attachments: [expect.any(String)] }));
-    expect(fake.calls.some((c) => /\/ingest$/.test(c.path))).toBe(false);
-  });
-
-  it('"+" → Link refuses anything but http(s)', async () => {
+  it('keeps prose, punctuation and separate destinations when a paste contains several links', async () => {
     const user = userEvent.setup();
     renderKb({ world: chatWorld() });
-    await ready();
-    await user.click(screen.getByRole('button', { name: 'Add a file, link or text' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Link…' }));
-    const field = await screen.findByLabelText('Link to an article or a video');
-    // Our own message, never the browser's validation bubble in the system language (QA D14).
-    expect(field.closest('form')).toHaveAttribute('novalidate');
-    await user.type(field, 'not a link at all');
-    await user.click(screen.getByRole('button', { name: 'Add' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('http:// or https://');
-    await user.clear(field);
-    await user.type(field, 'javascript:alert(1)');
-    await user.click(screen.getByRole('button', { name: 'Add' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('http:// or https://');
+    const input = await ready();
+    await user.click(input);
+    await user.paste('Read https://example.org/notes, then https://vimeo.com/123#t=9.');
+    expect(serialize(input)).toEqual({
+      text: 'Read [notes](<https://example.org/notes>), then [Vimeo](<https://vimeo.com/123#t=9>).',
+      mentions: [], quotes: [],
+    });
+  });
+
+  it('dismisses a plus search at the caret without changing the original words', async () => {
+    const user = userEvent.setup();
+    renderKb({ world: chatWorld() });
+    const input = await ready();
+    await user.click(input);
+    await user.keyboard('draft');
+    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
+    await screen.findByRole('listbox', { name: 'References' });
+    await user.keyboard('{Escape}');
+    expect(input.textContent).toBe('draft');
+  });
+
+  it('removes a draft link without losing its edited text', async () => {
+    const user = userEvent.setup();
+    renderKb({ world: chatWorld() });
+    const input = await ready();
+    await user.click(input);
+    await user.paste('https://youtube.com/watch?v=example&t=42');
+    await user.click(within(input).getByRole('button', { name: 'Edit link: YouTube' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Edit link' }));
+    await user.clear(dialog.getByLabelText('Text'));
+    await user.type(dialog.getByLabelText('Text'), 'Lecture');
+    await user.clear(dialog.getByLabelText('Address'));
+    await user.type(dialog.getByLabelText('Address'), 'javascript:alert(1)');
+    expect(dialog.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    await user.click(dialog.getByRole('button', { name: 'Remove link' }));
+    expect(serialize(input).text).toBe('Lecture');
   });
 
   it('the agent picker names the agent once when it has no model of its own (QA D13)', async () => {
@@ -324,8 +413,9 @@ describe('Message field', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const input = await ready();
-    const mic = screen.getByRole('button', { name: 'Dictate' });
-    await user.click(mic);
+    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
+    const add = within(await screen.findByRole('dialog', { name: 'Add to the message' }));
+    await user.click(add.getByRole('button', { name: 'Dictate' }));
     expect(await screen.findByRole('button', { name: 'Stop dictation' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('Listening')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Stop dictation' }));
@@ -340,9 +430,39 @@ describe('Message field', () => {
     state.dictation = { status: 503, detail: 'Speech recognition is not set up.' };
     renderKb({ world: state });
     await ready();
-    await user.click(screen.getByRole('button', { name: 'Dictate' }));
+    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
+    const add = within(await screen.findByRole('dialog', { name: 'Add to the message' }));
+    await user.click(add.getByRole('button', { name: 'Dictate' }));
     await user.click(await screen.findByRole('button', { name: 'Stop dictation' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Dictation: Speech recognition is not set up.');
+  });
+
+  it('[feature:chat.focus] pins answer text, clears it, and sends a quick follow-up with the selected quote', async () => {
+    const user = userEvent.setup();
+    const { fake } = renderKb({ world: chatWorld() });
+    await user.click(await screen.findByRole('button', { name: /Why is there a logarithm/ }));
+    const body = await waitFor(() => {
+      const text = document.querySelector('[data-quote-message="c1-a1"] p');
+      if (!text) { throw new Error('Waiting for answer'); }
+      return text;
+    });
+    const pin = async () => {
+      const range = document.createRange();
+      range.selectNodeContents(body);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      fireEvent.mouseUp(body);
+      await user.click(await screen.findByRole('button', { name: 'Focus on this' }));
+      return within(await screen.findByRole('group', { name: 'Asking about a selection' }));
+    };
+    await user.click((await pin()).getByRole('button', { name: 'Clear selection' }));
+    expect(screen.queryByRole('group', { name: 'Asking about a selection' })).toBeNull();
+    expect(sentBody(fake.calls)).toBeUndefined();
+    await user.click((await pin()).getByRole('button', { name: 'Explain more' }));
+    await waitFor(() => expect(sentBody(fake.calls)).toMatchObject({
+      text: expect.stringContaining('Explain more'), quotes: [{ source: 'chat', id: 'c1', message_id: 'c1-a1' }],
+    }));
   });
 
   it('a quote handed over from a selection becomes a token with its full text on hover and is sent as a quote', async () => {
@@ -354,7 +474,7 @@ describe('Message field', () => {
     });
     const token = await waitFor(() => {
       const t = input.querySelector('.kb-token--quote');
-      if (!t) throw new Error('no quote token yet');
+      if (!t) { throw new Error('no quote token yet'); }
       return t;
     });
     expect(token).toHaveTextContent('Cross-entropy is Shannon…');
@@ -377,7 +497,7 @@ describe('Editor model', () => {
     window.getSelection()?.removeAllRanges();
     insertToken(root, { kind: 'mention', ref: { type: 'page', id: 'p1', title: 'Entropy' } });
     const v = serialize(root);
-    expect(v.text).toBe('Compare @Entropy with @Entropy ');
+    expect(v.text).toBe('Compare Entropy with Entropy ');
     expect(v.mentions).toEqual([{ type: 'page', id: 'p1', title: 'Entropy' }]);
     root.remove();
   });
@@ -386,8 +506,8 @@ describe('Editor model', () => {
     const host = document.createElement('div');
     host.innerHTML = '<p id="a">first block text</p><p id="b">second block</p>';
     document.body.append(host);
-    const a = host.querySelector('#a') as HTMLElement;
-    const b = host.querySelector('#b') as HTMLElement;
+    const a = host.querySelector<HTMLElement>('#a')!;
+    const b = host.querySelector<HTMLElement>('#b')!;
     Object.entries(quoteAttrs({ source: 'page', id: 'p1', block_id: 'b1' })).forEach(([k, v]) => a.setAttribute(k, v));
     Object.entries(quoteAttrs({ source: 'page', id: 'p1', block_id: 'b2' })).forEach(([k, v]) => b.setAttribute(k, v));
     const sel = window.getSelection()!;

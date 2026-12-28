@@ -1,0 +1,33 @@
+/* The plan of a test: plain text that can be edited in place. A field shows its edge on hover and focus. */
+.tplan { display:grid; gap:6px; min-width:0; }
+.tplan__l { margin-top:8px; color:var(--kb-muted-strong); font:500 11px/1.4 var(--kb-font-mono); letter-spacing:.08em; text-transform:uppercase; }
+.tplan :is(textarea, input) { min-width:0; border:0; outline:none; background:transparent; color:var(--kb-text); font:inherit; }
+.tplan .tplan__about { width:calc(100% + 16px); margin:0 -8px; padding:6px 8px; resize:none; overflow:hidden; border-radius:calc(10px * var(--sqk)); font-size:14.5px; font-weight:600; line-height:1.4; }
+.tplan__topics { list-style:none; margin:0 -8px; padding:0; display:grid; gap:1px; }
+.tplan__topics li { display:flex; align-items:center; gap:4px; padding-left:8px; border-radius:calc(10px * var(--sqk)); --is:14px; }
+.tplan__topics input { flex:1; height:30px; font-size:13.5px; }
+.tplan__topics li.is-new { color:var(--kb-muted); }
+.tplan__topics li.is-new input::placeholder { color:var(--kb-muted); }
+.tplan__topics .ib { width:26px; height:26px; margin-right:2px; opacity:0; }
+.tplan__topics li:is(:hover, :focus-within) .ib { opacity:1; }
+.tplan__topics .ib:disabled { visibility:hidden; }
+.tplan :is(.tplan__about, .tplan__topics li):hover { background:var(--kb-hover); }
+.tplan .tplan__about:focus, .tplan__topics li:has(input:focus) { background:var(--kb-pane); box-shadow:inset 0 0 0 1.5px var(--kb-ink); }
+.tplan__row { display:flex; flex-wrap:wrap; gap:0 24px; }
+.tplan__row > div { display:grid; gap:6px; align-content:start; }
+.tplan__n { display:inline-flex; align-items:center; height:32px; border-radius:calc(10px * var(--sqk)); box-shadow:inset 0 0 0 1px var(--kb-line-strong); --is:14px; }
+.tplan__n:focus-within { box-shadow:inset 0 0 0 1.5px var(--kb-ink); }
+.tplan__n input { width:30px; text-align:center; font-size:14px; font-weight:600; font-variant-numeric:tabular-nums; }
+.tplan__n .ib { width:30px; height:30px; }
+.tplan__k { display:flex; flex-wrap:wrap; gap:6px; }
+.tplan__k button { height:32px; padding:0 11px; border-radius:calc(10px * var(--sqk)); box-shadow:inset 0 0 0 1px var(--kb-line-strong); color:var(--kb-muted-strong); font-size:13px; }
+.tplan__k button:hover:not(:disabled) { background:var(--kb-hover); color:var(--kb-text); }
+.tplan__k button[aria-pressed=true] { background:var(--kb-fill); box-shadow:none; color:var(--kb-on-fill); font-weight:600; opacity:1; }
+.tplan__k button:focus-visible { outline:2px solid var(--kb-ink); outline-offset:2px; }
+/* In a chat the card is .q53; its own inset already leaves room for the fields' edges. */
+.q53 .tplan-wish { margin-top:12px; }
+.q53 .tplan-acts { display:flex; flex-wrap:wrap; gap:6px; margin-top:14px; }
+.q53 .tplan-own { margin-block:10px 0; color:var(--kb-muted-strong); font-size:13px; line-height:1.45; }
+@media (hover:none) { .tplan__topics .ib { opacity:1; } }
+/* Kept beside the button that failed: the plan above stays as it was. */
+.w51nd__err { min-width:0; color:var(--kb-danger); font-size:13px; line-height:1.4; }

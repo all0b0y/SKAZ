@@ -1,6 +1,8 @@
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { KbStudyIdeaReview, KbStudyResponse, KbStudyReview } from '../../api/kb/types.gen';
-import { Icon, type IconName } from '../ui';
+import { Icon } from '../ui';
+import type { IconName } from '../ui';
 import { SourceMarks } from '../cite/SourceMarks';
 
 /**
@@ -18,14 +20,15 @@ export const STATUS_WORD: Record<ReviewStatus, string> = { got: 'Got it', almost
 const STATUS_ICON: Record<ReviewStatus, IconName> = { got: 'allowed', almost: 'concept', not_yet: 'minus' };
 const IDEA_ICON: Record<KbStudyIdeaReview['status'], IconName> = { covered: 'check', partial: 'concept', missing: 'minus' };
 /** An answer checked before key ideas (only a verdict word): the same soft status. */
-const FROM_VERDICT: Record<string, ReviewStatus> = { right: 'got', partly: 'almost', wrong: 'not_yet' };
+const FROM_VERDICT = { right: 'got', partly: 'almost', wrong: 'not_yet' } satisfies Record<string, ReviewStatus>;
 
 export function statusOf(response: KbStudyResponse): ReviewStatus | null {
-  return response.status ?? (response.verdict ? FROM_VERDICT[response.verdict] ?? null : null);
+  const { verdict } = response;
+  return response.status ?? (verdict === 'right' || verdict === 'partly' || verdict === 'wrong' ? FROM_VERDICT[verdict] : null);
 }
 
 /** 2½ of 5: covered + ½·partial, counted by SKAZ (an idea «counted by you» is covered). */
-export function ideaPoints(ideas: readonly KbStudyIdeaReview[]): number {
+export function ideaPoints(ideas: ReadonlyArray<KbStudyIdeaReview>): number {
   return ideas.reduce((n, i) => n + (i.by_user || i.status === 'covered' ? 1 : i.status === 'partial' ? 0.5 : 0), 0);
 }
 
@@ -49,7 +52,7 @@ export function OpenCompact({ response, who, open, onToggle }: {
   response: KbStudyResponse; who: string; open: boolean; onToggle: () => void;
 }) {
   const status = statusOf(response);
-  if (!status) return null;
+  if (!status) { return null; }
   const review = response.review;
   const ideas = review?.ideas ?? [];
   const points = ideaPoints(ideas);
@@ -86,7 +89,7 @@ export function OpenReport({ review, response, who, source, busy, onRecheck, onC
   onRecheck: (ideaId: string, words: string) => Promise<boolean>; onCount: (ideaId: string, counted: boolean) => void;
   footer?: ReactNode;
 }) {
-  const status = statusOf(response)!;
+  const status = statusOf(response);
   const points = ideaPoints(review.ideas);
   const notes = review.ideas.filter((i) => i.status !== 'covered' || i.by_user || i.recheck);
   const [hot, setHot] = useState<string | null>(null);
@@ -103,13 +106,13 @@ export function OpenReport({ review, response, who, source, busy, onRecheck, onC
       ? selection.toString().trim() : '';
     if (!words) { setPickError('Select the words in your answer first.'); return; }
     setPickError(null);
-    if (await onRecheck(ideaId, words)) setPicking(null);
+    if (await onRecheck(ideaId, words)) { setPicking(null); }
   };
 
   return (
     <div className="kb-st-rv__report" aria-label="Full review">
       <div className="kb-st-rv__row">
-        <ReviewStatusMark status={status} />
+        {status && <ReviewStatusMark status={status} />}
         {review.ideas.length > 0 && points > 0 && <span className="kb-st-rv__muted">· {formatPoints(points)} of {review.ideas.length} key ideas</span>}
       </div>
       <p className="kb-st-rv__by">{who} · not a fact</p>

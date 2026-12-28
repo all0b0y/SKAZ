@@ -15,11 +15,13 @@ from ...gateways.asr import LocalModelBusy
 from ...local_models import CacheSafetyError
 from ...native_io import disk_call
 from ...routes.deps import RuntimeDep
-from ...routes.settings import update_settings
+from ...routes.settings import store_verified_key, update_settings
 from ...runtime import Runtime
 from ...schemas import SettingsUpdate
+from ..chats.history import SETTING as CHAT_HISTORY
 from ..decisions.local import LocalUnavailable
 from ..errors import KnowledgeError
+from ..notifications.rules import KbNotifyRule, KbNotifyRules, rules
 from ..settings.about import about
 from ..settings.health import SettingsHealth
 from ..settings.keys import KeyChecks, KeyProvider, KeyStatus
@@ -34,8 +36,10 @@ from ..settings.speech import (
 from ..skills import SkazSkill, catalog
 from ..skills.settings import is_enabled, set_enabled
 from ..skills.status import engine_statuses
+from .deps import KbDep, kb_call
 from .schemas_settings import (
     KbAbout,
+    KbChatHistory,
     KbKeyProvider,
     KbKeys,
     KbKeyStatus,
@@ -70,10 +74,20 @@ def _http(error: KnowledgeError) -> HTTPException:
     return HTTPException(status_code=error.status_code, detail=error.message)
 
 
+@router.get("/notifications")
+async def notification_rules(kb: KbDep) -> KbNotifyRules:
+    return await kb_call(rules, kb.settings)
+
+
+@router.put("/notifications")
+async def notification_rule(kb: KbDep, body: KbNotifyRule) -> KbNotifyRules:
+    return await kb_call(rules, kb.settings, body)
+
+
 # -- health ---------------------------------------------------------------------
 
 
-async def _health(runtime: Runtime) -> KbSettingsHealth:
+async def _health(runtime: Runtime, *, include_agents: bool = True) -> KbSettingsHealth:
     health: SettingsHealth = runtime.kb_settings_health
     return KbSettingsHealth(sections=[
         KbSettingsSection(id=section.id, state=section.state, problems=[
@@ -83,21 +97,22 @@ async def _health(runtime: Runtime) -> KbSettingsHealth:
                                for action in problem.actions])
             for problem in section.problems
         ])
-        for section in await health.sections()
+        for section in await health.sections(include_agents=include_agents)
     ])
 
 
 @router.get("/health")
-async def read_health(runtime: RuntimeDep) -> KbSettingsHealth:
+async def read_health(runtime: RuntimeDep, include_agents: bool = True) -> KbSettingsHealth:
     """Problems per settings section, for the banners, the section dots and the dot on the gear."""
-    return await _health(runtime)
+    return await _health(runtime, include_agents=include_agents)
 
 
 @router.post("/health/{problem_id}/{action_id}")
-async def fix_problem(problem_id: ProblemId, action_id: ActionId, runtime: RuntimeDep) -> KbSettingsHealth:
+async def fix_problem(problem_id: ProblemId, action_id: ActionId, runtime: RuntimeDep,
+                      include_agents: bool = True) -> KbSettingsHealth:
     """Download / retry / sign in / check / switch the service — only what the problem offers."""
     try:
-        await runtime.kb_settings_health.act(problem_id, action_id)
+        await runtime.kb_settings_health.act(problem_id, action_id, include_agents=include_agents)
     except KnowledgeError as error:
         raise _http(error) from error
     except LocalModelBusy as error:
@@ -105,7 +120,7 @@ async def fix_problem(problem_id: ProblemId, action_id: ActionId, runtime: Runti
                             ) from error
     except LocalUnavailable as error:
         raise HTTPException(status_code=503, detail=error.message) from error
-    return await _health(runtime)
+    return await _health(runtime, include_agents=include_agents)
 
 
 # -- keys -----------------------------------------------------------------------
@@ -126,7 +141,7 @@ async def read_keys(runtime: RuntimeDep) -> KbKeys:
 async def store_key(provider: KbKeyProvider, body: KbKeyUpdate, runtime: RuntimeDep) -> KbKeyStatus:
     """Save (or, with an empty key, delete) a key in the app's secret store. The key is never returned."""
     value = body.key.get_secret_value().strip()
-    await update_settings(SettingsUpdate(provider_keys={provider: SecretStr(value)}), runtime)
+    await store_verified_key(SettingsUpdate(provider_keys={provider: SecretStr(value)}), runtime)
     checks: KeyChecks = runtime.kb_keys
     await disk_call(checks.forget, provider)
     return _key_view(await disk_call(checks.status, provider))
@@ -205,6 +220,21 @@ def _speech_update(body: KbSpeechSettingsUpdate) -> SettingsUpdate:
             "cloud_consent": body.cloud_consent,
         }.items() if value is not None
     })
+
+
+# -- earlier chats ---------------------------------------------------------------------
+
+
+@router.get("/chat-history")
+async def read_chat_history(kb: KbDep) -> KbChatHistory:
+    return KbChatHistory(enabled=await disk_call(kb.settings.get, CHAT_HISTORY, True) is not False)
+
+
+@router.put("/chat-history")
+async def update_chat_history(body: KbChatHistory, kb: KbDep) -> KbChatHistory:
+    """Applies to a running chat at once: its next lookup is refused."""
+    await disk_call(kb.settings.set, CHAT_HISTORY, body.enabled)
+    return body
 
 
 # -- privacy and about ----------------------------------------------------------------

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { KbChat, KbWebSearchPart } from '../../api/kb/types.gen';
-import { chatMessage, type FakeWorld } from '../test/fakeKb';
+import { chatMessage } from '../test/fakeKb';
+import type { FakeWorld } from '../test/fakeKb';
 import { ago, chatWorld } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 import { splitWindow } from './TimeWindow';
@@ -47,11 +48,12 @@ describe('«what now» answers (N7-5)', () => {
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /What now/ }));
     const article = await screen.findByRole('article', { name: 'Answer' });
     const chip = await within(article).findByRole('button', { name: 'Looking at 2024–2026. Change the time window' });
-    expect(article).not.toHaveTextContent('Looking at 2024–2026From');
-    expect(article).toHaveTextContent('From 2025–2026 sources: claim-level checks.');
+    expect(within(article).getByText('From 2025–2026 sources: claim-level checks.', { selector: 'p' })).toBeInTheDocument();
     await user.click(chip);
     const menu = await screen.findByRole('menu', { name: 'Time window' });
     const year = new Date().getFullYear();
+    // «This year and last» is two calendar years, the same as the library's date filter.
+    expect(within(menu).getByRole('menuitem', { name: new RegExp(`This year and last \\(${year - 1}–${year}\\)`) })).toBeInTheDocument();
     await user.click(within(menu).getByRole('menuitem', { name: new RegExp(`Last 5 years \\(${year - 4}–${year}\\)`) }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
       method: 'POST', path: '/kb/chats/c60/messages', body: expect.objectContaining({ text: `Look at ${year - 4}–${year} instead.` }),
@@ -62,6 +64,7 @@ describe('«what now» answers (N7-5)', () => {
     const user = userEvent.setup();
     renderKb({ world: world() });
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /What now/ }));
+    await user.click(await screen.findByRole('button', { name: /^Worked.*1 step$/ }));
     const fold = await screen.findByRole('button', { name: /Searched the web · wiki staleness detection 2025 2026/ });
     await user.click(fold);
     const links = await screen.findByRole('list', { name: 'From the web' });

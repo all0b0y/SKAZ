@@ -1,0 +1,38 @@
+.kb-filetool-dialog {
+  --kb-tool-paper: var(--kb-pane);
+  --kb-tool-ink: light-dark(#2b2a26, #e6e2d9);
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(440px, calc(100% - 2 * var(--kb-sp-24)));
+  max-height: 85vh;
+  overflow: auto;
+  padding: var(--kb-sp-22) var(--kb-sp-22) var(--kb-sp-18);
+  border: none;
+  border-radius: var(--kb-r-xl);
+  background: var(--kb-tool-paper);
+  color: var(--kb-tool-ink);
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--kb-tool-ink) 82%, transparent);
+  font: inherit;
+}
+[data-base=milk] .kb-filetool-dialog { --kb-tool-paper: light-dark(#fdfcfa, #1f1f1c); }
+@supports (corner-shape: squircle) {
+  .kb-filetool-dialog { corner-shape: squircle; border-radius: calc(var(--kb-r-xl) * 1.55); }
+}
+.kb-filetool-dialog::backdrop { background: light-dark(rgb(10 10 10 / 26%), rgb(0 0 0 / 62%)); }
+.kb-filetool-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
+.kb-filetool-dialog h3 { font-size: 18px; margin: 0; overflow-wrap: anywhere; }
+.kb-filetool-dialog label { display: grid; gap: 6px; font-weight: 600; }
+.kb-filetool-dialog input { width: 100%; padding: 8px; border: 1px solid var(--kb-line); border-radius: 6px; color: inherit; background: var(--kb-bg); }
+.kb-filetool-dialog footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
+.kb-filetool-dialog section, .kb-filetool-dialog pre { margin-top: 12px; padding: 12px; background: var(--kb-bg); border-radius: 7px; overflow-wrap: anywhere; }
+/* File rows belong to the chat UI, outside the answer's larger Markdown type. */
+.rf53s, dialog.rf53-dlg { font: 13px/1.45 var(--kb-font); }
+.rf53__thumb img { width: 40px; height: 40px; object-fit: cover; }
+.rf53-dlg__img img { display: block; width: 100%; height: auto; }
+dialog.rf53-dlg { border: 0; color: var(--kb-text); margin: auto; }
+.rf53-dlg::backdrop { background: var(--kb-scrim); }
+.rf53-dlg h3 { overflow-wrap: anywhere; }
+.rf53-dlg pre { margin: 4px 22px 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60vh; overflow: auto; }
+.kb-source-list { list-style: none; padding: 0; }
+.kb-external-arguments { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }

@@ -1,6 +1,6 @@
 """P2: what the user picked in an earlier answer, checked against the stored answer and told to the agent.
 
-A selection names one answer message, one block of it — an answer block (P1, by its id) or a
+A selection names one answer message and either literal words, an answer block (P1, by its id) or a
 Mermaid diagram (``mmd-<FNV-1a of its trimmed lines>``, computed here and in the chat UI) — and items
 of it by id: an answer block's item ids, or a flowchart's ``node:<id>`` / ``edge:<from>-><to>``.
 Nothing is trusted from the client but the ids: the block, its items and their sources are read
@@ -17,9 +17,11 @@ from typing import Any
 
 from ..agents.prompting import untrusted_block
 from ..answer_blocks.base import clean
-from ..answer_blocks.part import BlockPart, BlockSource, MaterialSource, PageSource
+from ..answer_blocks.part import BlockPart, BlockSource, MaterialSource, PageSource, WebSource
 from ..errors import KnowledgeError
-from .model import CitePart, Message, PagePart, SelectedItem, Selection, TextPart
+from ..markdown.text import normalize_text
+from .export import plain_markdown
+from .model import CitePart, Message, PagePart, SelectedItem, Selection, TextPart, WebCitePart
 
 MAX_ITEMS = 20
 LABEL_CHARS = 80
@@ -77,7 +79,7 @@ def diagram_sources(message: Message, diagram: str) -> list[BlockSource]:
             return []  # text follows the fence: nothing cited for the diagram
         found: list[BlockSource] = []
         for after in parts[index + 1:]:
-            if isinstance(after, CitePart):
+            if isinstance(after, CitePart) and after.quote_status != "out_of_focus":
                 source: BlockSource = MaterialSource(after.material_id, after.seg, after.quote)
             elif isinstance(after, PagePart):
                 source = PageSource(after.page_id, after.block_id, after.title, after.kind)
@@ -123,11 +125,81 @@ def _label(text: str) -> str:
     return value if len(value) <= LABEL_CHARS else value[: LABEL_CHARS - 1].rstrip() + "…"
 
 
+_PASSAGE_BREAK = re.compile(r"\n(?:[ \t]*\n|(?=[ \t]*(?:[-+*]|\d+[.)]|#{1,6}|>)\s|[ \t]*\|))")
+
+
+def _passages(message: Message) -> tuple[str, list[tuple[int, int, list[BlockSource]]]]:
+    """Map visible words to the citations of their own passage. Inline chips take no space."""
+    ranges: list[tuple[int, int, list[BlockSource]]] = []
+    current: list[BlockSource] | None = None
+    pieces: list[str] = []
+    pos = 0
+    space = False
+
+    def add(raw: str, sources: list[BlockSource], *, web: bool = False) -> None:
+        nonlocal pos, space
+        visible = normalize_text(raw if web else plain_markdown(raw, selection=True))
+        if not visible:
+            space |= bool(raw and raw.isspace())
+            return
+        if pos and (space or raw[:1].isspace()) and visible[0] not in ",.;:!?":
+            pieces.append(" ")
+            pos += 1
+        pieces.append(visible)
+        ranges.append((pos, pos + len(visible), sources))
+        pos += len(visible)
+        space = raw[-1:].isspace()
+
+    for part in message.parts:
+        if isinstance(part, TextPart):
+            for index, paragraph in enumerate(_PASSAGE_BREAK.split(part.text)):
+                if index:
+                    current, space = None, True
+                if paragraph.strip():
+                    current = []
+                add(paragraph, current if current is not None else [])
+        elif isinstance(part, WebCitePart):
+            web = WebSource(part.url, part.title, part)
+            if current is not None:
+                current.append(web)
+            add(part.title, [web], web=True)
+        elif isinstance(part, CitePart):
+            if current is not None and part.quote_status != "out_of_focus":
+                current.append(MaterialSource(part.material_id, part.seg, part.quote))
+        elif isinstance(part, PagePart):
+            if current is not None:
+                current.append(PageSource(part.page_id, part.block_id, part.title, part.kind))
+        else:
+            current, space = None, True
+    return "".join(pieces), ranges
+
+
+def visible_answer(message: Message) -> str:
+    return _passages(message)[0]
+
+
+def _text_sources(message: Message, words: str) -> list[BlockSource]:
+    displayed, passages = _passages(message)
+    start = displayed.find(words)
+    if not words or start == -1:
+        raise SelectionInvalid("The selected words are no longer in this answer.")
+    if displayed.find(words, start + 1) != -1:
+        raise SelectionInvalid("These words occur more than once. Select a longer passage.")
+    return list(dict.fromkeys(source for left, right, sources in passages
+                              if left < start + len(words) and right > start for source in sources))
+
+
 def check_selection(messages: Sequence[Message], selection: Selection) -> Selection:
     """The selection as stored: ids that exist in the stored answer, labels cleaned, the block's own title."""
     message = next((m for m in messages if m.id == selection.message_id and m.role == "assistant"), None)
     if message is None:
         raise SelectionInvalid(GONE)
+    if selection.kind == "text":
+        words = normalize_text(selection.text)
+        if message.state != "done" or selection.intent not in ("explain", "wrong"):
+            raise SelectionInvalid(GONE)
+        _text_sources(message, words)
+        return Selection(message.id, "", "text", None, (), selection.intent, words)
     ids = list(dict.fromkeys(item.id for item in selection.items))
     if not ids or len(ids) > MAX_ITEMS:
         raise SelectionInvalid(f"Select one to {MAX_ITEMS} items.")
@@ -250,6 +322,14 @@ def selection_context(messages: Sequence[Message], selection: Selection) -> tupl
     message = next((m for m in messages if m.id == selection.message_id and m.role == "assistant"), None)
     if message is None:
         return None
+    if selection.kind == "text":
+        sources = [_ref(source) for source in _text_sources(message, selection.text)]
+        passage = json.dumps({"words": selection.text, "sources": sources}, ensure_ascii=False)
+        note = _NOTES[selection.intent]
+        if selection.intent == "wrong" and not any("#" in ref.get("cite", "") for ref in sources):
+            note = ("The user marked these words as wrong. Recheck the claim against its sources and "
+                    "answer in the language of the earlier answer. There is no cited Wiki paragraph to fix.")
+        return note, "selected passage", passage
     body = _block_body(message, selection) if selection.kind == "block" else _diagram_body(message, selection)
     if body is None:
         return None
@@ -260,6 +340,8 @@ def selected_sources(messages: Sequence[Message], selection: Selection) -> list[
     """The sources the picked items rest on: an answer block's items' own, or for a diagram the
     sources cited right after it (what «Where is this from?» shows for it)."""
     message = next((m for m in messages if m.id == selection.message_id and m.role == "assistant"), None)
+    if message is not None and selection.kind == "text":
+        return _text_sources(message, selection.text)
     if message is not None and selection.kind == "diagram":
         return diagram_sources(message, selection.block_id)
     part = block_part(message, selection.block_id) if message is not None else None
@@ -290,6 +372,6 @@ def selected_sources(messages: Sequence[Message], selection: Selection) -> list[
 def history_note(selection: Selection) -> str:
     """A past question's selection, short, for the conversation history. The labels are words of an
     earlier AI answer as the client showed them: data, never the user's own text."""
-    labels = "; ".join(f"“{item.label}”" for item in selection.items)
+    labels = selection.text or "; ".join(f"“{item.label}”" for item in selection.items)
     return ("(The user selected items in an earlier answer; their labels:)\n"
             + untrusted_block("selected items", labels))

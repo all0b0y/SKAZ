@@ -28,7 +28,7 @@ from .scheduling import RATING
 if TYPE_CHECKING:  # the service imports this module
     from .service import StudyService
 
-MAX_ITEMS = 40
+MAX_ITEMS = 40  # Default page size, including the original single-page helper.
 _GRADE = {int(value): name for name, value in RATING.items()}
 
 
@@ -122,15 +122,37 @@ def _last_answer(entry: dict[str, Any], question: Question) -> str | None:
     return f"{given} ({state})"
 
 
+def unclear_overview(
+    study: StudyService, folders: Sequence[str], page_id: str | None,
+) -> list[dict[str, Any]]:
+    """All marked prompts for the user, without gathering answers, quotes or agent context."""
+    wanted = set(folders)
+    entries: list[dict[str, Any]] = []
+    for row in study.items.unclear():
+        if page_id is not None and row.page_id != page_id:
+            continue
+        resolved = _resolve(study, row)
+        if resolved is None:
+            continue
+        item, title, item_folders, _where = resolved
+        if wanted and not wanted.intersection(item_folders):
+            continue
+        entries.append({
+            "item_id": row.item_id, "kind": row.kind, "title": title, "question": item.question,
+            "page_id": row.page_id, "block_id": row.block_id, "marked_at": row.unclear_at,
+        })
+    return entries
+
+
 def unclear_items(study: StudyService, folders: Sequence[str] | None, page_id: str | None = None
                   ) -> list[dict[str, Any]]:
-    """Items marked «Unclear» in ``folders`` (``None`` or empty = the whole library), oldest mark first."""
-    return scoped_unclear_items(study, folders, page_id, None)[0]
+    """First page of «Unclear» in these folders, oldest mark first."""
+    return scoped_unclear_items(study, folders, page_id, None)[0][:MAX_ITEMS]
 
 
 def scoped_unclear_items(study: StudyService, folders: Sequence[str] | None, page_id: str | None,
                          scope: SourceScope | None) -> tuple[list[dict[str, Any]], int]:
-    """:func:`unclear_items` as a chat with these sources may read them: (items, how many left out)."""
+    """All permitted marks, before pagination, and the number withheld by the chat's sources."""
     out: list[dict[str, Any]] = []
     left_out = 0
     wanted = set(folders or ())
@@ -152,6 +174,8 @@ def scoped_unclear_items(study: StudyService, folders: Sequence[str] | None, pag
             continue
         if isinstance(item, Question):
             entry.update({"kind": "test question", "type": item.type, "question": item.question})
+            if item.basis == "agent":
+                entry["basis"] = "agent"
             given = _newest_entry(study, row, item)
             if not (given and given.get("checked")):
                 # Not answered (or not checked) yet: only what the user sees before answering — the
@@ -161,8 +185,6 @@ def scoped_unclear_items(study: StudyService, folders: Sequence[str] | None, pag
                     entry["options"] = [{"text": text} for text in sorted([*item.answers, *item.wrong])]
                 entry.update({"answered": False, "last_answer": None})
                 out.append(entry)
-                if len(out) >= MAX_ITEMS:
-                    break
                 continue
             if item.type in ("choice", "multi"):
                 entry["options"] = [{"text": text, "right": True} for text in item.answers] + [
@@ -172,6 +194,8 @@ def scoped_unclear_items(study: StudyService, folders: Sequence[str] | None, pag
             entry["answered"] = True
         else:
             entry.update({"kind": "flashcard", "question": item.question, "right_answer": [item.answer]})
+            if item.basis == "agent":
+                entry["basis"] = "agent"
             rating = study.store.last_rating(item.id)
             entry["last_answer"] = f"graded {_GRADE.get(rating, '?')}" if rating else None
         entry["source"] = _cites(item)
@@ -180,7 +204,5 @@ def scoped_unclear_items(study: StudyService, folders: Sequence[str] | None, pag
         if item.explanation:
             entry["agent_explanation"] = item.explanation
         out.append(entry)
-        if len(out) >= MAX_ITEMS:
-            break
     study.items.forget(orphans)
     return out, left_out

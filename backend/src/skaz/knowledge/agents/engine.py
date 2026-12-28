@@ -25,16 +25,26 @@ conversation, and fails with ``session_lost`` when the session can't be continue
 """
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from .web import WebSearchGate
 
+if TYPE_CHECKING:
+    from ...visual_transport041.authorization import AuthorizedVisualPayload
+
 EngineId = Literal["codex", "claude_code", "hermes", "opencode"]
-FailureKind = Literal["limit", "auth", "incompatible", "network", "cancelled", "other"]
+FailureKind = Literal["limit", "context_limit", "auth", "incompatible", "network", "cancelled", "other"]
+FailureCode = Literal["HERMES_FALLBACK_POLICY_UNAVAILABLE"]
+HERMES_FALLBACK_POLICY_UNAVAILABLE: FailureCode = "HERMES_FALLBACK_POLICY_UNAVAILABLE"
 Role = Literal["user", "assistant"]
+
+
+def background_effort(engine: str | None, effort: str | None) -> str | None:
+    """OpenCode ACP's default selection omits the variant in a background turn."""
+    return None if engine == "opencode" and effort == "default" else effort
 
 
 @dataclass(frozen=True)
@@ -66,6 +76,10 @@ class ModelOption:
     #: Reasoning effort levels the model accepts; empty when the engine has none (Hermes).
     efforts: tuple[str, ...] = ()
     default_effort: str | None = None
+    #: Declared input modalities (e.g. ``("text", "image")``) when reported by the adapter.
+    input_modalities: tuple[str, ...] = field(default=(), compare=False)
+    #: Verified image capability from adapter metadata (``None`` = undeclared/unverified).
+    supports_image: bool | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -147,6 +161,21 @@ class AgentTurn:
     history_summary: str | None = None
     #: N6: chat turns of an engine with live sessions; ``None`` = a stateless run (today's behaviour).
     session: SessionPlan | None = None
+    #: V4: server-authorized visual payloads bound to this turn's engine and model.
+    visuals: tuple[AuthorizedVisualPayload, ...] = ()
+    #: Set after the update queue. Recheck once the adapter is ready to send the actual prompt.
+    account_current: Callable[[], Awaitable[bool]] | None = field(default=None, compare=False, repr=False)
+
+    async def account_failure(self) -> Failed | None:
+        if self.account_current is None:
+            return None
+        try:
+            if await self.account_current():
+                return None
+            message = "The account changed while the agent was starting. Please try again."
+        except Exception:
+            message = "Could not verify the account. Check it in Settings → Agents and accounts."
+        return Failed(self.run_id, "auth", message, unsent=True, permanent=True)
 
 
 @dataclass(frozen=True)
@@ -211,6 +240,9 @@ class Failed:
     #: N6: the live session of a ``continue``/``revert`` plan can't be used (gone, locked, refused the
     #: revert); nothing was sent to the model. The caller may start a new seeded session instead.
     session_lost: bool = field(default=False, compare=False)
+    code: FailureCode | None = None
+    #: The outcome may include a dispatched job whose result could not be recovered.
+    retry_blocked: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,12 @@
+.x-aside > summary { display: flex; align-items: center; gap: 6px; margin-top: 14px; color: var(--kb-muted-strong); font-size: 13px; list-style: none; cursor: pointer; --is: 14px; }
+.x-aside > summary::-webkit-details-marker { display: none; }
+.x-aside:not([open]) > summary .i { rotate: -90deg; }
+.x-trace { margin: 0; padding: 0; list-style: none; }
+.x-trace li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--kb-line); font-size: 13.5px; line-height: 1.45; }
+.x-trace li:first-child { border-top: 0; }
+.x-trace div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.x-trace b { font-weight: 580; }
+.x-trace small { display: block; margin-top: 2px; color: var(--kb-muted); font-size: 12.5px; }
+.x-trace .btn { flex: none; }
+.x-trace .x-lnk { font-weight: 450; }
+.x-aside > .t-meta { margin: 6px 0 2px; }

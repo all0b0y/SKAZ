@@ -9,6 +9,15 @@ import type { KbClient } from './client';
 
 export type { KbChatSearchRules, KbChatSearchRulesUpdate, KbRulesInForce, KbSearchSettings, KbSourceRef } from '../../api/kb/types.gen';
 
+/** Omit defaults for backwards compatibility. The body itself distinguishes a draft from inheritance. */
+export function draftFocus(rules: KbChatSearchRules): KbChatSearchRulesUpdate {
+  return {
+    ...(rules.mode && rules.mode !== 'library' && { mode: rules.mode }),
+    ...(rules.web_mode && rules.web_mode !== 'ask' && { web_mode: rules.web_mode }),
+    ...(rules.time_window && rules.time_window !== 'any' && { time_window: rules.time_window }),
+  };
+}
+
 export function searchSettings(client: KbClient): Promise<KbSearchSettings> {
   return client.call('GET /kb/settings/search');
 }

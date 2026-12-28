@@ -1,0 +1,58 @@
+name: Paper desktop metrics
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  desktop:
+    name: Paper smoke and main comparison
+    # Match the packaged BB runtime's native arm64 bindings. This is a relative
+    # comparison on one host. The owner machine supplies absolute timings.
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      BB_TELEMETRY: "false"
+      SKAZ_ALLOW_MODEL_DOWNLOAD: "0"
+      SKAZ_ALLOW_ENV_KEYS: "0"
+      SKAZ_UPDATE_CHECK: "0"
+      SKAZ_PROFILE: test
+      SKAZ_PAPER_CI_MANIFEST: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install locked dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          uv sync --project backend --locked
+      - name: Test disposable backend profiles
+        run: backend/.venv/bin/python -m pytest -q -p no:cacheprovider paper/perf/test_backend.py
+      - name: Stage locked BB with the offline policy
+        run: npm run build:bb
+      - name: Build Paper with a chunk manifest
+        run: npm run build -- --mode test
+      - name: Run isolated Electron scenarios
+        run: ./node_modules/.bin/playwright test -c paper/playwright.config.ts
+      - name: Collect current measurements
+        run: npm run perf:paper -- --ci --output .dev/r053/current.json
+      - name: Compare with independent main
+        run: node paper/perf/baseline.mjs --remote --current .dev/r053/current.json --output .dev/r053/comparison.json

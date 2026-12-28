@@ -1,16 +1,19 @@
-"""Study blocks, card states, reviews and test attempts in ``knowledge.sqlite3`` (schema ``study`` v1).
+"""Study blocks, card states, reviews and test attempts in ``knowledge.sqlite3``.
 
 A plain repository; callers run it off the event loop (``disk_call``).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 from typing import Any, Literal, cast
 
+from ..permissions.store import RunRef
 from ..store.database import KnowledgeDatabase
 from .scheduling import CardState, load_fsrs
 
@@ -23,6 +26,19 @@ Side = Literal["question", "answer"]
 
 def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def study_version(conn: sqlite3.Connection, opened: str | None, selected: str | None) -> str:
+    """A card flip is harmless. Deleting, moving or replacing a deck invalidates its excerpt."""
+    ids = {key for key in (opened, selected) if key}
+    if not ids:
+        return ""
+    blocks = conn.execute(
+        "SELECT id, chat_id, message_id, kind, mode, page_id, origin, title, payload, created_at "
+        "FROM study_blocks WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+        (json.dumps(sorted(ids)),),
+    )
+    return hashlib.sha256(json.dumps([tuple(row) for row in blocks]).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -84,6 +100,19 @@ def _card(row: sqlite3.Row) -> CardState:
     )
 
 
+def _attempt(row: sqlite3.Row) -> Attempt:
+    return Attempt(
+        row["id"],
+        row["block_id"],
+        row["page_id"],
+        json.loads(row["answers"] or "{}"),
+        row["correct"],
+        int(row["total"]),
+        row["started_at"],
+        row["finished_at"],
+    )
+
+
 @dataclass(frozen=True)
 class Review:
     card_id: str
@@ -95,6 +124,15 @@ class Review:
     was_new: bool
     reviewed_at: str
     local_day: str
+
+
+@dataclass(frozen=True)
+class ReviewDay:
+    page_id: str
+    day: date
+    total: int
+    reviews: int
+    recalled: int
 
 
 @dataclass(frozen=True)
@@ -161,6 +199,14 @@ class StudyStore:
                 ),
             )
 
+    def created(self, ref: RunRef, key: str) -> StudyBlock | None:
+        with self.db.read() as connection:
+            row = connection.execute(
+                "SELECT * FROM study_blocks WHERE chat_id=? AND message_id=? AND origin='agent' "
+                "AND json_extract(payload, '$.call_key')=? LIMIT 1", (ref.chat_id, ref.message_id, key),
+            ).fetchone()
+        return _block(row) if row else None
+
     def block(self, block_id: str) -> StudyBlock | None:
         with self.db.read() as connection:
             row = connection.execute("SELECT * FROM study_blocks WHERE id = ?", (block_id,)).fetchone()
@@ -189,6 +235,15 @@ class StudyStore:
             connection.execute(f"UPDATE study_blocks SET {sets} WHERE id = ?", (*values.values(), block_id))
             row = connection.execute("SELECT * FROM study_blocks WHERE id = ?", (block_id,)).fetchone()
         return _block(row) if row else None
+
+    def unsaved_blocks(self) -> list[StudyBlock]:
+        """Decks and tests that live only in their chat: made by an agent, no saved page."""
+        with self.db.read() as connection:
+            rows = connection.execute(
+                "SELECT * FROM study_blocks WHERE origin = 'agent' AND page_id IS NULL "
+                "ORDER BY created_at, id"
+            ).fetchall()
+        return [_block(row) for row in rows]
 
     def others_away(self, chat_id: str, keep: str) -> list[StudyBlock]:
         """The chat's other blocks that are beside the chat or in a window (A-4: one at a time)."""
@@ -277,6 +332,29 @@ class StudyStore:
                 ],
             )
 
+    def review_days(self, start: date, end: date) -> list[ReviewDay]:
+        """All activity counts for the calendar. Only scheduled repeat grades measure recall."""
+        with self.db.read() as connection:
+            rows = connection.execute(
+                "WITH grades AS ("
+                " SELECT page_id, local_day, rating,"
+                " mode IN ('due','new') AND scheduled = 1 AND was_new = 0 AS repeated"
+                " FROM study_reviews WHERE local_day BETWEEN ? AND ?"
+                ") SELECT page_id, local_day, COUNT(*), SUM(repeated), SUM(repeated AND rating > 1)"
+                " FROM grades GROUP BY page_id, local_day",
+                (start.isoformat(), end.isoformat()),
+            )
+            return [ReviewDay(page, date.fromisoformat(day), total, reviews, recalled)
+                    for page, day, total, reviews, recalled in rows]
+
+    def again_counts(self) -> dict[str, int]:
+        """How many times each card was graded Again (N4-7: the mistake history)."""
+        with self.db.read() as connection:
+            rows = connection.execute(
+                "SELECT card_id, COUNT(*) FROM study_reviews WHERE rating = 1 GROUP BY card_id"
+            ).fetchall()
+        return {str(row[0]): int(row[1]) for row in rows}
+
     def last_rating(self, card_id: str) -> int | None:
         """The card's last grade (1 Again … 4 Easy), for the agent reading «Unclear» marks (P3-b)."""
         with self.db.read() as connection:
@@ -323,19 +401,44 @@ class StudyStore:
             rows = connection.execute(
                 "SELECT * FROM study_attempts WHERE block_id = ? ORDER BY started_at, id", (block_id,)
             ).fetchall()
-        return [
-            Attempt(
-                row["id"],
-                row["block_id"],
-                row["page_id"],
-                json.loads(row["answers"] or "{}"),
-                row["correct"],
-                int(row["total"]),
-                row["started_at"],
-                row["finished_at"],
-            )
-            for row in rows
-        ]
+        return [_attempt(row) for row in rows]
+
+    def all_attempts(self) -> list[Attempt]:
+        with self.db.read() as connection:
+            # ``rowid``: two attempts within one second keep the order they were made in.
+            rows = connection.execute("SELECT * FROM study_attempts ORDER BY started_at, rowid").fetchall()
+        return [_attempt(row) for row in rows]
+
+    # -- a saved page's whole history (N4-8) ----------------------------------------------------
+
+    def history_counts(self, page_id: str) -> tuple[int, int]:
+        """(finished attempts, reviews) of a saved deck or test: what its manual delete takes along."""
+        with self.db.read() as connection:
+            attempts = connection.execute(
+                "SELECT COUNT(*) FROM study_attempts WHERE finished_at IS NOT NULL AND "
+                "(page_id = ? OR block_id IN (SELECT id FROM study_blocks WHERE page_id = ?))",
+                (page_id, page_id),
+            ).fetchone()[0]
+            reviews = connection.execute(
+                "SELECT COUNT(*) FROM study_reviews WHERE page_id = ?", (page_id,)
+            ).fetchone()[0]
+        return int(attempts), int(reviews)
+
+    def forget_page_history(self, page_id: str) -> None:
+        """The user deleted the page: attempts, grades, card states, marks and the shelf row go with it.
+
+        The chat blocks stay (they are part of the chat's messages) without what they recorded.
+        """
+        with self.db.write() as connection:
+            connection.execute(
+                "DELETE FROM study_attempts WHERE page_id = ? "
+                "OR block_id IN (SELECT id FROM study_blocks WHERE page_id = ?)", (page_id, page_id))
+            connection.execute("UPDATE study_blocks SET state = '{}', position = 0 WHERE page_id = ?",
+                               (page_id,))
+            connection.execute("DELETE FROM study_reviews WHERE page_id = ?", (page_id,))
+            connection.execute("DELETE FROM study_cards WHERE page_id = ?", (page_id,))
+            connection.execute("DELETE FROM study_items WHERE page_id = ?", (page_id,))
+            connection.execute("DELETE FROM study_shelf WHERE page_id = ?", (page_id,))
 
 
 def with_place(block: StudyBlock, place: Place) -> StudyBlock:

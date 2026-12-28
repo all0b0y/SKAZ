@@ -16,7 +16,7 @@ import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, TypeVar
+from typing import Any, Literal, Protocol, TypeVar, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -73,7 +73,7 @@ class ItemIn(Strict):
         default=None,
         description=("Where this item comes from: a fragment \"m:<material_id>:<seg>\" (optionally "
                      "\"m:<material_id>:<seg>|<exact words>\"), a wiki page \"p:<page_id>\" or "
-                     "\"p:<page_id>#<block_id>\", or the URL of a web search result in this chat. "
+                     "\"p:<page_id>#<block_id>\", a web reader's passages[].cite token, or a result URL. "
                      f"Up to {MAX_CITES} as a list."),
     )
     basis: Literal["agent"] | None = Field(
@@ -109,6 +109,30 @@ class Checker(Protocol):
     def timed(self, index: int) -> bool:
         """Whether source ``index`` is a recording fragment with a start time."""
         ...
+
+
+@runtime_checkable
+class MediaChecker(Protocol):
+    """A resolved citation alone cannot authorize an arbitrary page or playback range."""
+
+    def page_region(self, index: int, material_id: str, page: int) -> bool: ...
+
+    def moment(self, index: int, material_id: str, start_ms: int, end_ms: int, text: str) -> bool: ...
+
+
+class MediaIn(BlockIn):
+    material_id: str = Field(pattern=r"^mat-[A-Za-z0-9-]+$", description="The cited material's ID.")
+    cite: str = Field(min_length=1, max_length=2000, description="One fragment m:<material_id>:<seg>.")
+
+    def checked(self, items: Items, test: Callable[[MediaChecker, int], bool]) -> Checked:
+        def accept(_item: ItemIn, src: list[int]) -> list[int] | None:
+            checker = items.checker
+            return src if isinstance(checker, MediaChecker) and test(checker, src[0]) else None
+
+        result = items.item(ItemIn, {"cite": self.cite}, "source", accept)
+        if result is None:
+            raise BlockError("Cite an available fragment matching this material and location.")
+        return result[0]
 
 
 def clean(text: str) -> str:
@@ -154,7 +178,7 @@ class Items:
              accept: Callable[[ItemT, list[int]], list[int] | None] | None = None,
              ) -> tuple[Checked, ItemT] | None:
         """``raw`` as a drawn item (its text fields cleaned), or ``None`` (counted hidden). ``accept`` may
-        reorder the sources or refuse the item (a timeline event without a date needs a recording)."""
+        reorder the sources or refuse the item (an implicit timecode needs a recording)."""
         try:
             item = model.model_validate(raw)
         except ValidationError:

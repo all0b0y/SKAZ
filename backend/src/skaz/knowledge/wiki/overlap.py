@@ -11,10 +11,10 @@ already in your wiki: <pages> · what's new: <sections>".
   paragraph (``ingest.merged``). A statement written with two sources is not a repeat. Once the
   other source is gone, the material's own paragraph is back and simply its statement again.
 * N = repeats / statements of the material, rounded (at least 1% when there is any repeat).
-* **Sections** are the headings of the material's Notes page. A statement belongs to the section
-  whose blocks cite one of its fragments (else whose fragment range holds it). A section *repeats
-  the wiki* when every statement in it is a repeat; it is *new* when any is not. Statements that
-  fall in no section still count in N.
+* **Sections** come from the material's Notes when available. Use shared citations first, then
+  the nearest cited fragment within a section's range. Without Notes sections, use the source
+  headings and the actual fragments cited. A section *repeats the wiki* when every statement in
+  it is a repeat. It is *new* when any is not. Statements outside sections still count in N.
 
 ``section_overlap`` / ``MaterialOverlap.repeated_sections`` answer "which sections of material X
 repeat the wiki" for Explore (N4) as well.
@@ -22,6 +22,7 @@ repeat the wiki" for Explore (N4) as well.
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -29,6 +30,7 @@ from ..ingest.merged import merged_of
 from ..ingest.pages import block_prefix
 from ..markdown.page import PageFormatError, parse_page
 from ..service import KnowledgeService
+from ..sources.guard.visibility import ExclusionsUnreadable, excluded_segs
 
 
 @dataclass(frozen=True)
@@ -75,7 +77,7 @@ class MaterialOverlap:
 
 
 @dataclass
-class _Statement:
+class OverlapStatement:
     page_id: str
     page_title: str
     block_id: str
@@ -83,7 +85,7 @@ class _Statement:
     segs: list[int] = field(default_factory=list)
 
 
-def _statements(kb: KnowledgeService, material_id: str) -> list[_Statement]:
+def material_statements(kb: KnowledgeService, material_id: str) -> list[OverlapStatement]:
     with kb.db.read() as connection:
         rows = connection.execute(
             "SELECT c.page_id, c.block_id, c.material_id, c.seg, p.title FROM citations c "
@@ -94,16 +96,18 @@ def _statements(kb: KnowledgeService, material_id: str) -> list[_Statement]:
             "ORDER BY p.title, b.ordinal, c.ordinal",
             (material_id,),
         ).fetchall()
-    found: dict[tuple[str, str], _Statement] = {}
+    found: dict[tuple[str, str], OverlapStatement] = {}
     for page_id, block_id, cited, seg, title in rows:
-        item = found.setdefault((page_id, block_id), _Statement(page_id, title, block_id))
+        item = found.setdefault((page_id, block_id), OverlapStatement(page_id, title, block_id))
         item.materials.add(cited)
         if cited == material_id:
             item.segs.append(int(seg))
     return list(found.values())
 
 
-def _merged_into(kb: KnowledgeService, material_id: str, items: list[_Statement]) -> set[tuple[str, str]]:
+def merged_into(
+    kb: KnowledgeService, material_id: str, items: list[OverlapStatement]
+) -> set[tuple[str, str]]:
     """``(page id, block id)`` of the statements the material's repeat was merged into — confirmed by
     the decision layer and recorded in the statement's marker (``ingest.merged``). Another source's
     statement that merely cites this material too (written with two sources) is not a repeat."""
@@ -124,7 +128,7 @@ def _merged_into(kb: KnowledgeService, material_id: str, items: list[_Statement]
     return {(item.page_id, item.block_id) for item in candidates} & found
 
 
-def _is_repeat(item: _Statement, merged: set[tuple[str, str]]) -> bool:
+def _is_repeat(item: OverlapStatement, merged: set[tuple[str, str]]) -> bool:
     return (item.page_id, item.block_id) in merged
 
 
@@ -162,32 +166,71 @@ def _section_of(segs: list[int], sections: list[tuple[str, set[int]]]) -> int | 
     return best[1] if best is not None else None
 
 
-def section_overlap(kb: KnowledgeService, material_id: str, statements: list[_Statement] | None = None,
+def _source_sections(kb: KnowledgeService, material_id: str,
+                     items: list[OverlapStatement]) -> tuple[list[str], dict[int, int]]:
+    """Map cited fragments to the latest heading in reading order. Segment IDs can have gaps."""
+    try:
+        hidden = excluded_segs(kb, material_id)
+    except ExclusionsUnreadable:
+        return [], {}
+    cited = {seg for item in items for seg in item.segs}
+    titles: list[str] = []
+    by_seg: dict[int, int] = {}
+    current = None
+    with kb.db.read() as connection:
+        rows = connection.execute(
+            "SELECT seg, CASE WHEN role='heading' THEN text END FROM fragments "
+            "WHERE material_id=? AND (role='heading' OR seg IN (SELECT value FROM json_each(?))) "
+            "ORDER BY ordinal", (material_id, json.dumps(list(cited))),
+        )
+        for seg, heading in rows:
+            if heading is not None:
+                # A hidden heading still ends the previous section. Equal titles stay distinct.
+                current = None
+                if seg not in hidden and heading.strip():
+                    current = len(titles)
+                    titles.append(heading.strip())
+            if current is not None and seg in cited and seg not in hidden:
+                by_seg[seg] = current
+    return titles, by_seg
+
+
+def section_overlap(kb: KnowledgeService, material_id: str, statements: list[OverlapStatement] | None = None,
                     merged: set[tuple[str, str]] | None = None) -> tuple[SectionOverlap, ...]:
-    """Each section of the material's Notes with how many of its statements the wiki already had."""
-    items = statements if statements is not None else _statements(kb, material_id)
-    merged = merged if merged is not None else _merged_into(kb, material_id, items)
-    sections = _note_sections(kb, material_id)
-    repeated = [0] * len(sections)
-    total = [0] * len(sections)
+    """How many statements in each Notes or source section the wiki already had."""
+    items = statements if statements is not None else material_statements(kb, material_id)
+    if not items:
+        return ()
+    merged = merged if merged is not None else merged_into(kb, material_id, items)
+    notes = _note_sections(kb, material_id)
+    if notes:
+        titles = [title for title, _ in notes]
+    else:
+        titles, by_seg = _source_sections(kb, material_id, items)
+    repeated = [0] * len(titles)
+    total = [0] * len(titles)
     for item in items:
-        index = _section_of(item.segs, sections)
+        if notes:
+            index = _section_of(item.segs, notes)
+        else:
+            # As with Notes, count a statement once, in its earliest matching section.
+            index = min((by_seg[seg] for seg in item.segs if seg in by_seg), default=None)
         if index is None:
             continue
         total[index] += 1
         repeated[index] += _is_repeat(item, merged)
     return tuple(SectionOverlap(title, repeated[index], total[index])
-                 for index, (title, _segs) in enumerate(sections) if total[index])
+                 for index, title in enumerate(titles) if total[index])
 
 
 def material_overlap(kb: KnowledgeService, material_id: str) -> MaterialOverlap | None:
     """What of the material the wiki already had; ``None`` when none of its statements is in the wiki."""
-    items = _statements(kb, material_id)
+    items = material_statements(kb, material_id)
     if not items:
         return None
-    merged = _merged_into(kb, material_id, items)
+    merged = merged_into(kb, material_id, items)
     repeats = [item for item in items if _is_repeat(item, merged)]
-    by_page: dict[str, list[_Statement]] = defaultdict(list)
+    by_page: dict[str, list[OverlapStatement]] = defaultdict(list)
     for item in repeats:
         by_page[item.page_id].append(item)
     pages = sorted(

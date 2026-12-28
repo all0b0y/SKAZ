@@ -1,12 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import {
-  displayMediaGrant,
-  isTrustedMediaRequest,
-  isTrustedMediaCheck,
-  type DisplayMediaContext,
-  type MediaRequestContext,
-  type MediaCheckContext,
-} from '../../../electron/permissionPolicy';
+import { displayMediaGrant, isTrustedMediaRequest, isTrustedMediaCheck } from '../../../electron/permissionPolicy';
+import type { DisplayMediaContext, MediaRequestContext, MediaCheckContext } from '../../../electron/permissionPolicy';
 
 const EXPECTED_URL = 'file:///app/dist/renderer/index.html';
 const EXPECTED_ORIGIN = 'file://';
@@ -70,10 +64,11 @@ describe('media permission request handler trust', () => {
   });
 });
 
+const display = (over: Partial<DisplayMediaContext> = {}): DisplayMediaContext => ({
+  fromTrustedFrame: true, securityOrigin: 'file:///', audioRequested: true, videoRequested: false, ...over,
+});
+
 describe('display-media (system audio) grant', () => {
-  const display = (over: Partial<DisplayMediaContext> = {}): DisplayMediaContext => ({
-    fromTrustedFrame: true, securityOrigin: 'file:///', audioRequested: true, videoRequested: false, ...over,
-  });
 
   it('grants loopback audio only, never video, to the trusted main frame', () => {
     expect(displayMediaGrant(display(), EXPECTED_ORIGIN)).toEqual({ audio: 'loopback' });

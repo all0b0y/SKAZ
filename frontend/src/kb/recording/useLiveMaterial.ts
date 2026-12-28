@@ -5,7 +5,7 @@ import { lastSeg } from './liveText';
 import { isLive } from './recordingStore';
 
 /** `material` with the fragments it gained while recording appended (seg order, no duplicates). */
-export function withFragments(material: KbMaterial, added: readonly KbFragment[]): KbMaterial {
+export function withFragments(material: KbMaterial, added: ReadonlyArray<KbFragment>): KbMaterial {
   const seg = lastSeg(material.fragments);
   const newer = added.filter((f) => f.seg > seg);
   return newer.length ? { ...material, fragments: [...material.fragments, ...newer] } : material;
@@ -25,7 +25,7 @@ export function useLiveMaterial(materialId: string, material: KbMaterial | null,
   const followed = recMaterial === materialId && (isLive(phase) || phase === 'finishing' || phase === 'starting');
   const was = useRef(followed);
   useEffect(() => {
-    if (was.current && !followed) reload();
+    if (was.current && !followed) { reload(); }
     was.current = followed;
   }, [followed, reload]);
   const merged = useMemo(

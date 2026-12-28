@@ -3,24 +3,28 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 
 from ...gateways.codex_connection import CodexConnection
+from ...native_io import disk_call
 from ..install.errors import StepWatch
 from ..install.recipes import RECIPES, Action
 from ..install.runner import Executor
-from ..install.system import LocateFn, locate
+from ..install.system import LocateFn, locate, profile_locator
 from ..install.tasks import InstallManager
 from ..install.terminal import TerminalLauncher
 from .claude_code import ClaudeCodeEngine
-from .engine import AgentEngine, EngineId, EngineStatus
+from .engine import AgentEngine, AgentTurn, EngineId, EngineStatus, Failed
 from .hermes import HermesEngine
 from .hermes_accounts import HermesAccounts
 from .mcp_access import McpAccessProvider
+from .model_prefs import ModelPrefs
 from .opencode import OpenCodeEngine, locate_opencode
 from .registry import AgentAction, AgentState, AgentView, CodexStatusEngine, EngineRegistry, SettingsStore
+from .runtime_mode import bb_desktop_mode
 from .update_gate import UpdateGate, guard
 from .updates import AgentUpdates, background_checks_enabled
 
@@ -35,6 +39,8 @@ class AgentsHub:
     updates: AgentUpdates | None = None
     #: U1: every run of every engine passes it (an update makes the agent's new work wait).
     gate: UpdateGate | None = None
+    #: None for standalone. On desktop a failed browser launch must not enable another provider.
+    desktop_browser: bool | None = None
 
     def blocked(self, engine: EngineId) -> bool:
         """An update holds ``engine`` now (queued or running): housekeeping that starts the agent outside
@@ -77,13 +83,27 @@ class AgentsHub:
 def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexConnection,
                      mcp: McpAccessProvider | None = None,
                      codex_engine: AgentEngine | None = None,
+                     desktop_browser: bool | None = None,
                      engines: Mapping[EngineId, AgentEngine] | None = None,
                      executor: Executor | None = None, locate_cli: LocateFn | None = None,
+                     route_problem: Callable[[EngineId, str | None], Awaitable[str | None]] | None = None,
+                     route_revision: Callable[[], Awaitable[str | None]] | None = None,
                      user_home: Path | None = None) -> AgentsHub:
     agents_dir = data_dir / "agents"
-    finder: LocateFn = locate_cli or locate
+    finder = locate_cli or profile_locator(data_dir, locate)
     #: OpenCode's installer puts it in ``~/.opencode/bin``, outside the usual search path.
-    opencode_finder: LocateFn = locate_cli or (lambda name: locate_opencode(name, home=user_home))
+    opencode_finder = locate_cli or profile_locator(data_dir, partial(locate_opencode, home=user_home))
+    prefs = ModelPrefs(settings)
+
+    async def account_problem(engine: EngineId, model: str | None) -> str | None:
+        if route_problem is None or not bb_desktop_mode():
+            return None
+        try:
+            return await route_problem(engine, model)
+        except Exception:
+            # A store or CLI error may contain private data. Never start a turn on uncertainty.
+            return "Could not verify the account. Check it in Settings → Agents and accounts."
+
     if engines is None:
         launcher = TerminalLauncher(agents_dir / "launch")
         engines = {
@@ -92,9 +112,14 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
             "claude_code": ClaudeCodeEngine(agents_dir / "claude-code", mcp=mcp, locate_cli=finder,
                                             launcher=launcher),
             "hermes": HermesEngine(data_dir, mcp=mcp, locate_cli=finder, launcher=launcher,
-                                   user_home=user_home, first_run_gate=True),
+                                   user_home=user_home, first_run_gate=True,
+                                   refuse_route=partial(prefs.blocked_route, "hermes"),
+                                   native_account=partial(account_problem, "hermes"),
+                                   disabled_fallbacks=prefs.disabled_hermes_fallback_providers),
             "opencode": OpenCodeEngine(data_dir, mcp=mcp, locate_cli=opencode_finder, launcher=launcher,
-                                       user_home=user_home),
+                                       user_home=user_home,
+                                       native_account=partial(account_problem, "opencode"),
+                                       refuse_route=partial(prefs.blocked_route, "opencode")),
         }
     registry = EngineRegistry(engines, settings)
 
@@ -139,8 +164,34 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
     accounts = HermesAccounts(hermes) if isinstance(hermes, HermesEngine) else None
     # U1 decision 5: an agent's work waits while it is updated (every run passes the gate).
     gate = UpdateGate()
+
+    async def prepare_turn(target: AgentEngine, turn: AgentTurn) -> AgentTurn | Failed:
+        if route_revision is not None and bb_desktop_mode():
+            try:
+                expected = await route_revision()
+            except Exception:
+                return Failed(turn.run_id, "auth", "Could not verify the account. Check it in Settings.",
+                              unsent=True, permanent=True)
+
+            async def account_current() -> bool:
+                return expected == await route_revision()
+
+            turn = replace(turn, account_current=account_current)
+        if not turn.model and isinstance(target, (HermesEngine, OpenCodeEngine)):
+            # Native-default turns are checked at the adapter's authoritative ACP selection seam.
+            return turn
+        model = turn.model or getattr(target, "current_model", None)
+        if not model and target.id in ("codex", "claude_code"):
+            # A native default cannot change provider for these single-provider adapters.
+            model = target.id
+        blocked = await disk_call(prefs.blocked_route, target.id, model)
+        reason = blocked or await account_problem(target.id, turn.model)
+        if reason is not None:
+            return Failed(turn.run_id, "other", reason, unsent=True, permanent=True)
+        return turn
+
     for target in registry.engines.values():
-        guard(target, gate)
+        guard(target, gate, prepare_turn=partial(prepare_turn, target))
 
     async def after_update(engine: EngineId) -> None:
         # U1 decision 8 / FIX-1 F3.8: ``hermes update --no-gateway-restart`` leaves running gateways on the
@@ -153,4 +204,4 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
     updates = AgentUpdates(registry, installs, gate, home=user_home, after_update=after_update,
                            locate=lambda engine: (opencode_finder if engine == "opencode" else finder)(
                                RECIPES[engine].binary))
-    return AgentsHub(registry, installs, accounts, updates, gate)
+    return AgentsHub(registry, installs, accounts, updates, gate, desktop_browser=desktop_browser)

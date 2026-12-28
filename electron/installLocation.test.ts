@@ -2,12 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  readDeclinedForever,
-  shouldOfferMoveToApplications,
-  writeDeclinedForever,
-  type InstallLocationFacts,
-} from './installLocation';
+import { readDeclinedForever, shouldOfferMoveToApplications, writeDeclinedForever } from './installLocation';
+import type { InstallLocationFacts } from './installLocation';
 
 // A SKAZ launched from the DMG or Downloads shows up as a second app in
 // Launchpad. These pin exactly when the "Move to Applications" offer appears.

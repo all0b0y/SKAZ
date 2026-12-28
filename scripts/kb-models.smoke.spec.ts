@@ -1,8 +1,10 @@
-import { expect, test, chromium, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, chromium } from '@playwright/test';
+import type { Browser, Locator, Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 
 // Models screen v2 (confirmed 2026-10-20): grouped Chats / Wiki / Recordings; the wiki model and the
 // recognition check are one picker button on the label's line, right-aligned, hints and warnings
@@ -19,7 +21,7 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 type Box = { x: number; y: number; width: number; height: number };
 const right = (b: Box) => b.x + b.width;
@@ -53,12 +55,19 @@ async function checkPickerRow(row: Locator, name: string, wide: boolean) {
   await expect(row.locator('.kb-picker--field')).toBeVisible();
   await page.waitForTimeout(100);
   const { r, text, label, button } = await row.evaluate((el) => {
-    const box = (n: Element) => { const b = n.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; };
-    return { r: box(el), text: box(el.querySelector('.kb-srow__text')!), label: box(el.querySelector('.kb-srow__label')!),
-      button: box(el.querySelector('.kb-picker--field')!) };
+    const [r, text, label, button] = [
+      el, el.querySelector('.kb-srow__text'), el.querySelector('.kb-srow__label'), el.querySelector('.kb-picker--field'),
+    ].map((node) => {
+      if (!node) { throw new Error('Missing model picker row element'); }
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height };
+    });
+    return { r, text, label, button };
   });
-  if (process.env.SKAZ_DEBUG) console.log(name, JSON.stringify({ r, text, label, button }));
-  expect(right(button), `${name}: button at the right edge`).toBeGreaterThan(right(r) - 3);
+  if (process.env.SKAZ_DEBUG) { process.stdout.write(`${name} ${JSON.stringify({ r, text, label, button })}\n`); }
+  // Paper settings rows have an 18px inset on each side. Keep the controls flush with that edge.
+  expect(text.x - r.x, name + ': left inset').toBeCloseTo(18, 0);
+  expect(right(r) - right(button), name + ': right inset').toBeCloseTo(18, 0);
   expect(overlaps(button, text), `${name}: button over the label`).toBe(false);
   expect(button.width, `${name}: button keeps its width`).toBeGreaterThanOrEqual(Math.min(249, r.width));
   if (wide) {
@@ -70,7 +79,8 @@ async function checkPickerRow(row: Locator, name: string, wide: boolean) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
+test.beforeAll(async () => {
+  const info = test.info();
   info.setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({
@@ -86,7 +96,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 
@@ -121,7 +131,6 @@ for (const theme of THEMES) {
       await wiki.getByRole('button', { name: /^Wiki model:/ }).click();
       menu = page.getByRole('menu', { name: 'Wiki model' });
       await expect(menu.getByRole('group', { name: 'Codex' })).toContainText('last:');
-      await expect(menu.getByRole('radiogroup', { name: 'Reasoning' })).toBeVisible();
       const m = (await menu.boundingBox())!;
       expect(m.x).toBeGreaterThanOrEqual(0);
       expect(right(m)).toBeLessThanOrEqual(size.width + 1);
@@ -129,6 +138,15 @@ for (const theme of THEMES) {
       await shot(`models-wiki-menu-${size.name}-${theme}`);
       await page.keyboard.press('Escape');
       await expect(menu).toBeHidden();
+      const effort = wiki.getByRole('button', { name: /^Effort:/ });
+      await effort.click();
+      const effortMenu = page.getByRole('menu', { name: 'Effort' });
+      await expect(effortMenu.getByRole('menuitemradio', { checked: true })).toHaveCount(1);
+      const effortBox = (await effortMenu.boundingBox())!;
+      expect(effortBox.x).toBeGreaterThanOrEqual(0);
+      expect(right(effortBox)).toBeLessThanOrEqual(size.width + 1);
+      await page.keyboard.press('Escape');
+      await expect(effort).toBeFocused();
       await checkPickerRow(wiki, 'wiki after a choice', wide);
 
       await rec.getByRole('button', { name: /^Recognition check:/ }).click();

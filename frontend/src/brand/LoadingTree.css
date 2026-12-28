@@ -98,3 +98,8 @@
 /* A hidden window draws nothing; its animations wait. */
 .skaz-loading[data-paused='true'],
 .skaz-loading[data-paused='true'] * { animation-play-state: paused !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .skaz-loading, .skaz-loading * { animation: none !important; transition: none !important; }
+  .skaz-loading[data-phase='ready'] { transform: none; }
+}

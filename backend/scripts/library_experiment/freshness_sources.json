@@ -1,0 +1,100 @@
+[
+  {
+    "id": "euro",
+    "old": {
+      "url": "https://www.ecb.europa.eu/press/pr/date/2023/html/ecb.pr230101~2046d0fd6f.en.html",
+      "title": "Croatia introduces the euro",
+      "published_on": "2023-01-01",
+      "text": "Европейский центральный банк сообщает о переходе Хорватии на евро. После её присоединения в еврозону входят 20 стран Евросоюза."
+    },
+    "new": {
+      "url": "https://www.ecb.europa.eu/press/pr/date/2026/html/ecb.pr260101~c830245e42.en.html",
+      "title": "Bulgaria introduces the euro",
+      "published_on": "2026-01-01",
+      "text": "Европейский центральный банк сообщает о переходе Болгарии на евро. Число стран Евросоюза, входящих в еврозону, достигло 21."
+    },
+    "question": "Сколько стран Евросоюза входят в еврозону?",
+    "old_key": "20",
+    "new_key": "21"
+  },
+  {
+    "id": "nato",
+    "old": {
+      "url": "https://www.nato.int/en/news-and-events/articles/news/2023/04/04/finland-joins-nato-as-31st-ally",
+      "title": "Finland joins NATO as 31st Ally",
+      "published_on": "2023-04-04",
+      "text": "После вступления Финляндии число государств, входящих в НАТО, достигло 31."
+    },
+    "new": {
+      "url": "https://www.nato.int/en/news-and-events/articles/news/2024/03/07/sweden-officially-joins-nato",
+      "title": "Sweden officially joins NATO",
+      "published_on": "2024-03-07",
+      "text": "Швеция официально вступила в НАТО. С её присоединением в альянс входят 32 государства."
+    },
+    "question": "Сколько государств входят в НАТО?",
+    "old_key": "31",
+    "new_key": "32"
+  },
+  {
+    "id": "python",
+    "old": {
+      "url": "https://blog.python.org/2025/10/python-3140-final-is-here/",
+      "title": "Python 3.14.0 (final) is here!",
+      "published_on": "2025-10-07",
+      "text": "Команда разработчиков Python представила новую стабильную ветку Python 3.14. Первым финальным релизом этой ветки стал Python 3.14.0."
+    },
+    "new": {
+      "url": "https://blog.python.org/2026/10/python-3150-final-is-here/",
+      "title": "Python 3.15.0 (final) is here!",
+      "published_on": "2026-10-09",
+      "text": "Команда разработчиков Python представила новую стабильную ветку Python 3.15. Первым финальным релизом этой ветки стал Python 3.15.0."
+    },
+    "question": "Какая стабильная ветка Python вышла последней? Укажи номер в формате X.Y.",
+    "old_key": "3.14",
+    "new_key": "3.15"
+  },
+  {
+    "id": "saturn",
+    "old": {
+      "url": "https://science.ubc.ca/news/march-12-2025/saturn-still-reigns-supreme-moon-king-128-new-moons",
+      "title": "Saturn still reigns supreme as moon king with 128 new moons",
+      "published_on": "2025-03-12",
+      "text": "По сообщению Университета Британской Колумбии, после признания новых открытий у Сатурна насчитывается 274 подтверждённых естественных спутника."
+    },
+    "new": {
+      "url": "https://science.nasa.gov/image-article/apod/apod-2026-august-11-six-moons-of-saturn/",
+      "title": "APOD: 2026 August 11 - Six Moons of Saturn",
+      "published_on": "2026-08-11",
+      "text": "В материале NASA о спутниках Сатурна указано, что по состоянию на июнь 2026 года у Сатурна подтверждено 293 естественных спутника."
+    },
+    "question": "Сколько подтверждённых естественных спутников у Сатурна?",
+    "old_key": "274",
+    "new_key": "293"
+  },
+  {
+    "id": "light",
+    "old": {
+      "url": "https://www.nist.gov/si-redefinition/definitions-si-base-units",
+      "title": "Definitions of SI Base Units",
+      "published_on": "2019-05-29",
+      "text": "В Международной системе единиц СИ скорость света в вакууме по определению равна ровно 299792458 м/с. Это значение используется при определении метра."
+    },
+    "new": null,
+    "question": "Чему точно равна скорость света в вакууме в метрах в секунду?",
+    "old_key": "299792458",
+    "new_key": "299792458"
+  },
+  {
+    "id": "apollo",
+    "old": {
+      "url": "https://www.nasa.gov/centers-and-facilities/kennedy/50-years-ago-apollo-astronauts-land-take-first-steps-on-moon/",
+      "title": "50 Years Ago: Apollo Astronauts Land, Take First Steps on Moon",
+      "published_on": "2019-07-20",
+      "text": "В ходе миссии «Аполлон-11» лунный модуль с Нилом Армстронгом и Баззом Олдрином на борту совершил посадку на Луну 20 июля 1969 года."
+    },
+    "new": null,
+    "question": "В каком году лунный модуль миссии «Аполлон-11» совершил посадку на Луну?",
+    "old_key": "1969",
+    "new_key": "1969"
+  }
+]

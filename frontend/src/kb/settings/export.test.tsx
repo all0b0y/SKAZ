@@ -7,7 +7,7 @@ import { docWorld } from '../test/fakeBridge';
 const openStorage = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
   fireEvent.click(within(dialog).getByRole('button', { name: /^Storage/ }));
   return { dialog, row: within(dialog).getByRole('group', { name: 'Export' }) };
 };
@@ -58,7 +58,7 @@ describe('Settings → Storage → Export (B20)', () => {
     world.notifications.push({
       id: 'n-export', seq: world.notificationSeq, kind: 'export_done', title: 'Export finished',
       body: '3 wiki page(s) and 2 material(s) are in “Export”.', created_at: new Date().toISOString(), dismissed_at: null,
-      requires_action: false, resolved_at: null, resolution: null, subject: null, actions: [],
+      read_at: null, requires_action: false, resolved_at: null, resolution: null, subject: null, actions: [],
       payload: { path: '/Users/me/Export', pages: 3, materials: 2 },
     });
     const showInFinder = vi.fn(async () => true);

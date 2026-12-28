@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { Toast, TOAST_SHOW_MS, type ToastData } from './Toast';
+import { Toast, TOAST_SHOW_MS } from './Toast';
+import type { ToastData } from './Toast';
 import { MotionProvider } from './motion';
 
 /* Toast fuse (stage 6, B4): a 2 px line shows the time left to Undo; hover/focus hold it (one timer). */
@@ -17,6 +18,11 @@ const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 const toastEl = () => screen.getByTestId('toast');
 const fuse = () => toastEl().querySelector<HTMLElement>('.kb-toast__fuse');
 const countdown = () => toastEl().querySelector<HTMLElement>('.kb-toast__countdown');
+
+const setLevel = (level: 'full' | 'calm' | 'off') => act(async () => {
+  document.documentElement.dataset.motion = level;
+  await Promise.resolve();
+});
 
 describe('Toast fuse (B4)', () => {
   it('a toast with an action has the fuse line, decorative and as long as the toast lives; a plain note has none', () => {
@@ -93,10 +99,6 @@ describe('Toast fuse (B4)', () => {
   });
 
   describe('one clock (FIX2 S-L1 + C-L1)', () => {
-    const setLevel = (level: 'full' | 'calm' | 'off') => act(async () => {
-      document.documentElement.dataset.motion = level;
-      await Promise.resolve();
-    });
 
     it('a fresh toast’s fuse starts full (no delay)', () => {
       render(<Toast toast={undo} onClose={() => undefined} />);

@@ -1,0 +1,19 @@
+.ch-scroll ::highlight(kb-chat-find-match) { background-color: color-mix(in srgb, var(--kb-text) 16%, transparent); }
+.ch-scroll ::highlight(kb-chat-find-active) {
+  background-color: var(--kb-text);
+  color: var(--kb-pane);
+  text-decoration: underline;
+}
+
+.ch-scroll [data-kb-chat-find-label] {
+  paint-order: stroke;
+  stroke: color-mix(in srgb, var(--kb-text) 16%, transparent);
+  stroke-width: 0.35em;
+  stroke-linejoin: round;
+}
+
+.ch-scroll [data-kb-chat-find-label='active'] {
+  fill: var(--kb-pane);
+  stroke: var(--kb-text);
+  text-decoration: underline;
+}

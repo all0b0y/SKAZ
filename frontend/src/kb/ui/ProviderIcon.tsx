@@ -1,3 +1,5 @@
+import { useOptionalServices } from '../state/context';
+import {useSyncExternalStore} from 'react';
 import type { CSSProperties } from 'react';
 import openai from '../../brand/providers/openai.svg';
 import claude from '../../brand/providers/claude-color.svg';
@@ -34,13 +36,15 @@ import lmstudio from '../../brand/providers/lmstudio.svg';
 import bedrock from '../../brand/providers/bedrock-color.svg';
 import azure from '../../brand/providers/azureai-color.svg';
 
+interface ProviderIconStyle extends CSSProperties { '--kb-provider-size': string }
+
 /** A mark and whether it is drawn in the text colour (single-colour marks) or as is. */
 type Mark = { src: string; mono: boolean };
 const mono = (src: string): Mark => ({ src, mono: true });
 const color = (src: string): Mark => ({ src, mono: false });
 
 /** Hermes provider id (and SKAZ's own engines' providers) → mark (brand/providers/NOTICE.md). */
-const MARKS: Record<string, Mark> = {
+const MARKS = new Map<string, Mark>(Object.entries({
   'openai-codex': mono(openai), 'openai-api': mono(openai), openai: mono(openai), codex: mono(openai),
   anthropic: color(claude), claude: color(claude), claude_code: color(claude),
   nous: mono(nous), 'xai-oauth': mono(grok), xai: mono(xai),
@@ -54,10 +58,10 @@ const MARKS: Record<string, Mark> = {
   'tencent-tokenhub': color(hunyuan), 'tencent-tokenplan': color(hunyuan), 'ollama-cloud': mono(ollama),
   upstage: color(upstage), arcee: color(arcee), 'meta-ai': color(metaai), lmstudio: mono(lmstudio),
   bedrock: color(bedrock), 'azure-foundry': color(azure),
-};
+}));
 
 export function hasProviderMark(provider: string): boolean {
-  return provider in MARKS;
+  return MARKS.has(provider);
 }
 
 /**
@@ -65,14 +69,16 @@ export function hasProviderMark(provider: string): boolean {
  * keys has its icon); a provider without one gets its first letter. Decorative: the name is beside it.
  */
 export function ProviderIcon({ provider, name, size = 16 }: { provider: string; name: string; size?: number }) {
-  const mark = MARKS[provider];
-  const style = { '--kb-provider-size': `${size}px` } as CSSProperties;
+  const prefs = useOptionalServices()?.prefs;
+  const mode=useSyncExternalStore(cb=>prefs?.subscribe(cb)??(()=>{}),()=>prefs?.getState().providerIcons??'colour');
+  const mark = MARKS.get(provider);
+  const style: ProviderIconStyle = { '--kb-provider-size': `${size}px` };
   if (!mark) {
     return <span className="kb-provider kb-provider--letter" style={style} aria-hidden="true">{(name.trim()[0] ?? '?').toUpperCase()}</span>;
   }
-  if (mark.mono) {
+  if (mark.mono || mode!=='colour') {
     // Drawn in the text colour, so a black mark stays visible on the dark theme.
-    return <span className="kb-provider kb-provider--mono" style={{ ...style, maskImage: `url("${mark.src}")`, WebkitMaskImage: `url("${mark.src}")` }} aria-hidden="true" />;
+    return <span className="kb-provider kb-provider--mono" style={{ ...style, backgroundColor:mode==='accent'?'var(--kb-accent)':mode==='ink'?'var(--kb-muted-strong)':undefined, maskImage: `url("${mark.src}")`, WebkitMaskImage: `url("${mark.src}")` }} aria-hidden="true" />;
   }
   return (
     <span className="kb-provider" style={style} aria-hidden="true">

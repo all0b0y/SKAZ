@@ -7,7 +7,7 @@ import { chatWorld } from '../test/fixtures';
 // N7 · «Search & sources» from the message field: per chat, starting from Settings → Search.
 
 type Call = { method: string; path: string; body?: unknown };
-const rulesCalls = (calls: Call[]) => calls.filter((c) => c.path.includes('/search-rules')).map((c) => [c.method, c.path, c.body ?? null]);
+const rulesCalls = (calls: Array<Call>) => calls.flatMap((c) => c.path.includes('/search-rules') ? [[c.method, c.path, c.body ?? null]] : []);
 
 async function openChat() {
   const user = userEvent.setup();
@@ -20,6 +20,131 @@ async function openChat() {
 }
 
 describe('Search & sources panel in the message field (N7)', () => {
+  it('[feature:chat.focus] saves focus for future chats and can revoke access in this one', async () => {
+    const { user, composer, fake } = await openChat();
+    const button = () => within(composer).getByRole('button', { name: /^Search rules for this chat/ });
+    const panel = () => within(composer).findByRole('dialog', { name: 'Search and sources for this chat' });
+    await user.click(button());
+    const initial = within(await panel());
+    await user.click(initial.getByRole('radio', { name: 'Agent' }));
+    expect(initial.getByText(/Nothing from your library/)).toBeInTheDocument();
+    await user.click(initial.getByRole('radio', { name: 'Allow' }));
+    await user.click(initial.getByRole('radio', { name: 'Last year' }));
+    await user.click(initial.getByRole('button', { name: 'Use for new chats' }));
+    await waitFor(() => expect(within(composer).queryByRole('dialog')).toBeNull());
+    expect(within(composer).getByRole('textbox', { name: 'Message' })).toHaveAttribute(
+      'aria-placeholder', 'Ask the agent \u2014 the library stays out of this chat');
+    expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/settings/search',
+      body: { focus: { mode: 'agent', web_mode: 'allow', time_window: '1y', sources_only: false, sources: [], excluded: [] } } }));
+    await user.click(button());
+    const saved = within(await panel());
+    expect(saved.getByRole('radio', { name: 'Last year' })).toHaveAttribute('aria-checked', 'true');
+    expect(saved.getByRole('radio', { name: 'Agent' })).toHaveAttribute('aria-checked', 'true');
+    await user.click(saved.getByRole('radio', { name: 'Off' }));
+    expect(saved.queryByRole('radio', { name: 'Last year' })).toBeNull();
+    await user.click(saved.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+      path: '/kb/chats/c3/search-rules', method: 'PUT', body: expect.objectContaining({ web_mode: 'off' }),
+    })));
+  });
+
+  it('[feature:chat.focus] picks a folder by name and saves it as the only source', async () => {
+    const { user, composer, fake } = await openChat();
+    await user.click(within(composer).getByRole('button', { name: /^Search rules for this chat/ }));
+    const focus = within(await within(composer).findByRole('dialog', { name: 'Search and sources for this chat' }));
+    await user.click(focus.getByRole('button', { name: 'Add material' }));
+    await user.type(focus.getByRole('combobox'), 'Physics');
+    await user.click(await focus.findByRole('option', { name: 'Physics' }));
+    expect(focus.getByRole('radio', { name: 'Only these' })).toHaveAttribute('aria-checked', 'true');
+    await user.click(focus.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+      path: '/kb/chats/c3/search-rules', method: 'PUT', body: expect.objectContaining({ sources_only: true, sources: ['phys'] }),
+    })));
+  });
+
+  it('explicitly restores global lists from a chat without replacing its local edits', async () => {
+    const user = userEvent.setup();
+    const world = chatWorld();
+    world.searchSettings = { never: ['pinterest.com'], only_on: true, only: ['arxiv.org'], prefer: ['acm.org'], beta: false };
+    const { fake } = renderKb({ world });
+    await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Compare regularisation/ }));
+    const composer = await screen.findByTestId('composer');
+    await user.click(await within(composer).findByRole('button', { name: 'Search rules for this chat' }));
+    const panel = await within(composer).findByRole('dialog', { name: 'Search and sources for this chat' });
+    expect(panel).toHaveTextContent('immediately restores saved');
+    await user.click(within(panel).getByRole('radio', { name: 'Only these' }));
+    const never = within(panel).getByRole('region', { name: 'Never search' });
+    await user.click(within(never).getByRole('button', { name: 'Add site' }));
+    await user.type(within(never).getByRole('textbox'), 'quora.com{Enter}');
+    expect(fake.calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
+    await user.click(within(panel).getByRole('button', { name: 'Enable site lists for all chats' }));
+    expect(await within(panel).findByRole('switch', { name: 'Web · only these sites' })).toBeChecked();
+    expect(panel).toHaveTextContent('arxiv.org');
+    expect(panel).toHaveTextContent('acm.org');
+    expect(panel).toHaveTextContent('quora.com');
+    expect(within(panel).getByRole('radio', { name: 'Only these' })).toHaveAttribute('aria-checked', 'true');
+    expect(fake.calls.filter((c) => c.method === 'PUT' && c.path === '/kb/settings/search').map((c) => c.body)).toEqual([{ beta: true }]);
+    await user.click(within(panel).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+      path: '/kb/chats/c3/search-rules', method: 'PUT', body: expect.objectContaining({
+        web: { only_on: true, only: ['arxiv.org'], never: ['quora.com'], prefer: ['acm.org'] }, sources_only: true,
+      }),
+    })));
+  });
+
+  it('preserves a new-chat draft on enable failure and retries without creating a chat', async () => {
+    const user = userEvent.setup();
+    const world = chatWorld();
+    world.searchSettings = { never: [], only_on: true, only: [], prefer: [], beta: false };
+    const { fake } = renderKb({ world });
+    const request = fake.requestMock.getMockImplementation()!;
+    let fail = true;
+    fake.requestMock.mockImplementation(async (req) => {
+      if (fail && req.method === 'PUT' && req.path === '/kb/settings/search') {
+        fail = false;
+        return { ok: false, status: 503, detail: 'Could not restore site lists' };
+      }
+      return request(req);
+    });
+    const composer = await screen.findByTestId('composer');
+    await user.click(await within(composer).findByRole('button', { name: 'Search rules for this chat' }));
+    const panel = await within(composer).findByRole('dialog', { name: 'Search and sources for this chat' });
+    await user.click(within(panel).getByRole('radio', { name: 'Only these' }));
+    const enable = () => within(panel).getByRole('button', { name: 'Enable site lists for all chats' });
+    await user.click(enable());
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('Could not restore site lists');
+    await user.click(enable());
+    expect(await within(panel).findByText(/Web search is blocked until/)).toBeInTheDocument();
+    expect(within(panel).getByRole('radio', { name: 'Only these' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(composer).getByRole('button', { name: 'Search rules for this chat: Web blocked' })).toBeInTheDocument();
+    expect(fake.calls.some((c) => c.method === 'POST' && c.path === '/kb/chats')).toBe(false);
+  });
+
+  it('shows an inherited site limit without pinning it to the chat, and restores it on reset', async () => {
+    const user = userEvent.setup();
+    const world = chatWorld();
+    world.searchSettings = { never: [], only_on: true, only: ['arxiv.org', 'example.org'], prefer: [], beta: true };
+    const { fake } = renderKb({ world });
+    await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Compare regularisation/ }));
+    const composer = await screen.findByTestId('composer');
+    const inherited = () => within(composer).findByRole('button', { name: 'Search rules for this chat: Only 2 sites' });
+    await user.click(await inherited());
+    const open = () => within(composer).getByRole('dialog', { name: 'Search and sources for this chat' });
+    expect(within(open()).queryByText('changed')).toBeNull();
+    await user.click(within(open()).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(composer).queryByRole('dialog')).toBeNull());
+    expect(rulesCalls(fake.calls).find(([method]) => method === 'PUT')?.[2]).toEqual(expect.objectContaining({ web: null }));
+    await user.click(await inherited());
+    await user.click(within(open()).getByRole('button', { name: 'Remove arxiv.org' }));
+    await user.click(within(open()).getByRole('button', { name: 'Remove example.org' }));
+    expect(open()).toHaveTextContent('Web search is blocked');
+    await user.click(within(open()).getByRole('button', { name: 'Save' }));
+    await user.click(await within(composer).findByRole('button', { name: 'Search rules for this chat: Web blocked' }));
+    await user.click(within(open()).getByRole('button', { name: 'Reset to Settings' }));
+    expect(await inherited()).toBeInTheDocument();
+    expect(within(open()).queryByText('changed')).toBeNull();
+  });
+
   it('includes the site still being typed when Save is clicked without Enter', async () => {
     const { user, composer, fake } = await openChat();
     const button = () => within(composer).getByRole('button', { name: /^Search rules for this chat/ });
@@ -65,8 +190,8 @@ describe('Search & sources panel in the message field (N7)', () => {
     const panel = await within(composer).findByRole('dialog', { name: 'Search and sources for this chat' });
     await user.click(within(panel).getByRole('radio', { name: 'Only these' }));
     await user.click(within(panel).getByRole('button', { name: 'Add material' }));
-    await user.type(within(panel).getByRole('textbox', { name: 'Find a material or wiki page' }), 'Lecture 8');
-    await user.click(await within(panel).findByRole('button', { name: /^Lecture 8 — entropy$/ }));
+    await user.type(within(panel).getByRole('combobox', { name: 'Find a material or wiki page' }), 'Lecture 8');
+    await user.click(await within(panel).findByRole('option', { name: /^Lecture 8 — entropy$/ }));
     await user.click(within(panel).getByRole('switch', { name: 'Web · only these sites' }));
     const only = within(panel).getByRole('region', { name: 'Web · only these sites' });
     await user.click(within(only).getByRole('button', { name: 'Add site' }));
@@ -81,8 +206,8 @@ describe('Search & sources panel in the message field (N7)', () => {
       web: { never: [], only_on: true, only: ['example.org'], prefer: [] },
       sources_only: true, sources: ['m1'], excluded: [], as_global: false,
     } }));
-    expect(await within(composer).findByRole('button', { name: 'Search rules for this chat: Only these · 2' })).toBeInTheDocument();
-    await user.click(within(composer).getByRole('button', { name: 'Search rules for this chat: Only these · 2' }));
+    expect(await within(composer).findByRole('button', { name: 'Search rules for this chat: Library · 1 / Only 1 site' })).toBeInTheDocument();
+    await user.click(within(composer).getByRole('button', { name: 'Search rules for this chat: Library · 1 / Only 1 site' }));
     const saved = await within(composer).findByRole('dialog', { name: 'Search and sources for this chat' });
     expect(within(within(saved).getByRole('list', { name: 'Only these sources' })).getByText('Lecture 8 — entropy')).toBeInTheDocument();
     expect(within(within(saved).getByRole('list', { name: 'Only these sites' })).getByText('example.org')).toBeInTheDocument();
@@ -171,8 +296,8 @@ describe('Search & sources panel in the message field (N7)', () => {
     const panel = await within(composer).findByRole('dialog', { name: 'Search and sources for this chat' });
     await user.click(within(panel).getByRole('radio', { name: 'Only these' }));
     await user.click(within(panel).getByRole('button', { name: 'Add material' }));
-    await user.type(within(panel).getByRole('textbox', { name: 'Find a material or wiki page' }), 'Lecture 8');
-    await user.click(await within(panel).findByRole('button', { name: /^Lecture 8 — entropy$/ }));
+    await user.type(within(panel).getByRole('combobox', { name: 'Find a material or wiki page' }), 'Lecture 8');
+    await user.click(await within(panel).findByRole('option', { name: /^Lecture 8 — entropy$/ }));
     await user.click(within(panel).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(within(composer).queryByRole('dialog')).toBeNull());
     const put = rulesCalls(fake.calls).find(([m]) => m === 'PUT');
@@ -214,8 +339,8 @@ describe('Search & sources panel in the message field (N7)', () => {
     // Library: only one material.
     await user.click(within(panel).getByRole('radio', { name: 'Only these' }));
     await user.click(within(panel).getByRole('button', { name: 'Add material' }));
-    await user.type(within(panel).getByRole('textbox', { name: 'Find a material or wiki page' }), 'Lecture 8');
-    await user.click(await within(panel).findByRole('button', { name: /^Lecture 8 — entropy$/ }));
+    await user.type(within(panel).getByRole('combobox', { name: 'Find a material or wiki page' }), 'Lecture 8');
+    await user.click(await within(panel).findByRole('option', { name: /^Lecture 8 — entropy$/ }));
     expect(within(within(panel).getByRole('list', { name: 'Only these sources' })).getByText('Lecture 8 — entropy')).toBeInTheDocument();
 
     await user.click(within(panel).getByRole('button', { name: 'Save' }));
@@ -226,7 +351,7 @@ describe('Search & sources panel in the message field (N7)', () => {
       sources_only: true, sources: ['m1'], excluded: [], as_global: false,
     }]);
     // The button says the chat differs from Settings.
-    expect(await within(composer).findByRole('button', { name: 'Search rules for this chat: Only these · 2' })).toHaveTextContent('Only these · 2');
+    expect(await within(composer).findByRole('button', { name: 'Search rules for this chat: Library · 1 / Only 1 site' })).toHaveTextContent('Library · 1 / Only 1 site');
   });
 
   it('Save as global writes the web lists into Settings; Reset to Settings clears the chat', async () => {
@@ -301,13 +426,13 @@ describe('Search & sources panel in the message field (N7)', () => {
 
     const beta = async (on: boolean) => {
       fireEvent.keyDown(window, { key: ',', metaKey: true });
-      const settings = await screen.findByRole('dialog', { name: 'Settings' });
+      const settings = await screen.findByRole('region', { name: 'Settings' });
       await user.click(within(settings).getByRole('button', { name: 'Search' }));
       const toggle = await within(settings).findByRole('switch', { name: 'Beta search features' });
       await user.click(toggle);
       await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', String(on)));
       await user.click(within(settings).getByRole('button', { name: 'Close' }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull());
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Settings' })).toBeNull());
     };
 
     await beta(false);
@@ -325,7 +450,7 @@ describe('Search & sources panel in the message field (N7)', () => {
     world.searchSettings = { never: ['pinterest.com'], only_on: true, only: ['arxiv.org'], prefer: ['acm.org'], beta: true };
     const { fake, services } = renderKb({ world });
     const composer = await screen.findByTestId('composer');
-    await user.click(await within(composer).findByRole('button', { name: 'Search rules for this chat' }));
+    await user.click(await within(composer).findByRole('button', { name: 'Search rules for this chat: Only 1 site' }));
     let panel = await within(composer).findByRole('dialog', { name: 'Search and sources for this chat' });
     const only = within(panel).getByRole('region', { name: 'Web · only these sites' });
     expect(within(only).getByRole('switch', { name: 'Web · only these sites' })).toBeChecked();
@@ -341,13 +466,13 @@ describe('Search & sources panel in the message field (N7)', () => {
     await waitFor(() => expect(within(composer).queryByRole('dialog')).toBeNull());
 
     fireEvent.keyDown(window, { key: ',', metaKey: true });
-    const settings = await screen.findByRole('dialog', { name: 'Settings' });
+    const settings = await screen.findByRole('region', { name: 'Settings' });
     await user.click(within(settings).getByRole('button', { name: 'Search' }));
     const beta = await within(settings).findByRole('switch', { name: 'Beta search features' });
     await user.click(beta);
     await waitFor(() => expect(beta).not.toBeChecked());
     await user.click(within(settings).getByRole('button', { name: 'Close' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Settings' })).toBeNull());
     await user.click(within(composer).getByRole('button', { name: 'Search rules for this chat: Changed' }));
     panel = await within(composer).findByRole('dialog', { name: 'Search and sources for this chat' });
     const blocked = within(panel).getByRole('region', { name: 'Never search' });
@@ -387,8 +512,8 @@ describe('Search & sources panel in the message field (N7)', () => {
 
     // Picking a material directly from All sources switches to Only these and undims the list.
     await user.click(within(list).getByRole('button', { name: 'Add material' }));
-    await user.type(within(list).getByRole('textbox', { name: 'Find a material or wiki page' }), 'Lecture 8');
-    await user.click(await within(list).findByRole('button', { name: /^Lecture 8 — entropy$/ }));
+    await user.type(within(list).getByRole('combobox', { name: 'Find a material or wiki page' }), 'Lecture 8');
+    await user.click(await within(list).findByRole('option', { name: /^Lecture 8 — entropy$/ }));
     expect(within(library).getByRole('radio', { name: 'Only these' })).toHaveAttribute('aria-checked', 'true');
     expect(list).not.toHaveClass('is-dim');
     expect(within(list).getByText('Lecture 8 — entropy')).toBeInTheDocument();

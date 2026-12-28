@@ -1,0 +1,110 @@
+{
+ "title": "Keeping a network honest",
+ "folder": "Deep learning",
+ "kind": "text",
+ "paragraphs": [
+  "Every large network can memorise. Give it enough parameters and it will fit random labels perfectly, which tells you nothing about how it behaves on data it has not seen. Overfitting is exactly this gap: performance keeps improving on the training set while it stalls or gets worse on held-out data.",
+  "The cheapest defence is weight decay. At every update each weight is multiplied by a number slightly below one, so weights that the data does not keep pushing up shrink towards zero. With plain gradient descent this is the same thing as adding an L2 penalty to the loss. With Adam it is not: the penalty gets rescaled by the adaptive step, and this is why AdamW applies the decay separately from the gradient.",
+  "Dropout works differently. During training a random part of the activations, often between 10 and 50 percent, is set to zero at every step. A unit cannot rely on one particular neighbour, so the network learns redundant features. At test time nothing is dropped, and the activations are scaled so that their expected size stays the same. One way to read it is as training many thin networks that share weights.",
+  "Dropout has lost ground in very large language models. When a model sees most of its data only once, there is little to memorise, and dropout mainly slows training down. It is still useful when a big model is fine-tuned on a small dataset.",
+  "Data augmentation creates new training examples from old ones by changes that keep the label: flipping or cropping an image, adding noise to a recording, replacing a word with a synonym. It tells the model which differences do not matter. The danger is a change that does alter the label, such as flipping a picture of the digit 6 upside down.",
+  "Early stopping watches the validation loss and keeps the checkpoint where it was lowest. It needs a patience setting, the number of evaluations without improvement that you tolerate before you stop, because validation loss is noisy and may rise for a while before it falls again.",
+  "Something odd happens when models grow far beyond the size needed to fit the training data. Test error first rises, as classical theory predicts, and then falls again. This is called double descent. The peak sits near the point where the model is just able to fit the training set perfectly. It means that a bigger model is not automatically a more overfitted one.",
+  "How do you know which of these you need? Compare the two losses. If both are high, regularisation will only hurt. If only the validation loss is high, add augmentation first, then weight decay, and dropout last. Change one thing at a time, and never tune on the test set.",
+  "The experiments behind this post used ResNet-50 on ImageNet and a small transformer on WikiText, tracked in Weights & Biases. Thanks to the reviewers, and to Geoffrey Hinton's lectures for the idea of explaining dropout this way."
+ ],
+ "pages": [
+  [
+   "overfitting",
+   "переобучение"
+  ],
+  [
+   "weight decay",
+   "l2",
+   "l2 penalty",
+   "затухание весов",
+   "l2-регуляризация"
+  ],
+  [
+   "dropout",
+   "дропаут"
+  ],
+  [
+   "data augmentation",
+   "аугментация данных"
+  ],
+  [
+   "early stopping",
+   "ранняя остановка"
+  ],
+  [
+   "double descent",
+   "двойной спуск"
+  ]
+ ],
+ "optional": [
+  [
+   "adamw"
+  ],
+  [
+   "regularisation",
+   "regularization",
+   "регуляризация"
+  ],
+  [
+   "patience"
+  ]
+ ],
+ "mentions": [
+  [
+   "resnet-50",
+   "resnet"
+  ],
+  [
+   "imagenet"
+  ],
+  [
+   "wikitext"
+  ],
+  [
+   "weights & biases"
+  ],
+  [
+   "geoffrey hinton",
+   "hinton"
+  ],
+  [
+   "validation loss"
+  ],
+  [
+   "test set"
+  ],
+  [
+   "adam"
+  ],
+  [
+   "large language models",
+   "large language model"
+  ],
+  [
+   "checkpoint"
+  ],
+  [
+   "gradient descent"
+  ]
+ ],
+ "facts": [
+  "Overfitting means that results improve on training data while they stall or get worse on held-out data.",
+  "Weight decay multiplies each weight by a number slightly below one at every update.",
+  "With plain gradient descent weight decay is equivalent to an L2 penalty in the loss.",
+  "With Adam an L2 penalty is not the same as weight decay, so AdamW applies the decay separately from the gradient.",
+  "Dropout sets a random part of the activations to zero at every training step.",
+  "Nothing is dropped at test time.",
+  "Dropout is of little use in very large language models that see most of their data only once.",
+  "Data augmentation makes new training examples by changes that keep the label.",
+  "Augmentation is dangerous when the change alters the label.",
+  "Early stopping keeps the checkpoint with the lowest validation loss and needs a patience setting.",
+  "In double descent the test error first rises and then falls again as the model grows.",
+  "If both training and validation losses are high, regularisation only hurts."
+ ]
+}

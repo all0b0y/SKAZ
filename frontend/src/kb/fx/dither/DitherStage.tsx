@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ReactNode, PointerEvent } from 'react';
 import { FxCanvas } from '../FxCanvas';
 import { FX_FRAME_MS, FX_REST_MS } from '../loop';
 import { DitherScene, MAIN_SCENE } from './scene';
@@ -11,6 +12,7 @@ const displayFamily = (el: Element) => getComputedStyle(el).getPropertyValue('--
 export interface DitherStageProps {
   /** The field is there (an empty chat); false = a plain wrapper around the children. */
   show: boolean;
+  paper?: boolean;
   /** The first message was sent: the field burns out (§6) and takes no more clicks. */
   leaving: boolean;
   /** The view is on screen (the loop stops while its section is hidden). */
@@ -36,42 +38,37 @@ const CALM_REST_MS = 1000;
  * At rest only the slow drift moves, so the field redraws at ≤ 4 fps; it runs at ~30 fps while links
  * live or while it burns out (review Q3). Its canvas stops by itself when off-screen (FxCanvas).
  */
-export function DitherStage({ show, leaving, active, reduced, calm = false, className, children }: DitherStageProps) {
-  const sceneRef = useRef<DitherScene | null>(null);
-  // A new empty view starts a fresh field: no links left over from the last one.
-  if (show && !sceneRef.current) sceneRef.current = new DitherScene(MAIN_SCENE);
-  if (!show) sceneRef.current = null;
+export function DitherStage({ show, paper, leaving, active, reduced, calm = false, className, children }: DitherStageProps) {
+  const [scene, setScene] = useState(() => show ? new DitherScene(MAIN_SCENE) : null);
+  // Keep the wrapper mounted but give each new field its own links and clock.
+  if (show !== Boolean(scene)) { setScene(show ? new DitherScene(MAIN_SCENE) : null); }
   const familyRef = useRef<string | null>(null);
   const [fontTick, setFontTick] = useState(0);
   const interactive = show && active && !leaving && !reduced;
   const drifts = !reduced && !calm;
-  const leavingRef = useRef(leaving);
-  leavingRef.current = leaving;
-  const driftsRef = useRef(drifts);
-  driftsRef.current = drifts;
-  const frameMs = useCallback(() => (leavingRef.current || sceneRef.current?.busy ? FX_FRAME_MS
-    : driftsRef.current ? FX_REST_MS : CALM_REST_MS), []);
+  const frameMs = useCallback(() => (leaving || scene?.busy ? FX_FRAME_MS
+    : drifts ? FX_REST_MS : CALM_REST_MS), [leaving, scene, drifts]);
 
   // Hidden (another section, the chat list): the links go, so none of them reappears when shown.
-  useEffect(() => { if (!active) sceneRef.current?.reset(); }, [active]);
+  useEffect(() => { if (!active) { scene?.reset(); } }, [active, scene]);
 
   // The wordmark must be measured in the display face: when it arrives, measure again.
   useEffect(() => {
-    if (!show || typeof document === 'undefined' || !document.fonts?.load) return undefined;
+    if (!scene || typeof document === 'undefined' || !document.fonts?.load) { return undefined; }
     let alive = true;
     const family = displayFamily(document.documentElement);
     document.fonts.load(`700 100px ${family}`).then(() => {
-      if (!alive) return;
-      sceneRef.current?.invalidate();
+      if (!alive) { return; }
+      scene.invalidate();
       setFontTick((n) => n + 1);
     }, () => undefined);
     return () => { alive = false; };
-  }, [show]);
+  }, [scene]);
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (!interactive) return;
+    if (!interactive) { return; }
     const r = e.currentTarget.getBoundingClientRect();
-    sceneRef.current?.click(e.clientX - r.left, e.clientY - r.top);
+    scene?.click(e.clientX - r.left, e.clientY - r.top);
   };
 
   return (
@@ -80,10 +77,16 @@ export function DitherStage({ show, leaving, active, reduced, calm = false, clas
       data-drift={show && !reduced && calm ? 'still' : undefined}
       onPointerDown={show ? onPointerDown : undefined}>
       {show && (
-        <FxCanvas className="kb-fx-field" active={active} reduced={reduced} stillT={FIELD_STILL_T} redrawKey={fontTick} frameMs={frameMs}
+        <FxCanvas className="kb-fx-field" active={active} reduced={reduced || !!paper} stillT={FIELD_STILL_T} redrawKey={String(paper) + fontTick} frameMs={frameMs}
           onFrame={(ctx, w, h, t, _dt, colors) => {
+            if (paper) {
+              ctx.fillStyle = 'rgba(' + colors.ink.join(',') + ',0.055)';
+              for (let x = 0; x < w; x += 12) { ctx.fillRect(x, 0, 1, h); }
+              for (let y = 0; y < h; y += 12) { ctx.fillRect(0, y, w, 1); }
+              return;
+            }
             familyRef.current ??= displayFamily(ctx.canvas);
-            sceneRef.current?.draw(ctx, w, h, t, colors, familyRef.current, leaving && !reduced, drifts ? t : FIELD_STILL_T);
+            scene?.draw(ctx, w, h, t, colors, familyRef.current, leaving && !reduced, drifts ? t : FIELD_STILL_T);
           }} />
       )}
       {children}

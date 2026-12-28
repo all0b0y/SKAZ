@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import json
 import logging
+import sqlite3
 import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -33,10 +36,13 @@ from ..ingest.jobs import JobKind, JobRecord
 from ..ingest.runner import SPEECH_KINDS
 from ..ingest.service import IngestService
 from ..ingest.writer import WikiWriter
+from ..library.layout import STUDY_KINDS
 from ..logsafe import error_note
 from ..markdown.page import PageDocument
 from ..notifications.feed import NotificationFeed, register_material_kinds
 from ..service import KnowledgeService, MaterialDetail, PageView
+from ..store.wiki_history import manual_change
+from . import history, recovery, review
 from .agent import AgentCaller, WikiJobFailed
 from .connections import Connections, after_user_edit, linked_pages
 from .context import NO_DETECTOR, WikiContext
@@ -57,11 +63,14 @@ from .gone import KIND as GONE_KIND
 from .gone import GoneMaterials
 from .graph import Graph, GraphIndex
 from .jobs import JobContext, WikiBusy, WikiJobs
-from .links import LinkResolver, LinkView
-from .move import move_material
+from .links import LinkResolver, LinkView, block_link_targets
+from .merge import merge
+from .move import move_material, retry_links
+from .note_drafts import DraftJobs, KbSaveNote, publish
 from .overview import FolderOverviews
 from .page_ops import PageDeletePlan, execute_page_delete, plan_page_delete, rename_page
-from .pages_io import page_path, reindex, rewrite
+from .pages_io import PageChanging, page_path, reindex, rewrite
+from .quality import count_deleted
 from .recheck import Recheck
 from .retract import retract_unquoted
 from .watch import INTERVAL_S, WikiWatcher
@@ -126,6 +135,7 @@ class WikiService:
         self.kb = kb
         self.ingest = ingest
         self.store = CorrectionStore(kb)
+        self.note_drafts = DraftJobs(ingest)
         self.corrections = CorrectionService(kb, self.store)
         self.corrections.on_text_changed = self._text_changed
         self.graph = GraphIndex(kb.db)
@@ -145,6 +155,8 @@ class WikiService:
         self.jobs = WikiJobs(ingest.jobs, profile=ingest.profile)
         self.feed = NotificationFeed(kb)
         self.watcher = WikiWatcher(kb)
+        #: The user deleted this page (N4-8: a deck or test's mistake history goes along).
+        self.page_deleted: list[Callable[[str], None]] = []
         self.recognition = RecognitionChecker(
             kb,
             self.store,
@@ -174,6 +186,7 @@ class WikiService:
 
     def connect(self) -> None:
         """Fill the ingest seams and register the notification kinds (``wiring.wire_wiki``)."""
+        recovery.expire(self.kb)
         self.ingest.text_layer = CorrectionsLayer(self.store)
         self.ingest.recognition = self.recognition
         self.ingest.hook = self
@@ -190,9 +203,13 @@ class WikiService:
         self.kb.after_scan.append(self._after_scan)
 
     def _after_scan(self) -> None:
+        retry_links(self.kb)
+        if self.kb.wiki_index_stale:  # decks and tests just left the wiki (N4-7): the index forgets them
+            self.kb.wiki_index_stale = False
+            self._refresh_index()
         try:
             self.store.rebuild_index()
-            self.graph.refresh(force=True)
+            self.graph.refresh()
         except Exception as error:  # the scan itself succeeded; these indexes are rebuilt on the next one
             logger.error("rebuilding the corrections index or graph after a scan failed: %s",
                          error_note(error))
@@ -571,7 +588,7 @@ class WikiService:
             try:
                 job = await self.ingest.request_ingest(material_id, kind="refresh")
             except KnowledgeError:
-                job = None  # already being added to the wiki: that run reads the corrected text
+                job = None  # a running build checks its source again when it finishes
         return removed, job
 
     def _retract_unquoted(self, material_id: str, segs: set[int]) -> int:
@@ -615,6 +632,7 @@ class WikiService:
 
                 if rewrite(library, path, build):
                     reindex(self.kb, library, path)
+                    self.kb.notification_repo.dismiss_missing_sides(page_id)
                     removed += len(taken)
         if removed:
             self.graph.refresh()
@@ -651,26 +669,47 @@ class WikiService:
             raise MaterialBusy("This material is being added to the wiki. Wait until it finishes or stop it.")
 
     def delete_material(self, material_id: str) -> DeletePlan:
-        self._check_deletable(material_id)
         with self.ctx.write_lock:
+            self._check_deletable(material_id)
             plan = plan_delete(self.kb, self.graph, material_id)
-            execute_delete(self.kb, plan)
-            library = self.kb.require()
-            append_log(library, self.ingest.settings().language, plan.title)
-            self._retire_notices(material_id)
-        self.graph.refresh()
-        self._refresh_index()
-        self._touch()
+            self.apply_removal(plan, {material_id: plan.title})
         return plan
 
+    def apply_removal(self, plan: DeletePlan, titles: Mapping[str, str]) -> None:
+        """Under the wiki writer lock. Optional post-commit work must not report a failed delete."""
+        execute_delete(self.kb, plan)
+        library = self.kb.require()
+        for mid, title in titles.items():
+            try:
+                append_log(library, self.ingest.settings().language, title)
+                self._retire_notices(mid)
+            except (OSError, ValueError, KnowledgeError, sqlite3.Error) as error:
+                logger.warning("Delete committed, wiki log update failed: %s", error_note(error))
+        self._refresh_after_change()
+        self._touch()
+
+    def _refresh_after_change(self) -> None:
+        try:
+            self.graph.refresh()
+            self._refresh_index()
+        except (OSError, ValueError, KnowledgeError, sqlite3.Error) as error:
+            logger.warning("Library updated, wiki refresh deferred: %s", error_note(error))
+
     def move_material(self, material_id: str, *, title: str | None, folder_id: str | None) -> MaterialDetail:
-        with self.ctx.write_lock:
-            journal = move_material(self.kb, material_id, title=title, folder_id=folder_id)
-        if journal:  # the lines name pages; the log gets ids and a count only
-            logger.info("move %s: %d page(s) could not be updated", material_id, len(journal))
-        self.graph.refresh()
-        self._refresh_index()
+        self.move_with_warnings(material_id, title=title, folder_id=folder_id)
         return self.kb.material(material_id)
+
+    def move_with_warnings(
+        self, material_id: str, *, title: str | None, folder_id: str | None,
+        expected_title: str | None = None, expected_folder_id: str | None = None,
+    ) -> list[str]:
+        with self.ctx.write_lock:
+            journal = move_material(self.kb, material_id, title=title, folder_id=folder_id,
+                                    expected_title=expected_title, expected_folder_id=expected_folder_id)
+        if journal:
+            logger.info("move %s: %d page(s) could not be updated", material_id, len(journal))
+        self._refresh_after_change()
+        return journal
 
     def _refresh_index(self) -> None:
         try:
@@ -682,16 +721,21 @@ class WikiService:
     # -- pages ----------------------------------------------------------------
 
     def page(self, page_id: str) -> PageDetail:
+        with self.ctx.write_lock:
+            retry_links(self.kb, pid=page_id)
         view = self.kb.page(page_id)
-        related, mentioned = self.graph.neighbours(page_id)
-
-        def refs(ids: Sequence[str]) -> list[PageRefView]:
-            found = []
-            for other in ids:
-                record = self.kb.page_repo.get(other)
-                if record is not None:
-                    found.append(PageRefView(record.id, record.kind, record.title))
-            return found
+        targets = {target for entry in view.entries for target in block_link_targets(entry.text)}
+        with self.kb.db.read() as connection:
+            related, mentioned = self.graph.neighbours(page_id)
+            refs = {
+                pid: PageRefView(pid, kind, title)
+                for pid, kind, title in connection.execute(
+                    "SELECT id,kind,title FROM pages WHERE id IN (SELECT value FROM json_each(?))",
+                    (json.dumps(related + mentioned),),
+                )
+                if view.kind in STUDY_KINDS or kind not in STUDY_KINDS
+            }
+            resolver = LinkResolver(self.kb.db, targets=targets) if targets else None
 
         names = []
         for folder_id in view.folders:
@@ -704,8 +748,9 @@ class WikiService:
             updated_at = (
                 datetime.fromtimestamp(stamp, UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
             )
-        links = LinkResolver(self.kb.db).for_blocks((entry.id, entry.text) for entry in view.entries)
-        return PageDetail(view, refs(related), refs(mentioned), names, updated_at, links)
+        links = resolver.for_blocks((entry.id, entry.text) for entry in view.entries) if resolver else {}
+        return PageDetail(view, [refs[x] for x in related if x in refs],
+                          [refs[x] for x in mentioned if x in refs], names, updated_at, links)
 
     def wiki_file(self, name: str) -> tuple[str, list[LinkView]]:
         """``Wiki/index.md`` or ``Wiki/log.md`` as text with its links resolved (read-only view, B20).
@@ -728,10 +773,13 @@ class WikiService:
         with self.ctx.write_lock:
             before = self.kb.page_repo.get(page_id)
             renamed = rename_page(self.kb, self.graph, page_id, title)
-            if before is not None and renamed.stem != Path(before.rel_path).stem:
+            if (before is not None and before.kind not in STUDY_KINDS
+                    and renamed.stem != Path(before.rel_path).stem):
+                if before.kind == "concept":
+                    review.keep(self.kb, page_id)
                 append_page_log(self.kb.require(), self.ingest.settings().language,
                                 f"{Path(before.rel_path).stem} → {renamed.stem}", renamed=True)
-        self.graph.refresh(force=True)
+        self.graph.refresh()
         self._refresh_index()
         self._touch()
         return self.page(page_id)
@@ -739,21 +787,68 @@ class WikiService:
     def page_delete_preview(self, page_id: str) -> PageDeletePlan:
         return plan_page_delete(self.kb, self.graph, page_id)
 
-    def delete_page(self, page_id: str) -> PageDeletePlan:
+    def delete_page(self, page_id: str, *, expected: str | None = None) -> PageDeletePlan:
         """Delete a page: links to it are unlinked, its sources stay (B20)."""
         with self.ctx.write_lock:
             plan = plan_page_delete(self.kb, self.graph, page_id)
+            if expected and hashlib.sha256(plan.original).hexdigest() != expected:
+                raise PageChanging("This page changed. Please check again.")
             execute_page_delete(self.kb, plan)
-            append_page_log(self.kb.require(), self.ingest.settings().language, plan.page.title)
+            if plan.page.kind == "concept":
+                count_deleted(self.kb)
+            if plan.page.kind not in STUDY_KINDS:  # Wiki/log.md is the wiki's chronicle
+                append_page_log(self.kb.require(), self.ingest.settings().language, plan.page.title)
+            for listener in self.page_deleted:
+                listener(page_id)
             for item in self.kb.notifications():
                 subject = item.subject or {}
                 about = subject.get("id") == page_id or item.payload.get("page_id") == page_id
                 if about and not item.dismissed_at:
                     self.kb.dismiss_notification(item.id)
-        self.graph.refresh(force=True)
+        self.graph.refresh()
         self._refresh_index()
         self._touch()
         return plan
+
+    def merge_page(self, page_id: str, into_id: str) -> str:
+        with self.ctx.write_lock, manual_change("Merged pages"):
+            key = merge(self.kb, self.graph, page_id, into_id)
+        self._refresh_after_change()
+        self._touch()
+        return key
+
+    def undo_merge(self, undo_id: str) -> None:
+        with self.ctx.write_lock, manual_change("Undid merge"):
+            recovery.restore(self.kb, undo_id, self.ingest.text_layer, merge=True)
+        self._refresh_after_change()
+        self._touch()
+
+    def pages_to_check(self) -> list[review.ReviewPage]:
+        with self.ctx.write_lock:
+            return review.offer(self.kb, self.graph)
+
+    def check_page(self, page_id: str, choice: str, revision: str) -> str | None:
+        with self.ctx.write_lock:
+            current = review.offer(self.kb, self.graph, page_id)
+            if not current or current[0].revision != revision:
+                raise PageChanging("This page changed or no longer needs checking. Please check again.")
+            if choice == "keep":
+                review.keep(self.kb, page_id)
+                return None
+            if choice != "delete":
+                raise KnowledgeError("Choose Keep or Delete.")
+            return self.delete_page(page_id, expected=current[0].file_sha256).undo_id
+
+    def deleted_pages(self) -> list[recovery.DeletedPage]:
+        with self.ctx.write_lock:
+            return recovery.recent(self.kb)
+
+    def bring_back(self, undo_id: str) -> list[str]:
+        with self.ctx.write_lock:
+            warnings = recovery.restore(self.kb, undo_id, self.ingest.text_layer)
+        self._refresh_after_change()
+        self._touch()
+        return warnings
 
     def page_file(self, page_id: str) -> str:
         """Absolute path of a page's file (404 when the page or its file is gone)."""
@@ -768,17 +863,27 @@ class WikiService:
     def _user_edit(self, page_id: str, edit: Callable[[], object]) -> PageDetail:
         """A manual edit (C1-a, user decisions 2026-10-21, 4–5): a connection it takes away is never
         suggested again, and the page waits for the next connection run at once."""
-        with self.ctx.write_lock:
+        with self.ctx.write_lock, manual_change():
             before = linked_pages(self.kb.db, page_id)
             edit()
             after_user_edit(self.kb.db, page_id, before)
         return self._edited(page_id)
+
+    def restore_page(self, page_id: str, version: int) -> PageDetail:
+        return self._user_edit(page_id, lambda: history.restore(self.kb, page_id, version))
 
     def update_block(self, page_id: str, block_id: str, text: str, *,
                      expected: str | None = None) -> PageDetail:
         """``expected`` (P2 «Fix in wiki»): checked inside the write — ``BlockChanged`` when it differs."""
         return self._user_edit(page_id, lambda: update_block(self.kb, page_id, block_id, text,
                                                              expected=expected))
+
+    def save_note(self, note: KbSaveNote) -> PageDetail:
+        with self.ctx.write_lock, manual_change():
+            page_id = publish(self.kb, note)
+            after_user_edit(self.kb.db, page_id, set())
+            self._refresh_index()
+        return self._edited(page_id)
 
     def add_note(
         self, page_id: str, text: str, *, after_block_id: str | None, section: str | None
@@ -799,13 +904,16 @@ class WikiService:
 
     def after_change(self) -> None:
         """An agent's change landed or was undone: the graph and ``Wiki/index.md`` follow."""
-        self.graph.refresh(force=True)
+        self.graph.refresh()
         self._refresh_index()
         self._touch()
 
-    def graph_view(self, folder_id: str | None) -> Graph:
+    def check_graph_folder(self, folder_id: str | None) -> None:
         if folder_id is not None and self.kb.folder_repo.get(folder_id) is None:
             raise NotFound("Folder not found.")
+
+    def graph_view(self, folder_id: str | None) -> Graph:
+        self.check_graph_folder(folder_id)
         return self.graph.graph(folder_id)
 
     def rescan(self) -> int:
@@ -828,12 +936,16 @@ class WikiService:
             self._loop_task = asyncio.create_task(self._loop(), name="kb-wiki-watch")
 
     async def _loop(self) -> None:
+        next_cleanup = time.monotonic() + 3600
         while True:
             await asyncio.sleep(INTERVAL_S)
             try:
                 # A scan that left out unreadable entries (iCloud still syncing) tries again (QA E9).
+                if time.monotonic() >= next_cleanup:
+                    await disk_call(recovery.expire, self.kb)
+                    next_cleanup = time.monotonic() + 3600
                 await disk_call(self.kb.retry_unreadable)
-                if await disk_call(self.watcher.poll):
+                if await disk_call(self.watcher.check):
                     await disk_call(self.graph.refresh)
                 await self.tick()
             except asyncio.CancelledError:
@@ -843,6 +955,8 @@ class WikiService:
 
     async def tick(self) -> JobRecord | None:
         """Start background "Find connections" when the user allowed it, SKAZ is idle and the wiki changed."""
+        if self.kb.held:
+            return None
         if not (await disk_call(self.ingest.settings)).background_connections:  # a database read
             return None
         if self.ingest.busy or self.busy:  # ingest.busy: also a finished build about to start follow-ups
@@ -861,11 +975,13 @@ class WikiService:
         return job
 
     async def close(self) -> None:
+        await self.note_drafts.close()
         if self._loop_task is not None:
             self._loop_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._loop_task
             self._loop_task = None
+        await disk_call(self.watcher.close)
         for task in list(self._post_tasks):
             task.cancel()
         if self._post_tasks:

@@ -154,8 +154,11 @@ pairs of those pages; check every listed pair, and only those. A connection is w
 reader of one page clearly benefits from the other: the same idea in another field, one is used to
 explain the other, a cause and its effect, a special case. Each connection names its pair and rests
 on numbered statements of both pages of that pair; no outside knowledge. At most one connection per
-pair. Write "text" as one sentence in {{language}}. Weak or obvious connections are not wanted; a pair
-without a connection is simply left out, and an empty list is a good answer. {_DATA_RULE}"""
+pair. Write "text" as one sentence in {{language}}, without statement numbers. Weak or obvious
+connections are not wanted. A shared word is no connection, and neither is a likeness that would fit many
+other things: the root of a plant and the root of an equation are both "where it begins" and still explain
+nothing about each other. A pair without a connection is simply left out, and an empty list is a good
+answer. {_DATA_RULE}"""
 
 RECHECK_INSTRUCTIONS = f"""\
 You recheck one statement of a personal knowledge wiki against its sources and rewrite it so that it

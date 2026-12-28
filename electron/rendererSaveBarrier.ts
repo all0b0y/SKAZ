@@ -6,7 +6,7 @@ export class RendererSaveBarrier {
   constructor(private readonly send: (id: number) => void, private readonly timeoutMs = 30_000) {}
 
   request(): Promise<boolean> {
-    if (this.pending) return this.pending.promise;
+    if (this.pending) { return this.pending.promise; }
     const id = ++this.nextId;
     let resolve!: (saved: boolean) => void;
     const promise = new Promise<boolean>((done) => { resolve = done; });
@@ -17,13 +17,13 @@ export class RendererSaveBarrier {
   }
 
   acknowledge(id: unknown, saved: unknown): void {
-    if (!this.pending || id !== this.pending.id || typeof saved !== 'boolean') return;
+    if (!this.pending || id !== this.pending.id || typeof saved !== 'boolean') { return; }
     const { settle } = this.pending;
     this.pending = null;
     settle(saved);
   }
 
   disconnected(): void {
-    if (this.pending) this.acknowledge(this.pending.id, false);
+    if (this.pending) { this.acknowledge(this.pending.id, false); }
   }
 }

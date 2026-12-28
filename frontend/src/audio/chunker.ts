@@ -10,7 +10,9 @@ export class WindowChunker {
   private length = 0;
 
   constructor(windowSamples: number) {
-    if (windowSamples <= 0) throw new Error('windowSamples must be positive');
+    if (windowSamples <= 0) {
+      throw new Error('windowSamples must be positive');
+    }
     this.windowSamples = windowSamples;
     this.buffer = new Float32Array(windowSamples);
   }
@@ -21,21 +23,25 @@ export class WindowChunker {
 
   private ensureCapacity(extra: number): void {
     const needed = this.length + extra;
-    if (needed <= this.buffer.length) return;
+    if (needed <= this.buffer.length) {
+      return;
+    }
     let capacity = this.buffer.length;
-    while (capacity < needed) capacity *= 2;
+    while (capacity < needed) {
+      capacity *= 2;
+    }
     const grown = new Float32Array(capacity);
     grown.set(this.buffer.subarray(0, this.length));
     this.buffer = grown;
   }
 
   /** Append a frame; return every complete window it made available. */
-  push(frame: Float32Array): Float32Array[] {
+  push(frame: Float32Array): Array<Float32Array> {
     this.ensureCapacity(frame.length);
     this.buffer.set(frame, this.length);
     this.length += frame.length;
 
-    const windows: Float32Array[] = [];
+    const windows: Array<Float32Array> = [];
     let consumed = 0;
     while (this.length - consumed >= this.windowSamples) {
       windows.push(this.buffer.slice(consumed, consumed + this.windowSamples));
@@ -50,7 +56,9 @@ export class WindowChunker {
 
   /** Emit whatever remains (shorter than a full window) and reset. */
   flush(): Float32Array | null {
-    if (this.length === 0) return null;
+    if (this.length === 0) {
+      return null;
+    }
     const tail = this.buffer.slice(0, this.length);
     this.length = 0;
     return tail;

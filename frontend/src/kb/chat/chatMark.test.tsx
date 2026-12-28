@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import type { KbChatSummary } from '../../api/kb/types.gen';
-import { ChatMark, FINISH_MS, chatMarkKind } from './ChatMark';
+import { ChatRowButton, FINISH_MS, chatMarkKind } from './ChatMark';
+
+function ChatMark({ chat, current }: { chat: KbChatSummary; current: boolean }) {
+  return <ChatRowButton chat={chat} current={current} icon={<span>Ordinary icon</span>} onOpen={vi.fn()} />;
+}
 
 const base: KbChatSummary = {
   id: 'c', title: 'A chat', pinned: false, engine: 'codex', model: null, effort: null,
@@ -10,7 +14,7 @@ const base: KbChatSummary = {
 };
 const answering: KbChatSummary = { ...base, state: 'answering' };
 const ready: KbChatSummary = { ...base, state: 'idle', unread: true };
-const mark = () => document.querySelector<HTMLElement>('[data-mark]');
+const mark = () => document.querySelector<HTMLElement>('[data-st53]');
 
 afterEach(() => {
   vi.useRealTimers();
@@ -29,29 +33,39 @@ describe('chat mark state (decision 26)', () => {
     expect(chatMarkKind(base, false, false)).toBe('none');
   });
 
-  it('a chat at work shows the nodes mark (a canvas), still saying «answering»', () => {
-    render(<ChatMark chat={answering} current={false} />);
-    const el = screen.getByRole('img', { name: 'answering' });
-    expect(el).toHaveClass('kb-chatmark--answering');
-    expect(el.querySelector('canvas.kb-chatmark__fx')).toHaveAttribute('aria-hidden', 'true');
+  it('work and waiting replace the icon and announce their state even without animation', () => {
+    const { rerender } = render(<ChatMark chat={answering} current={false} />);
+    const row = screen.getByRole('button', { name: 'A chat Working' });
+    expect(row.querySelector('.sl53i[data-k="pulse"]')).toHaveAttribute('aria-hidden', 'true');
+    expect(row.querySelector('canvas')).toBeNull();
+    expect(screen.queryByText('Ordinary icon')).toBeNull();
+    rerender(<ChatMark chat={answering} current />);
+    expect(screen.getByText('Ordinary icon')).toBeInTheDocument();
+    rerender(<ChatMark chat={{ ...answering, waiting_for_user: true }} current />);
+    expect(row.querySelector('.sl53i[data-k="wait"] i')).toBeInTheDocument();
+    expect(screen.getByText('Waiting for you')).toHaveClass('sr53');
+    expect(screen.queryByText('Ordinary icon')).toBeNull();
   });
 
-  it('answer ready: the nodes resolve into the «new» dot once, then the plain dot stays', () => {
+  it('the message icon with an ink dot stays from finish through unread', () => {
     vi.useFakeTimers();
     const { rerender } = render(<ChatMark chat={answering} current={false} />);
     rerender(<ChatMark chat={ready} current={false} />);
-    expect(mark()).toHaveAttribute('data-mark', 'finishing');
-    expect(screen.getByRole('img', { name: 'new answer' }).querySelector('.kb-chatmark__late')).toBeInTheDocument();
+    expect(mark()).toHaveAttribute('data-st53', 'finishing');
+    expect(mark()?.querySelector('.sl53i[data-k="new"] svg + b')).toBeInTheDocument();
+    expect(screen.getByText('Done')).toHaveClass('sr53');
     act(() => { vi.advanceTimersByTime(FINISH_MS); });
-    expect(mark()).toHaveAttribute('data-mark', 'new');
+    expect(mark()?.querySelector('use')).toHaveAttribute('href', '#i-message-circle');
+    expect(screen.getByText('New answer')).toHaveClass('sr53');
+    expect(mark()).toHaveAttribute('data-st53', 'new');
     // Another render does not play it again.
     rerender(<ChatMark chat={{ ...ready }} current={false} />);
-    expect(mark()).toHaveAttribute('data-mark', 'new');
+    expect(mark()).toHaveAttribute('data-st53', 'new');
   });
 
   it('not on mount, not for the open chat, not when indicators are still', () => {
     const first = render(<ChatMark chat={ready} current={false} />);
-    expect(mark()).toHaveAttribute('data-mark', 'new');
+    expect(mark()).toHaveAttribute('data-st53', 'new');
     first.unmount();
 
     const open = render(<ChatMark chat={answering} current />);
@@ -63,13 +77,13 @@ describe('chat mark state (decision 26)', () => {
     document.documentElement.dataset.motion = 'off';
     const still = render(<ChatMark chat={answering} current={false} />);
     still.rerender(<ChatMark chat={ready} current={false} />);
-    expect(mark()).toHaveAttribute('data-mark', 'new');
+    expect(mark()).toHaveAttribute('data-st53', 'new');
   });
 
   it('opening the chat during the finish ends it at once', () => {
     const { rerender } = render(<ChatMark chat={answering} current={false} />);
     rerender(<ChatMark chat={ready} current={false} />);
-    expect(mark()).toHaveAttribute('data-mark', 'finishing');
+    expect(mark()).toHaveAttribute('data-st53', 'finishing');
     rerender(<ChatMark chat={ready} current />);
     expect(mark()).toBeNull();
   });

@@ -3,8 +3,8 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
 import { chatWorld, docWorld } from '../test/fakeBridge';
-import { block, chatMessage, type FakeWorld } from '../test/fakeKb';
-import type { KbQuote } from '../../api/kb/types.gen';
+import { block, chatMessage } from '../test/fakeKb';
+import type { FakeWorld } from '../test/fakeKb';
 import { diagramFixRequest } from './diagramFix';
 import { diagramId } from './select/model';
 
@@ -13,6 +13,22 @@ const GOOD = 'flowchart LR\n  A[Boltzmann] --> B[Shannon]';
 
 // jsdom has no canvas: Pele measures text by its own metrics then (quietly).
 beforeAll(() => { vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null); });
+
+async function askFix(world: FakeWorld) {
+  const user = userEvent.setup();
+  const c1 = world.chats.find((c) => c.id === 'c1')!;
+  c1.messages.push(chatMessage('c1-a2', 3, 'assistant', new Date().toISOString(),
+    [{ type: 'text', text: `\`\`\`mermaid\n${BROKEN}\n\`\`\`\n` }]));
+  c1.cursor = 3;
+  const r = renderKb({ world });
+  await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
+  await user.click(await within(screen.getByRole('region', { name: 'Chat' })).findByRole('button', { name: 'Ask the agent to fix' }));
+  const sent = () => r.fake.calls.filter((c) => c.method === 'POST' && c.path === '/kb/chats/c1/messages');
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  const body = sent()[0]?.body;
+  if (typeof body !== 'object' || body === null || !('text' in body) || typeof body.text !== 'string') { throw new Error('Missing diagram request text'); }
+  return body.text;
+}
 
 describe('D: diagrams in chat answers and wiki pages', () => {
   it('a broken diagram in an answer: “Ask the agent to fix” sends one request, only on click', async () => {
@@ -33,10 +49,12 @@ describe('D: diagrams in chat answers and wiki pages', () => {
     // FIX-2 (migrated: the source and the error were part of the user's text): the request names the
     // stored diagram by its id; the backend reads its source from the answer and gives it to the agent
     // as data, with the error the app reported.
-    const body = sent()[0]!.body as { text: string; quotes: KbQuote[] };
+    const body = sent()[0]?.body;
+    if (typeof body !== 'object' || body === null || !('text' in body) || !('quotes' in body)) { throw new Error('Missing diagram request'); }
+    if (typeof body.text !== 'string') { throw new Error('Missing diagram request text'); }
     expect(body.text).toContain('```mermaid');
     expect(body.text).not.toContain('A[Loss]');
-    const shown = within(chat).getByRole('alert').textContent!.replace('Couldn’t draw this diagram: ', '');
+    const shown = within(chat).getByRole('alert').textContent.replace('Couldn’t draw this diagram: ', '');
     expect(body.text).not.toContain(shown);
     expect(body.quotes).toEqual([{ source: 'chat', id: 'c1', message_id: 'c1-a2', block_id: diagramId(BROKEN), text: shown }]);
     // Decision 10: in the answer language — the wiki language the user chose (English in the fixtures).
@@ -55,7 +73,8 @@ describe('D: diagrams in chat answers and wiki pages', () => {
     await screen.findByRole('navigation', { name: 'Sections' });
     act(() => r.services.ui.getState().openDocument({ type: 'page', id: 'p-entropy' }));
     const doc = await screen.findByRole('complementary', { name: 'Document' });
-    const row = (await within(doc).findByRole('figure', { name: 'Diagram' })).closest('[data-block-id]') as HTMLElement;
+    const row = (await within(doc).findByRole('figure', { name: 'Diagram' })).closest<HTMLElement>('[data-block-id]');
+    if (!row) { throw new Error('Missing diagram block'); }
     await waitFor(() => expect(row.querySelector('svg.pele')).not.toBeNull());
     await user.click(within(row).getByRole('button', { name: 'Edit block' }));
     const box = within(row).getByRole('textbox', { name: 'Block text' });
@@ -68,19 +87,6 @@ describe('D: diagrams in chat answers and wiki pages', () => {
   });
 
   describe('“Ask the agent to fix” asks for the reply in the answer language (decision 10)', () => {
-    async function askFix(world: FakeWorld) {
-      const user = userEvent.setup();
-      const c1 = world.chats.find((c) => c.id === 'c1')!;
-      c1.messages.push(chatMessage('c1-a2', 3, 'assistant', new Date().toISOString(),
-        [{ type: 'text', text: `\`\`\`mermaid\n${BROKEN}\n\`\`\`\n` }]));
-      c1.cursor = 3;
-      const r = renderKb({ world });
-      await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
-      await user.click(await within(screen.getByRole('region', { name: 'Chat' })).findByRole('button', { name: 'Ask the agent to fix' }));
-      const sent = () => r.fake.calls.filter((c) => c.method === 'POST' && c.path === '/kb/chats/c1/messages');
-      await waitFor(() => expect(sent()).toHaveLength(1));
-      return (sent()[0]!.body as { text: string }).text;
-    }
 
     it('the chosen wiki language names the reply language', async () => {
       const world = chatWorld();

@@ -15,7 +15,8 @@ class TimelineEventIn(ItemIn):
     when: str | None = Field(
         default=None, min_length=1, max_length=40,
         description=("A date or period (\"1998\", \"March 2024\"). Leave it out for a moment of a recording: "
-                     "the time is then taken from the cited fragment of the recording."))
+                     "the time is then taken from the cited fragment of the recording. "
+                     "Set it to null for an explicitly undated event."))
     title: str = Field(min_length=1, max_length=200, description="What happened, in a few words.")
     text: str | None = Field(default=None, min_length=1, max_length=600,
                              description="Optional one or two sentences.")
@@ -32,7 +33,7 @@ class TimelineIn(TimelineEnvelope):
 
 
 class KbTimelineEvent(KbBlockItem):
-    #: ``null``: a moment of a recording — its time is the start of the first source (a recording fragment).
+    #: ``null``: no calendar date. A cited recording may still supply its own timecode.
     when: str | None
     title: str
     text: str | None
@@ -52,7 +53,9 @@ def build(data: dict[str, Any], items: Items) -> KbTimelineBlock:
             return src
         timed = [index for index in src if items.checker.timed(index)]
         if not timed:
-            return None  # neither a date nor a recording moment: nothing to place it by
+            # Omitting when requests a recording time. An explicit null instead
+            # keeps the checked event in the supplied order with no date.
+            return src if "when" in event.model_fields_set else None
         return [timed[0], *(index for index in src if index != timed[0])]
 
     events: list[KbTimelineEvent] = []

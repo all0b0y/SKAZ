@@ -25,7 +25,7 @@ export function fixLanguage(wiki: KbWikiSettings | null, hasQuestion: boolean): 
 }
 
 export function replyIn({ language, hasQuestion }: FixLanguage): string {
-  if (language) return `Reply in ${languageName(language)}.`;
+  if (language) { return `Reply in ${languageName(language)}.`; }
   return hasQuestion ? 'Reply in the language of my previous question.' : 'Reply in English.';
 }
 
@@ -45,12 +45,12 @@ export function diagramFixRequest(language: FixLanguage): string {
 export function useDiagramFix(messageId: string): DiagramFix {
   const { chats, settings } = useServices();
   return useCallback<DiagramFix>(async (source, error) => {
-    if (!settings.getState().wiki.value) await settings.getState().loadWiki();
+    if (!settings.getState().wiki.value) { await settings.getState().loadWiki(); }
     const s = chats.getState();
     const messages = s.currentId ? s.chats[s.currentId]?.chat?.messages ?? [] : [];
     const language = fixLanguage(settings.getState().wiki.value, messages.some((m) => m.role === 'user'));
     // The error is the app's own short message (Diagram.tsx); the source stays in the stored answer.
-    const quotes: KbQuote[] = s.currentId
+    const quotes: Array<KbQuote> = s.currentId
       ? [{ source: 'chat', id: s.currentId, message_id: messageId, block_id: diagramId(source), text: error || 'Unknown error' }]
       : [];
     const res = await chats.getState().send({ text: diagramFixRequest(language), mentions: [], quotes, attachments: [] }, {});

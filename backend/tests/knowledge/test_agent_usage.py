@@ -102,9 +102,12 @@ async def test_wiki_accounting_keeps_cache_and_reasoning_per_stage(kb_app: Any, 
     await kb_client.post("/kb/library", json={})
     runtime = kb_app.state.runtime
     usage = Usage(5_000, 200, cached_input_tokens=4_000, cache_write_tokens=500, reasoning_tokens=50)
+    runtime.kb_ingest.update_settings(write_notes_automatically=True)  # count Notes and Concepts
     wiki = ScriptedWiki(notes=[NOTES_OK], concepts=[CONCEPTS_OK], usage=usage)
     runtime.kb_ingest.engines = lambda _engine: wiki.engine
     runtime.kb_ingest.detector = PatternDetector()
+    # EX2: these count the Notes/Concepts calls; the topic label call is tested in test_ex2_topics.
+    runtime.kb_ingest.topics = None
     material_id = add_material(runtime.kb, "Physics", "Cache test", kind="pdf")
     job_id = (await kb_client.post(f"/kb/materials/{material_id}/ingest")).json()["id"]
     await settle(lambda: not runtime.kb_ingest.active_jobs())
@@ -112,10 +115,12 @@ async def test_wiki_accounting_keeps_cache_and_reasoning_per_stage(kb_app: Any, 
         data = json.loads(connection.execute("SELECT data FROM wiki_execution WHERE job_id = ?",
                                              (job_id,)).fetchone()["data"])
     totals = data["totals"]
-    assert (totals["calls"], totals["input_tokens"], totals["output_tokens"]) == (2, 10_000, 400)
+    # Notes, Concepts; with no decision model the agent also chooses the pages and checks the statements.
+    assert (totals["calls"], totals["input_tokens"], totals["output_tokens"]) == (4, 20_000, 800)
     assert (totals["cached_input_tokens"], totals["cache_write_tokens"], totals["reasoning_tokens"]) == (
-        8_000, 1_000, 100)
-    assert totals["known_cached_inputs"] == totals["known_cache_writes"] == totals["known_reasoning"] == 2
+        16_000, 2_000, 200)
+    assert totals["known_cached_inputs"] == totals["known_cache_writes"] == totals["known_reasoning"] == 4
+    assert len(data["stages"]) == 4
     for stage in data["stages"].values():
         assert stage["cached_input_tokens"] == 4_000
 
@@ -129,8 +134,11 @@ async def test_wiki_accounting_marks_unreported_cache_as_unknown(kb_app: Any, kb
     await kb_client.post("/kb/library", json={})
     runtime = kb_app.state.runtime
     wiki = ScriptedWiki(notes=[NOTES_OK], concepts=[CONCEPTS_OK], usage=Usage(10, 5))
+    runtime.kb_ingest.update_settings(write_notes_automatically=True)  # count Notes and Concepts
     runtime.kb_ingest.engines = lambda _engine: wiki.engine
     runtime.kb_ingest.detector = PatternDetector()
+    # EX2: these count the Notes/Concepts calls; the topic label call is tested in test_ex2_topics.
+    runtime.kb_ingest.topics = None
     material_id = add_material(runtime.kb, "Physics", "No cache test", kind="pdf")
     job_id = (await kb_client.post(f"/kb/materials/{material_id}/ingest")).json()["id"]
     await settle(lambda: not runtime.kb_ingest.active_jobs())

@@ -32,17 +32,22 @@ class KbAgentModel(BaseModel):
     #: Human name ("Opus 5.5", "GPT-6.1 Sol") and a grey variant tag ("Fast", "1M"), 0.3.1 K4.
     name: str
     tag: str | None
-    #: Shown in the picker (the user's choice, else the first 50 of its provider).
+    #: Shown in the picker; false while the provider is disabled even when selected.
     visible: bool
+    #: Saved checkbox in Edit models, independent of the provider switch.
+    selected: bool
     #: What the default rule alone would do ("Show defaults").
     default_visible: bool
     favorite: bool
+    #: V4: verified adapter/catalog image modality capability (``null`` = undeclared).
+    supports_image: bool | None = None
+    input_modalities: list[str] = Field(default_factory=list)
 
 
 class KbAgentProvider(BaseModel):
     id: str
     label: str
-    #: The whole provider section is shown in the picker.
+    #: Enabled in Edit models; a disabled provider cannot receive turns.
     visible: bool
     #: Models shown / all models of the provider.
     shown: int
@@ -116,6 +121,9 @@ class KbAgent(BaseModel):
     providers: list[KbAgentProvider]
     #: W-2: the agent's own web search in chats (asked before each query), or why it is off.
     web_search: KbAgentWebSearch = KbAgentWebSearch(available=False, reason=None)
+    #: V4: transport-level image capability probe (``null`` until probed).
+    visual_transport: bool | None = None
+    visual_transport_reason: str | None = None
 
 
 class KbFavoriteModel(BaseModel):
@@ -145,6 +153,24 @@ class KbModelChange(_Request):
 
 class KbModelChanges(_Request):
     changes: list[KbModelChange] = Field(min_length=1, max_length=500)
+
+
+class KbBbPickerPrefs(BaseModel):
+    default: KbEngineId
+    requires_agent_choice: bool = False
+    hidden_agents: list[str]
+    providers: dict[str, bool]
+    models: dict[str, bool]
+    provider_models: dict[str, list[str]]
+    favorites: list[KbFavoriteModel]
+    last_choices: dict[str, KbAgentLastChoice]
+
+
+class KbBbPickerChanges(KbModelChanges):
+    # Ordered model identifiers from BB's catalogue, used by ModelPrefs for group defaults.
+    catalog: dict[Literal["codex", "hermes", "opencode"], list[str]] = Field(
+        default_factory=dict, max_length=3,
+    )
 
 
 class KbAgentDefault(_Request):

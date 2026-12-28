@@ -31,6 +31,7 @@ from .protocol import (
     Answer,
     ChoiceAnswer,
     ChoiceQuestion,
+    KeepBatch,
     Question,
     ScoreAnswer,
     ScoreQuestion,
@@ -44,6 +45,9 @@ LocalMode = Literal["native", "labels"]
 N_PROBS = 20
 NO_LABEL = "The local model did not answer with one of the options."
 SERVER_GONE = "The local decision model stopped responding."
+TOO_SLOW = "The local decision model did not answer in time."
+#: Less of the next token on the offered answers than this: the model was about to say something else.
+MIN_LABEL_MASS = 0.5
 
 
 class LlamaClient:
@@ -52,16 +56,30 @@ class LlamaClient:
         self.timeout_s = timeout_s
 
     async def answer(self, base_url: str, questions: Sequence[Question], *, mode: LocalMode,
-                     api_key: str | None = None) -> list[Answer]:
+                     api_key: str | None = None, keep: KeepBatch | None = None) -> list[Answer]:
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         if mode == "native":
             answers: list[Answer] = [Undecided(UNREADABLE)] * len(questions)
+            hung: Undecided | None = None
             for group in group_by_state(questions):
-                batch = await self._native(base_url, [questions[i] for i in group], headers)
+                items = [questions[i] for i in group]
+                if hung is None:
+                    batch = await self._native(base_url, items, headers)
+                    if keep is not None:
+                        await keep(items, batch)
+                else:
+                    batch = [hung] * len(group)
                 for index, answer in zip(group, batch, strict=True):
                     answers[index] = answer
+                hung = hung or _hung(batch[0])
             return answers
-        return [await self._labels(base_url, question, headers) for question in questions]
+        given: list[Answer] = []
+        for question in questions:
+            stuck = _hung(given[-1]) if given else None
+            given.append(stuck or await self._labels(base_url, question, headers))
+            if keep is not None and stuck is None:
+                await keep([question], [given[-1]])
+        return given
 
     async def _post(self, url: str, body: dict[str, Any], headers: dict[str, str]) -> Any:
         response = await self._http.post(url, json=body, headers=headers, timeout=self.timeout_s)
@@ -81,11 +99,11 @@ class LlamaClient:
         try:
             body = await self._post(f"{base_url}/v1/systemone", request.body, headers)
         except _Failure as failure:
-            return [Undecided(failure.reason) for _ in questions]
+            return [Undecided(failure.reason, transient=True) for _ in questions]
         except httpx.TimeoutException:
-            return [Undecided("The local decision model did not answer in time.") for _ in questions]
+            return [Undecided(TOO_SLOW, transient=True) for _ in questions]
         except httpx.HTTPError:
-            return [Undecided(SERVER_GONE) for _ in questions]
+            return [Undecided(SERVER_GONE, transient=True) for _ in questions]
         return parse_response(request, body)
 
     async def _labels(self, base_url: str, question: Question, headers: dict[str, str]) -> Answer:
@@ -100,24 +118,30 @@ class LlamaClient:
             }, headers)
             text = rendered.get("prompt") if isinstance(rendered, dict) else None
             if not isinstance(text, str):
-                return Undecided(UNREADABLE)
+                return Undecided(UNREADABLE, transient=True)
             body = await self._post(f"{base_url}/completion", {
                 "prompt": text, "n_predict": 1, "n_probs": N_PROBS, "temperature": 0,
                 "cache_prompt": True,
             }, headers)
         except _Failure as failure:
-            return Undecided(failure.reason)
+            return Undecided(failure.reason, transient=True)
         except httpx.TimeoutException:
-            return Undecided("The local decision model did not answer in time.")
+            return Undecided(TOO_SLOW, transient=True)
         except httpx.HTTPError:
-            return Undecided(SERVER_GONE)
+            return Undecided(SERVER_GONE, transient=True)
         top = next_token_probabilities(body)
         if top is None:
-            return Undecided(UNREADABLE)
+            return Undecided(UNREADABLE, transient=True)
         distribution = label_distribution(top, prompt.labels)
-        if distribution is None:
+        if distribution is None or distribution.label_mass < MIN_LABEL_MASS:
             return Undecided(NO_LABEL)
         return labels_to_answer(question, prompt.labels, distribution.probabilities)
+
+
+def _hung(answer: Answer) -> Undecided | None:
+    """A server that let one question time out or is gone gets no more of them: each would wait as long."""
+    gone = isinstance(answer, Undecided) and answer.reason in (TOO_SLOW, SERVER_GONE)
+    return answer if gone and isinstance(answer, Undecided) else None
 
 
 class _Failure(Exception):

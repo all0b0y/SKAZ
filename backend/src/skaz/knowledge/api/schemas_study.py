@@ -4,23 +4,79 @@ No defaults on responses.
 """
 from __future__ import annotations
 
-from typing import Literal
+from datetime import date, datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..agents.engine import EngineId
+from ..study.checks import MAX_ITEMS
+from ..study.plan import MAX_ABOUT, MAX_TOPIC, MAX_TOPICS
 from .schemas import KbCitation
+from .schemas_explore_common import KbMaterialRef
 
 KbStudyGrade = Literal["again", "hard", "good", "easy"]
 KbStudyGroup = Literal["new", "learning", "known", "hard"]
 KbStudyMode = Literal["due", "new", "hard", "quick10", "all"]
 KbStudyPlace = Literal["chat", "panel", "window"]
 KbStudySide = Literal["question", "answer"]
+KbStudyBasis = Literal["source", "agent"]
 #: ``unclear`` / ``clear``: the user's «Unclear» mark (P3-b) — on the item, never FSRS.
 KbStudyMark = Literal["hard", "known", "hide", "unhide", "unhard", "unclear", "clear"]
 
 
 class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class KbTestPlan(_Request):
+    """What a test will be about, shown and changed before its questions are written."""
+
+    about: str = Field(min_length=1, max_length=MAX_ABOUT)
+    topics: list[Annotated[str, Field(min_length=1, max_length=MAX_TOPIC)]] = Field(
+        min_length=1, max_length=MAX_TOPICS)
+    count: Annotated[int, Field(strict=True, ge=1, le=MAX_ITEMS)]
+    types: list[Literal["choice", "multi", "short", "open"]] = Field(min_length=1, max_length=4)
+
+
+class KbTestPlanView(BaseModel):
+    title: str
+    plan: KbTestPlan
+
+
+class KbDeckRequest(_Request):
+    sources: list[str] = Field(min_length=1, max_length=MAX_ITEMS)
+    count: Annotated[int, Field(strict=True, ge=1, le=MAX_ITEMS)] | None
+    kind: Literal["qa", "cloze", "mix"]
+    title: str | None = Field(default=None, max_length=200)
+    #: What to make: a deck of cards (``kind`` picks their format) or a test.
+    make: Literal["deck", "test"] = "deck"
+    #: The user's extra words for the agent ("focus on dates"); the evidence rules still apply.
+    instruction: str | None = Field(default=None, max_length=1000)
+    #: A test's plan as the user left it; its number of questions replaces ``count``.
+    plan: KbTestPlan | None = None
+
+    @model_validator(mode="after")
+    def _plan_of_a_test(self) -> KbDeckRequest:
+        if self.plan is not None and self.make != "test":
+            raise ValueError("Only a test has a plan.")
+        return self
+
+
+class KbPreviewCard(BaseModel):
+    """A previewed card, or a previewed test question (front: the question, back: its right answers)."""
+
+    front: str
+    back: str
+    kind: Literal["qa", "cloze", "choice", "multi", "short", "open"]
+    source: str
+    #: A choice question's wrong options.
+    wrong: list[str] = []
+
+
+class KbDeckPreview(BaseModel):
+    title: str
+    cards: list[KbPreviewCard]
 
 
 class KbStudyIntervals(BaseModel):
@@ -39,6 +95,8 @@ class KbStudyCard(BaseModel):
     question: str
     #: The answer from the source; its citations hold the checked quotes.
     answer: str
+    #: ``source``: backed by checked quotes from materials; ``agent``: from the agent's own knowledge.
+    basis: KbStudyBasis = "source"
     citations: list[KbCitation]
     #: The agent's own explanation (example, mnemonic), shown as "Agent explanation".
     explanation: str | None
@@ -60,6 +118,8 @@ class KbStudyOption(BaseModel):
     text: str
     #: ``source``: a right answer from the source; ``agent``: made up by the agent (said after checking).
     origin: Literal["source", "agent"]
+    #: Whether this option is a right answer (independent of ``origin``).
+    right: bool = False
 
 
 class KbStudyIdeaRecheck(BaseModel):
@@ -145,6 +205,8 @@ class KbStudyQuestion(BaseModel):
     id: str
     type: Literal["choice", "multi", "short", "open"]
     question: str
+    #: ``source``: backed by checked quotes from materials; ``agent``: from the agent's own knowledge.
+    basis: KbStudyBasis = "source"
     #: choice / multi: right and made-up options in a fixed order (the origin is shown after checking).
     options: list[KbStudyOption]
     #: The right answer(s) from the source (shown after checking).
@@ -199,6 +261,11 @@ class KbStudyPile(BaseModel):
     can_back: bool
 
 
+class KbStudyChatRef(BaseModel):
+    id: str
+    title: str
+
+
 class KbStudyPart(BaseModel):
     """A deck or test block in a chat (S5, W2): lives in one place — the chat, beside it, or its window."""
 
@@ -229,6 +296,8 @@ class KbStudyPart(BaseModel):
     #: P3-b: items marked «Unclear» — for a test every question, also those a «tricky ones» retake
     #: leaves out of ``questions`` (Q1 p3 L10).
     unclear: int = 0
+    #: The chat that made this deck or test, while it exists; ``null`` for one made in Study.
+    made_in: KbStudyChatRef | None = None
 
 
 class KbStudyMove(_Request):
@@ -311,13 +380,73 @@ class KbDeckStudyResult(BaseModel):
     study: KbStudyPart
 
 
+class KbStudyReviewStart(_Request):
+    page_ids: list[str] | None = None
+    mode: KbStudyMode = "due"
+    limit: int | None = Field(default=None, ge=1, le=500)
+    chat_id: str | None = Field(default=None, max_length=200)
+
+
+class KbStudyDay(BaseModel):
+    day: date
+    count: int
+
+
+class KbStudyRetention(BaseModel):
+    value: float | None
+    reviews: int
+
+
+class KbStudyWeek(BaseModel):
+    start: date
+    value: float | None
+    reviews: int
+
+
+class KbStudyDeckStats(BaseModel):
+    page_id: str
+    cards: int
+    due: int
+    retention: KbStudyRetention
+    next_due: datetime | None
+    sources: list[KbMaterialRef]
+
+
+class KbStudyOverview(BaseModel):
+    ready: int
+    due: int
+    new: int
+    estimated_minutes: int
+    week: list[KbStudyDay]
+    active_days: int
+    retention: KbStudyRetention
+    weeks: list[KbStudyWeek]
+    forecast: list[KbStudyDay]
+    forecast_total: int
+    decks: list[KbStudyDeckStats]
+
+
+class KbStudyAgent(_Request):
+    """The agent, model and reasoning that make decks and tests and check the answers in tests."""
+
+    engine: EngineId
+    model: str | None = Field(default=None, min_length=1, max_length=1024)
+    effort: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 class KbStudySettings(BaseModel):
     #: New cards per day, per folder (S8, Q14); 20 by default.
     new_per_day: int
+    exam_date: date | None
+    #: The Study model; ``None``: as in chats (the default agent with its last model).
+    agent: KbStudyAgent | None = None
 
 
 class KbStudySettingsPatch(_Request):
-    new_per_day: int = Field(ge=0, le=9999)
+    new_per_day: int | None = Field(default=None, ge=0, le=9999)
+    exam_date: date | None = None
+    #: Sent as ``null``: back to as in chats.
+    agent: KbStudyAgent | None = None
 
 
 class KbStudyUnclearItem(BaseModel):
@@ -329,6 +458,8 @@ class KbStudyUnclearItem(BaseModel):
     #: The deck or test it is in.
     title: str
     page_id: str | None
+    marked_at: str | None = None
+    block_id: str | None = None
 
 
 class KbStudyUnclearList(BaseModel):

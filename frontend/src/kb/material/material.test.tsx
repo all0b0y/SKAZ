@@ -23,10 +23,13 @@ describe('Material (v9, v16–v18): statuses, fixes, translation, excluded fragm
     for (const chip of ['Recognised', 'Translated', '1 correction', '1 doubtful', '14 concepts in wiki', 'Notes']) {
       expect(within(doc).getByText(chip)).toBeInTheDocument();
     }
-    // Decision 24: a recording made with translation opens in translation.
-    expect(within(doc).getByRole('radio', { name: 'Translation' })).toHaveAttribute('aria-checked', 'true');
+    // Decision 24: the reader selects Translation after its material data arrives.
+    await waitFor(() => expect(within(doc).getByRole('radio', { name: 'Translation' })).toHaveAttribute('aria-checked', 'true'));
+    expect(within(doc).getByText(/Итак, Больцман записал/)).toBeVisible();
     const user = userEvent.setup();
     await user.click(within(doc).getByRole('radio', { name: 'Original' }));
+    expect(within(doc).getByRole('radio', { name: 'Original' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(doc).queryByText(/Итак, Больцман записал/)).not.toBeInTheDocument();
     expect(within(doc).getAllByText('Speaker 1').length).toBeGreaterThan(0);
     expect(within(doc).getByText('08:12')).toBeInTheDocument();
     // An applied fix is underlined at the corrected word, a doubtful one at the recognised words.
@@ -63,6 +66,7 @@ describe('Material (v9, v16–v18): statuses, fixes, translation, excluded fragm
   it('switches original / translation / both; "both" keeps the pairs aligned by segment', async () => {
     const user = userEvent.setup();
     const { doc } = await openMaterial('m-lec8');
+    await within(doc).findByRole('radio', { name: 'Translation', checked: true });
     expect(within(doc).getByText(/Итак, Больцман записал/)).toBeInTheDocument();
     expect(within(doc).queryByText(/So Boltzmann wrote/)).not.toBeInTheDocument();
     await user.click(within(doc).getByRole('radio', { name: 'Both' }));
@@ -122,9 +126,9 @@ describe('Material (v9, v16–v18): statuses, fixes, translation, excluded fragm
     act(() => r.services.ui.getState().openDocument({ type: 'material', id: 'm-txt' }));
     let doc = await screen.findByRole('complementary', { name: 'Document' });
     const para = await waitFor(() => {
-      const el = doc.querySelector('[data-seg="1"]')!;
+      const el = doc.querySelector('[data-seg="1"]');
       expect(el).toHaveAttribute('data-excluded');
-      return el as HTMLElement;
+      return el;
     });
     expect(para).toHaveTextContent('Excluded · instruction to an AI');
     expect(para).toHaveTextContent('Problem 1. Compute the entropy of a fair die.');
@@ -199,7 +203,9 @@ describe('Material (v9, v16–v18): statuses, fixes, translation, excluded fragm
       .toEqual([['Heat', 'J'], ['a | b', 'K']]);
     expect(doc.querySelector('[data-seg="3"]')).toHaveAttribute('data-quote-seg', '3');
     // The number is the item's own marker: no second bullet in front of it.
-    for (const li of within(doc).getAllByRole('listitem')) expect(li).toHaveClass('kb-mtext__li--glyph');
+    for (const li of within(doc).getAllByRole('listitem')) {
+      expect(li).toHaveClass('kb-mtext__li--glyph');
+    }
   });
 
   it('a scanned PDF says it has no text layer and offers Delete, never "appears as soon as it is ready" (QA B5)', async () => {
@@ -314,7 +320,7 @@ describe('Material (v9, v16–v18): statuses, fixes, translation, excluded fragm
     // The reason wraps instead of being cut mid-word.
     const chip = await within(doc).findByText(`Wiki: ${reason}`);
     expect(chip.closest('.kb-pst')).toHaveClass('kb-pst--wrap');
-    await user.click(within(doc).getByRole('button', { name: 'Open Accounts & keys' }));
+    await user.click(within(doc).getByRole('button', { name: 'Open Agents & models' }));
     expect(r.services.ui.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'conn' });
     // Retrying stays possible once signed in.
     expect(within(doc).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
@@ -328,7 +334,7 @@ describe('Material (v9, v16–v18): statuses, fixes, translation, excluded fragm
     act(() => r.services.ui.getState().openDocument({ type: 'material', id: 'm-txt' }));
     const doc = await screen.findByRole('complementary', { name: 'Document' });
     expect(await within(doc).findByRole('button', { name: 'Try again' })).toBeInTheDocument();
-    expect(within(doc).queryByRole('button', { name: 'Open Accounts & keys' })).not.toBeInTheDocument();
+    expect(within(doc).queryByRole('button', { name: 'Open Agents & models' })).not.toBeInTheDocument();
   });
 
   it('pasted text not in the wiki offers "Add to wiki"; it starts ingest and shows the steps', async () => {
@@ -357,7 +363,7 @@ describe('Material (v9, v16–v18): statuses, fixes, translation, excluded fragm
     const move = await screen.findByRole('dialog', { name: 'Move to folder' });
     await user.click(within(move).getByRole('radio', { name: /Mathematics/ }));
     await user.click(within(move).getByRole('button', { name: 'Move' }));
-    await waitFor(() => expect(fake.calls.some((c) => c.method === 'PATCH' && (c.body as { folder_id?: string })?.folder_id === 'math')).toBe(true));
+    await waitFor(() => expect(fake.calls.some((c) => c.method === 'PATCH' && c.body && typeof c.body === 'object' && 'folder_id' in c.body && c.body.folder_id === 'math')).toBe(true));
 
     await user.click(within(doc).getByRole('button', { name: 'Material actions' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
@@ -393,5 +399,109 @@ describe('Already in your wiki (N2): one quiet line at the material', () => {
   it('shows nothing when nothing of it was already in the wiki', async () => {
     const { doc } = await openMaterial('m-lec8');
     expect(within(doc).queryByTestId('material-overlap')).not.toBeInTheDocument();
+  });
+});
+
+describe('DOCX and image materials in MaterialView', () => {
+  it('renders DOCX with extracted text, word count, and allows adding to wiki', async () => {
+    const user = userEvent.setup();
+    const world = docWorld();
+    const base = world.materials.find((m) => m.id === 'm-txt')!;
+    world.materials.unshift({
+      ...base,
+      id: 'm-docx',
+      title: 'Lecture Notes - KV Cache',
+      kind: 'docx',
+      status: 'ready',
+      origin: { type: 'file', url: null, file_name: 'sample-note.docx', format: 'docx', size_bytes: 12_288 },
+      fragment_count: 1,
+      fragments: [fragment('m-docx', 1, 'Key and value tensors remain cached across decoding steps.')],
+      wiki: materialWiki('not_in_wiki'),
+      wiki_state: 'not_in_wiki',
+    });
+    const r = renderKb({ world });
+    await screen.findByRole('navigation', { name: 'Sections' });
+    act(() => r.services.ui.getState().openDocument({ type: 'material', id: 'm-docx' }));
+    const doc = await screen.findByRole('complementary', { name: 'Document' });
+    expect(await within(doc).findByRole('heading', { level: 2, name: 'Lecture Notes - KV Cache' })).toBeInTheDocument();
+    expect(within(doc).getByText('DOCX')).toBeInTheDocument();
+    expect(within(doc).getByText(/^DOCX · .* · 9 words$/)).toBeInTheDocument();
+    expect(within(doc).getByText('Text extracted')).toBeInTheDocument();
+    expect(within(doc).getByText('Key and value tensors remain cached across decoding steps.')).toBeInTheDocument();
+    await user.click(within(doc).getByRole('button', { name: 'Add to wiki' }));
+    await waitFor(() => expect(r.fake.calls.some((c) => c.path === '/kb/materials/m-docx/ingest')).toBe(true));
+    expect(await within(doc).findByText('Checking recognition')).toBeInTheDocument();
+  });
+
+  it('renders image truthfully without claiming text extraction or enabling Add to wiki', async () => {
+    const world = docWorld();
+    const base = world.materials.find((m) => m.id === 'm-txt')!;
+    world.materials.unshift(
+      {
+        ...base,
+        id: 'm-img',
+        title: 'sample-chart',
+        kind: 'image',
+        status: 'ready',
+        origin: {
+          type: 'file', url: null, file_name: 'sample-chart.heic',
+          mime_type: 'image/heic', format: 'heic', width: 64, height: 48, size_bytes: 2048,
+        },
+        fragment_count: 0,
+        fragments: [],
+        wiki: materialWiki('not_in_wiki'),
+        wiki_state: 'not_in_wiki',
+      },
+      {
+        ...base,
+        id: 'm-img-proc',
+        title: 'processing-chart',
+        kind: 'image',
+        status: 'processing',
+        origin: { type: 'file', url: null, file_name: 'processing-chart.png' },
+        fragment_count: 0,
+        fragments: [],
+        wiki: materialWiki('not_in_wiki'),
+        wiki_state: 'not_in_wiki',
+      },
+      {
+        ...base,
+        id: 'm-img-fail',
+        title: 'bad-chart',
+        kind: 'image',
+        status: 'failed',
+        failure_reason: "This HEIC image is damaged and can't be decoded.",
+        can_retry: false,
+        origin: { type: 'file', url: null, file_name: 'bad-chart.heic' },
+        fragment_count: 0,
+        fragments: [],
+        wiki: materialWiki('not_in_wiki'),
+        wiki_state: 'not_in_wiki',
+      },
+    );
+    const r = renderKb({ world });
+    await screen.findByRole('navigation', { name: 'Sections' });
+
+    act(() => r.services.ui.getState().openDocument({ type: 'material', id: 'm-img' }));
+    const doc = await screen.findByRole('complementary', { name: 'Document' });
+    expect(await within(doc).findByRole('heading', { level: 2, name: 'sample-chart' })).toBeInTheDocument();
+    expect(within(doc).getByText('Image')).toBeInTheDocument();
+    expect(within(doc).getByText(/^Image · .* · 64 × 48$/)).toBeInTheDocument();
+    expect(within(doc).getByText('Image saved')).toBeInTheDocument();
+    expect(within(doc).queryByText('Text extracted')).not.toBeInTheDocument();
+    expect(within(doc).queryByText('This material has no text.')).not.toBeInTheDocument();
+    expect(within(doc).getByRole('button', { name: 'Add to wiki' })).toBeDisabled();
+    expect(within(doc).getByText('Images are stored without OCR, so there is no text to add.')).toBeInTheDocument();
+    const details = within(doc).getByRole('note', { name: 'Image details' });
+    expect(details).toHaveTextContent('sample-chart.heic');
+    expect(details).toHaveTextContent('HEIC · 64 × 48 · 2 KB');
+    expect(details).toHaveTextContent('Stored locally as an image without OCR or text extraction.');
+
+    act(() => r.services.ui.getState().openDocument({ type: 'material', id: 'm-img-proc' }));
+    expect(await within(doc).findByText('This image is being prepared.')).toBeInTheDocument();
+
+    act(() => r.services.ui.getState().openDocument({ type: 'material', id: 'm-img-fail' }));
+    expect(await within(doc).findByText("This HEIC image is damaged and can't be decoded.")).toBeInTheDocument();
+    expect(within(doc).getByText('Couldn’t read')).toBeInTheDocument();
   });
 });

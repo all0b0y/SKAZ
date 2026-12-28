@@ -1,15 +1,18 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useFolderDirectory } from '../library/folderDirectory';
+import { PageControls } from '../ui/cursorPage';
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { KbDeletePreview, KbMaterial } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import { Banner, Button, Icon, Modal, Spinner, TextField } from '../ui';
 import { PageChip, useFolderTone } from '../document/parts';
 import { plural } from '../document/text';
-import { useLibrary, useServices, useUi } from '../state/context';
+import { useServices, useUi } from '../state/context';
 
 /** A name is at most 200 bytes on disk (``library/names.py``); the field stops at 200 characters (QA B21). */
 const MAX_TITLE_CHARS = 200;
 
-export type MaterialDialog = 'rename' | 'move' | 'delete' | null;
+export type MaterialDialog = 'rename' | 'move' | 'topic' | 'delete' | null;
 
 function Footer({ children }: { children: ReactNode }) {
   return <div className="kb-modal__foot">{children}</div>;
@@ -22,7 +25,11 @@ export function RenameDialog({ material, open, onClose, onDone }: {
   const [title, setTitle] = useState(material.title);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { if (open) { setTitle(material.title); setError(null); } }, [open, material.title]);
+  const [previous, setPrevious] = useState(() => ({ open, title: material.title }));
+  if (previous.open !== open || previous.title !== material.title) {
+    setPrevious({ open, title: material.title });
+    if (open) { setTitle(material.title); setError(null); }
+  }
   const save = async () => {
     const clean = title.trim();
     if (!clean) { setError('Enter a name.'); return; }
@@ -33,8 +40,8 @@ export function RenameDialog({ material, open, onClose, onDone }: {
       void library.getState().loadContent();
       onDone(next);
       onClose();
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -58,12 +65,17 @@ export function MoveDialog({ material, open, onClose, onDone }: {
   material: KbMaterial; open: boolean; onClose: () => void; onDone: (m: KbMaterial) => void;
 }) {
   const { client, library } = useServices();
-  const folders = useLibrary((s) => s.folders);
+  const directory = useFolderDirectory(open);
+  const folders = directory.rows;
   const tone = useFolderTone();
   const [choice, setChoice] = useState(material.folder_id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { if (open) { setChoice(material.folder_id); setError(null); } }, [open, material.folder_id]);
+  const [previous, setPrevious] = useState(() => ({ open, folder: material.folder_id }));
+  if (previous.open !== open || previous.folder !== material.folder_id) {
+    setPrevious({ open, folder: material.folder_id });
+    if (open) { setChoice(material.folder_id); setError(null); }
+  }
   const move = async () => {
     if (choice === material.folder_id) { onClose(); return; }
     setBusy(true);
@@ -72,8 +84,8 @@ export function MoveDialog({ material, open, onClose, onDone }: {
       void library.getState().loadContent();
       onDone(next);
       onClose();
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -92,6 +104,7 @@ export function MoveDialog({ material, open, onClose, onDone }: {
             </label>
           ))}
         </div>
+        <PageControls label="Move folders" page={directory} />
         {error && <p className="kb-inline-error" role="alert">{error}</p>}
         <Footer>
           <Button variant="quiet" onClick={onClose}>Cancel</Button>
@@ -137,13 +150,17 @@ export function DeleteDialog({ material, open, onClose }: { material: KbMaterial
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [previous, setPrevious] = useState(() => ({ open, client, id: material.id }));
+  if (previous.open !== open || previous.client !== client || previous.id !== material.id) {
+    setPrevious({ open, client, id: material.id });
+    if (open) { setPreview(null); setLoadError(null); setError(null); }
+  }
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) { return undefined; }
     let live = true;
-    setPreview(null); setLoadError(null); setError(null);
     client.call('GET /kb/materials/{material_id}/delete-preview', { path: { material_id: material.id } }).then(
-      (p) => { if (live) setPreview(p); },
-      (e: unknown) => { if (live) setLoadError(errorText(e)); },
+      (p) => { if (live) { setPreview(p); } },
+      (error_: unknown) => { if (live) { setLoadError(errorText(error_)); } },
     );
     return () => { live = false; };
   }, [open, client, material.id]);
@@ -155,8 +172,8 @@ export function DeleteDialog({ material, open, onClose }: { material: KbMaterial
       // Out of every list (Recent, the open folder, All materials) and out of the panel.
       void library.getState().forgetMaterial(material.id);
       closeDoc();
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

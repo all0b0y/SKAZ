@@ -1,0 +1,64 @@
+{
+ "order": [
+  "ml_lecture",
+  "ml_article",
+  "delivery_meeting",
+  "cell_text",
+  "os_lecture",
+  "course_syllabus"
+ ],
+ "same": [
+  {
+   "concept": "overfitting",
+   "materials": [
+    "ml_lecture",
+    "ml_article"
+   ],
+   "names": [
+    "переобучение",
+    "overfitting"
+   ]
+  },
+  {
+   "concept": "early stopping",
+   "materials": [
+    "ml_lecture",
+    "ml_article"
+   ],
+   "names": [
+    "ранняя остановка",
+    "early stopping"
+   ]
+  }
+ ],
+ "apart": [
+  {
+   "concept": "ядро клетки / ядро ОС",
+   "materials": [
+    "cell_text",
+    "os_lecture"
+   ]
+  },
+  {
+   "concept": "трансляция белка / трансляция адресов",
+   "materials": [
+    "cell_text",
+    "os_lecture"
+   ]
+  },
+  {
+   "concept": "any concept",
+   "materials": [
+    "delivery_meeting",
+    "course_syllabus"
+   ]
+  },
+  {
+   "concept": "any concept",
+   "materials": [
+    "ml_article",
+    "course_syllabus"
+   ]
+  }
+ ]
+}

@@ -14,7 +14,9 @@ export function useCopied(ms: number = COPIED_MS): [boolean, (ok: boolean) => vo
   const mark = useCallback((ok: boolean) => {
     window.clearTimeout(timer.current);
     setCopied(ok);
-    if (ok) timer.current = window.setTimeout(() => setCopied(false), ms);
+    if (ok) {
+      timer.current = window.setTimeout(() => setCopied(false), ms);
+    }
   }, [ms]);
   return [copied, mark];
 }

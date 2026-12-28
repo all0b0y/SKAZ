@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -18,17 +19,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from .errors import LibraryConflict, LibraryUnavailable, NotFound
+from .errors import LibraryBusy, LibraryConflict, LibraryUnavailable, NotFound, storage_failure
 from .index import indexer
-from .index.scanner import ScannedMaterial, ScanStopped, read_page, scan_library
+from .index.scanner import ManifestVerification, ScannedMaterial, ScanStopped, read_page, scan_library
 from .index.search import SearchResults, search
+from .library.changes import FileChange, recover_changes
 from .library.fsio import os_error_reason
 from .library.layout import read_marker, resolve_library_root
 from .library.library import Library, MaterialFiles
 from .markdown.page import PageDocument, PageFormatError
 from .markdown.source import Fragment, FragmentInput, MaterialKind, MaterialStatus, Origin
 from .notifications.actions import NotificationActions
+from .store import known_libraries
 from .store.database import KNOWLEDGE_DB_NAME, KnowledgeDatabase
+from .store.library_shelf import LibraryShelf
 from .store.records import FolderRecord, FragmentRecord, MaterialRecord, NotificationRecord, PageRecord
 from .store.repositories import (
     FolderRepository,
@@ -38,14 +42,18 @@ from .store.repositories import (
     PageRepository,
     SettingsRepository,
 )
+from .study.migration import migrate_study
 
 logger = logging.getLogger(__name__)
 
 LibraryState = Literal["not_configured", "ready", "unavailable"]
 NOT_CONNECTED = "No library is connected yet."
 CLOSING = "SKAZ is closing."
+OPENING = "SKAZ is opening this library."
 #: ``close()`` waits this long for a library write in progress before closing the database.
 CLOSE_WAIT_S = 1.5
+#: New work is held back this long after the user last asked whether another library can be opened.
+HOLD_S = 6.0
 SANDBOX_REASON = "Development libraries must stay inside their profile Documents folder."
 DATA_DIR_REASON = "SKAZ keeps its own data here. Choose another folder for the library."
 #: A scan that had to leave out unreadable entries (iCloud still syncing them) runs again this often.
@@ -103,6 +111,7 @@ class EntryView:
     text: str
     hash: str
     citations: tuple[CitationView, ...]
+    retired: bool = False
 
 
 @dataclass(frozen=True)
@@ -153,6 +162,7 @@ class KnowledgeService:
         self.documents_sandbox = documents_sandbox
         self.db = KnowledgeDatabase(data_dir / KNOWLEDGE_DB_NAME)
         self.library_state = LibraryStateRepository(self.db)
+        self.shelf = LibraryShelf(self.db, data_dir / "libraries")
         self.settings = SettingsRepository(self.db)
         self.folder_repo = FolderRepository(self.db)
         self.material_repo = MaterialRepository(self.db)
@@ -162,6 +172,18 @@ class KnowledgeService:
         self.notification_actions = NotificationActions()
         #: Called after every full library scan (W2 rebuilds the corrections index and graph edges).
         self.after_scan: list[Callable[[], None]] = []
+        #: What runs now, in plain words, from every service that works on its own ("Recording “Lecture 3”"):
+        #: while anything does, another library is not opened.
+        self.work: list[Callable[[], Sequence[str]]] = []
+        #: Called when another library has been opened: services drop what they remember of the last one.
+        self.switched: list[Callable[[], None]] = []
+        #: Between two libraries: queued jobs wait until the new one can be read.
+        self.switching = False
+        self._held_until = 0.0
+        #: N4-7: libraries whose move of decks and tests failed in this run: tried again at the next
+        #: start, not on every background rescan. ``wiki_index_stale``: ``Wiki/index.md`` still lists them.
+        self._study_move_failed: set[str] = set()
+        self.wiki_index_stale = False
         self._library: Library | None = None
         self._reason: str | None = None
         self._state_lock = threading.RLock()
@@ -215,7 +237,7 @@ class KnowledgeService:
     def start(self) -> None:
         """Startup scan: reopen the connected library, if any. Never creates one."""
         if self.open_connected():
-            self.rescan()
+            self.rescan(verify_manifests=False)
 
     def open_connected(self) -> bool:
         """The quick half of the startup: reopen the connected library and serve the index it had.
@@ -231,6 +253,7 @@ class KnowledgeService:
             if not self._inside_sandbox(root):
                 raise LibraryUnavailable(SANDBOX_REASON)
             library = Library.open(root, library_id)
+            recover_changes(library, self.db)
         except LibraryUnavailable as error:
             self._publish(None, error.message)
             return True  # the scan reports the same, or finds the folder back
@@ -241,10 +264,19 @@ class KnowledgeService:
             self._library, self._reason, self._indexing = library, None, True
         return True
 
-    def rescan(self) -> None:
+    def small_startup_index(self) -> bool:
+        """Bounded probe: let a small library reconcile Finder edits before first paint."""
+        with self.db.read() as db:
+            row = db.execute(
+                "SELECT EXISTS(SELECT 1 FROM pages LIMIT 1 OFFSET 128) "
+                "OR EXISTS(SELECT 1 FROM materials LIMIT 1 OFFSET 128)"
+            ).fetchone()
+            return not row[0]
+
+    def rescan(self, *, verify_manifests: ManifestVerification = True) -> None:
         stored = self._stored
         if stored is not None:
-            self._open_and_scan(Path(stored[0]), stored[1])
+            self._open_and_scan(Path(stored[0]), stored[1], verify_manifests=verify_manifests)
 
     def retry(self) -> LibraryView:
         self.rescan()
@@ -261,20 +293,64 @@ class KnowledgeService:
         if self._overlaps_data_dir(root):
             raise LibraryConflict(DATA_DIR_REASON)
         with self._state_lock:
-            library = Library.create(root) if read_marker(root) is None else Library.open(root, None)
-            previous = self._stored
-            self.library_state.set(str(root), library.library_id)
-            with self._view_lock:
-                self._stored = (str(root), library.library_id)
-            if previous is not None and previous[1] != library.library_id:
-                # Another library: nothing of the previous one is served under its name, even
-                # when the new one can't be read yet (its scan fails) — QA E15.
+            marker, previous = read_marker(root), self._stored
+            another = previous is not None and (marker is None or marker.library_id != previous[1])
+            if another and (working := self.working()):
+                raise LibraryBusy(f"SKAZ is still working: {'; '.join(working)}. "
+                                  "Wait until it is done, then open the other library.")
+            library = Library.create(root) if marker is None else Library.open(root, None)
+            if previous is None or not another:
+                with self.db.transaction() as connection:
+                    self.library_state.set(str(root), library.library_id)
+                    known_libraries.opened(connection, library.library_id, str(root))
                 with self._view_lock:
-                    self._library, self._reason = None, NOT_CONNECTED
-                indexer.clear_index(self.db)
-                self._note_unreadable(())
-            self._open_and_scan(root, library.library_id)
+                    self._stored = (str(root), library.library_id)
+                self._open_and_scan(root, library.library_id)
+                return self.view()
+            self.switching = True
+            try:
+                self._leave(previous[1], root, library.library_id)
+                self._open_and_scan(root, library.library_id)
+            finally:
+                self.switching, self._held_until = False, 0.0
+        for listener in list(self.switched):
+            listener()
         return self.view()
+
+    def _leave(self, leaving: str, root: Path, library_id: str) -> None:
+        """Another library: nothing of the previous one is served under its name, even when the new one
+        can't be read yet (its scan fails) — QA E15. If it can't be done, the previous one stays open."""
+        with self._view_lock:
+            before = self._library, self._reason, self._indexing
+            self._library, self._reason, self._indexing = None, OPENING, True
+        try:
+            self.shelf.switch(leaving, library_id, str(root))
+        except BaseException as error:
+            with self._view_lock:
+                self._library, self._reason, self._indexing = before
+            if isinstance(error, sqlite3.Error):
+                raise LibraryUnavailable(storage_failure(error)) from error
+            raise
+        with self._view_lock:
+            self._stored = (str(root), library_id)
+        self._note_unreadable(())
+        self.notification_repo.notify_changed()
+
+    def hold(self) -> None:
+        """The user waits to open another library: what runs is finished, nothing queued is started. Asked
+        again every few seconds; once nobody asks, the queue goes on by itself."""
+        self._held_until = self.clock() + HOLD_S
+
+    @property
+    def held(self) -> bool:
+        return self.switching or self.clock() < self._held_until
+
+    def working(self) -> list[str]:
+        return [line for source in self.work for line in source()]
+
+    def libraries(self) -> list[known_libraries.KnownLibrary]:
+        """Those opened here, the open one first."""
+        return known_libraries.listed(self.db)
 
     def _overlaps_data_dir(self, root: Path) -> bool:
         """The library can't live in SKAZ's own data folder, nor hold it (QA E5)."""
@@ -288,27 +364,31 @@ class KnowledgeService:
         candidate = root.resolve()
         return candidate == boundary or boundary in candidate.parents
 
-    def _open_and_scan(self, root: Path, library_id: str) -> None:
+    def _open_and_scan(self, root: Path, library_id: str, *,
+                       verify_manifests: ManifestVerification = False) -> None:
         with self._state_lock:
-            if self._closed:
-                return
+            if self._closed or self._stored != (str(root), library_id):
+                return  # another library was opened while this scan waited for its turn
             self._set_indexing(True)
             try:
-                self._scan(root, library_id)
+                self._scan(root, library_id, verify_manifests=verify_manifests)
             finally:
                 self._set_indexing(False)
 
-    def _scan(self, root: Path, library_id: str) -> None:
+    def _scan(self, root: Path, library_id: str, *, verify_manifests: ManifestVerification) -> None:
         self._scanned_at = self.clock()
         try:
             if not self._inside_sandbox(root):
                 raise LibraryUnavailable(SANDBOX_REASON)
             library = Library.open(root, library_id)
+            recover_changes(library, self.db)
             library.ensure_inbox()
+            self._move_study(library)  # before the scan: it reads the pages where they are now
             before = self.material_repo.list_all() if self._indexed_library_id == library_id else []
-            result = scan_library(library, indexer.known_paths(self.db), stop=self._closing)
+            result = scan_library(library, indexer.known_paths(self.db), stop=self._closing,
+                                  verify_manifests=verify_manifests)
             indexer.replace_index(self.db, result, stop=self._closing)
-            found = {material.files.manifest.id for material in result.materials}
+            found = result.reused | {material.files.manifest.id for material in result.materials}
             skipped = tuple(result.unreadable)  # QA E9: never "removed" while iCloud still syncs it
             self.vanished = tuple(
                 record for record in before
@@ -327,9 +407,31 @@ class KnowledgeService:
             self._publish(None, os_error_reason(error, root))
             return
         self._publish(library, None)
+        from .freshness.intake import backfill_local
+
+        backfill_local(self, stop=self._closing)
         self._note_unreadable(tuple(result.unreadable))
         for listener in list(self.after_scan):
             listener()
+
+    def _move_study(self, library: Library) -> None:
+        """N4-7: the one-off move of saved decks and tests; a failure never blocks the library."""
+        if library.library_id in self._study_move_failed:
+            return
+        outcome = migrate_study(library, self.db)
+        if outcome.status == "moved":
+            self.wiki_index_stale = True
+            logger.info("moved %d decks and tests to the Study folder", outcome.moved)
+            self.notify("study_moved", "Decks and tests moved to the Study folder",
+                        body=(f"{outcome.moved} saved decks and tests are now in Study, separate from the "
+                              f"wiki. Their progress stays. A backup is in {outcome.backup}."))
+        elif outcome.status == "failed":
+            self._study_move_failed.add(library.library_id)
+            logger.warning("moving decks and tests to the Study folder failed: %s", outcome.reason)
+            kept = f" A backup is in {outcome.backup}." if outcome.backup else ""
+            self.notify("study_move_failed", "SKAZ couldn't move decks and tests to the Study folder",
+                        body=(f"They stay in the wiki folder and keep working, and nothing was lost. "
+                              f"SKAZ tries again at its next start. The reason: {outcome.reason}.{kept}"))
 
     def _note_unreadable(self, paths: tuple[str, ...]) -> None:
         """Remember what the scan left out; tell the user once per newly unreadable entry."""
@@ -362,9 +464,10 @@ class KnowledgeService:
 
         Called by a periodic background tick; returns whether a scan ran.
         """
-        if not self._unreadable or self._closed or self.clock() - self._scanned_at < UNREADABLE_RETRY_S:
+        unreadable = self._unreadable
+        if not unreadable or self._closed or self.clock() - self._scanned_at < UNREADABLE_RETRY_S:
             return False
-        self.rescan()
+        self.rescan(verify_manifests=frozenset(unreadable))
         return True
 
     def writing(self) -> threading.RLock:
@@ -411,19 +514,54 @@ class KnowledgeService:
                                entry.created_at)
         return self._folder_record(entry.id)
 
-    def rename_folder(self, folder_id: str, name: str) -> FolderRecord:
+    def explore_folder(self) -> FolderRecord:
+        """EX3: the «From Explore» system folder (made on first use)."""
         with self.writing():
             library = self.require()
-            entry = library.rename_folder(folder_id, name)
+            entry = library.ensure_explore_folder()
             indexer.put_folder(self.db, entry.id, entry.name, library.relative(entry.path), entry.system,
                                entry.created_at)
         return self._folder_record(entry.id)
 
-    def delete_folder(self, folder_id: str) -> None:
+    def rename_folder(self, folder_id: str, name: str, expected_name: str | None = None) -> FolderRecord:
         with self.writing():
             library = self.require()
-            library.delete_folder(folder_id)
-            indexer.delete_folder(self.db, folder_id)
+            old = library.folder(folder_id)
+            if expected_name is not None and old.name != expected_name:
+                raise LibraryConflict("This folder has changed. Refresh the list and try again.")
+            change = FileChange(library, self.db)
+            with change.protect():
+                entry = library.rename_folder(folder_id, name, before=change.before_move)
+                if not change.prepared:
+                    return self._folder_record(entry.id)
+                with change.transaction():
+                    with self.db.write() as conn:
+                        conn.execute("""INSERT OR IGNORE INTO material_relinks
+                            SELECT ?, m.id, p.page_id, substr(m.source_file,1,length(m.source_file)-3),1
+                            FROM materials m JOIN page_sources p ON p.material_id=m.id
+                            WHERE m.folder_id=?""", (library.library_id, folder_id))
+                    indexer.put_folder(self.db, entry.id, entry.name, library.relative(entry.path),
+                                       entry.system, entry.created_at)
+            from .wiki.move import retry_links
+            retry_links(self)
+        return self._folder_record(entry.id)
+
+    def delete_folder(self, folder_id: str, expected_name: str | None = None) -> None:
+        with self.writing():
+            library = self.require()
+            if expected_name is not None and library.folder(folder_id).name != expected_name:
+                raise LibraryConflict("This folder has changed. Refresh the list and try again.")
+            change = FileChange(library, self.db)
+
+            def stage(path: Path) -> Path:
+                target = change.remove(path)
+                change.prepare()
+                return target
+
+            with change.protect():
+                library.delete_folder(folder_id, stage=stage)
+                with change.transaction():
+                    indexer.delete_folder(self.db, folder_id)
 
     # -- materials ----------------------------------------------------------
 
@@ -444,13 +582,15 @@ class KnowledgeService:
             self._index_material(library, files)
         return files
 
-    def append_fragments(self, material_id: str, fragments: Sequence[FragmentInput]) -> list[Fragment]:
+    def append_fragments(
+        self, material_id: str, fragments: Sequence[FragmentInput], *, origin: Origin | None = None,
+    ) -> list[Fragment]:
         """Live recording growth: new ``seg`` ids after the existing ones, indexed immediately."""
         with self.writing():
             library = self.require()
             record = self.material_repo.get(material_id)
             hint = record.rel_dir if record else None
-            added = library.append_fragments(material_id, fragments, hint=hint)
+            added = library.append_fragments(material_id, fragments, hint=hint, origin=origin)
             self._index_material(library, library.read_material(material_id, hint=hint))
         return added
 
@@ -536,7 +676,7 @@ class KnowledgeService:
                 EntryView(block.block_id, block.kind, block.owner, block.marked, block.section, block.text,
                           block.hash,
                           tuple(citation(cite.material_id, cite.seg, cite.quote, block.text)
-                                for cite in block.citations))
+                                for cite in block.citations), retired=block.retired)
                 for block in blocks
             ),
         )

@@ -5,18 +5,18 @@
  * screen). Pure: no React.
  */
 
-export type BasePref = 'milk' | 'paper' | 'slate' | 'sand';
-export type AccentPref = 'ink' | 'clay' | 'petrol' | 'plum' | 'slate';
+export type BasePref = 'milk' | 'paper' | 'slate' | 'sand' | 'white';
+export type AccentPref = 'cobalt' | 'ink' | 'clay' | 'petrol' | 'plum' | 'slate';
 export type DensityPref = 'compact' | 'comfortable' | 'spacious';
 export type MotionPref = 'full' | 'calm' | 'off';
 export type SoundsPref = 'off' | 'subtle';
 
 export const BASES: ReadonlyArray<{ value: BasePref; label: string }> = [
-  { value: 'milk', label: 'Milk' }, { value: 'paper', label: 'Paper' }, { value: 'slate', label: 'Slate' }, { value: 'sand', label: 'Sand' },
+  {value:'paper',label:'Paper'}, {value:'milk',label:'Milk'}, {value:'sand',label:'Sepia'}, {value:'slate',label:'Slate'}, {value:'white',label:'White'},
 ];
 export const ACCENTS: ReadonlyArray<{ value: AccentPref; label: string }> = [
-  { value: 'ink', label: 'Ink' }, { value: 'clay', label: 'Clay' }, { value: 'petrol', label: 'Petrol' },
-  { value: 'plum', label: 'Plum' }, { value: 'slate', label: 'Slate' },
+  { value: 'cobalt', label: 'Cobalt' }, { value: 'ink', label: 'Ink' }, { value: 'clay', label: 'Clay' }, { value: 'petrol', label: 'Petrol' },
+  { value: 'plum', label: 'Plum' },
 ];
 export const DENSITIES: ReadonlyArray<{ value: DensityPref; label: string }> = [
   { value: 'compact', label: 'Compact' }, { value: 'comfortable', label: 'Comfortable' }, { value: 'spacious', label: 'Spacious' },
@@ -32,14 +32,18 @@ export interface Look { base: BasePref; accent: AccentPref; density: DensityPref
 
 export type PresetId = 'skaz' | 'lecture' | 'focus' | 'slate';
 
-export const PRESETS: ReadonlyArray<{ id: PresetId; label: string; note: string; look: Look }> = [
-  { id: 'skaz', label: 'SKAZ', note: 'The default look', look: { base: 'milk', accent: 'ink', density: 'comfortable' } },
+interface LookPreset { id: PresetId; label: string; note: string; look: Look }
+
+const DEFAULT_PRESET: LookPreset = { id: 'skaz', label: 'SKAZ', note: 'The default look', look: { base: 'paper', accent: 'cobalt', density: 'comfortable' } };
+
+export const PRESETS: ReadonlyArray<LookPreset> = [
+  DEFAULT_PRESET,
   { id: 'lecture', label: 'Lecture', note: 'Long reading, warm and roomy', look: { base: 'sand', accent: 'clay', density: 'spacious' } },
   { id: 'focus', label: 'Focus', note: 'Dense, highest contrast', look: { base: 'paper', accent: 'ink', density: 'compact' } },
   { id: 'slate', label: 'Slate', note: 'Cool and composed', look: { base: 'slate', accent: 'slate', density: 'comfortable' } },
 ];
 
-export const DEFAULT_LOOK: Look = PRESETS[0]!.look;
+export const DEFAULT_LOOK: Look = DEFAULT_PRESET.look;
 
 /** The preset these knobs make, or 'custom' once any knob differs from every preset. */
 export function presetOf(look: Look): PresetId | 'custom' {
@@ -49,5 +53,5 @@ export function presetOf(look: Look): PresetId | 'custom' {
 }
 
 export function presetLook(id: PresetId): Look {
-  return { ...(PRESETS.find((p) => p.id === id) ?? PRESETS[0]!).look };
+  return { ...(PRESETS.find((p) => p.id === id) ?? DEFAULT_PRESET).look };
 }

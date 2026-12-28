@@ -13,15 +13,15 @@ import { ARRIVAL_FADE_MS, ARRIVAL_ID, ENTRANCE_ID, ENTRANCE_RISE_PX, ENTRANCE_SP
  * recorded, so these tests pin what plays and on which elements (the look: motion6/build-shots/9-*).
  */
 
-interface Played { el: HTMLElement; frames: Keyframe[]; opts: KeyframeAnimationOptions }
-let played: Played[] = [];
+interface Played { el: HTMLElement; frames: Array<Keyframe>; opts: KeyframeAnimationOptions }
+let played: Array<Played> = [];
 beforeEach(() => {
   played = [];
   Object.defineProperty(HTMLElement.prototype, 'animate', {
     configurable: true,
-    value(this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+    value(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
-      return { cancel: vi.fn(), finished: new Promise(() => undefined), onfinish: null } as unknown as Animation;
+      return { cancel: vi.fn(), finished: new Promise(() => { /* Intentionally remains pending. */ }), onfinish: null };
     },
   });
 });
@@ -46,13 +46,13 @@ describe('AnimatedList: the first load of the side list', () => {
     // Every row of the list takes part, exactly once.
     const rows = [...side().querySelectorAll('[data-entrance]')];
     expect(list.map((p) => p.el)).toEqual(rows);
-    expect(list[0]!.el).toHaveTextContent('New chat');
+    // EX2 (G2-5): no New chat row; the list starts with the chats.
+    expect(list[0]!.el).not.toHaveTextContent('New chat');
     expect(list.map((p) => p.opts.delay)).toEqual(rows.map((_, i) => Math.min(i, 12) * ENTRANCE_STEP_MS));
     expect(list[0]!.frames).toEqual([{ opacity: 0, transform: `translateY(${ENTRANCE_RISE_PX}px)` }, { opacity: 1, transform: 'none' }]);
     expect(list[0]!.opts).toMatchObject({ duration: ENTRANCE_SPRING.duration, easing: ENTRANCE_SPRING.easing, fill: 'backwards' });
-    // The bridge of the open row (New chat) comes with its row, not before it.
-    const layer = entrances().find((p) => p.el.classList.contains('kb-tablayer'));
-    expect(layer?.opts.delay).toBe(0);
+    // EX2 (G2-5): a fresh chat has no row, so no bridge enters ahead of the rows.
+    expect(entrances().find((p) => p.el.classList.contains('kb-tablayer'))).toBeUndefined();
   });
 
   it('never again: chat switch, selection, section switch (remount) and back, a store update — no entrance', async () => {
@@ -142,7 +142,7 @@ describe('AnimatedList: the first load of the side list', () => {
   ] as const)('the app opens on %s (no list): a later switch to %s shows the list at once', async (start, to, name, row) => {
     const { services } = renderKb({ world: chatWorld(), prefs: { section: start, motion: 'full' } });
     await screen.findByRole('region', { name: start === 'graph' ? 'Graph' : 'Notifications' });
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => { setTimeout(r, 200); });
     played = [];
     act(() => services.prefs.getState().set({ section: to }));
     const list = await screen.findByRole('region', { name });
@@ -152,7 +152,7 @@ describe('AnimatedList: the first load of the side list', () => {
 
   it('the app opens with the side panel closed: opening it later shows the list at once', async () => {
     const { services } = renderKb({ world: chatWorld(), prefs: { sideOpen: false, motion: 'full' } });
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => { setTimeout(r, 300); });
     played = [];
     act(() => services.prefs.getState().set({ sideOpen: true }));
     await within(await screen.findByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ });
@@ -164,7 +164,7 @@ describe('AnimatedList: the first load of the side list', () => {
     // Leave Chats in the same tick, before the list has loaded.
     act(() => services.prefs.getState().set({ section: 'notifications' }));
     await screen.findByRole('region', { name: 'Notifications' });
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => { setTimeout(r, 200); });
     played = [];
     act(() => services.prefs.getState().set({ section: 'chats' }));
     await within(side()).findByRole('button', { name: /Why is there a logarithm/ });
@@ -176,7 +176,7 @@ describe('AnimatedList: the first load of the side list', () => {
     const mats = await screen.findByRole('region', { name: 'Materials' });
     await within(mats).findByRole('button', { name: /^All materials/ });
     await waitFor(() => expect(entrances().length).toBeGreaterThan(0));
-    expect(entrances()[0]!.el).toHaveTextContent('Add material');
+    expect(entrances()[0]!.el).toHaveTextContent('Recent');
   });
 
   it('the wiki list, when the app opens on it, enters the same way; folded sections take no part', async () => {

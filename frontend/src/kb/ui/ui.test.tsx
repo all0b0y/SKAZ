@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { useRef, useState } from 'react';
+import { startTransition, Suspense, useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,10 +9,73 @@ import {
 } from './index';
 import { boundaryFor, placePopup } from './geometry';
 import { MotionProvider } from './motion';
+import { Toast, TOAST_SHOW_MS } from './Toast';
+
+it('expires the visible toast through the committed callback during a suspended same-ID render', () => {
+  const committed = vi.fn();
+  const pending = vi.fn();
+  const attempted = vi.fn();
+  const toast = { id: 1, text: 'Visible toast' };
+  const suspended = new Promise<never>(() => { /* The update is never committed. */ });
+  function Barrier({ wait }: { wait: boolean }) {
+    if (wait) { attempted(); throw suspended; }
+    return null;
+  }
+  function View() {
+    const [wait, setWait] = useState(false);
+    return <>
+      <button type="button" onClick={() => startTransition(() => setWait(true))}>Start transition</button>
+      <Suspense fallback={null}>
+        <Toast toast={toast} onClose={wait ? pending : committed} />
+        <Barrier wait={wait} />
+      </Suspense>
+    </>;
+  }
+  vi.useFakeTimers();
+  const view = render(<View />);
+  try {
+    act(() => { screen.getByRole('button', { name: 'Start transition' }).click(); });
+    expect(attempted).toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('Visible toast');
+    act(() => { vi.advanceTimersByTime(TOAST_SHOW_MS); });
+    expect(committed).toHaveBeenCalledTimes(1);
+    expect(pending).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});
 
 // Where each concept's glyph comes from (animated-icons spec §3).
-const HUGE_CONCEPTS = ['chats', 'materials', 'bell', 'copy', 'retry', 'close', 'web', 'quote', 'mic', 'settings', 'search', 'more', 'pencil', 'chevronDown', 'stop'];
+const HUGE_CONCEPTS = ['chats', 'materials', 'bell', 'copy', 'retry', 'close', 'web', 'quote', 'mic', 'settings', 'search', 'more', 'pencil', 'chevronDown', 'stop', 'share', 'compass'];
 const ANIMATED_CONCEPTS = ['send', 'newChat', 'check'];
+
+function blurActiveElement() {
+  const target = document.activeElement;
+  if (!target || !('blur' in target) || typeof target.blur !== 'function') { throw new Error('Expected a focused element'); }
+  HTMLElement.prototype.blur.call(target);
+}
+
+function FocusModalHarness() {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" onClick={() => setOpen(true)}>Open modal</button>
+    {open && <Modal open onClose={() => setOpen(false)} title="Choose a name" bare>
+      <input aria-label="Name" autoFocus />
+      <button type="button" onClick={() => setOpen(false)}>Done</button>
+    </Modal>}
+  </>;
+}
+
+it('restores the opener when a newly mounted modal auto-focuses a child', async () => {
+  const user = userEvent.setup();
+  render(<FocusModalHarness />);
+  const opener = screen.getByRole('button', { name: 'Open modal' });
+  await user.click(opener);
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus();
+  await user.click(screen.getByRole('button', { name: 'Done' }));
+  expect(opener).toHaveFocus();
+});
 
 describe('Icon', () => {
   it('is decorative by default: hidden from assistive tech, not focusable, stroke 1.5 on a static glyph', () => {
@@ -81,7 +144,9 @@ describe('Icon', () => {
       expect(root.getAttribute('data-set'), name).toBe(want);
       unmount();
     }
-    for (const name of [...HUGE_CONCEPTS, ...ANIMATED_CONCEPTS]) expect(ICON_NAMES).toContain(name);
+    for (const name of [...HUGE_CONCEPTS, ...ANIMATED_CONCEPTS]) {
+      expect(ICON_NAMES).toContain(name);
+    }
   });
 
   it('maps every concept to a drawn glyph (no empty icons), the static gears keep their Lucide class', () => {
@@ -133,9 +198,10 @@ function ModalHarness({ onClose }: { onClose?: () => void }) {
   );
 }
 
+const body = (open: boolean) => <MotionProvider><Modal open={open} onClose={() => {}} title="Quick reopen"><button type="button">Inside</button></Modal></MotionProvider>;
+
 describe('Modal', () => {
   it('revives an exiting layer when reopened before its exit animation finishes', () => {
-    const body = (open: boolean) => <MotionProvider><Modal open={open} onClose={() => {}} title="Quick reopen"><button type="button">Inside</button></Modal></MotionProvider>;
     const view = render(body(true));
     const layer = screen.getByRole('dialog', { name: 'Quick reopen' }).closest('.kb-modal-layer');
     expect(layer).not.toBeNull();
@@ -204,7 +270,7 @@ describe('Modal', () => {
         <Modal open onClose={upper} title="Upper" testId="upper"><button type="button">U</button></Modal>
       </>,
     );
-    (document.activeElement as HTMLElement).blur();
+    blurActiveElement();
     expect(document.activeElement).toBe(document.body);
     await user.keyboard('{Escape}');
     expect(upper).toHaveBeenCalledTimes(1);
@@ -215,10 +281,10 @@ describe('Modal', () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     render(<Modal open onClose={onClose} title="Pinned" dismissOnEscape={false} testId="m"><button type="button">B</button></Modal>);
-    (document.activeElement as HTMLElement).blur();
+    blurActiveElement();
     await user.keyboard('{Escape}');
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByTestId('m')).toContainElement(document.activeElement as HTMLElement);
+    expect(screen.getByTestId('m').contains(document.activeElement)).toBe(true);
   });
 });
 
@@ -242,14 +308,45 @@ describe('Banner', () => {
   });
 });
 
+function ComputerAudioSwitch() {
+  const [on, setOn] = useState(false);
+  return <Switch label="Computer audio" checked={on} onChange={setOn} />;
+}
+
+function ThemeChoice() {
+  const [v, setV] = useState<'a' | 'b' | 'c'>('a');
+  return <Segmented label="Theme" value={v} onChange={setV}
+    options={[{ value: 'a', label: 'System' }, { value: 'b', label: 'Light' }, { value: 'c', label: 'Dark' }]} />;
+}
+
+function ModeChoice() {
+  const [v, setV] = useState<'a' | 'b' | 'c'>('a');
+  return <Segmented label="Mode" value={v} onChange={setV}
+    options={[{ value: 'a', label: 'One' }, { value: 'b', label: 'Two', disabled: true }, { value: 'c', label: 'Three' }]} />;
+}
+
+function LibrarySourceChoice() {
+  const [v, setV] = useState<'all' | 'only'>('all');
+  return (
+    <Segmented label="Library sources" value={v} onChange={setV}
+      options={[{ value: 'all', label: 'All sources' }, { value: 'only', label: 'Only these' }]} />
+  );
+}
+
+function GrowingPopover() {
+  const anchor = useRef<HTMLButtonElement | null>(null);
+  return (
+    <>
+      <button ref={anchor} type="button" data-anchor="1">1</button>
+      <Popover open onClose={() => undefined} anchorRef={anchor} label="Source" autoFocus={false}><p>text</p></Popover>
+    </>
+  );
+}
+
 describe('Switch and Segmented', () => {
   it('Switch toggles with Space and Enter and reports its state', async () => {
     const user = userEvent.setup();
-    function Harness() {
-      const [on, setOn] = useState(false);
-      return <Switch label="Computer audio" checked={on} onChange={setOn} />;
-    }
-    render(<Harness />);
+    render(<ComputerAudioSwitch />);
     const sw = screen.getByRole('switch', { name: 'Computer audio' });
     expect(sw).toHaveAttribute('aria-checked', 'false');
     await user.tab();
@@ -270,12 +367,7 @@ describe('Switch and Segmented', () => {
 
   it('Segmented is a radiogroup; arrows move the choice', async () => {
     const user = userEvent.setup();
-    function Harness() {
-      const [v, setV] = useState<'a' | 'b' | 'c'>('a');
-      return <Segmented label="Theme" value={v} onChange={setV}
-        options={[{ value: 'a', label: 'System' }, { value: 'b', label: 'Light' }, { value: 'c', label: 'Dark' }]} />;
-    }
-    render(<Harness />);
+    render(<ThemeChoice />);
     expect(screen.getByRole('radiogroup', { name: 'Theme' })).toBeInTheDocument();
     await user.tab();
     expect(screen.getByRole('radio', { name: 'System' })).toHaveFocus();
@@ -290,12 +382,7 @@ describe('Switch and Segmented', () => {
 
   it('Segmented arrows skip disabled options and keep focus on the chosen one', async () => {
     const user = userEvent.setup();
-    function Harness() {
-      const [v, setV] = useState<'a' | 'b' | 'c'>('a');
-      return <Segmented label="Mode" value={v} onChange={setV}
-        options={[{ value: 'a', label: 'One' }, { value: 'b', label: 'Two', disabled: true }, { value: 'c', label: 'Three' }]} />;
-    }
-    render(<Harness />);
+    render(<ModeChoice />);
     await user.tab();
     for (const [key, name] of [['{ArrowRight}', 'Three'], ['{ArrowRight}', 'One'], ['{ArrowLeft}', 'Three'], ['{ArrowDown}', 'One']] as const) {
       await user.keyboard(key);
@@ -306,21 +393,17 @@ describe('Switch and Segmented', () => {
 
   it('Segmented indicator animates in local button coordinates without vertical drift when its container moves', async () => {
     const user = userEvent.setup();
-    const frames: Keyframe[][] = [];
+    const frames: Array<Array<Keyframe>> = [];
     const origAnimate = Element.prototype.animate;
-    Element.prototype.animate = vi.fn(function (this: Element, kf: Keyframe[] | PropertyIndexedKeyframes | null) {
-      if (this.classList.contains('kb-seg__ind') && Array.isArray(kf)) frames.push(kf);
-      return { cancel: () => {}, finish: () => {}, play: () => {}, pause: () => {} } as unknown as Animation;
-    });
-    try {
-      function Harness() {
-        const [v, setV] = useState<'all' | 'only'>('all');
-        return (
-          <Segmented label="Library sources" value={v} onChange={setV}
-            options={[{ value: 'all', label: 'All sources' }, { value: 'only', label: 'Only these' }]} />
-        );
+    const animate = vi.fn(function (this: Element, kf: Array<Keyframe> | PropertyIndexedKeyframes | null) {
+      if (this.classList.contains('kb-seg__ind') && Array.isArray(kf)) {
+        frames.push(kf);
       }
-      render(<Harness />);
+      return { cancel: () => {}, finish: () => {}, play: () => {}, pause: () => {} };
+    });
+    Object.defineProperty(Element.prototype, 'animate', { configurable: true, writable: true, value: animate });
+    try {
+      render(<LibrarySourceChoice />);
       const allBtn = screen.getByRole('radio', { name: 'All sources' });
       const onlyBtn = screen.getByRole('radio', { name: 'Only these' });
       Object.defineProperty(allBtn, 'offsetLeft', { configurable: true, get: () => 2 });
@@ -333,8 +416,9 @@ describe('Switch and Segmented', () => {
       await user.click(onlyBtn);
       expect(frames).toHaveLength(1);
       expect(frames[0]).toEqual([
-        { transform: 'translate(-90px, 0px)', width: '88px' },
-        { transform: 'translate(0px, 0px)', width: '84px' },
+        { transform: `translate(-90px, 0px) scale(${88 / 84}, 1)`, transformOrigin: 'left center' },
+        expect.objectContaining({ transform: expect.stringMatching(/^translate\(-[\d.]+px, 0px\) scale\(1\.06, \.93\)$/) }),
+        { transform: 'translate(0px, 0px) scale(1, 1)', transformOrigin: 'left center' },
       ]);
     } finally {
       Element.prototype.animate = origAnimate;
@@ -403,23 +487,18 @@ describe('Other primitives', () => {
     vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { observed = cb; } observe() {} disconnect() {} });
     let height = 40;
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.dataset.anchor) return { left: 100, right: 120, top: 700, bottom: 720, width: 20, height: 20, x: 100, y: 700, toJSON: () => ({}) } as DOMRect;
-      if (this.getAttribute('role') === 'dialog') return { left: 0, right: 300, top: 0, bottom: height, width: 300, height, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-      return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      if (this.dataset.anchor) {
+        return { left: 100, right: 120, top: 700, bottom: 720, width: 20, height: 20, x: 100, y: 700, toJSON: () => ({}) };
+      }
+      if (this.getAttribute('role') === 'dialog') {
+        return { left: 0, right: 300, top: 0, bottom: height, width: 300, height, x: 0, y: 0, toJSON: () => ({}) };
+      }
+      return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) };
     });
-    function Host() {
-      const anchor = useRef<HTMLButtonElement | null>(null);
-      return (
-        <>
-          <button ref={anchor} type="button" data-anchor="1">1</button>
-          <Popover open onClose={() => undefined} anchorRef={anchor} label="Source" autoFocus={false}><p>text</p></Popover>
-        </>
-      );
-    }
     const innerHeight = window.innerHeight;
     try {
       window.innerHeight = 800;
-      render(<Host />);
+      render(<GrowingPopover />);
       const pop = await screen.findByRole('dialog', { name: 'Source' });
       await waitFor(() => expect(pop.style.top).toBe('726px')); // small: below the anchor
       height = 300; // the fragment text arrived
@@ -458,7 +537,7 @@ describe('EngineBadge (v42 colour brand marks)', () => {
     expect(srcs[0]).toMatch(/codex\.svg|^data:image\/svg/);
     expect(srcs[1]).toMatch(/claude-code\.svg|^data:image\/svg/);
     expect(srcs[2]).toMatch(/hermes\.png|^data:image\/png/);
-    for (const src of srcs) expect(src).not.toMatch(/^https?:/); // bundled, never fetched (CSP)
+    for (const src of srcs) { expect(src).not.toMatch(/^https?:/); } // bundled, never fetched (CSP)
     expect(badges.map((b) => b.style.getPropertyValue('--kb-engine-size'))).toEqual(['16px', '20px', '32px']);
     // Decorative: hidden with an empty alt; labelled: one image with the agent's name.
     expect(badges[0]).toHaveAttribute('aria-hidden', 'true');
@@ -468,19 +547,20 @@ describe('EngineBadge (v42 colour brand marks)', () => {
   });
 });
 
+function rail() {
+  const pane = document.createElement('nav');
+  pane.dataset.pane = 'rail';
+  const button = document.createElement('button');
+  pane.append(button);
+  document.body.append(pane);
+  pane.getBoundingClientRect = () => ({ left: 0, top: 0, right: 52, bottom: 800, width: 52, height: 800, x: 0, y: 0, toJSON: () => ({}) });
+  vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1200);
+  vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800);
+  return { button, done: () => { pane.remove(); vi.restoreAllMocks(); } };
+}
+
 describe('popup bounds (X7: rail tooltips sat on top of the icon)', () => {
   /** A 52 px rail column at the left of a 1200 × 800 window, with one 36 px button in it. */
-  function rail() {
-    const pane = document.createElement('nav');
-    pane.dataset.pane = 'rail';
-    const button = document.createElement('button');
-    pane.append(button);
-    document.body.append(pane);
-    pane.getBoundingClientRect = () => ({ left: 0, top: 0, right: 52, bottom: 800, width: 52, height: 800, x: 0, y: 0, toJSON: () => ({}) });
-    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1200);
-    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800);
-    return { button, done: () => { pane.remove(); vi.restoreAllMocks(); } };
-  }
 
   it('a popup placed out of its column (right) is bounded by the window, not the column', () => {
     const { button, done } = rail();

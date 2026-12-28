@@ -1,0 +1,89 @@
+.kb-tools { color: var(--kb-text); min-width: 0; }
+.kb-settings__content:has(.kb-tools) { background: var(--kb-bg); }
+.kb-tool-tabs {
+  --kb-tool-scale: 1;
+  --kb-tool-text: light-dark(#2b2a26, #e6e2d9);
+  --kb-tool-label: light-dark(#67645d, #9c978d);
+  --kb-tool-surface: var(--kb-side);
+  display: inline-flex;
+  position: relative;
+  isolation: isolate;
+  align-items: center;
+  gap: 2px;
+  padding: var(--kb-r-2xs);
+  margin: var(--kb-sp-16) 0;
+  border-radius: calc((var(--kb-r-sm) + var(--kb-r-2xs)) * var(--kb-tool-scale));
+  background: var(--kb-tool-surface);
+}
+[data-base=milk] .kb-tool-tabs { --kb-tool-surface: light-dark(#eeece7, #262623); }
+.kb-tool-tabs > button, .kb-tool-pill {
+  border-radius: calc(var(--kb-r-sm) * var(--kb-tool-scale));
+}
+@supports (corner-shape: squircle) {
+  .kb-tool-tabs { --kb-tool-scale: 1.55; }
+  .kb-tool-tabs, .kb-tool-tabs > button, .kb-tool-pill { corner-shape: squircle; }
+}
+.kb-tool-tabs > button {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  min-height: var(--kb-control-h-sm);
+  gap: var(--kb-sp-12);
+  padding-inline: var(--kb-sp-10);
+  color: var(--kb-tool-label);
+  font-size: var(--t-sm);
+  font-weight: 560;
+  font-feature-settings: normal;
+}
+.kb-tool-tabs > button:hover,
+.kb-tool-tabs > button[aria-selected=true] { color: var(--kb-tool-text); }
+.kb-tool-tabs button span {
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--kb-tool-label);
+}
+.kb-tool-pill {
+  position: absolute;
+  inset: var(--kb-r-2xs) auto var(--kb-r-2xs) var(--kb-r-2xs);
+  width: var(--kb-tools-first);
+  background: var(--kb-bg);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--kb-tool-text) 16%, transparent);
+  pointer-events: none;
+}
+.kb-tool-pill[data-side=skill] {
+  width: var(--kb-tools-second);
+  transform: translateX(var(--kb-tools-travel));
+}
+.kb-tools-heading, .kb-tools-row, .kb-tools-toggle { display: flex; align-items: center; gap: 10px; }
+.kb-tools-heading { justify-content: space-between; margin-bottom: 10px; }
+.kb-tools-heading h4, .kb-tools-heading p, .kb-tools-empty p { margin: 0; }
+.kb-tools-heading p, .kb-tools-empty p, .kb-tools-name div, .kb-tools-toggle { font-size: 12px; color: var(--kb-muted); }
+.kb-tools-list:not(:empty) { border: 1px solid var(--kb-line); border-radius: var(--kb-r-xl); }
+.kb-tools-entry { padding: var(--kb-sp-12) var(--kb-sp-18); }
+.kb-tools-entry + .kb-tools-entry { border-top: 1px solid var(--kb-line); }
+.kb-tools-heading h4 {
+  margin: 0 0 var(--kb-sp-8) 2px;
+  color: light-dark(#67645d, #9c978d);
+  font-size: var(--t-xs);
+  font-weight: 650;
+  font-feature-settings: normal;
+}
+.kb-tools-row { flex-wrap: wrap; }
+.kb-tools .kb-shint { margin-top: var(--kb-sp-10); }
+.kb-tools-empty { padding: 22px 0 23px; }
+.kb-tools-name { min-width: 0; flex: 1 1 140px; overflow-wrap: anywhere; }
+.kb-tools-toggle { border: 0; background: none; padding: 5px 0 5px 5px; }
+.kb-tools-toggle i { width: 29px; height: 17px; padding: 2px; border-radius: 20px; background: var(--kb-muted); }
+.kb-tools-toggle i::before { content: ''; display: block; width: 13px; height: 13px; border-radius: 50%; background: var(--kb-pane); }
+.kb-tools-toggle[aria-checked=true] i { background: var(--kb-fill); }
+.kb-tools-toggle[aria-checked=true] i::before { margin-left: auto; }
+.kb-tools-detail { padding: var(--kb-sp-10) 0 0; overflow-wrap: anywhere; }
+.kb-tools-detail ul, .kb-connect-tool ul { display: grid; gap: var(--kb-sp-8); padding-block: var(--kb-sp-8); }
+.kb-tools-detail code, .kb-connect-tool code { background: var(--kb-bg); padding: 2px 5px; border-radius: var(--kb-r-xs); }
+.kb-connect-tool { width: min(430px, calc(100vw - 52px)); display: grid; gap: var(--kb-sp-12); padding: var(--kb-sp-18); overflow: auto; }
+.kb-connect-tool section { overflow-wrap: anywhere; }
+.kb-connect-tool label { display: grid; gap: var(--kb-sp-6); }
+.kb-connect-tool input { width: 100%; background: var(--kb-bg); font: inherit; color: inherit; border: 1px solid var(--kb-line); border-radius: var(--kb-r-sm); padding: var(--kb-sp-8); }
+.kb-connect-tool footer { display: flex; gap: var(--kb-sp-6); flex-wrap: wrap; justify-content: flex-end; }
+.kb-tools-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (forced-colors: active) { .kb-tool-pill { outline: 1px solid Highlight; } }

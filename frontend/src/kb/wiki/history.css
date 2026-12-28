@@ -1,0 +1,48 @@
+.kb-modal.kb-history { width: 860px; min-height: min(420px, 75vh); }
+.kb-history__head {
+  padding: var(--kb-sp-18) var(--kb-sp-20);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--kb-sp-12);
+  border-bottom: 1px solid var(--kb-line);
+}
+.kb-history__head > div:first-child { flex: 1; min-width: 140px; overflow-wrap: anywhere; }
+.kb-history__head h3 { margin: 0 0 var(--kb-sp-4); font-size: var(--t-xl); }
+.kb-history__head span, .kb-history time, .kb-history__key { font-size: var(--t-sm); color: var(--kb-muted); }
+.kb-history time { display: block; margin-top: var(--kb-sp-4); }
+.kb-history__body {
+  display: grid;
+  grid-template-columns: 32.5% minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.kb-history__body > [role=listbox] { overflow: auto; padding: var(--kb-sp-8); border-right: 1px solid var(--kb-line); }
+.kb-history__body [role=option] {
+  display: flex;
+  align-items: start;
+  border: 0;
+  border-radius: var(--kb-r-md);
+  gap: var(--kb-sp-10);
+  padding: var(--kb-sp-10);
+  width: 100%;
+  text-align: left;
+  font-size: var(--t-sm);
+  background: transparent;
+  color: inherit;
+}
+.kb-history__body [role=option]:hover, .kb-history__body small, .kb-history__diff {
+  background: color-mix(in srgb, var(--kb-text) 5%, transparent);
+}
+.kb-history__body small { padding: var(--kb-sp-4); border-radius: var(--kb-r-xs); flex: 0 0 44px; text-align: center; }
+.kb-history__body [aria-selected=true] { background: color-mix(in srgb, var(--kb-text) 11%, transparent); }
+.kb-history__body section { padding: var(--kb-sp-20); overflow: auto; }
+.kb-history__diff { padding: var(--kb-sp-16); white-space: pre-wrap; border: 1px solid var(--kb-line); border-radius: var(--kb-r-md); line-height: 1.5; }
+.kb-history__key { display: flex; gap: var(--kb-sp-12); margin-bottom: var(--kb-sp-20); }
+.kb-history ins { font-weight: 600; text-underline-offset: 3px; }
+.kb-history del { color: var(--kb-muted); }
+@media (max-width: 660px) {
+  .kb-history__body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(80px, 26vh) 1fr; }
+  .kb-history__body > [role=listbox] { border: 0; border-bottom: 1px solid var(--kb-line); }
+}

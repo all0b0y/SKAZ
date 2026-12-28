@@ -35,7 +35,8 @@ class _Grant:
 
 class McpTokens:
     def __init__(self, *, ttl_s: float = DEFAULT_TOKEN_TTL_S, max_calls: int = DEFAULT_MAX_CALLS,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, prefix: str = "skaz-mcp-") -> None:
+        self._prefix = prefix
         self._ttl_s = ttl_s
         self._max_calls = max_calls
         self._clock = clock
@@ -49,7 +50,7 @@ class McpTokens:
     def issue(self, scope: McpRunScope) -> str:
         if not scope.run_id or not scope.tools:
             raise ValueError("An MCP token needs a run id and at least one tool; ingest runs get none.")
-        token = "skaz-mcp-" + secrets.token_urlsafe(32)
+        token = self._prefix + secrets.token_urlsafe(32)
         with self._lock:
             self._sweep()
             self._grants[self._digest(token)] = _Grant(scope, self._clock() + self._ttl_s)
@@ -59,6 +60,30 @@ class McpTokens:
         with self._lock:
             for key in [key for key, grant in self._grants.items() if grant.scope.run_id == run_id]:
                 del self._grants[key]
+
+    def refresh_tools(self, token: str, scope: McpRunScope) -> bool:
+        """Only a live grant of the same run can change names. Keep deadline and call budget."""
+        with self._lock:
+            self._sweep()
+            grant = self._grants.get(self._digest(token))
+            if not grant or grant.scope.run_id != scope.run_id:
+                return False
+            if grant.scope != scope:
+                grant.scope = scope
+            return True
+
+    def reset_run_calls(self, run_id: str) -> None:
+        with self._lock:
+            for grant in self._grants.values():
+                if grant.scope.run_id == run_id:
+                    grant.calls = 0
+
+    def extend_run(self, run_id: str, ttl_s: float | None = None) -> None:
+        deadline = self._clock() + (self._ttl_s if ttl_s is None else ttl_s)
+        with self._lock:
+            for grant in self._grants.values():
+                if grant.scope.run_id == run_id:
+                    grant.expires_at = deadline
 
     def resolve(self, token: str) -> McpRunScope | None:
         """The scope of a live token, or None (unknown, revoked or expired)."""

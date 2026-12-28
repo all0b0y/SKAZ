@@ -1,0 +1,621 @@
+{
+  "base_commit": "030e05668fd5e62655e4c72232286b5da4dd6e59",
+  "base": {
+    "quality": {
+      "python": "3.12.10",
+      "sqlite": "3.49.1",
+      "fixture": "development",
+      "documents": 24,
+      "queries": 30,
+      "metrics": {
+        "search": {
+          "precision_up_to_3": 0.5,
+          "recall_at_3": 0.4722,
+          "f1_up_to_3": 0.4792,
+          "mrr_at_10": 0.5,
+          "false_positive_rate": 0
+        },
+        "evidence": {
+          "precision_up_to_3": 0.7153,
+          "recall_at_3": 0.8958,
+          "f1_up_to_3": 0.7625,
+          "mrr_at_10": 0.9167,
+          "false_positive_rate": 0.8333
+        },
+        "dense": {
+          "precision_up_to_3": 0.1944,
+          "recall_at_3": 0.5417,
+          "f1_up_to_3": 0.2833,
+          "mrr_at_10": 0.4908,
+          "false_positive_rate": 1
+        },
+        "rrf": {
+          "precision_up_to_3": 0.2639,
+          "recall_at_3": 0.7014,
+          "f1_up_to_3": 0.3764,
+          "mrr_at_10": 0.7484,
+          "false_positive_rate": 1
+        },
+        "rrf_lexical_candidates": {
+          "precision_up_to_3": 0.5,
+          "recall_at_3": 0.4722,
+          "f1_up_to_3": 0.4792,
+          "mrr_at_10": 0.5,
+          "false_positive_rate": 0
+        }
+      },
+      "warm_p95_ms": {
+        "search": 0.271,
+        "evidence": 0.606,
+        "dense": 0.599
+      },
+      "top3": {
+        "энтропия": {"search":[0],"evidence":[0,1,2],"dense":[5,4,17],"rrf":[0,5,4],"rrf_lexical_candidates":[0]},
+        "энтропии": {"search":[],"evidence":[0,1,2],"dense":[5,4,17],"rrf":[5,4,17],"rrf_lexical_candidates":[]},
+        "что такое энтропия": {"search":[],"evidence":[0,1,2],"dense":[4,17,21],"rrf":[4,17,21],"rrf_lexical_candidates":[]},
+        "модель переобучение": {"search":[3],"evidence":[3,5,4],"dense":[5,21,4],"rrf":[3,5,21],"rrf_lexical_candidates":[3]},
+        "ядро операционной системы": {"search":[6],"evidence":[6,7],"dense":[6,5,17],"rrf":[6,5,17],"rrf_lexical_candidates":[6]},
+        "ядро атома": {"search":[7],"evidence":[7,4,6],"dense":[4,5,17],"rrf":[7,4,5],"rrf_lexical_candidates":[7]},
+        "обучение вознаграждение": {"search":[],"evidence":[8],"dense":[5,17,21],"rrf":[5,17,21],"rrf_lexical_candidates":[]},
+        "kNN": {"search":[],"evidence":[],"dense":[5,4,17],"rrf":[5,4,17],"rrf_lexical_candidates":[]},
+        "энтропя": {"search":[],"evidence":[0,1,2],"dense":[5,4,17],"rrf":[5,4,17],"rrf_lexical_candidates":[]},
+        "поиск кратчайшего пути": {"search":[10],"evidence":[10,9],"dense":[9,10,5],"rrf":[10,9,5],"rrf_lexical_candidates":[10]},
+        "ребра и вершины": {"search":[],"evidence":[11],"dense":[3,4,5],"rrf":[3,4,5],"rrf_lexical_candidates":[]},
+        "сжатие видео": {"search":[],"evidence":[12,13],"dense":[12,5,17],"rrf":[12,5,17],"rrf_lexical_candidates":[]},
+        "химическая реакция": {"search":[],"evidence":[14],"dense":[4,17,14],"rrf":[4,17,14],"rrf_lexical_candidates":[]},
+        "нейронные сети": {"search":[20,15],"evidence":[15,20,16],"dense":[15,5,4],"rrf":[15,20,5],"rrf_lexical_candidates":[15,20]},
+        "распознавание речи": {"search":[],"evidence":[17],"dense":[17,5,21],"rrf":[17,5,21],"rrf_lexical_candidates":[]},
+        "модели валидация": {"search":[18],"evidence":[18,4,3],"dense":[5,21,18],"rrf":[18,5,21],"rrf_lexical_candidates":[18]},
+        "SK-043": {"search":[19],"evidence":[19],"dense":[5,4,19],"rrf":[19,5,4],"rrf_lexical_candidates":[19]},
+        "метод опорных векторов": {"search":[21],"evidence":[21,9],"dense":[21,17,5],"rrf":[21,17,5],"rrf_lexical_candidates":[21]},
+        "отчет о продажах": {"search":[],"evidence":[22],"dense":[22,5,21],"rrf":[22,5,21],"rrf_lexical_candidates":[]},
+        "SQL транзакции": {"search":[23],"evidence":[23],"dense":[5,23,17],"rrf":[23,5,17],"rrf_lexical_candidates":[23]},
+        "сетевая карта": {"search":[16],"evidence":[16],"dense":[5,4,17],"rrf":[16,5,4],"rrf_lexical_candidates":[16]},
+        "чем уменьшить размер ролика": {"search":[],"evidence":[13],"dense":[13,3,14],"rrf":[13,3,14],"rrf_lexical_candidates":[]},
+        "преобразование голоса в текст": {"search":[],"evidence":[],"dense":[17,12,21],"rrf":[17,12,21],"rrf_lexical_candidates":[]},
+        "поиск соседей": {"search":[9],"evidence":[9,10],"dense":[5,9,21],"rrf":[9,5,21],"rrf_lexical_candidates":[9]},
+        "ядро планеты": {"search":[],"evidence":[6,7],"dense":[4,5,21],"rrf":[4,5,21],"rrf_lexical_candidates":[]},
+        "SQL астрономия": {"search":[],"evidence":[23],"dense":[5,4,17],"rrf":[5,4,17],"rrf_lexical_candidates":[]},
+        "перенос энергии": {"search":[],"evidence":[],"dense":[4,5,14],"rrf":[4,5,14],"rrf_lexical_candidates":[]},
+        "SK-099": {"search":[],"evidence":[19],"dense":[5,4,22],"rrf":[5,4,22],"rrf_lexical_candidates":[]},
+        "продажи в августе": {"search":[],"evidence":[22],"dense":[22,19,9],"rrf":[22,19,9],"rrf_lexical_candidates":[]},
+        "теория музыки": {"search":[],"evidence":[2,11],"dense":[17,21,4],"rrf":[17,21,4],"rrf_lexical_candidates":[]}
+      }
+    },
+    "validation": {
+      "python": "3.12.10",
+      "sqlite": "3.49.1",
+      "fixture": "validation",
+      "documents": 24,
+      "queries": 30,
+      "metrics": {
+        "search": {
+          "precision_up_to_3": 0.4583,
+          "recall_at_3": 0.4028,
+          "f1_up_to_3": 0.4222,
+          "mrr_at_10": 0.4583,
+          "false_positive_rate": 0
+        },
+        "evidence": {
+          "precision_up_to_3": 0.8819,
+          "recall_at_3": 1,
+          "f1_up_to_3": 0.9222,
+          "mrr_at_10": 0.9792,
+          "false_positive_rate": 0.6667
+        },
+        "dense": {
+          "precision_up_to_3": 0.2222,
+          "recall_at_3": 0.5972,
+          "f1_up_to_3": 0.3181,
+          "mrr_at_10": 0.5003,
+          "false_positive_rate": 1
+        },
+        "rrf": {
+          "precision_up_to_3": 0.2917,
+          "recall_at_3": 0.7153,
+          "f1_up_to_3": 0.4028,
+          "mrr_at_10": 0.7448,
+          "false_positive_rate": 1
+        },
+        "rrf_lexical_candidates": {
+          "precision_up_to_3": 0.4583,
+          "recall_at_3": 0.4028,
+          "f1_up_to_3": 0.4222,
+          "mrr_at_10": 0.4583,
+          "false_positive_rate": 0
+        }
+      },
+      "warm_p95_ms": {
+        "search": 0.576,
+        "evidence": 0.715,
+        "dense": 1.047
+      },
+      "top3": {
+        "маршрутизация": {"search":[0],"evidence":[0,1],"dense":[21,14,5],"rrf":[0,21,14],"rrf_lexical_candidates":[0]},
+        "база данных": {"search":[],"evidence":[2,3,12],"dense":[2,14,12],"rrf":[2,14,12],"rrf_lexical_candidates":[]},
+        "резервное копирование": {"search":[2],"evidence":[2],"dense":[14,2,21],"rrf":[2,14,21],"rrf_lexical_candidates":[2]},
+        "индексы PostgreSQL": {"search":[],"evidence":[3],"dense":[13,10,21],"rrf":[13,10,21],"rrf_lexical_candidates":[]},
+        "когда отпуск": {"search":[],"evidence":[4],"dense":[21,14,16],"rrf":[21,14,16],"rrf_lexical_candidates":[]},
+        "расчет доставки": {"search":[],"evidence":[5],"dense":[14,21,5],"rrf":[14,21,5],"rrf_lexical_candidates":[]},
+        "расход топлива": {"search":[6],"evidence":[6,14],"dense":[14,21,6],"rrf":[6,14,21],"rrf_lexical_candidates":[6]},
+        "гравитационных волн": {"search":[],"evidence":[7,8],"dense":[15,21,14],"rrf":[15,21,14],"rrf_lexical_candidates":[]},
+        "волны": {"search":[8,7],"evidence":[8,7],"dense":[21,14,16],"rrf":[8,21,7],"rrf_lexical_candidates":[8,7]},
+        "релиза сроки": {"search":[],"evidence":[9],"dense":[14,21,9],"rrf":[14,21,9],"rrf_lexical_candidates":[]},
+        "release_candidate": {"search":[10],"evidence":[10],"dense":[21,14,13],"rrf":[10,21,14],"rrf_lexical_candidates":[10]},
+        "настройка HTTPS": {"search":[],"evidence":[3,11],"dense":[11,10,13],"rrf":[11,10,13],"rrf_lexical_candidates":[]},
+        "облачное хранение": {"search":[],"evidence":[12],"dense":[14,21,16],"rrf":[14,21,16],"rrf_lexical_candidates":[]},
+        "импорт CSV": {"search":[13],"evidence":[13],"dense":[21,13,5],"rrf":[13,21,5],"rrf_lexical_candidates":[13]},
+        "таблица": {"search":[14,1],"evidence":[14,13,1],"dense":[21,14,20],"rrf":[14,21,1],"rrf_lexical_candidates":[14,1]},
+        "грибы": {"search":[15],"evidence":[15,16],"dense":[21,15,14],"rrf":[15,21,14],"rrf_lexical_candidates":[15]},
+        "выращивание грибов": {"search":[16],"evidence":[16,15],"dense":[16,14,15],"rrf":[16,14,15],"rrf_lexical_candidates":[16]},
+        "графический редактор": {"search":[],"evidence":[17],"dense":[17,21,13],"rrf":[17,21,13],"rrf_lexical_candidates":[]},
+        "слои атмосферы": {"search":[18],"evidence":[18,17],"dense":[18,8,15],"rrf":[18,8,15],"rrf_lexical_candidates":[18]},
+        "что такое фотосинтез": {"search":[],"evidence":[19],"dense":[19,16,22],"rrf":[19,16,22],"rrf_lexical_candidates":[]},
+        "А-127": {"search":[20],"evidence":[20],"dense":[21,20,14],"rrf":[20,21,14],"rrf_lexical_candidates":[20]},
+        "аренда помещения": {"search":[],"evidence":[20],"dense":[14,21,20],"rrf":[14,21,20],"rrf_lexical_candidates":[]},
+        "очередь задач": {"search":[],"evidence":[22],"dense":[22,14,21],"rrf":[22,14,21],"rrf_lexical_candidates":[]},
+        "Git merge": {"search":[],"evidence":[23],"dense":[21,14,13],"rrf":[21,14,13],"rrf_lexical_candidates":[]},
+        "облачные вычисления": {"search":[],"evidence":[12],"dense":[14,21,5],"rrf":[14,21,5],"rrf_lexical_candidates":[]},
+        "А-128": {"search":[],"evidence":[],"dense":[21,20,14],"rrf":[21,20,14],"rrf_lexical_candidates":[]},
+        "доставка в Самару": {"search":[],"evidence":[5],"dense":[5,16,21],"rrf":[5,16,21],"rrf_lexical_candidates":[]},
+        "сертификат об образовании": {"search":[],"evidence":[11],"dense":[14,21,20],"rrf":[14,21,20],"rrf_lexical_candidates":[]},
+        "солнечные батареи": {"search":[],"evidence":[],"dense":[15,16,8],"rrf":[15,16,8],"rrf_lexical_candidates":[]},
+        "аренда транспорта": {"search":[],"evidence":[6,20],"dense":[6,14,21],"rrf":[6,14,21],"rrf_lexical_candidates":[]}
+      }
+    },
+    "scale": {
+      "python": "3.12.10",
+      "os": "Windows",
+      "sqlite": "3.49.1",
+      "cases": {
+        "энтропия": {
+          "fragments": 20,
+          "distinct_materials": 1,
+          "count_materials": 11,
+          "count_wiki": 26,
+          "exact_page_in_top20": false,
+          "evidence_distinct": 11
+        },
+        "энтропии": {
+          "fragments": 0,
+          "distinct_materials": 0,
+          "count_materials": 0,
+          "count_wiki": 0,
+          "exact_page_in_top20": false,
+          "evidence_distinct": 11
+        },
+        "что такое энтропия": {
+          "fragments": 0,
+          "distinct_materials": 0,
+          "count_materials": 0,
+          "count_wiki": 0,
+          "exact_page_in_top20": false,
+          "evidence_distinct": 11
+        }
+      },
+      "parameter_limit": {
+        "runtime_limit": 32766,
+        "tested_limit": 32766,
+        "passed": 32766,
+        "one_more": "too many SQL variables"
+      },
+      "concepts": [
+        {
+          "concepts": 1000,
+          "db_bytes": 16265216,
+          "edges": 4000,
+          "miss": {"n":40,"median_ms":7.4318,"p95_ms":8.9372},
+          "rare": {"n":40,"median_ms":7.9246,"p95_ms":8.8697},
+          "common": {"n":40,"median_ms":77.7652,"p95_ms":81.1476},
+          "title": {"n":40,"median_ms":18.9168,"p95_ms":20.9858},
+          "miss_index": {"n":7,"median_ms":4.2368},
+          "miss_titles": {"n":7,"median_ms":0.5111},
+          "miss_counts": {"n":7,"median_ms":3.0592},
+          "one_draft": {"n":7,"median_ms":22.1197},
+          "one_ranking": {"n":7,"median_ms":32.7778},
+          "neighbours": {"n":7,"median_ms":8.8836},
+          "one_hash_and_refresh": {"n":7,"median_ms":32.1048}
+        },
+        {
+          "concepts": 5000,
+          "db_bytes": 33648640,
+          "edges": 20000,
+          "miss": {"n":40,"median_ms":35.0093,"p95_ms":37.5008},
+          "rare": {"n":40,"median_ms":34.0088,"p95_ms":36.2105},
+          "common": {"n":40,"median_ms":121.054,"p95_ms":124.0007},
+          "title": {"n":40,"median_ms":70.6152,"p95_ms":77.565},
+          "miss_index": {"n":7,"median_ms":19.2791},
+          "miss_titles": {"n":7,"median_ms":0.5339},
+          "miss_counts": {"n":7,"median_ms":12.5152},
+          "one_draft": {"n":7,"median_ms":105.0832},
+          "one_ranking": {"n":7,"median_ms":166.8422},
+          "neighbours": {"n":7,"median_ms":42.0452},
+          "one_hash_and_refresh": {"n":7,"median_ms":183.5099}
+        },
+        {
+          "concepts": 10000,
+          "db_bytes": 55558144,
+          "edges": 40000,
+          "miss": {"n":40,"median_ms":74.2055,"p95_ms":79.8062},
+          "rare": {"n":40,"median_ms":83.397,"p95_ms":119.582},
+          "common": {"n":40,"median_ms":191.1706,"p95_ms":208.0032},
+          "title": {"n":40,"median_ms":139.9846,"p95_ms":158.5028},
+          "miss_index": {"n":7,"median_ms":46.1017},
+          "miss_titles": {"n":7,"median_ms":0.5442},
+          "miss_counts": {"n":7,"median_ms":31.3206},
+          "one_draft": {"n":7,"median_ms":241.372},
+          "one_ranking": {"n":7,"median_ms":365.614},
+          "neighbours": {"n":7,"median_ms":104.7959},
+          "one_hash_and_refresh": {"n":7,"median_ms":381.4988}
+        }
+      ],
+      "materials": [
+        {
+          "materials": 1000,
+          "miss_titles": {"n":7,"median_ms":2.128},
+          "miss_digest": {"n":7,"median_ms":7.2945}
+        },
+        {
+          "materials": 10000,
+          "miss_titles": {"n":7,"median_ms":26.2986},
+          "miss_digest": {"n":7,"median_ms":89.7243}
+        },
+        {
+          "materials": 50000,
+          "miss_titles": {"n":7,"median_ms":144.8853},
+          "miss_digest": {"n":7,"median_ms":479.8442}
+        }
+      ]
+    }
+  },
+  "branch": {
+    "quality": {
+      "python": "3.12.10",
+      "sqlite": "3.49.1",
+      "fixture": "development",
+      "documents": 24,
+      "queries": 30,
+      "metrics": {
+        "search": {
+          "precision_up_to_3": 0.8333,
+          "recall_at_3": 0.8333,
+          "f1_up_to_3": 0.8333,
+          "mrr_at_10": 0.8333,
+          "false_positive_rate": 0
+        },
+        "evidence": {
+          "precision_up_to_3": 0.875,
+          "recall_at_3": 0.875,
+          "f1_up_to_3": 0.875,
+          "mrr_at_10": 0.875,
+          "false_positive_rate": 0
+        },
+        "dense": {
+          "precision_up_to_3": 0.1944,
+          "recall_at_3": 0.5417,
+          "f1_up_to_3": 0.2833,
+          "mrr_at_10": 0.4908,
+          "false_positive_rate": 1
+        },
+        "rrf": {
+          "precision_up_to_3": 0.3889,
+          "recall_at_3": 0.8542,
+          "f1_up_to_3": 0.5083,
+          "mrr_at_10": 0.9265,
+          "false_positive_rate": 1
+        },
+        "rrf_lexical_candidates": {
+          "precision_up_to_3": 0.8333,
+          "recall_at_3": 0.8333,
+          "f1_up_to_3": 0.8333,
+          "mrr_at_10": 0.8333,
+          "false_positive_rate": 0
+        }
+      },
+      "warm_p95_ms": {
+        "search": 1.021,
+        "evidence": 1.03,
+        "dense": 0.606
+      },
+      "top3": {
+        "энтропия": {"search":[0,1,2],"evidence":[0,1,2],"dense":[5,4,17],"rrf":[0,5,1],"rrf_lexical_candidates":[0,1,2]},
+        "энтропии": {"search":[0,1,2],"evidence":[0,1,2],"dense":[5,4,17],"rrf":[0,5,1],"rrf_lexical_candidates":[0,1,2]},
+        "что такое энтропия": {"search":[0,1,2],"evidence":[0,1,2],"dense":[4,17,21],"rrf":[2,1,0],"rrf_lexical_candidates":[2,1,0]},
+        "модель переобучение": {"search":[3],"evidence":[3],"dense":[5,21,4],"rrf":[3,5,21],"rrf_lexical_candidates":[3]},
+        "ядро операционной системы": {"search":[6],"evidence":[6],"dense":[6,5,17],"rrf":[6,5,17],"rrf_lexical_candidates":[6]},
+        "ядро атома": {"search":[7],"evidence":[7],"dense":[4,5,17],"rrf":[7,4,5],"rrf_lexical_candidates":[7]},
+        "обучение вознаграждение": {"search":[],"evidence":[8],"dense":[5,17,21],"rrf":[5,17,21],"rrf_lexical_candidates":[]},
+        "kNN": {"search":[],"evidence":[],"dense":[5,4,17],"rrf":[5,4,17],"rrf_lexical_candidates":[]},
+        "энтропя": {"search":[0,1,2],"evidence":[0,1,2],"dense":[5,4,17],"rrf":[0,5,1],"rrf_lexical_candidates":[0,1,2]},
+        "поиск кратчайшего пути": {"search":[10],"evidence":[10],"dense":[9,10,5],"rrf":[10,9,5],"rrf_lexical_candidates":[10]},
+        "ребра и вершины": {"search":[11],"evidence":[11],"dense":[3,4,5],"rrf":[11,3,4],"rrf_lexical_candidates":[11]},
+        "сжатие видео": {"search":[12],"evidence":[12],"dense":[12,5,17],"rrf":[12,5,17],"rrf_lexical_candidates":[12]},
+        "химическая реакция": {"search":[14],"evidence":[14],"dense":[4,17,14],"rrf":[14,4,17],"rrf_lexical_candidates":[14]},
+        "нейронные сети": {"search":[15,20],"evidence":[15,20],"dense":[15,5,4],"rrf":[15,20,5],"rrf_lexical_candidates":[15,20]},
+        "распознавание речи": {"search":[17],"evidence":[17],"dense":[17,5,21],"rrf":[17,5,21],"rrf_lexical_candidates":[17]},
+        "модели валидация": {"search":[18],"evidence":[18],"dense":[5,21,18],"rrf":[18,5,21],"rrf_lexical_candidates":[18]},
+        "SK-043": {"search":[19],"evidence":[19],"dense":[5,4,19],"rrf":[19,5,4],"rrf_lexical_candidates":[19]},
+        "метод опорных векторов": {"search":[21],"evidence":[21],"dense":[21,17,5],"rrf":[21,17,5],"rrf_lexical_candidates":[21]},
+        "отчет о продажах": {"search":[22],"evidence":[22],"dense":[22,5,21],"rrf":[22,5,21],"rrf_lexical_candidates":[22]},
+        "SQL транзакции": {"search":[23],"evidence":[23],"dense":[5,23,17],"rrf":[23,5,17],"rrf_lexical_candidates":[23]},
+        "сетевая карта": {"search":[16],"evidence":[16],"dense":[5,4,17],"rrf":[16,5,4],"rrf_lexical_candidates":[16]},
+        "чем уменьшить размер ролика": {"search":[],"evidence":[],"dense":[13,3,14],"rrf":[13,3,14],"rrf_lexical_candidates":[]},
+        "преобразование голоса в текст": {"search":[],"evidence":[],"dense":[17,12,21],"rrf":[17,12,21],"rrf_lexical_candidates":[]},
+        "поиск соседей": {"search":[9],"evidence":[9],"dense":[5,9,21],"rrf":[9,5,21],"rrf_lexical_candidates":[9]},
+        "ядро планеты": {"search":[],"evidence":[],"dense":[4,5,21],"rrf":[4,5,21],"rrf_lexical_candidates":[]},
+        "SQL астрономия": {"search":[],"evidence":[],"dense":[5,4,17],"rrf":[5,4,17],"rrf_lexical_candidates":[]},
+        "перенос энергии": {"search":[],"evidence":[],"dense":[4,5,14],"rrf":[4,5,14],"rrf_lexical_candidates":[]},
+        "SK-099": {"search":[],"evidence":[],"dense":[5,4,22],"rrf":[5,4,22],"rrf_lexical_candidates":[]},
+        "продажи в августе": {"search":[],"evidence":[],"dense":[22,19,9],"rrf":[22,19,9],"rrf_lexical_candidates":[]},
+        "теория музыки": {"search":[],"evidence":[],"dense":[17,21,4],"rrf":[17,21,4],"rrf_lexical_candidates":[]}
+      }
+    },
+    "validation": {
+      "python": "3.12.10",
+      "sqlite": "3.49.1",
+      "fixture": "validation",
+      "documents": 24,
+      "queries": 30,
+      "metrics": {
+        "search": {
+          "precision_up_to_3": 0.875,
+          "recall_at_3": 0.875,
+          "f1_up_to_3": 0.875,
+          "mrr_at_10": 0.875,
+          "false_positive_rate": 0
+        },
+        "evidence": {
+          "precision_up_to_3": 0.9167,
+          "recall_at_3": 0.9167,
+          "f1_up_to_3": 0.9167,
+          "mrr_at_10": 0.9167,
+          "false_positive_rate": 0
+        },
+        "dense": {
+          "precision_up_to_3": 0.2222,
+          "recall_at_3": 0.5972,
+          "f1_up_to_3": 0.3181,
+          "mrr_at_10": 0.5003,
+          "false_positive_rate": 1
+        },
+        "rrf": {
+          "precision_up_to_3": 0.3889,
+          "recall_at_3": 0.9444,
+          "f1_up_to_3": 0.5361,
+          "mrr_at_10": 0.9306,
+          "false_positive_rate": 1
+        },
+        "rrf_lexical_candidates": {
+          "precision_up_to_3": 0.875,
+          "recall_at_3": 0.875,
+          "f1_up_to_3": 0.875,
+          "mrr_at_10": 0.875,
+          "false_positive_rate": 0
+        }
+      },
+      "warm_p95_ms": {
+        "search": 0.798,
+        "evidence": 0.958,
+        "dense": 0.67
+      },
+      "top3": {
+        "маршрутизация": {"search":[0,1],"evidence":[0,1],"dense":[21,14,5],"rrf":[0,21,1],"rrf_lexical_candidates":[0,1]},
+        "база данных": {"search":[2,3],"evidence":[2,3],"dense":[2,14,12],"rrf":[2,3,14],"rrf_lexical_candidates":[2,3]},
+        "резервное копирование": {"search":[2],"evidence":[2],"dense":[14,2,21],"rrf":[2,14,21],"rrf_lexical_candidates":[2]},
+        "индексы PostgreSQL": {"search":[3],"evidence":[3],"dense":[13,10,21],"rrf":[3,13,10],"rrf_lexical_candidates":[3]},
+        "когда отпуск": {"search":[4],"evidence":[4],"dense":[21,14,16],"rrf":[4,21,14],"rrf_lexical_candidates":[4]},
+        "расчет доставки": {"search":[5],"evidence":[5],"dense":[14,21,5],"rrf":[5,14,21],"rrf_lexical_candidates":[5]},
+        "расход топлива": {"search":[6],"evidence":[6],"dense":[14,21,6],"rrf":[6,14,21],"rrf_lexical_candidates":[6]},
+        "гравитационных волн": {"search":[7],"evidence":[7],"dense":[15,21,14],"rrf":[7,15,21],"rrf_lexical_candidates":[7]},
+        "волны": {"search":[8,7],"evidence":[8,7],"dense":[21,14,16],"rrf":[8,21,7],"rrf_lexical_candidates":[8,7]},
+        "релиза сроки": {"search":[],"evidence":[9],"dense":[14,21,9],"rrf":[14,21,9],"rrf_lexical_candidates":[]},
+        "release_candidate": {"search":[10],"evidence":[10],"dense":[21,14,13],"rrf":[10,21,14],"rrf_lexical_candidates":[10]},
+        "настройка HTTPS": {"search":[],"evidence":[],"dense":[11,10,13],"rrf":[11,10,13],"rrf_lexical_candidates":[]},
+        "облачное хранение": {"search":[12],"evidence":[12],"dense":[14,21,16],"rrf":[12,14,21],"rrf_lexical_candidates":[12]},
+        "импорт CSV": {"search":[13],"evidence":[13],"dense":[21,13,5],"rrf":[13,21,5],"rrf_lexical_candidates":[13]},
+        "таблица": {"search":[14,1,13],"evidence":[14,1,13],"dense":[21,14,20],"rrf":[14,13,21],"rrf_lexical_candidates":[14,13,1]},
+        "грибы": {"search":[15,16],"evidence":[15,16],"dense":[21,15,14],"rrf":[15,16,21],"rrf_lexical_candidates":[15,16]},
+        "выращивание грибов": {"search":[16],"evidence":[16],"dense":[16,14,15],"rrf":[16,14,15],"rrf_lexical_candidates":[16]},
+        "графический редактор": {"search":[17],"evidence":[17],"dense":[17,21,13],"rrf":[17,21,13],"rrf_lexical_candidates":[17]},
+        "слои атмосферы": {"search":[18],"evidence":[18],"dense":[18,8,15],"rrf":[18,8,15],"rrf_lexical_candidates":[18]},
+        "что такое фотосинтез": {"search":[19],"evidence":[19],"dense":[19,16,22],"rrf":[19,16,22],"rrf_lexical_candidates":[19]},
+        "А-127": {"search":[20],"evidence":[20],"dense":[21,20,14],"rrf":[20,21,14],"rrf_lexical_candidates":[20]},
+        "аренда помещения": {"search":[20],"evidence":[20],"dense":[14,21,20],"rrf":[20,14,21],"rrf_lexical_candidates":[20]},
+        "очередь задач": {"search":[22],"evidence":[22],"dense":[22,14,21],"rrf":[22,14,21],"rrf_lexical_candidates":[22]},
+        "Git merge": {"search":[],"evidence":[],"dense":[21,14,13],"rrf":[21,14,13],"rrf_lexical_candidates":[]},
+        "облачные вычисления": {"search":[],"evidence":[],"dense":[14,21,5],"rrf":[14,21,5],"rrf_lexical_candidates":[]},
+        "А-128": {"search":[],"evidence":[],"dense":[21,20,14],"rrf":[21,20,14],"rrf_lexical_candidates":[]},
+        "доставка в Самару": {"search":[],"evidence":[],"dense":[5,16,21],"rrf":[5,16,21],"rrf_lexical_candidates":[]},
+        "сертификат об образовании": {"search":[],"evidence":[],"dense":[14,21,20],"rrf":[14,21,20],"rrf_lexical_candidates":[]},
+        "солнечные батареи": {"search":[],"evidence":[],"dense":[15,16,8],"rrf":[15,16,8],"rrf_lexical_candidates":[]},
+        "аренда транспорта": {"search":[],"evidence":[],"dense":[6,14,21],"rrf":[6,14,21],"rrf_lexical_candidates":[]}
+      }
+    },
+    "scale": {
+      "python": "3.12.10",
+      "os": "Windows",
+      "sqlite": "3.49.1",
+      "cases": {
+        "энтропия": {
+          "fragments": 20,
+          "distinct_materials": 11,
+          "count_materials": 11,
+          "count_wiki": 26,
+          "exact_page_in_top20": true,
+          "evidence_distinct": 11
+        },
+        "энтропии": {
+          "fragments": 20,
+          "distinct_materials": 11,
+          "count_materials": 11,
+          "count_wiki": 26,
+          "exact_page_in_top20": true,
+          "evidence_distinct": 11
+        },
+        "что такое энтропия": {
+          "fragments": 20,
+          "distinct_materials": 11,
+          "count_materials": 11,
+          "count_wiki": 26,
+          "exact_page_in_top20": true,
+          "evidence_distinct": 11
+        }
+      },
+      "parameter_limit": {
+        "runtime_limit": 32766,
+        "tested_limit": 32766,
+        "passed": 32766,
+        "one_more": 32767
+      },
+      "concepts": [
+        {
+          "concepts": 1000,
+          "db_bytes": 17276928,
+          "edges": 4000,
+          "miss": {"n":40,"median_ms":1.5268,"p95_ms":2.5804},
+          "rare": {"n":40,"median_ms":0.7876,"p95_ms":1.115},
+          "common": {"n":40,"median_ms":84.7734,"p95_ms":161.4066},
+          "title": {"n":40,"median_ms":34.8479,"p95_ms":38.6395},
+          "miss_index": {"n":7,"median_ms":1.1997},
+          "miss_titles": {"n":7,"median_ms":0.6246},
+          "miss_counts": {"n":7,"median_ms":0.9957},
+          "one_draft": {"n":7,"median_ms":13.9557},
+          "one_ranking": {"n":7,"median_ms":1.5532},
+          "neighbours": {"n":7,"median_ms":0.0323},
+          "one_hash_and_refresh": {"n":7,"median_ms":1.2615}
+        },
+        {
+          "concepts": 5000,
+          "db_bytes": 38617088,
+          "edges": 20000,
+          "miss": {"n":40,"median_ms":1.4607,"p95_ms":2.2396},
+          "rare": {"n":40,"median_ms":0.7842,"p95_ms":1.1249},
+          "common": {"n":40,"median_ms":96.7887,"p95_ms":107.7832},
+          "title": {"n":40,"median_ms":53.1561,"p95_ms":57.9123},
+          "miss_index": {"n":7,"median_ms":0.5457},
+          "miss_titles": {"n":7,"median_ms":0.2216},
+          "miss_counts": {"n":7,"median_ms":0.4551},
+          "one_draft": {"n":7,"median_ms":38.0923},
+          "one_ranking": {"n":7,"median_ms":1.6573},
+          "neighbours": {"n":7,"median_ms":0.0283},
+          "one_hash_and_refresh": {"n":7,"median_ms":0.7746}
+        },
+        {
+          "concepts": 10000,
+          "db_bytes": 65511424,
+          "edges": 40000,
+          "miss": {"n":40,"median_ms":1.4038,"p95_ms":2.203},
+          "rare": {"n":40,"median_ms":0.6935,"p95_ms":0.8973},
+          "common": {"n":40,"median_ms":114.807,"p95_ms":125.8449},
+          "title": {"n":40,"median_ms":104.7201,"p95_ms":118.7736},
+          "miss_index": {"n":7,"median_ms":0.6772},
+          "miss_titles": {"n":7,"median_ms":0.2603},
+          "miss_counts": {"n":7,"median_ms":0.5022},
+          "one_draft": {"n":7,"median_ms":95.6372},
+          "one_ranking": {"n":7,"median_ms":4.5746},
+          "neighbours": {"n":7,"median_ms":0.046},
+          "one_hash_and_refresh": {"n":7,"median_ms":1.1972}
+        }
+      ],
+      "materials": [
+        {
+          "materials": 1000,
+          "miss_titles": {"n":7,"median_ms":0.3877},
+          "miss_digest": {"n":7,"median_ms":0.0109}
+        },
+        {
+          "materials": 10000,
+          "miss_titles": {"n":7,"median_ms":0.1829},
+          "miss_digest": {"n":7,"median_ms":0.0073}
+        },
+        {
+          "materials": 50000,
+          "miss_titles": {"n":7,"median_ms":0.1587},
+          "miss_digest": {"n":7,"median_ms":0.007}
+        }
+      ]
+    }
+  },
+  "iterations": {
+    "diversity": {
+      "search": {
+        "precision_up_to_3": 0.5,
+        "recall_at_3": 0.5,
+        "f1_up_to_3": 0.5,
+        "mrr_at_10": 0.5,
+        "false_positive_rate": 0
+      },
+      "evidence": {
+        "precision_up_to_3": 0.7153,
+        "recall_at_3": 0.8958,
+        "f1_up_to_3": 0.7625,
+        "mrr_at_10": 0.9167,
+        "false_positive_rate": 0.8333
+      }
+    },
+    "all_terms": {
+      "search": {
+        "precision_up_to_3": 0.8333,
+        "recall_at_3": 0.8333,
+        "f1_up_to_3": 0.8333,
+        "mrr_at_10": 0.8333,
+        "false_positive_rate": 0
+      },
+      "evidence": {
+        "precision_up_to_3": 0.8333,
+        "recall_at_3": 0.8333,
+        "f1_up_to_3": 0.8333,
+        "mrr_at_10": 0.8333,
+        "false_positive_rate": 0
+      }
+    },
+    "adjacent_evidence": {
+      "search": {
+        "precision_up_to_3": 0.8333,
+        "recall_at_3": 0.8333,
+        "f1_up_to_3": 0.8333,
+        "mrr_at_10": 0.8333,
+        "false_positive_rate": 0
+      },
+      "evidence": {
+        "precision_up_to_3": 0.875,
+        "recall_at_3": 0.875,
+        "f1_up_to_3": 0.875,
+        "mrr_at_10": 0.875,
+        "false_positive_rate": 0
+      }
+    },
+    "min_stem_five": {
+      "search": {
+        "precision_up_to_3": 0.7917,
+        "recall_at_3": 0.7917,
+        "f1_up_to_3": 0.7917,
+        "mrr_at_10": 0.7917,
+        "false_positive_rate": 0
+      },
+      "evidence": {
+        "precision_up_to_3": 0.8333,
+        "recall_at_3": 0.8333,
+        "f1_up_to_3": 0.8333,
+        "mrr_at_10": 0.8333,
+        "false_positive_rate": 0
+      }
+    },
+    "validation_before_short_nouns": {
+      "search": {
+        "precision_up_to_3": 0.8333,
+        "recall_at_3": 0.8125,
+        "f1_up_to_3": 0.8194,
+        "mrr_at_10": 0.8333,
+        "false_positive_rate": 0
+      },
+      "evidence": {
+        "precision_up_to_3": 0.875,
+        "recall_at_3": 0.8542,
+        "f1_up_to_3": 0.8611,
+        "mrr_at_10": 0.875,
+        "false_positive_rate": 0
+      }
+    }
+  }
+}

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import { createStore, type StoreApi } from 'zustand/vanilla';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
 import { errorText } from '../api/client';
 import type { KbClient } from '../api/client';
-import { saveSearchSettings, searchSettings, type KbSearchSettings } from '../api/searchRules';
+import { saveSearchSettings, searchSettings } from '../api/searchRules';
+import type { KbSearchSettings } from '../api/searchRules';
 import type { KbWebRules } from '../../api/kb/types.gen';
 import { Button, Icon } from '../ui';
 
@@ -15,13 +17,13 @@ import { Button, Icon } from '../ui';
 
 /** Web rules with every list present (the generated type marks defaulted fields optional). */
 export type WebRules = Required<KbWebRules>;
-export type SearchSettings = WebRules & { beta: boolean };
+export type SearchSettings = WebRules & { beta: boolean; focus?: KbSearchSettings['focus'] };
 export const EMPTY_RULES: SearchSettings = { never: [], only_on: false, only: [], prefer: [], beta: false };
 export const full = (rules: KbWebRules | null | undefined): WebRules => ({
   never: rules?.never ?? [], only_on: rules?.only_on ?? false, only: rules?.only ?? [], prefer: rules?.prefer ?? [],
 });
 export const fullSettings = (rules: KbSearchSettings | null | undefined): SearchSettings => ({
-  ...full(rules), beta: rules?.beta ?? false,
+  ...full(rules), beta: rules?.beta ?? false, ...(rules?.focus && { focus: rules.focus }),
 });
 
 /**
@@ -30,28 +32,53 @@ export const fullSettings = (rules: KbSearchSettings | null | undefined): Search
  */
 export function siteOf(text: string): string | null {
   let raw = text.trim().toLowerCase();
-  if (!raw || /\s/.test(raw)) return null;
+  if (!raw || /\s/.test(raw)) {
+    return null;
+  }
   raw = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
-  raw = raw.split('/')[0]!.split('?')[0]!.split('#')[0]!.split(':')[0]!;
+  raw = raw.split(/[/?#:]/, 1)[0] ?? '';
   raw = raw.replace(/^\*\./, '').replace(/^\.+/, '').replace(/\.+$/, '').replace(/^www\./, '');
-  if (!raw.includes('.') || raw.split('.').some((label) => !label || label.startsWith('-') || label.endsWith('-'))) return null;
-  if (/^[\d.]+$/.test(raw)) return null;
+  if (!raw.includes('.') || raw.split('.').some((label) => !label || label.startsWith('-') || label.endsWith('-'))) {
+    return null;
+  }
+  if (/^[\d.]+$/.test(raw)) {
+    return null;
+  }
   return /^[\p{L}\p{N}.-]+$/u.test(raw) ? raw : null;
 }
 
 /** «arxiv.org +3» */
-export function sitesShort(sites: readonly string[], shown = 1): string {
-  if (sites.length <= shown) return sites.join(', ');
+export function sitesShort(sites: ReadonlyArray<string>, shown = 1): string {
+  if (sites.length <= shown) {
+    return sites.join(', ');
+  }
   return `${sites.slice(0, shown).join(', ')} +${sites.length - shown}`;
+}
+
+/** The list controls the sources a chat can use. A general search still sends terms to a search engine. */
+export function OnlySitesNote({ rules }: { rules: WebRules }) {
+  return (
+    <>
+      {rules.only_on && !rules.only.length && (
+        <p className="kb-sites__problem" role="status">Web search is blocked until you add a site or turn off this limit.</p>
+      )}
+      <p className="kb-spanel__note">
+        This limit covers web results and pages the chat can read, including subdomains.
+        General search sends your query and the allowed domains to DuckDuckGo using <code>site:</code>.
+        Block duckduckgo.com to allow only direct searches on supported sites.
+        Explore uses OpenAlex separately.
+      </p>
+    </>
+  );
 }
 
 export interface SiteListProps {
   /** Accessible name of the list («Blocked sites»). */
   label: string;
-  sites: readonly string[];
+  sites: ReadonlyArray<string>;
   /** Sites from Settings shown dashed, without a remove button (a chat can't lift a global Never). */
-  inherited?: readonly string[];
-  onChange: (sites: string[]) => void;
+  inherited?: ReadonlyArray<string>;
+  onChange: (sites: Array<string>) => void;
   disabled?: boolean;
   /** Muted (e.g. «Only these sites» while the switch is off) — still editable. */
   dim?: boolean;
@@ -63,16 +90,20 @@ export function SiteList({ label, sites, inherited = [], onChange, disabled = fa
   const [text, setText] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const input = useRef<HTMLInputElement | null>(null);
-  useEffect(() => { if (adding) input.current?.focus(); }, [adding]);
+  useEffect(() => { if (adding) { input.current?.focus(); } }, [adding]);
 
   const add = () => {
-    if (disabled) return;
+    if (disabled) {
+      return;
+    }
     const site = siteOf(text);
     if (!site) { setProblem('Write it like example.com.'); return; }
     setProblem(null);
     setText('');
     setAdding(false);
-    if (!sites.includes(site) && !inherited.includes(site)) onChange([...sites, site]);
+    if (!sites.includes(site) && !inherited.includes(site)) {
+      onChange([...sites, site]);
+    }
   };
 
   return (
@@ -106,9 +137,9 @@ export function SiteList({ label, sites, inherited = [], onChange, disabled = fa
                   if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); add(); }
                   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setAdding(false); setText(''); setProblem(null); }
                 }}
-                onBlur={() => { if (text.trim()) add(); else { setAdding(false); setProblem(null); } }} />
+                onBlur={() => { if (text.trim()) { add(); } else { setAdding(false); setProblem(null); } }} />
               <Button size="sm" variant="quiet" disabled={disabled}
-                onMouseDown={(e) => { if (e.button === 0) e.preventDefault(); }} onClick={add}>Add</Button>
+                onMouseDown={(e) => { if (e.button === 0) { e.preventDefault(); } }} onClick={add}>Add</Button>
             </>
           ) : (
             <button type="button" className="kb-site-add" disabled={disabled} onClick={() => setAdding(true)}>
@@ -129,7 +160,7 @@ export interface SearchSettingsState {
   error: string | null;
   saving: boolean;
   load: () => Promise<void>;
-  save: (next: SearchSettings) => Promise<void>;
+  save: (next: SearchSettings | { beta: true }) => Promise<void>;
 }
 
 const stores = new WeakMap<KbClient, StoreApi<SearchSettingsState>>();
@@ -154,7 +185,9 @@ export function searchSettingsStore(client: KbClient): StoreApi<SearchSettingsSt
       error: null,
       saving: false,
       load: async () => {
-        if (get().saving) return;
+        if (get().saving) {
+          return;
+        }
         const read = ++readVersion;
         const version = revision;
         try {
@@ -163,25 +196,31 @@ export function searchSettingsStore(client: KbClient): StoreApi<SearchSettingsSt
             confirmed = next;
             set({ rules: next, error: null });
           }
-        } catch (e) {
-          if (read === readVersion && version === revision) set({ error: errorText(e) });
+        } catch (error) {
+          if (read === readVersion && version === revision) {
+            set({ error: errorText(error) });
+          }
         }
       },
       save: async (next) => {
         const version = ++revision;
         ++readVersion;
-        const wanted = { never: [...next.never], only_on: next.only_on, only: [...next.only], prefer: [...next.prefer], beta: next.beta };
-        set({ rules: wanted, saving: true, error: null });
+        // A chat can enable the global feature without writing any of its own or stale global lists.
+        // Show the restored lists only once the server has confirmed this change.
+        const snapshot = 'never' in next
+          ? { never: [...next.never], only_on: next.only_on, only: [...next.only], prefer: [...next.prefer], beta: next.beta }
+          : null;
+        set({ rules: snapshot ?? get().rules, saving: true, error: null });
         writes = writes.then(async () => {
           try {
-            confirmed = fullSettings(await saveSearchSettings(client, wanted));
+            confirmed = fullSettings(await saveSearchSettings(client, snapshot ?? next));
             if (version === revision) {
               set({ rules: confirmed, saving: false });
               searchSettingsChanged();
             }
-          } catch (e) {
+          } catch (error) {
             if (version === revision) {
-              set({ rules: confirmed, saving: false, error: errorText(e) });
+              set({ rules: confirmed, saving: false, error: errorText(error) });
               searchSettingsChanged();
             }
           }

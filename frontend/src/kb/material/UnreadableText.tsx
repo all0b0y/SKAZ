@@ -5,8 +5,10 @@ import { Icon } from '../ui';
  * left out of the material — never sent to agents, never quoted — and named here by page, next
  * to the excluded fragments.
  */
-export function UnreadableText({ pages }: { pages: readonly number[] }) {
-  if (pages.length === 0) return null;
+export function UnreadableText({ pages }: { pages: ReadonlyArray<number> }) {
+  if (pages.length === 0) {
+    return null;
+  }
   const where = `${pages.length === 1 ? 'page' : 'pages'} ${pages.join(', ')}`;
   return (
     <div className="kb-excl kb-excl--unreadable" role="note" aria-label="Unreadable text in the PDF">

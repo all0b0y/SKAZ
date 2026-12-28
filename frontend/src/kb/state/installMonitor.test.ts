@@ -8,12 +8,12 @@ import { createAgentsStore } from './agents';
 
 it('an installation owns one monitor outside any card; hiding progress does not cancel or stop it', async () => {
   const fake = createFakeBridge();
-  const requests: BridgeRequest[] = [];
+  const requests: Array<BridgeRequest> = [];
   let release!: () => void;
   const response = new Promise<void>((resolve) => { release = resolve; });
   fake.requestMock.mockImplementation(async (request) => {
     requests.push(request);
-    if (request.method === 'GET' && request.path.startsWith('/kb/agents/install/')) await response;
+    if (request.method === 'GET' && request.path.startsWith('/kb/agents/install/')) { await response; }
     return serveFake(fake.world, request) ?? { ok: false, status: 404, detail: 'Unknown route' };
   });
   const store = createAgentsStore(new KbClient(fake.bridge));
@@ -68,14 +68,14 @@ it('a confirmed cancel clears a prior read error and preserves the final output 
 
 it('an older agents snapshot cannot replace observation of a newer task of the same engine', async () => {
   const fake = createFakeBridge();
-  const reads: string[] = [];
+  const reads: Array<string> = [];
   let releaseAgents!: () => void;
   let releaseTasks!: () => void;
   const agentsReply = new Promise<void>((r) => { releaseAgents = r; });
   const taskReplies = new Promise<void>((r) => { releaseTasks = r; });
   fake.requestMock.mockImplementation(async (request) => {
     const reply = serveFake(fake.world, request) ?? { ok: false as const, status: 404, detail: 'Unknown route' };
-    if (request.method === 'GET' && request.path === '/kb/agents') await agentsReply;
+    if (request.method === 'GET' && request.path === '/kb/agents') { await agentsReply; }
     if (request.method === 'GET' && request.path.startsWith('/kb/agents/install/')) {
       reads.push(request.path); await taskReplies;
     }

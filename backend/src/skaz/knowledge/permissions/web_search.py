@@ -20,21 +20,33 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import sqlite3
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal, cast
+from urllib.parse import quote_plus
+from weakref import WeakValueDictionary
 
-from ...native_io import disk_call
+from ...native_io import disk_call, drain_on_cancel
 from ..agents.web import WebLink, WebQuery, WebVerdict, clean_links
 from ..errors import NotFound
 from ..ids import new_id
 from ..ids import utc_now as _now
 from ..store.database import KnowledgeDatabase
-from .broker import ALREADY, NOT_WAITING, RESTARTED, STOPPED, PermissionConflict
-from .search_rules import ActiveRules, engine_domains, restricted_query, screen
-from .store import RunRef
+from .broker import ALREADY, EXPIRED, NOT_WAITING, RESTARTED, STOPPED, PermissionConflict
+from .browser_tunnel import BrowserFailure
+from .search_rules import (
+    ActiveRules,
+    covered,
+    engine_domains,
+    normalize_site,
+    restricted_query,
+    revoke_web_grants,
+    screen,
+)
+from .store import RunRef, record_owner
 from .waits import RunWaits
 
 log = logging.getLogger(__name__)
@@ -48,7 +60,45 @@ OUTSIDE_RULES = ("Every site you asked to search is blocked or outside the user'
 DENIED = ("The user didn't allow this web search; nothing was sent. Don't search for it again unless "
           "the user asks — answer from the library or say what is missing.")
 CANCELLED = "The web search was cancelled; nothing was sent."
-SEARCH_FAILED = "Web search could not be completed. Check the search agent and try again."
+SEARCH_FAILED = "Web search could not be completed. Try again."
+_BROWSER_ERRORS = frozenset(reason.message for reason in BrowserFailure)
+GENERAL_SEARCH = "duckduckgo.com"
+NO_SITES = "Only these sites is on, but there are no sites. Web access is blocked. Nothing was sent."
+_SITE_OPERATOR = re.compile(r"(?<![\w-])site:([^\s()]+)", re.IGNORECASE)
+
+
+def _browser_terms(text: str, host: str, rules: ActiveRules | None,
+                   allowed: tuple[str, ...]) -> tuple[str, str | None]:
+    """Build the actual public query before approval. Never send the user's Never list."""
+    if rules is None:
+        return text, None
+    if rules.only_empty:
+        return text, NO_SITES
+    if covered(host, rules.never):
+        return text, OUTSIDE_RULES
+    if host != GENERAL_SEARCH:
+        return text, None  # A direct site form receives plain terms and has its own host check.
+    text = rules.date_terms(text)
+    if rules.hard:
+        for token in _SITE_OPERATOR.findall(text):
+            site = normalize_site(token)
+            if (not site or covered(site, rules.never)
+                    or (rules.only and not covered(site, rules.only))):
+                return text, OUTSIDE_RULES
+    if not allowed:
+        return text, None
+    # A site operator helps ranking. The independent filter on URLs is the hard boundary.
+    if len(allowed) == 1:
+        prefix = f"site:{allowed[0]}"
+        if text.lower().startswith(prefix + " "):
+            return text, None
+    else:
+        prefix = "(" + " OR ".join(f"site:{site}" for site in allowed) + ")"
+    scoped = f"{prefix} {text}"
+    if len(quote_plus(scoped)) + len("https://duckduckgo.com/?q=") > 4096:
+        return text, ("This list is too long for one search URL. Use an allowed site's direct "
+                      "search or narrow the list. Nothing was sent.")
+    return scoped, None
 #: Q1 n78 H-2: the agent's own search (Claude Code's WebSearch) under the user's hard search rules.
 NATIVE_HELD = ("The user's search rules (blocked sites or «only these sites») are on in this chat, so SKAZ "
                "doesn't use your own web search here: SKAZ couldn't remove the links they rule out before "
@@ -83,8 +133,21 @@ class WebSearchRecord:
     started_at: str | None = None
     duration_ms: int | None = None
     execution_error: str | None = None
-    #: Native SDK identity only; SKAZ tools use a non-unique constant in WebQuery.call_id.
+    #: Native SDK identity or an internal browser marker scoped to this exact request.
     call_id: str | None = None
+
+    @property
+    def browser(self) -> bool:
+        return self.searcher is None and self.call_id == _browser_marker(self.id)
+
+    @property
+    def science(self) -> bool:
+        return self.searcher is None and self.call_id == f"skaz:science:{self.id}"
+
+
+def _browser_marker(search_id: str) -> str:
+    # Never infer the transport from model-controlled query text or a provider call ID prefix.
+    return f"skaz:browser:{search_id}"
 
 
 def _hidden(raw: object) -> tuple[tuple[str, int], ...]:
@@ -96,6 +159,10 @@ def _hidden(raw: object) -> tuple[tuple[str, int], ...]:
 def _record(row: sqlite3.Row) -> WebSearchRecord:
     domains = json.loads(row["domains"] or "{}")
     links = json.loads(row["links"] or "[]")
+    # Older versions stored misleading instructions. Keep history on the same safe vocabulary.
+    error = row["execution_error"]
+    if error and error not in _BROWSER_ERRORS:
+        error = SEARCH_FAILED
     return WebSearchRecord(
         id=row["id"], chat_id=row["chat_id"], message_id=row["message_id"], run_id=row["run_id"],
         engine=row["engine"], query=row["query"],
@@ -108,7 +175,7 @@ def _record(row: sqlite3.Row) -> WebSearchRecord:
         rules=ActiveRules.from_json(json.loads(row["rules"])) if row["rules"] else None,
         hidden=_hidden(row["hidden"]),
         execution=cast(WebExecution | None, row["execution"]), started_at=row["started_at"],
-        duration_ms=row["duration_ms"], execution_error=row["execution_error"], call_id=row["call_id"],
+        duration_ms=row["duration_ms"], execution_error=error, call_id=row["call_id"],
     )
 
 
@@ -132,12 +199,21 @@ class WebSearchStore:
                  json.dumps(record.rules.to_json(), ensure_ascii=False) if record.rules else None,
                  record.execution, record.started_at, record.duration_ms, record.execution_error,
                  record.call_id))
+            record_owner(connection, record.id, record.chat_id, record.run_id)
 
     def get(self, search_id: str) -> WebSearchRecord | None:
         with self.db.read() as connection:
             row = connection.execute("SELECT * FROM web_search_requests WHERE id = ?",
                                      (search_id,)).fetchone()
         return _record(row) if row else None
+
+    def get_many(self, ids: Sequence[str]) -> dict[str, WebSearchRecord]:
+        if not ids:
+            return {}
+        marks = ",".join("?" for _ in ids)
+        with self.db.read() as connection:
+            rows = connection.execute(f"SELECT * FROM web_search_requests WHERE id IN ({marks})", ids)
+            return {row["id"]: _record(row) for row in rows}
 
     def approved_result(self, chat_id: str, url: str) -> WebSearchRecord | None:
         """The newest successful (or legacy captured) exact result, scoped to this chat."""
@@ -152,7 +228,7 @@ class WebSearchStore:
 
     def update(self, search_id: str, *, expect: Sequence[str] | None = None,
                **fields: Any) -> WebSearchRecord | None:
-        if not set(fields) <= {"status", "reason", "decided_at", "links", "hidden", "execution",
+        if not set(fields) <= {"status", "reason", "auto", "decided_at", "links", "hidden", "execution",
                               "started_at", "duration_ms", "execution_error"}:
             raise ValueError("Unknown web search fields")
         values = dict(fields)
@@ -205,8 +281,7 @@ class WebSearchStore:
 
     def revoke(self, chat_id: str) -> bool:
         with self.db.write() as connection:
-            deleted = connection.execute("DELETE FROM web_search_grants WHERE chat_id = ?", (chat_id,))
-            return deleted.rowcount > 0
+            return revoke_web_grants(connection, chat_id)
 
     def recover_unfinished(self) -> int:
         """After process death there is no executor left to establish an outcome or duration."""
@@ -241,12 +316,17 @@ class WebSearchBroker:
         self.current: RulesSource | None = None
         #: Spends «Search everywhere once» once a search that used it is allowed (not on Deny, L-1).
         self.spend: SpendOnce | None = None
+        #: Runs whose every query waits for the user, whatever was allowed for the chat before.
+        self.always_ask: Callable[[str], bool] | None = None
         self.waits = waits
         self._clock = clock
         self._monotonic = monotonic
         self._started: dict[str, float] = {}
         self._execution_lock = asyncio.Lock()
+        self._once_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._futures: dict[str, asyncio.Future[WebSearchRecord]] = {}
+        self._grantable: dict[str, WebSearchRecord] = {}
+        self._decisions = asyncio.Lock()
         self.listeners: list[Listener] = []
 
     def _notify(self, record: WebSearchRecord) -> None:
@@ -267,9 +347,15 @@ class WebSearchBroker:
             log.info("Marked %d unfinished web searches unknown after restart", unknown)
         return count + unknown
 
-    async def _spent(self, record: WebSearchRecord) -> None:
+    def _spend(self, record: WebSearchRecord) -> None:
+        """Use a one-off exception in the same transaction as its approval."""
         if self.spend is not None and record.rules is not None and record.rules.everywhere_once:
-            await disk_call(self.spend, record.chat_id)
+            self.spend(record.chat_id)
+
+    def _add_allowed(self, record: WebSearchRecord) -> None:
+        with self.store.db.transaction():
+            self.store.add(record)
+            self._spend(record)
 
     async def native_held(self, chat_id: str) -> bool:
         """The user's hard rules keep the asking agent's own search off in this chat (Q1 n78 H-2)."""
@@ -283,57 +369,89 @@ class WebSearchBroker:
             raise NotFound("Web search not found.")
         return record
 
-    async def request(self, run: RunRef, query: WebQuery) -> WebSearchRecord:
-        now = self._clock()
+    async def request(self, run: RunRef, query: WebQuery, *,
+                      browser_host: str | None = None, science_host: str | None = None,
+                      deadline: asyncio.Timeout | None = None) -> WebSearchRecord:
         rules = await disk_call(self.rules, run.chat_id) if self.rules is not None else None
+        if rules and rules.everywhere_once and self.rules is not None:
+            # A concurrent call must see whether the first one was allowed before showing its card.
+            async with self._once_locks.setdefault(run.chat_id, asyncio.Lock()):
+                current = await disk_call(self.rules, run.chat_id)
+                return await self._request(run, query, current, browser_host, science_host, deadline)
+        return await self._request(run, query, rules, browser_host, science_host, deadline)
+
+    async def _request(self, run: RunRef, query: WebQuery, rules: ActiveRules | None,
+                       browser_host: str | None, science_host: str | None,
+                       deadline: asyncio.Timeout | None) -> WebSearchRecord:
+        now = self._clock()
         allowed, blocked = query.allowed_domains, query.blocked_domains
-        refused = False
+        refusal = NO_SITES if rules and rules.only_empty else None
+        if rules and rules.web_off:
+            refusal = "Web search is off in this chat. Nothing was sent."
         if rules is not None and query.searcher is None:
-            # The asking agent's own search filters by domain (Claude Code): the card shows what is sent.
             sent = engine_domains(rules, allowed, blocked)
-            allowed, blocked, refused = sent.allowed, sent.blocked, sent.refused
+            allowed, blocked = sent.allowed, sent.blocked
+            if sent.refused:
+                refusal = refusal or OUTSIDE_RULES
+        display = restricted_query(query.query, rules) if query.searcher is not None else query.query
+        if browser_host is not None:
+            terms, reason = _browser_terms(query.query, browser_host, rules, allowed)
+            display = f"[{browser_host}] {terms}"
+            refusal = refusal or reason
+        search_id = new_id("web")
+        call_id = query.call_id if query.searcher is None else None
+        if science_host is not None:
+            display = f"[{science_host}] {query.query}"
+            if rules and covered(science_host, rules.never):
+                refusal = refusal or OUTSIDE_RULES
+            call_id = f"skaz:science:{search_id}"
         base = WebSearchRecord(
-            id=new_id("web"), chat_id=run.chat_id, message_id=run.message_id, run_id=run.run_id,
+            id=search_id, chat_id=run.chat_id, message_id=run.message_id, run_id=run.run_id,
             engine=str(run.engine),
-            query=restricted_query(query.query, rules) if query.searcher is not None else query.query,
+            query=display,
             allowed_domains=allowed,
             blocked_domains=blocked, status="pending", auto=False, reason=None, links=(),
             created_at=now, decided_at=None, searcher=query.searcher,
             rules=None if rules is None or rules.empty else rules,
-            call_id=query.call_id if query.searcher is None else None)
-        if refused:
-            record = replace(base, status="denied", auto=True, reason=OUTSIDE_RULES, decided_at=now)
+            call_id=_browser_marker(search_id) if browser_host is not None else call_id)
+        if refusal:
+            record = replace(base, status="denied", auto=True, reason=refusal, decided_at=now)
             await disk_call(self.store.add, record)
             log.info("Web search %s (%s) refused by the user's search rules", record.id, record.engine)
             self._notify(record)
             return record
-        if await disk_call(self.store.granted_at, run.chat_id) is not None:
-            record = replace(base, status="allowed", auto=True, decided_at=now)
-            await disk_call(self.store.add, record)
-            await self._spent(record)
-            log.info("Web search %s (%s) allowed by the chat's grant", record.id, record.engine)
-            self._notify(record)
-            return record
+        asks = self.always_ask is not None and await disk_call(self.always_ask, run.run_id)
         future: asyncio.Future[WebSearchRecord] = asyncio.get_running_loop().create_future()
         self._futures[base.id] = future
-        await disk_call(self.store.add, base)
-        log.info("Web search %s (%s) waits for the user", base.id, base.engine)
         self.waits.begin(run.run_id)
         try:
-            self._notify(base)
+            async with self._decisions:
+                if not asks and await disk_call(self.store.granted_at, run.chat_id) is not None:
+                    base = replace(base, status="allowed", auto=True, decided_at=now)
+                elif not asks:
+                    self._grantable[base.id] = base
+                await disk_call(self._add_allowed if base.auto else self.store.add, base)
+                self._notify(base)
+                if base.auto:
+                    return base
             return await future
         except asyncio.CancelledError:
-            stopped = await asyncio.shield(disk_call(self.store.update, base.id, expect=("pending",),
-                                                     status="cancelled", reason=STOPPED,
-                                                     decided_at=self._clock()))
+            reason = EXPIRED if deadline and deadline.expired() else STOPPED
+            stopped = await disk_call(self.store.update, base.id, expect=("pending", "allowed"),
+                                      status="cancelled", reason=reason, decided_at=self._clock())
             if stopped is not None:
                 self._notify(stopped)
             raise
         finally:
             self.waits.end(run.run_id)
             self._futures.pop(base.id, None)
+            self._grantable.pop(base.id, None)
 
     async def decide(self, search_id: str, decision: WebDecision) -> WebSearchRecord:
+        async with self._decisions:
+            return await drain_on_cancel(self._decide(search_id, decision))
+
+    async def _decide(self, search_id: str, decision: WebDecision) -> WebSearchRecord:
         record = await disk_call(self.get, search_id)
         if record.status != "pending":
             raise PermissionConflict(ALREADY, "ALREADY_DECIDED")
@@ -344,20 +462,42 @@ class WebSearchBroker:
             if stale is not None:
                 self._notify(stale)
             raise PermissionConflict(NOT_WAITING, "NOT_WAITING")
-        status = "denied" if decision == "deny" else "allowed"
-        updated = await disk_call(self.store.update, search_id, expect=("pending",), status=status,
-                                  decided_at=self._clock())
-        if updated is None:
-            raise PermissionConflict(ALREADY, "ALREADY_DECIDED")
-        if decision == "allow_chat":
-            await disk_call(self.store.grant, record.chat_id, self._clock())
-        if status == "allowed":
-            await self._spent(updated)
-        log.info("Web search %s %s by the user (%s)", search_id, status, decision)
-        if not future.done():
-            future.set_result(updated)
-        self._notify(updated)
-        return updated
+        if self.current is not None and decision != "deny":
+            live = await disk_call(self.current, record.chat_id)
+            if live.web_off or live.time_window != (record.rules or ActiveRules()).time_window:
+                decision = "deny"
+        peers = [peer for peer in self._grantable.values()
+                 if decision == "allow_chat" and peer.id != record.id and peer.chat_id == record.chat_id
+                 and not self._futures[peer.id].done()
+                 and (peer.rules or ActiveRules()).time_window == (record.rules or ActiveRules()).time_window]
+        now = self._clock()
+
+        def save() -> list[WebSearchRecord]:
+            with self.store.db.transaction():
+                status = "denied" if decision == "deny" else "allowed"
+                updated = self.store.update(search_id, expect=("pending",), status=status, decided_at=now)
+                if updated is None:
+                    raise PermissionConflict(ALREADY, "ALREADY_DECIDED")
+                records = [updated]
+                if decision == "allow_chat":
+                    self.store.grant(record.chat_id, now)
+                    for peer in peers:
+                        auto = self.store.update(peer.id, expect=("pending",), status="allowed",
+                                                 decided_at=now, auto=True)
+                        if auto is not None:
+                            records.append(auto)
+                if status == "allowed":
+                    for item in records:
+                        self._spend(item)
+                return records
+
+        decided = await disk_call(save)
+        for item in decided:
+            waiting = self._futures.get(item.id)
+            if waiting is not None and not waiting.done():
+                waiting.set_result(item)
+            self._notify(item)
+        return decided[0]
 
     async def cancel_run(self, run_id: str, reason: str = STOPPED, *,
                          execution: Literal["stopped", "unknown"] = "stopped") -> int:
@@ -400,19 +540,21 @@ class WebSearchBroker:
             return updated
 
     async def record_links(self, search_id: str, links: Sequence[WebLink], *,
-                           is_error: bool = False) -> WebSearchRecord | None:
+                           is_error: bool = False, live: ActiveRules | None = None,
+                           browser_failure: BrowserFailure | None = None) -> WebSearchRecord | None:
         """An observed result, including zero links; never infer completion from permission."""
         async with self._execution_lock:
             record = await disk_call(self.store.get, search_id)
             if record is None or record.status != "allowed" or record.execution not in (None, "running"):
                 return None
-            screened = screen(clean_links(links), record.rules)
+            screened = screen(clean_links(links), record.rules, live)
+            error = browser_failure.message if record.browser and browser_failure else SEARCH_FAILED
             started = self._started.get(search_id)
             duration = max(0, round((self._monotonic() - started) * 1000)) if started is not None else None
             updated = await disk_call(self.store.update, search_id, expect=("allowed",),
                                       links=screened.kept, hidden=screened.hidden,
                                       execution="error" if is_error else "done", duration_ms=duration,
-                                      execution_error=SEARCH_FAILED if is_error else None)
+                                      execution_error=error if is_error else None)
             if updated is not None:
                 self._started.pop(search_id, None)
                 self._notify(updated)
@@ -431,11 +573,11 @@ class ChatWebGate:
     broker: WebSearchBroker
     run: RunRef
 
-    async def approve(self, query: WebQuery) -> WebVerdict:
+    async def approve(self, query: WebQuery, *, deadline: asyncio.Timeout | None = None) -> WebVerdict:
         if query.searcher is None and await self.broker.native_held(self.run.chat_id):
             # Refused before any card: the chat searches through ``skaz_web_search`` (it says so).
             return WebVerdict(False, NATIVE_HELD)
-        record = await self.broker.request(self.run, query)
+        record = await self.broker.request(self.run, query, deadline=deadline)
         if record.status == "allowed":
             if record.rules is None:
                 return WebVerdict(True, search_id=record.id)
@@ -450,6 +592,6 @@ class ChatWebGate:
         return await self.broker.started(search_id)
 
     async def results(self, search_id: str, links: Sequence[WebLink], *,
-                      is_error: bool = False) -> WebSearchRecord | None:
+                      is_error: bool = False, live: ActiveRules | None = None) -> WebSearchRecord | None:
         """Record the observed outcome, retaining only the links the user's rules allow (N7)."""
-        return await self.broker.record_links(search_id, links, is_error=is_error)
+        return await self.broker.record_links(search_id, links, is_error=is_error, live=live)

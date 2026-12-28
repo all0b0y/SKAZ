@@ -1,0 +1,92 @@
+{
+  "utc": "2026-12-13T16:34:08Z",
+  "cases": [
+    1,
+    3,
+    11
+  ],
+  "idle_seconds": 2,
+  "model_calls": 0,
+  "method": "One launch per engine. Process tree sums in MiB. Peak sampled every ~40 ms during the six requests. RSS can count shared pages more than once. Windows private bytes measure private commit. Baseline uses windowless Electron without the SKAZ UI.",
+  "status": "Nonempty means links for search or text for read, without a relevance check.",
+  "chromium": {
+    "idle_before": {
+      "rss": 178.39,
+      "private": 100.84
+    },
+    "peak": {
+      "rss": 359.6,
+      "private": 195.64
+    },
+    "idle_after": {
+      "rss": 212.73,
+      "private": 112.25
+    },
+    "peak_minus_before": {
+      "rss": 181.21,
+      "private": 94.8
+    },
+    "after_minus_before": {
+      "rss": 34.34,
+      "private": 11.41
+    },
+    "samples": 136,
+    "requests": [
+      {
+        "case": 1,
+        "search": "nonempty",
+        "read": "nonempty"
+      },
+      {
+        "case": 3,
+        "search": "nonempty",
+        "read": "BrowserUnavailable"
+      },
+      {
+        "case": 11,
+        "search": "nonempty",
+        "read": "nonempty"
+      }
+    ]
+  },
+  "obscura": {
+    "idle_before": {
+      "rss": 31.15,
+      "private": 14.43
+    },
+    "peak": {
+      "rss": 144.58,
+      "private": 122.47
+    },
+    "idle_after": {
+      "rss": 85.21,
+      "private": 53.49
+    },
+    "peak_minus_before": {
+      "rss": 113.43,
+      "private": 108.04
+    },
+    "after_minus_before": {
+      "rss": 54.06,
+      "private": 39.06
+    },
+    "samples": 101,
+    "requests": [
+      {
+        "case": 1,
+        "search": "nonempty",
+        "read": "nonempty"
+      },
+      {
+        "case": 3,
+        "search": "nonempty",
+        "read": "nonempty"
+      },
+      {
+        "case": 11,
+        "search": "nonempty",
+        "read": "nonempty"
+      }
+    ]
+  }
+}

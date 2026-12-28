@@ -1,3 +1,4 @@
+import type {} from '@testing-library/jest-dom/vitest';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -23,6 +24,14 @@ const cit: KbCitation = {
 function withServices(ui: React.ReactNode) {
   const services = createServices(createFakeBridge(chatWorld()).bridge, null, { capture: null });
   return render(<KbServicesProvider services={services}><MotionProvider>{ui}</MotionProvider></KbServicesProvider>);
+}
+
+function testMaterial(over: Partial<KbMaterialSummary>): KbMaterialSummary {
+  return {
+    id: 'm', title: 'Material', kind: 'text', status: 'ready', folder_id: 'math', languages: [],
+    created_at: '2026-01-01T00:00:00Z', fragment_count: 0, wiki_state: 'in_wiki', folder_name: 'Math',
+    ...over,
+  };
 }
 
 describe('Citation chip stippling', () => {
@@ -80,15 +89,13 @@ describe('Progress strip', () => {
     expect(strip.textContent).toBe('');
   });
 
-  const material = (over: Partial<KbMaterialSummary>) => ({ id: 'm', status: 'ready', wiki_state: 'in_wiki', ...over }) as KbMaterialSummary;
-
   it.each([
     [{ status: 'processing' }, 'Processing…'],
     [{ status: 'recording' }, 'Recording…'],
     [{ status: 'ready', wiki_state: 'queued' }, 'Queued'],
     [{ status: 'ready', wiki_state: 'processing' }, 'Adding…'],
   ] as const)('the Wiki cell of %j shows the label and the strip, and no spinner', (over, text) => {
-    const { container } = render(<WikiCell material={material(over)} />);
+    const { container } = render(<WikiCell material={testMaterial(over)} />);
     expect(screen.getByText(text)).toBeInTheDocument();
     expect(container.querySelectorAll('.kb-stipstrip')).toHaveLength(1);
     expect(container.querySelector('.kb-spinner')).toBeNull(); // one indicator per status: the strip
@@ -101,7 +108,7 @@ describe('Progress strip', () => {
     [{ status: 'failed' }],
     [{ wiki_state: 'paused' }],
   ] as const)('the Wiki cell of %j has no strip (not running)', (over) => {
-    const { container } = render(<WikiCell material={material(over)} />);
+    const { container } = render(<WikiCell material={testMaterial(over)} />);
     expect(container.querySelector('.kb-stipstrip')).toBeNull();
   });
 
@@ -118,15 +125,15 @@ describe('Progress strip', () => {
   });
 });
 
+const toastView = (t: { id: number; text: string; tone?: 'done' | 'problem' }) =>
+  <MotionProvider><Toast toast={t} onClose={() => undefined} /></MotionProvider>;
+
 describe('Toast stippling', () => {
   const toast = { id: 1, text: 'Added to the wiki', tone: 'done' as const };
-  const view = (t: { id: number; text: string; tone?: 'done' | 'problem' }) =>
-    <MotionProvider><Toast toast={t} onClose={() => undefined} /></MotionProvider>;
-
   it('a good-news toast carries the shimmer canvas (aria-hidden) outside its text, and it ends by itself', () => {
     vi.useFakeTimers();
     try {
-      render(view(toast));
+      render(toastView(toast));
       const el = screen.getByTestId('toast');
       const cv = el.querySelector('canvas.kb-fx-stip--toast');
       expect(cv).not.toBeNull();
@@ -141,23 +148,23 @@ describe('Toast stippling', () => {
   });
 
   it('a problem toast stays plain', () => {
-    render(view({ ...toast, tone: 'problem' }));
+    render(toastView({ ...toast, tone: 'problem' }));
     expect(screen.getByTestId('toast').querySelector('canvas')).toBeNull();
   });
 
   it('a neutral toast (no tone: «Already pinned», «Nothing new to mark») stays plain', () => {
-    render(view({ id: 1, text: 'Already pinned' }));
+    render(toastView({ id: 1, text: 'Already pinned' }));
     expect(screen.getByTestId('toast').querySelector('canvas')).toBeNull();
   });
 
   it('plays once per toast: it ends, and the NEXT done toast plays it again', () => {
     vi.useFakeTimers();
     try {
-      const { rerender } = render(view(toast));
+      const { rerender } = render(toastView(toast));
       expect(screen.getByText('Added to the wiki').closest('[data-testid="toast"]')!.querySelector('canvas')).not.toBeNull();
       act(() => { vi.advanceTimersByTime(1300); });
       expect(document.querySelector('[data-testid="toast"] canvas')).toBeNull(); // played once, gone
-      rerender(view({ id: 2, text: 'Moved 2 materials', tone: 'done' }));
+      rerender(toastView({ id: 2, text: 'Moved 2 materials', tone: 'done' }));
       const next = screen.getByText('Moved 2 materials').closest('[data-testid="toast"]')!;
       expect(next.querySelector('canvas.kb-fx-stip--toast')).not.toBeNull(); // replayed on the new toast
     } finally {

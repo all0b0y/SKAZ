@@ -4,37 +4,51 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from ..corrections.settings import RecognitionSettings
 from ..errors import KnowledgeError
+from ..library.layout import STUDY_KINDS
 from ..markdown.page import PageKind
+from ..sources.card_window import is_stored_card
+from ..sources.recognition import read_scans
 from ..store.records import PageRecord
+from ..wiki.history import history
 from ..wiki.links import LinkView
+from ..wiki.note_drafts import KbDiscarded, KbDraftJob, KbSaveNote
 from ..wiki.page_ops import PageDeletePlan
 from ..wiki.service import PageDetail, WikiService
 from .deps import KbDep, kb_call
+from .graph import graph_response
 from .ingest import job_view
 from .schemas import KbBlock, KbBlockLink, KbCitation, KbPage, KbPageRef, KbPageSummary
 from .schemas_ingest import KbJob
 from .schemas_wiki2 import (
     KbBlockCreate,
     KbBlockUpdate,
-    KbEdgeKind,
+    KbCompactGraph,
+    KbDeletedPage,
+    KbDeletedPages,
     KbGraph,
-    KbGraphEdge,
-    KbGraphNode,
-    KbNodeKind,
+    KbMergedPage,
+    KbPageChoice,
+    KbPageDecision,
     KbPageDeletePreview,
     KbPageFile,
+    KbPageHistory,
     KbPageLinking,
+    KbPageMerge,
+    KbPageRecovery,
     KbPageRename,
     KbRecognitionSettings,
     KbRecognitionSettingsUpdate,
     KbRescanResult,
+    KbReviewPage,
+    KbReviewPages,
     KbSourceKept,
     KbWikiFile,
 )
+from .sources import get_sources
 
 router = APIRouter(prefix="/kb/wiki", tags=["kb"])
 #: ``/kb/graph`` and ``/kb/library/rescan`` (W2) live outside the ``/kb/wiki`` prefix.
@@ -122,17 +136,80 @@ def page_view(detail: PageDetail) -> KbPage:
     )
 
 
+@router.get('/catalog/counts')
+async def section_counts(kb: KbDep) -> dict[str, int]:
+    return await kb_call(kb.page_repo.section_counts)
+
+
+@router.get('/catalog')
+async def catalog(kb: KbDep, kind: Literal['concept', 'note', 'analysis', 'folder'] | None = None,
+                  ids: Annotated[str | None, Query(max_length=2048)] = None,
+                  limit: Annotated[int, Query(ge=1, le=101)] = 50,
+                  after_key: str | None = None, after_id: str | None = None) -> list[KbPageRef]:
+    recent = list(dict.fromkeys(ids.split(','))) if ids else []
+    if (
+        (kind is None) == (ids is None)
+        or len(recent) > 16
+        or (after_key is None) != (after_id is None)
+        or (ids and after_id)
+    ):
+        raise HTTPException(422, 'Choose one section with a complete cursor, or up to 16 recent page IDs.')
+    rows = await kb_call(kb.page_repo.catalog, kind, recent, after_key, after_id, limit)
+    return [KbPageRef.model_validate(row) for row in rows]
+
+
 @router.get("/pages")
 async def list_pages(
     kb: KbDep, kind: PageKind | None = None, folder_id: str | None = None
 ) -> list[KbPageSummary]:
-    return [summary_view(record) for record in await kb_call(kb.pages, kind=kind, folder_id=folder_id)]
+    """Wiki pages. Decks and tests live in ``/kb/study-library`` (N4-7): only asked by their kind here."""
+    pages = await kb_call(kb.pages, kind=kind, folder_id=folder_id)
+    return [summary_view(record) for record in pages if kind is not None or record.kind not in STUDY_KINDS]
+
+
+@graph_router.post("/kb/materials/{material_id}/note-drafts", status_code=202)
+async def start_draft(material_id: str, wiki: WikiDep) -> KbDraftJob:
+    try:
+        return await wiki.note_drafts.start(material_id)
+    except KnowledgeError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+
+
+@graph_router.get("/kb/materials/{material_id}/note-drafts/{draft_id}")
+async def get_draft(material_id: str, draft_id: str, wiki: WikiDep) -> KbDraftJob:
+    try:
+        return wiki.note_drafts.read(material_id, draft_id)
+    except KnowledgeError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+
+
+@graph_router.delete("/kb/materials/{material_id}/note-drafts/{draft_id}")
+async def discard_draft(material_id: str, draft_id: str, wiki: WikiDep) -> KbDiscarded:
+    try:
+        return await wiki.note_drafts.discard(material_id, draft_id)
+    except KnowledgeError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+
+
+@router.post("/notes", status_code=201)
+async def save_note(body: KbSaveNote, wiki: WikiDep) -> KbPage:
+    return page_view(await kb_call(wiki.save_note, body))
 
 
 @router.get("/pages/{page_id}")
 async def read_page(page_id: str, wiki: WikiDep) -> KbPage:
     """Re-reads the page file first: an external edit is detected when the page is opened."""
     return page_view(await kb_call(wiki.page, page_id))
+
+
+@router.get("/pages/{page_id}/history")
+async def page_history(page_id: str, kb: KbDep) -> KbPageHistory:
+    return KbPageHistory.model_validate({"versions": await kb_call(history, kb, page_id)})
+
+
+@router.post("/pages/{page_id}/history/{version}/restore")
+async def restore_page(page_id: str, version: int, wiki: WikiDep) -> KbPage:
+    return page_view(await kb_call(wiki.restore_page, page_id, version))
 
 
 @router.get("/files/{name}")
@@ -161,6 +238,7 @@ async def rename_page(page_id: str, body: KbPageRename, wiki: WikiDep) -> KbPage
 def _delete_view(plan: PageDeletePlan) -> KbPageDeletePreview:
     return KbPageDeletePreview(
         page=KbPageRef(id=plan.page.id, kind=cast(PageKind, plan.page.kind), title=plan.page.title),
+        undo_id=plan.undo_id,
         linking_pages=[
             KbPageLinking(
                 page=KbPageRef(id=item.ref.id, kind=cast(PageKind, item.ref.kind), title=item.ref.title),
@@ -173,6 +251,40 @@ def _delete_view(plan: PageDeletePlan) -> KbPageDeletePreview:
         user_notes=plan.user_notes,
         sources=[KbSourceKept(id=material_id, title=title) for material_id, title in plan.sources],
     )
+
+
+@router.post("/pages/{page_id}/merge")
+async def merge_page(page_id: str, body: KbPageMerge, wiki: WikiDep) -> KbMergedPage:
+    return KbMergedPage(undo_id=await kb_call(wiki.merge_page, page_id, body.into_id))
+
+
+@router.post("/merges/{undo_id}/undo")
+async def undo_merge(undo_id: str, wiki: WikiDep) -> KbPageRecovery:
+    await kb_call(wiki.undo_merge, undo_id)
+    return KbPageRecovery(warnings=[])
+
+
+@router.get("/check")
+async def pages_to_check(wiki: WikiDep) -> KbReviewPages:
+    rows = await kb_call(wiki.pages_to_check)
+    return KbReviewPages(pages=[KbReviewPage.model_validate(row, from_attributes=True) for row in rows])
+
+
+@router.post("/check/{page_id}")
+async def choose_page(page_id: str, body: KbPageChoice, wiki: WikiDep) -> KbPageDecision:
+    key = await kb_call(wiki.check_page, page_id, body.choice, body.revision)
+    return KbPageDecision(undo_id=key)
+
+
+@router.get("/recently-deleted")
+async def recently_deleted(wiki: WikiDep) -> KbDeletedPages:
+    pages = await kb_call(wiki.deleted_pages)
+    return KbDeletedPages(pages=[KbDeletedPage(undo_id=p.undo_id, title=p.title) for p in pages])
+
+
+@router.post("/recently-deleted/{undo_id}/restore")
+async def bring_back(undo_id: str, wiki: WikiDep) -> KbPageRecovery:
+    return KbPageRecovery(warnings=await kb_call(wiki.bring_back, undo_id))
 
 
 @router.get("/pages/{page_id}/delete-preview")
@@ -246,41 +358,39 @@ async def update_recognition_settings(
 
 
 @graph_router.post("/kb/materials/{material_id}/recognition-check", status_code=202)
-async def check_recognition_again(material_id: str, wiki: WikiDep) -> KbJob:
-    """"Check recognition again" of a recording: a ``corrections`` job; 409 when it can't run now."""
+async def check_recognition_again(
+    material_id: str, request: Request, wiki: WikiDep, page: int | None = Query(None, ge=1),
+) -> KbJob:
+    """Read still-unrecognised scans locally or check a recording for transcription errors."""
     try:
+        record = await kb_call(wiki.kb.material_repo.get, material_id)
+        if record is not None and is_stored_card(record):
+            return job_view(await read_scans(wiki, get_sources(request), record, page=page))
+        if page is not None:
+            raise HTTPException(status_code=422, detail="Only stored documents have scanned pages.")
         return job_view(await wiki.check_recognition_again(material_id))
     except KnowledgeError as error:
         raise HTTPException(status_code=error.status_code, detail=error.message) from error
 
 
-@graph_router.get("/kb/graph")
-async def read_graph(wiki: WikiDep, folder_id: str | None = None) -> KbGraph:
-    graph = await kb_call(wiki.graph_view, folder_id)
-    return KbGraph(
-        nodes=[
-            KbGraphNode(
-                id=node.id,
-                kind=cast(KbNodeKind, node.kind),
-                title=node.title,
-                folder_ids=list(node.folder_ids),
-                degree=node.degree,
-                hub=node.hub,
-            )
-            for node in graph.nodes
-        ],
-        edges=[
-            KbGraphEdge(
-                source=edge.source,
-                target=edge.target,
-                kind=cast(KbEdgeKind, edge.kind),
-                cross_folder=cross,
-                page_id=edge.page_id,
-                block_id=edge.block_id,
-            )
-            for edge, cross in graph.edges
-        ],
-    )
+@graph_router.post("/kb/materials/{material_id}/recognition-check/{job_id}/cancel")
+async def stop_scan(material_id: str, job_id: str, wiki: WikiDep) -> KbJob:
+    """Stop a local OCR pass before it starts appending fragments."""
+    try:
+        await wiki.jobs.stop_scan(material_id, job_id)
+        return job_view(await kb_call(wiki.ingest.job, job_id))
+    except KnowledgeError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+
+
+@graph_router.get("/kb/graph", response_model=KbGraph | KbCompactGraph,
+                  responses={304: {"description": "Graph unchanged"}})
+async def read_graph(
+    request: Request, wiki: WikiDep, folder_id: str | None = None,
+    page_id: str | None = None, view: Literal["full", "compact"] = "full",
+) -> Response:
+    """The library graph, or a page and its incident edges. Use compact for canvas layout."""
+    return await kb_call(graph_response, wiki, folder_id, page_id, view, request.headers.get("If-None-Match"))
 
 
 @graph_router.post("/kb/library/rescan")

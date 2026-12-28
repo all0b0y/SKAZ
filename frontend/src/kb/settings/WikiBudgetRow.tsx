@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useServices, useSettings } from '../state/context';
 
 /** The wiki budget's units, as the user reads them: `2M`, `1.2M`, `50K` (characters). */
 export function charactersLabel(count: number): string {
-  for (const [size, suffix] of [[1_000_000, 'M'], [1_000, 'K']] as const) {
-    if (count >= size) return `${Number((count / size).toFixed(1))}${suffix}`;
+  for (const [size, suffix] of [[1_000_000, 'M'], [1000, 'K']] as const) {
+    if (count >= size) { return `${Number((count / size).toFixed(1))}${suffix}`; }
   }
   return String(count);
 }
@@ -21,11 +21,13 @@ export function WikiBudgetRow({ label }: { label: string }) {
   const { settings } = useServices();
   const wiki = useSettings((s) => s.wiki);
   const saved = wiki.value?.wiki_budget_characters ?? null;
-  const [value, setValue] = useState('');
+  const [seen, setSeen] = useState(saved);
+  const [value, setValue] = useState(() => saved === null ? '' : String(Number((saved / 1_000_000).toFixed(2))));
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (saved !== null) setValue(String(Number((saved / 1_000_000).toFixed(2))));
-  }, [saved]);
+  if (saved !== seen) {
+    setSeen(saved);
+    if (saved !== null) { setValue(String(Number((saved / 1_000_000).toFixed(2)))); }
+  }
   if (!wiki.value) {
     return wiki.error
       ? <span className="kb-inline-error kb-inline-error--flat" role="alert">Couldn’t read: {wiki.error}</span>

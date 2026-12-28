@@ -1,15 +1,14 @@
+import type { CSSProperties } from 'react';
+const ACCENTS_SWATCHES = [['cobalt', 'Cobalt', '#2340d8'], ['ink', 'Ink', 'light-dark(#0a0a0a, #f2f2f2)'], ['clay', 'Clay', '#a8401c'], ['petrol', 'Petrol', '#0a6872'], ['plum', 'Plum', '#76308a']] as const;
+const BASES_SWATCHES = [['paper', 'Paper', '#f7f5f0', '#1c1b19'], ['milk', 'Milk', '#fbfaf6', '#181816'], ['sand', 'Sepia', '#f3ecdf', '#1d1a15'], ['slate', 'Slate', '#f4f5f6', '#1a1c1f'], ['white', 'White', '#ffffff', '#141414']] as const;
 import { Button, Segmented } from '../ui';
 import { usePrefs, useServices } from '../state/context';
-import {
-  ACCENTS, BASES, DEFAULT_LOOK, DENSITIES, MOTIONS, PRESETS, SOUNDS, presetLook, presetOf,
-  type AccentPref, type BasePref, type DensityPref, type MotionPref, type SoundsPref,
-} from '../state/appearance';
+import { ACCENTS, BASES, DEFAULT_LOOK, DENSITIES, MOTIONS, PRESETS, SOUNDS, presetLook, presetOf } from '../state/appearance';
+import type { AccentPref, BasePref, DensityPref, MotionPref, SoundsPref } from '../state/appearance';
 import { DEFAULT_PREFS } from '../state/prefs';
+import type { TextSize } from '../state/prefs';
 
-/**
- * Settings → Appearance (DESIGN-SYSTEM.md, decision 9): presets on top, drawn with the real tokens
- * of their base and accent (`data-kb-scope`), knobs below. Everything applies at once, no Save.
- */
+/** Both swatches and presets use the app's live theme tokens. */
 
 export function PresetGallery() {
   const { prefs } = useServices();
@@ -18,15 +17,17 @@ export function PresetGallery() {
   const density = usePrefs((s) => s.density);
   const current = presetOf({ base, accent, density });
   const otherDefaults = usePrefs((s) => s.theme === DEFAULT_PREFS.theme && s.textSize === DEFAULT_PREFS.textSize
+    && s.chatTextSize === DEFAULT_PREFS.chatTextSize
     && s.sounds === DEFAULT_PREFS.sounds && s.motion === DEFAULT_PREFS.motion);
   const isDefault = current === 'skaz' && otherDefaults;
   return (
     <section className="kb-sgroup kb-looks" aria-label="Presets">
       <div className="kb-looks__head">
         <h4 className="kb-sgroup__title">Presets</h4>
-        <span className="kb-looks__current" data-testid="look-current">{current === 'custom' ? 'Custom' : PRESETS.find((p) => p.id === current)!.label}</span>
+        <span className="kb-looks__current" data-testid="look-current">{current === 'custom' ? 'Custom' : PRESETS.find((p) => p.id === current)?.label}</span>
         <Button size="sm" variant="quiet" disabled={isDefault}
-          onClick={() => prefs.getState().set({ ...DEFAULT_LOOK, theme: DEFAULT_PREFS.theme, textSize: DEFAULT_PREFS.textSize, motion: DEFAULT_PREFS.motion, sounds: DEFAULT_PREFS.sounds })}>
+          onClick={() => prefs.getState().set({ ...DEFAULT_LOOK, theme: DEFAULT_PREFS.theme, textSize: DEFAULT_PREFS.textSize,
+            chatTextSize: DEFAULT_PREFS.chatTextSize, motion: DEFAULT_PREFS.motion, sounds: DEFAULT_PREFS.sounds })}>
           Reset to default
         </Button>
       </div>
@@ -51,7 +52,19 @@ export function PresetGallery() {
 export function BaseRow() {
   const { prefs } = useServices();
   const value = usePrefs((s) => s.base);
-  return <Segmented<BasePref> label="Base" size="sm" value={value} onChange={(v) => prefs.getState().set({ base: v })} options={BASES} />;
+  return <Segmented<BasePref> label="Base" size="sm" value={value} onChange={(v) => prefs.getState().set({ base: v })} options={BASES.map((base,i) => ({
+    value: base.value, name: base.label, label: <>
+      <span className="set-sw__c" style={{'--a':BASES_SWATCHES[i]?.[2],'--b':BASES_SWATCHES[i]?.[3]} as CSSProperties} data-kb-scope="" data-base={base.value} aria-hidden="true" />
+      <small>{base.label}</small>
+    </>,
+  }))} />;
+}
+
+export function TextSizeRow({ field, label }: { field: 'textSize' | 'chatTextSize'; label: string }) {
+  const { prefs } = useServices();
+  const value = usePrefs((s) => s[field]);
+  return <Segmented<TextSize> label={label} value={value} size="sm" onChange={(v) => prefs.getState().set({ [field]: v })}
+    options={[{ value: 's', label: 'Small' }, { value: 'm', label: 'Medium' }, { value: 'l', label: 'Large' }]} />;
 }
 
 export function AccentRow() {
@@ -59,9 +72,12 @@ export function AccentRow() {
   const value = usePrefs((s) => s.accent);
   return (
     <Segmented<AccentPref> label="Accent" size="sm" value={value} onChange={(v) => prefs.getState().set({ accent: v })}
-      options={ACCENTS.map((a) => ({
+      options={ACCENTS.map((a,i) => ({
         value: a.value, name: a.label,
-        label: <span className="kb-swatch" data-kb-scope="" data-accent={a.value} aria-hidden="true" />,
+        label: <>
+          <span className="set-sw__c" style={{'--c':ACCENTS_SWATCHES[i]?.[2]} as CSSProperties} data-kb-scope="" data-accent={a.value} aria-hidden="true" />
+          <small>{a.label}</small>
+        </>,
       }))} />
   );
 }

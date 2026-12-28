@@ -9,7 +9,7 @@ describe('appearance presets', () => {
   });
 
   it('recognises every preset and turns into custom when one knob moves', () => {
-    for (const p of PRESETS) expect(presetOf(presetLook(p.id))).toBe(p.id);
+    for (const p of PRESETS) { expect(presetOf(presetLook(p.id))).toBe(p.id); }
     expect(presetOf({ ...presetLook('lecture'), density: 'compact' })).toBe('custom');
   });
 
@@ -22,7 +22,14 @@ describe('appearance presets', () => {
 describe('appearance prefs', () => {
   it('reads, validates and persists the knobs', () => {
     const data = new Map<string, string>();
-    const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); } } as unknown as Storage;
+    const storage = {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => { data.set(k, v); },
+      removeItem: (k: string) => { data.delete(k); },
+      clear: () => data.clear(),
+      key: (index: number) => Array.from(data.keys())[index] ?? null,
+      get length() { return data.size; },
+    } satisfies Storage;
     data.set(PREFS_KEY, JSON.stringify({ base: 'sand', accent: 'nope', density: 'spacious', motion: 'off', sounds: 'subtle' }));
     expect(readPrefs(storage)).toMatchObject({ base: 'sand', accent: 'ink', density: 'spacious', motion: 'off', sounds: 'subtle' });
     const store = createPrefsStore(storage);

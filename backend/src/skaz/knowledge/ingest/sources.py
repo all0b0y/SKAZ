@@ -91,7 +91,12 @@ def read_exclusions(material_dir: Path) -> frozenset[int]:
 
 
 def load_source(library: Library, material_id: str, hint: str | None, layer: TextLayer) -> IngestSource:
-    files = library.read_material(material_id, hint=hint)
+    return visible_source(library.read_material(material_id, hint=hint), layer)
+
+
+def visible_source(files: MaterialFiles, layer: TextLayer) -> IngestSource:
+    """Exclusions and corrections are live even when the underlying file was already parsed."""
+    material_id = files.manifest.id
     excluded = read_exclusions(files.directory)
     allowed = [fragment for fragment in files.fragments if fragment.seg not in excluded]
     corrected = layer.apply(material_id, allowed)

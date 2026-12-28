@@ -4,7 +4,8 @@ import type { Placement } from '../ui/geometry';
 import { useUi } from '../state/context';
 import { PAGE_KIND_ICON } from '../document/parts';
 import { BUDGET_PAUSED_LABEL, Pill } from '../material/StatusChips';
-import { WIKI_LEGEND, type WikiTerm } from '../settings/wikiTerms';
+import { WIKI_LEGEND } from '../settings/wikiTerms';
+import type { WikiTerm } from '../settings/wikiTerms';
 import { ClaimLabel } from './ClaimLabel';
 
 export const WIKI_LEGEND_TITLE = 'What the wiki labels mean';

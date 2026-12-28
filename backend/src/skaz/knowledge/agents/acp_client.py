@@ -49,6 +49,7 @@ class AcpConnection:
         #: Notifications in arrival order: ``(method, params)``; ``None`` marks the end of the stream.
         self.notifications: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
         self._tasks: set[asyncio.Task[None]] = set()
+        self._write_lock = asyncio.Lock()
         self._reader_task = asyncio.create_task(self._read())
 
     async def request(self, method: str, params: Mapping[str, Any], *, timeout: float | None = None,
@@ -75,10 +76,11 @@ class AcpConnection:
         await self._send({"jsonrpc": "2.0", "method": method, "params": dict(params)})
 
     async def _send(self, message: Mapping[str, Any]) -> None:
-        if self._writer.is_closing():
-            raise AcpClosed("The agent connection is closed.")
-        self._writer.write((json.dumps(message, ensure_ascii=False) + "\n").encode())
-        await self._writer.drain()
+        async with self._write_lock:
+            if self._writer.is_closing():
+                raise AcpClosed("The agent connection is closed.")
+            self._writer.write((json.dumps(message, ensure_ascii=False) + "\n").encode())
+            await self._writer.drain()
 
     async def _read(self) -> None:
         try:
@@ -127,6 +129,9 @@ class AcpConnection:
         except AcpError as error:
             reply = {"jsonrpc": "2.0", "id": request_id,
                      "error": {"code": error.code, "message": error.message}}
+        except Exception:
+            reply = {"jsonrpc": "2.0", "id": request_id,
+                     "error": {"code": -32603, "message": "Internal error"}}
         with contextlib.suppress(AcpClosed, ConnectionError):
             await self._send(reply)
 

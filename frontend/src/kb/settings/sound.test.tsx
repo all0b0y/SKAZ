@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
 import { docWorld } from '../test/fakeBridge';
@@ -23,7 +23,7 @@ vi.mock('../recording/micLevel', () => ({
 const MICS = [
   { deviceId: 'mic-usb', kind: 'audioinput', label: 'USB Microphone', groupId: 'g1' },
   { deviceId: 'mic-built-in', kind: 'audioinput', label: 'MacBook Pro Microphone', groupId: 'g2' },
-] as unknown as MediaDeviceInfo[];
+];
 
 function stubDevices() {
   Object.defineProperty(navigator, 'mediaDevices', {
@@ -39,17 +39,17 @@ function stubDevices() {
 const openSound = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
   fireEvent.click(within(dialog).getByRole('button', { name: /Recording & speech/ }));
   return dialog;
 };
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
 
 function captureFake() {
-  const e: CaptureEngine = {
-    start: vi.fn(async () => undefined), pause: vi.fn(async () => undefined), resume: vi.fn(async () => undefined),
+  const e = {
+    start: vi.fn<CaptureEngine["start"]>(async () => undefined), pause: vi.fn(async () => undefined), resume: vi.fn(async () => undefined),
     stop: vi.fn(async () => true), elapsedMs: () => 0, pending: () => ({ pending: 0, failed: 0 }),
-  };
+  } satisfies CaptureEngine;
   return e;
 }
 
@@ -72,8 +72,10 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
     await within(mic).findByRole('option', { name: 'USB Microphone' });
     expect(select).toHaveValue('');
     await waitFor(() => expect(meter.open).toHaveBeenCalledWith('', expect.any(Function)));
-    meter.push!(0.6);
-    expect(await within(mic).findByRole('meter', { name: 'Microphone level' })).toHaveAttribute('aria-valuenow', '60');
+    await act(async () => { meter.push!(0.6); });
+    const level = await within(mic).findByRole('meter', { name: 'Microphone level' });
+    expect(level).toHaveAttribute('aria-valuenow', '60');
+    expect(level.querySelector('i')).toHaveStyle({ transform: 'translateX(-40%)' });
 
     await user.selectOptions(select, 'mic-usb');
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/settings', body: { input_device_id: 'mic-usb' } })));
@@ -83,17 +85,17 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
     expect(services.recording.getState().options.deviceId).toBe('mic-usb');
 
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Settings' })).not.toBeInTheDocument());
     expect(meter.stop).toHaveBeenCalledTimes(2);
     // Settings never started a recording.
     expect(fake.calls.some((c) => c.method === 'POST' && c.path === '/kb/recordings')).toBe(false);
     expect(engine.start).not.toHaveBeenCalled();
 
     // Record uses the default chosen in Settings.
-    const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' });
+    const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Start recording' });
     await user.click(record);
     await waitFor(() => expect(engine.start).toHaveBeenCalled());
-    expect((engine.start as ReturnType<typeof vi.fn>).mock.calls[0]![0].sources).toEqual({ deviceId: 'mic-usb', systemAudio: false });
+    expect(engine.start.mock.calls[0]?.[0].sources).toEqual({ deviceId: 'mic-usb', systemAudio: false });
   });
 
   it('microphone access off: says so with the privacy pane, and never opens the input', async () => {
@@ -123,7 +125,7 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
     const { fake } = renderKb({
       world: docWorld(), capture: () => engine,
       // Screen Recording off is a different permission: system audio needs "System Audio Recording Only".
-      bridge: { systemAudioSupported: true, mediaAccess: vi.fn(async () => ({ microphone: 'granted', screen: 'denied' } as MediaAccess)), openSystemAudioSettings: vi.fn(async () => true) },
+      bridge: { systemAudioSupported: true, mediaAccess: vi.fn(async (): Promise<MediaAccess> => ({ microphone: 'granted', screen: 'denied' })), openSystemAudioSettings: vi.fn(async () => true) },
     });
     const dialog = await openSound();
     const sys = row(dialog, 'Computer audio');
@@ -133,10 +135,10 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
     await user.click(within(sys).getByRole('switch', { name: 'Computer audio' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/settings', body: { capture_system_audio: true } })));
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument());
-    await user.click(await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Settings' })).not.toBeInTheDocument());
+    await user.click(await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Start recording' }));
     await waitFor(() => expect(engine.start).toHaveBeenCalled());
-    expect((engine.start as ReturnType<typeof vi.fn>).mock.calls[0]![0].sources).toEqual({ systemAudio: true });
+    expect(engine.start.mock.calls[0]?.[0].sources).toEqual({ systemAudio: true });
   });
 
   it('Computer audio Check: sound heard → it reaches SKAZ, and the capture is closed', async () => {
@@ -172,7 +174,7 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
       const sys = row(dialog, 'Computer audio');
       fireEvent.click(await within(sys).findByRole('button', { name: 'Check' }));
       expect(await within(sys).findByRole('meter', { name: 'Computer audio level' })).toBeInTheDocument();
-      await vi.advanceTimersByTimeAsync(5_100);
+      await vi.advanceTimersByTimeAsync(5100);
       expect(await within(sys).findByText(/Nothing was heard/)).toBeInTheDocument();
       expect(stop).toHaveBeenCalled();
     } finally {

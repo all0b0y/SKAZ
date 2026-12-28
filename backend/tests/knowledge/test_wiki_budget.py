@@ -15,10 +15,12 @@ import httpx
 
 from skaz.knowledge.agents.engine import AgentTurn, Completed, ModelOption, TextDelta
 from skaz.knowledge.agents.fake import FakeEngine, ScriptItem
+from skaz.knowledge.decisions.protocol import YesNoAnswer
 from skaz.knowledge.ingest import prompts
 from skaz.knowledge.ingest.settings import PROVISIONAL_BUDGET_CHARACTERS, WIKI_BUDGET
 from tests.knowledge.ingest_support import (
     W2_EMPTY_ANSWERS,
+    FakeDecisions,
     PatternDetector,
     add_material,
     block,
@@ -84,7 +86,8 @@ async def _world(kb_app: Any, kb_client: httpx.AsyncClient, *, notes_answers: li
                         models=[ModelOption("budget-model", "Budget", ("low",), "low")])
     runtime.kb_ingest.engines = lambda _engine: engine
     runtime.kb_ingest.detector = PatternDetector()
-    profile: dict[str, Any] = {"wiki_engine": "codex", "wiki_model": "budget-model", "wiki_effort": "low"}
+    profile: dict[str, Any] = {"wiki_engine": "codex", "wiki_model": "budget-model", "wiki_effort": "low",
+                               "write_notes_automatically": True}
     if budget is not None:
         profile["wiki_budget_characters"] = budget
     saved = await kb_client.put("/kb/settings/wiki", json=profile)
@@ -164,8 +167,9 @@ async def test_reaching_the_budget_mid_answer_pauses_keeps_finished_sections_and
     assert done["state"] == "done", done["error"]
     assert done["execution"]["root_job_id"] == done["id"]
     resumed = world.turns(prompts.NOTES_SCHEMA_TITLE)[-1]
-    kept = json.loads(resumed.messages[1].content)
-    assert [s["title"] for s in kept["sections"]] == ["Энтропия", "Температура"] and kept["more"] is True
+    assert [m.role for m in resumed.messages] == ["user"]  # WR2: a new request, not the old answer
+    written = resumed.messages[0].content.split("Sections already written for this part")[1]
+    assert "Энтропия" in written and "Температура" in written
     assert len(world.turns(prompts.NOTES_SCHEMA_TITLE)) == 2
     assert _headings(world) == ["Энтропия", "Температура", "Рост энтропии"]
     assert (await _material_wiki(world, kb_client))["state"] == "in_wiki"
@@ -206,6 +210,8 @@ async def test_follow_up_work_over_the_budget_pauses_the_material_and_continue_r
     ]))
     world = await _world(kb_app, kb_client, budget=50_000, notes_answers=[whole(NOTES_OK)],
                          concepts_answers=[whole(heavy)])
+    # The decision layer checks the statements, so the material itself needs no more of the agent.
+    world.runtime.kb_ingest.decisions = FakeDecisions(lambda _question: YesNoAnswer(0.99))
     done = await _ingest(world, kb_client)
     assert done["state"] == "done", done["error"]
     assert _notes_page(world).exists()

@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { KbApiError, KbClient, buildPath } from '../api/client';
 import { baseWorld, createFakeBridge } from '../test/fakeBridge';
+import { materialWiki } from '../test/fakeKb';
 import { renderKb } from '../test/renderKb';
 
 describe('KbClient over the preload bridge', () => {
@@ -31,10 +32,14 @@ describe('KbClient over the preload bridge', () => {
   });
 
   it('passes a material id and reads one material', async () => {
-    const request = vi.fn(async () => ({ ok: true as const, status: 200, data: { id: 'm 1' } }));
-    const client = new KbClient({ request: request as never });
-    await client.material('m 1');
-    expect(request).toHaveBeenCalledWith(expect.objectContaining({ method: 'GET', path: '/kb/materials/m%201' }));
+    const world = baseWorld();
+    const [material] = world.materials;
+    if (!material) { throw new Error('Missing material fixture'); }
+    material.id = 'm 1';
+    const fake = createFakeBridge(world);
+    const client = new KbClient(fake.bridge);
+    expect(await client.material('m 1')).toMatchObject({ id: 'm 1' });
+    expect(fake.requestMock).toHaveBeenCalledWith(expect.objectContaining({ method: 'GET', path: '/kb/materials/m%201' }));
   });
 });
 
@@ -121,6 +126,30 @@ describe('Library side panel on real /kb answers', () => {
     expect(await within(side).findByRole('list', { name: 'Folders' })).toBeInTheDocument();
   });
 
+  it('a material found in Explore is an ordinary row in the sidebar: plain title, no dot, no Add to wiki', async () => {
+    // F6: papers from Explore are ordinary materials — the sidebar row is like every other row.
+    const user = userEvent.setup();
+    const world = baseWorld();
+    world.folders.unshift({ id: 'fld-explore', name: 'From Explore', system: true, material_count: 1, created_at: '2026-10-03T10:00:00Z' });
+    const paper = world.materials.find((m) => m.id === 'm3')!;
+    paper.folder_id = 'fld-explore';
+    paper.wiki = materialWiki('not_in_wiki');
+    paper.wiki_state = 'not_in_wiki';
+    renderKb({ prefs: { section: 'materials' }, world });
+    const side = await screen.findByRole('region', { name: 'Materials' });
+    const recent = await within(side).findByRole('grid', { name: 'Recent' });
+    const row = within(recent).getByRole('button', { name: 'Pasted text: problems' });
+    expect(row).toHaveAttribute('title', 'Pasted text: problems');   // no «From Explore · Not in wiki» gloss
+    expect(row.querySelector('.kb-fdot')).not.toBeInTheDocument();  // the dot is only for the user's folders
+    expect(within(side).queryByRole('button', { name: 'Add to wiki' })).not.toBeInTheDocument();
+    // and its folder opens like any other, with the plain rows in it
+    const folders = within(side).getByRole('list', { name: 'Folders' });
+    await user.click(within(folders).getByRole('button', { name: /^From Explore/ }));
+    const folderList = await within(side).findByRole('grid', { name: 'From Explore' });
+    expect(within(folderList).getByRole('button', { name: 'Pasted text: problems' })).toBeInTheDocument();
+    expect(within(side).queryByRole('button', { name: 'Add to wiki' })).not.toBeInTheDocument();
+  });
+
   it('an unavailable library is an error with the backend reason, never an empty library', async () => {
     renderKb({
       prefs: { section: 'materials' },
@@ -154,14 +183,15 @@ describe('Library side panel on real /kb answers', () => {
   });
 });
 
+const openInbox = async (user: ReturnType<typeof userEvent.setup>) => {
+  const side = await screen.findByRole('region', { name: 'Materials' });
+  const folders = await within(side).findByRole('list', { name: 'Folders' });
+  await user.click(within(folders).getByRole('button', { name: /^Inbox/ }));
+  const list = await within(side).findByRole('grid', { name: 'Inbox' }); // grid since 0.3.1 F4 (selectable rows)
+  return { side, list };
+};
+
 describe('A deleted material leaves every list (user bug 1016-1)', () => {
-  const openInbox = async (user: ReturnType<typeof userEvent.setup>) => {
-    const side = await screen.findByRole('region', { name: 'Materials' });
-    const folders = await within(side).findByRole('list', { name: 'Folders' });
-    await user.click(within(folders).getByRole('button', { name: /^Inbox/ }));
-    const list = await within(side).findByRole('grid', { name: 'Inbox' }); // grid since 0.3.1 F4 (selectable rows)
-    return { side, list };
-  };
 
   it('deleting from the material panel removes the row from the open folder and closes the panel', async () => {
     const user = userEvent.setup();
@@ -222,7 +252,7 @@ describe('A deleted material leaves every list (user bug 1016-1)', () => {
 });
 
 /** A DataTransfer for jsdom drags: data by type, `types`, and dropped files. */
-function dataTransfer(files: File[] = []) {
+function dataTransfer(files: Array<File> = []) {
   const data = new Map<string, string>();
   return {
     setData: (k: string, v: string) => { data.set(k, v); },
@@ -234,16 +264,21 @@ function dataTransfer(files: File[] = []) {
   };
 }
 
+async function side(world = baseWorld(), bridge = {}) {
+  const user = userEvent.setup();
+  const r = renderKb({ prefs: { section: 'materials' }, world, bridge });
+  const panel = await screen.findByRole('region', { name: 'Materials' });
+  const recent = await within(panel).findByRole('grid', { name: 'Recent' });
+  const rowOf = (name: string) => {
+    const row = within(recent).getByRole('button', { name: new RegExp(`^${name}`) }).closest<HTMLElement>('[role="row"]');
+    if (!row) { throw new Error(`Missing row for ${name}`); }
+    return row;
+  };
+  const folderRow = (name: string) => within(within(panel).getByRole('list', { name: 'Folders' })).getByRole('button', { name: new RegExp(`^${name}`) });
+  return { ...r, user, panel, recent, rowOf, folderRow };
+}
+
 describe('Selecting and dragging materials in the side panel (0.3.1 F3/F4)', () => {
-  async function side(world = baseWorld(), bridge = {}) {
-    const user = userEvent.setup();
-    const r = renderKb({ prefs: { section: 'materials' }, world, bridge });
-    const panel = await screen.findByRole('region', { name: 'Materials' });
-    const recent = await within(panel).findByRole('grid', { name: 'Recent' });
-    const rowOf = (name: string) => within(recent).getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]') as HTMLElement;
-    const folderRow = (name: string) => within(within(panel).getByRole('list', { name: 'Folders' })).getByRole('button', { name: new RegExp(`^${name}`) });
-    return { ...r, user, panel, recent, rowOf, folderRow };
-  }
 
   it('⌘-click selects; the compact bar moves them, a material already there is not moved again', async () => {
     const { user, rowOf, fake, panel } = await side();
@@ -252,11 +287,11 @@ describe('Selecting and dragging materials in the side panel (0.3.1 F3/F4)', () 
     await user.click(within(rowOf('Lecture 8')).getByRole('button'));
     await user.keyboard('{/Meta}');
     const bar = within(panel).getByRole('toolbar', { name: '2 selected' });
-    expect(within(bar).getAllByRole('button').filter((b) => b.classList.contains('kb-selbar__btn')).map((b) => b.getAttribute('aria-label'))).toEqual(
-      ['Move to…', 'Ask in chat', 'More actions', 'Delete', 'Clear selection'],
-    );
-    expect(within(bar.querySelector('.kb-selbar__sets') as HTMLElement).getAllByRole('button')).toHaveLength(4);
-    await user.click(within(bar).getByRole('button', { name: 'Move to…' }));
+    expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Select all', 'Actions', 'Done']);
+    await user.click(within(bar).getByRole('button', { name: 'Actions' }));
+    const menu = await screen.findByRole('menu', { name: 'Actions' });
+    expect(within(menu).getByRole('menuitem', { name: /This week/ })).toBeInTheDocument();
+    await user.click(within(menu).getByRole('menuitem', { name: /Move to/ }));
     await user.click(await screen.findByRole('menuitem', { name: /Physics/ }));
     expect(await screen.findByTestId('toast')).toHaveTextContent('Moved 1 material to «Physics»');
     expect(fake.calls.filter((c) => c.method === 'PATCH').map((c) => c.path)).toEqual(['/kb/materials/m3']);

@@ -11,14 +11,24 @@ import re
 from dataclasses import replace
 from typing import Any
 
+import pytest
+
 from skaz.knowledge.api.materials import material_view
 from skaz.knowledge.ingest import prompts as ingest_prompts
 from skaz.knowledge.markdown.page import Block, Cite, parse_page, render_page
+from skaz.knowledge.markdown.source import FragmentInput
 from skaz.knowledge.service import KnowledgeService
-from skaz.knowledge.wiki.overlap import _section_of, material_overlap, section_overlap
+from skaz.knowledge.wiki.overlap import (
+    OverlapStatement,
+    SectionOverlap,
+    _section_of,
+    material_overlap,
+    section_overlap,
+)
 from skaz.knowledge.wiki.pages_io import page_path, reindex
-from tests.knowledge.ingest_support import block, cite, notes
-from tests.knowledge.test_n2_repeats import DISORDER, UNIT, _case
+from tests.knowledge.ingest_support import ScriptedWiki, add_material, block, cite, concept, concepts, notes
+from tests.knowledge.test_n2_repeats import DISORDER, REPEAT, TEXTBOOK, UNIT, _case, _verdict
+from tests.knowledge.test_wiki_edits import exclude
 from tests.knowledge.wiki_support import (
     DISCREPANCIES,
     ENTROPY_TITLE,
@@ -26,6 +36,7 @@ from tests.knowledge.wiki_support import (
     LECTURE_NOTES,
     ingest_done,
     settle_wiki,
+    wired,
 )
 
 #: The textbook's Notes in two sections: the definition (repeats the lecture) and the unit (new).
@@ -135,3 +146,69 @@ def test_a_statement_between_interleaved_sections_goes_to_the_nearest_one() -> N
     assert _section_of([8], sections) == 0
     assert _section_of([4], sections) == 1  # a cited fragment itself still wins outright
     assert _section_of([20], sections) is None
+
+
+@pytest.mark.parametrize("write_notes", [False, True])
+async def test_original_headings_supply_sections_only_without_notes(
+    ready: KnowledgeService, write_notes: bool,
+) -> None:
+    fragments = [
+        FragmentInput("Учебник", role="heading", level=1),
+        FragmentInput("Основы", role="heading", level=2), TEXTBOOK[0],
+        FragmentInput("Измерения", role="heading", level=2), TEXTBOOK[1],
+    ]
+    definition = block("from_source", "Энтропия — мера беспорядка.", cite(3, TEXTBOOK[0].text))
+    unit = block("from_source", UNIT, cite(5, TEXTBOOK[1].text))
+    wiki = ScriptedWiki(
+        notes=[notes(("Определение", [definition]), ("Единицы", [unit]))],
+        concepts=[LECTURE_CONCEPTS, concepts(concept("Энтропия", "entropy", [definition, unit]))],
+        matches=[1],
+    )
+    ingest, service = wired(ready, wiki, _verdict(0.95))
+    ready.settings.set("write_notes_automatically", False)
+    await ingest_done(ingest, add_material(ready, "Физика", "Лекция"))
+    await settle_wiki(service, ingest)
+    ready.settings.set("write_notes_automatically", write_notes)
+    book = add_material(ready, "Химия", "Учебник", fragments, kind="book")
+    wiki.queues[DISCREPANCIES] = [REPEAT]
+    await ingest_done(ingest, book)
+    await settle_wiki(service, ingest)
+    assert bool(ready.pages(kind="note")) == write_notes
+    overlap = material_view(ready, book, service).overlap
+    assert overlap is not None
+    assert (overlap.repeated, overlap.total, overlap.percent) == (1, 2, 50)
+    assert overlap.repeated_sections == (["Определение"] if write_notes else ["Основы"])
+    assert overlap.new_sections == (["Единицы"] if write_notes else ["Измерения"])
+
+
+def test_source_sections_use_actual_fragments_and_count_each_statement_once(ready: KnowledgeService) -> None:
+    book = add_material(ready, "Физика", "Книга", [
+        FragmentInput("Предисловие"),
+        FragmentInput("Пример", role="heading", level=2),
+        FragmentInput("Первый опыт"),
+        FragmentInput("Пример", role="heading", level=3),
+        FragmentInput("Второй опыт"),
+        FragmentInput("Скрытый раздел", role="heading", level=2),
+        FragmentInput("Заключение"),
+    ], kind="book")
+    exclude(ready, book, 6)
+    statements = [
+        OverlapStatement("p", "P", "before", segs=[1]),
+        OverlapStatement("p", "P", "both", segs=[5, 3, 3]),
+        OverlapStatement("p", "P", "heading", segs=[4]),
+        OverlapStatement("p", "P", "hidden", segs=[7]),
+        OverlapStatement("p", "P", "missing", segs=[99]),
+    ]
+    assert section_overlap(ready, book, statements, {("p", "both")}) == (
+        SectionOverlap("Пример", 1, 1), SectionOverlap("Пример", 0, 1),
+    )
+
+
+async def test_without_notes_or_headings_the_share_still_counts(ready: KnowledgeService) -> None:
+    ingest, service = wired(ready, ScriptedWiki(concepts=[LECTURE_CONCEPTS]))
+    ready.settings.set("write_notes_automatically", False)
+    lecture = add_material(ready, "Физика", "Лекция")
+    await ingest_done(ingest, lecture)
+    await settle_wiki(service, ingest)
+    overlap = material_overlap(ready, lecture)
+    assert overlap is not None and overlap.total == 3 and overlap.sections == ()

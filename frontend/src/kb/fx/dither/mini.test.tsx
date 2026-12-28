@@ -41,26 +41,31 @@ describe('fx/dither/mini maths', () => {
     const nodes = miniNodes(w, h);
     renderMiniBase(px, cols, rows, nodes, colors.ink);
     const alphas = new Set<number>();
-    for (let i = 0; i < cols * rows; i++) alphas.add(px[i * 4 + 3]!);
+    for (let i = 0; i < cols * rows; i++) { alphas.add(px[i * 4 + 3]!); }
     expect([...alphas].every((a) => a === 0 || a === Math.round(0.07 * 255) || a === Math.round(0.2 * 255))).toBe(true);
     let ground = 0;
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (miniGroundOn(c, r)) ground++;
+    for (let r = 0; r < rows; r++) { for (let c = 0; c < cols; c++) { if (miniGroundOn(c, r)) { ground++; } } }
     expect(ground).toBeGreaterThan(0);
     expect(ground).toBeLessThan(cols * rows * 0.4); // sparse, not a grey wash
-    for (const n of nodes) expect(px[(Math.floor(n.y / 2) * cols + Math.floor(n.x / 2)) * 4 + 3]).toBe(Math.round(0.2 * 255));
+    for (const n of nodes) { expect(px[(Math.floor(n.y / 2) * cols + Math.floor(n.x / 2)) * 4 + 3]).toBe(Math.round(0.2 * 255)); }
   });
 });
 
 /** A recording 2D context: enough surface for FxCanvas and MiniScene. */
 function fakeCtx() {
-  const accentRects: number[] = [];
-  const ctx: Record<string, unknown> = {
+  const accentRects: Array<number> = [];
+  const ctx = {
     setTransform: vi.fn(), clearRect: vi.fn(), drawImage: vi.fn(), putImageData: vi.fn(),
-    createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+    createImageData: (size: number | ImageData, height?: number): ImageData => {
+      const w = typeof size === 'number' ? size : size.width;
+      const h = typeof size === 'number' ? height : size.height;
+      if (h === undefined) { throw new TypeError('Expected image height'); }
+      return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h, colorSpace: 'srgb' };
+    },
     fillRect: vi.fn(() => { accentRects.push(1); }),
     fillStyle: '', globalAlpha: 1, imageSmoothingEnabled: true,
   };
-  return { ctx: ctx as unknown as CanvasRenderingContext2D, fills: accentRects };
+  return { ctx, fills: accentRects };
 }
 
 describe('MiniScene', () => {
@@ -68,7 +73,8 @@ describe('MiniScene', () => {
 
   it('draws the resting frame without any link; a click grows links that die out', () => {
     const { ctx, fills } = fakeCtx();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+    vi.mocked(HTMLCanvasElement.prototype.getContext, { partial: true }).mockReturnValue(ctx);
     const scene = new MiniScene();
     expect(scene.draw(ctx, 200, 70, 0, colors)).toBe(false);
     expect(fills).toHaveLength(0);
@@ -83,7 +89,8 @@ describe('MiniScene', () => {
 
   it('a click before the first frame is ignored', () => {
     const { ctx } = fakeCtx();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+    vi.mocked(HTMLCanvasElement.prototype.getContext, { partial: true }).mockReturnValue(ctx);
     const scene = new MiniScene();
     scene.click(10, 10);
     expect(scene.draw(ctx, 200, 70, 0, colors)).toBe(false);
@@ -122,7 +129,8 @@ describe('MiniDither / EmptyState', () => {
 
   it('a click starts the loop with accent pixels and the loop stops by itself', () => {
     const { ctx, fills } = fakeCtx();
-    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+    const getContext = vi.mocked(HTMLCanvasElement.prototype.getContext, { partial: true }).mockReturnValue(ctx);
     vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 200, height: 70, left: 0, top: 0, right: 200, bottom: 70, x: 0, y: 0, toJSON: () => ({}) });
     let now = 0;
     const queue = new Map<number, (t: number) => void>();

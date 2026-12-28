@@ -68,6 +68,8 @@ CONCEPTS_OK = concepts(
 
 
 def service_for(kb: KnowledgeService, wiki: ScriptedWiki | None, **kwargs: object) -> IngestService:
+    # WR6: this legacy full-pipeline fixture explicitly includes Notes; the product defaults off.
+    kb.settings.set("write_notes_automatically", True)
     engine: AgentEngine | None = wiki.engine if wiki else None
     return IngestService(kb, engines=lambda _engine_id: engine, detector=PatternDetector(),
                          **kwargs)  # type: ignore[arg-type]
@@ -304,16 +306,17 @@ async def test_reingest_leaves_other_sources_on_concept_pages_untouched(ready: K
     meta = parse_page(merged).meta
     assert meta.sources == (first, second) and len(meta.folders) == 2
     assert "Химия: [[Materials/Химия/Лекция 2/Лекция 2|Лекция 2]]" in merged
-    assert len(decisions.questions) == 1 and isinstance(decisions.questions[0], ChoiceQuestion)
-    assert "Энтропия (entropy)" in decisions.questions[0].options
+    # The other questions ask whether statements are supported and which concepts deserve a page.
+    [matching] = [question for question in decisions.questions if isinstance(question, ChoiceQuestion)
+                  and any(option.startswith("None of these") for option in question.options)]
+    assert "Энтропия (entropy)" in matching.options
 
     await run_ingest(ingest, first)  # re-ingest the first material only
     again = page_file.read_text(encoding="utf-8")
     assert second_block in again and "Обновлённое определение." in again
     assert "Мера беспорядка системы." not in again
-    # This material no longer contributes to "Температура" and nothing else supports it: the empty
-    # page goes instead of staying in the list and the graph (QA C7).
-    assert not (wiki_dir(ready) / "Concepts" / "Температура.md").exists()
+    # Omission is not a withdrawal while the quote is still in the lecture.
+    assert (wiki_dir(ready) / "Concepts" / "Температура.md").exists()
 
 
 async def test_concept_from_second_material_merges_via_decision_layer(ready: KnowledgeService) -> None:
@@ -570,7 +573,10 @@ async def test_continuation_parts_and_guard_without_shortening(ready: KnowledgeS
     text = (wiki_dir(ready) / "Notes" / "Лекция 8.md").read_text(encoding="utf-8")
     assert text.count("## Энтропия") == 1 and "Первое." in text and "Второе." in text
     second = wiki.turns(prompts.NOTES_SCHEMA_TITLE)[1]
-    assert [message.role for message in second.messages] == ["user", "assistant", "user"]
+    # WR2: a continuation is one new request naming the written sections, never the old answer replayed.
+    assert [message.role for message in second.messages] == ["user"]
+    assert second.messages[0].content.startswith("Continue the Notes for part 1 of 1")
+    assert '"more": true' not in second.messages[0].content
 
     endless = [notes((f"Р{n}", [block("from_source", f"Ещё {n}.", cite(1, "мера беспорядка"))]), more=True)
                for n in range(10)]
@@ -584,21 +590,23 @@ async def test_continuation_parts_and_guard_without_shortening(ready: KnowledgeS
     assert not (wiki_dir(ready) / "Notes" / "Лекция 9.md").exists()
 
 
-async def test_invalid_json_is_repaired_once_then_fails(ready: KnowledgeService) -> None:
+@pytest.mark.parametrize("recovers", [True, False], ids=["valid-repair", "invalid-repair"])
+async def test_invalid_json_is_repaired_once_then_fails(ready: KnowledgeService, recovers: bool) -> None:
     material_id = add_material(ready, "Физика", "Лекция 8")
     good = notes(("Раздел", [block("from_source", "Мера.", cite(1, "мера беспорядка"))]))
-    wiki = ScriptedWiki(notes=["not json", good])
+    wiki = ScriptedWiki(notes=["not json", good] if recovers else ["{}", "still not it"])
     ingest = service_for(ready, wiki)
-    await run_ingest(ingest, material_id)
-    repair = wiki.turns(prompts.NOTES_SCHEMA_TITLE)[1]
-    assert "not valid JSON" in repair.messages[-1].content
-
-    other = add_material(ready, "Физика", "Лекция 9")
-    broken = ScriptedWiki(notes=["{}", "still not it"])
-    failing = service_for(ready, broken)
-    job = await failing.request_ingest(other)
-    record = await wait_finished(failing, job.id)
-    assert record.state == "failed" and "expected format" in (record.error or "")
+    try:
+        job = await ingest.request_ingest(material_id)
+        record = await wait_finished(ingest, job.id)
+        if recovers:
+            assert record.state == "done", record.error
+        else:
+            assert record.state == "failed" and "expected format" in (record.error or "")
+        first, repair = wiki.turns(prompts.NOTES_SCHEMA_TITLE)
+        assert first.messages and "not valid JSON" in repair.messages[-1].content
+    finally:
+        await ingest.close()
 
 
 async def test_missing_detector_or_engine_fails_honestly(ready: KnowledgeService) -> None:
@@ -606,6 +614,7 @@ async def test_missing_detector_or_engine_fails_honestly(ready: KnowledgeService
     no_engine = service_for(ready, None)
     job = await no_engine.request_ingest(material_id)
     assert (await wait_finished(no_engine, job.id)).error == NO_ENGINE
+    await no_engine.close()
 
     wiki = ScriptedWiki(notes=[NOTES_OK])
     no_detector = IngestService(ready, engines=lambda _engine_id: wiki.engine)
@@ -624,8 +633,12 @@ async def test_engine_failure_is_reported_with_its_reason(ready: KnowledgeServic
     ingest = IngestService(ready, engines=lambda _engine_id: engine, detector=PatternDetector())
     job = await ingest.request_ingest(material_id)
     record = await wait_finished(ingest, job.id)
-    assert record.state == "failed" and record.error == "The agent stopped: Usage limit reached."
-    assert record.error_code is None  # a limit is not fixed in Settings: retry later
+    assert record.state == "paused"
+    assert record.error == (
+        "Codex: usage limit reached. Continue starts this material over. "
+        "To keep finished parts, choose a wiki model in Settings → Defaults.")
+    assert record.error_code == "ENGINE_LIMIT" and not record.can_retry
+    await ingest.close()
 
 
 @pytest.mark.parametrize("kind", ["auth", "incompatible"])

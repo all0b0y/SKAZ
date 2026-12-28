@@ -20,91 +20,133 @@ afterEach(() => { vi.useRealTimers(); });
 
 const side = () => screen.getByRole('region', { name: 'Chats' });
 
-describe('The open chat runs into its window (decisions 24–25)', () => {
-  const tabOf = () => side().querySelector<HTMLElement>('[data-testid="active-tab"]')!;
+const activeRow = () => side().querySelector<HTMLElement>('.sd-row[aria-current="page"]');
 
-  it('switching a chat never remounts the list: the same row nodes stay, only the tab and the current class move', async () => {
+const thread = () => screen.getByRole('log', { name: 'Conversation' });
+
+it('[feature:chat.archive] searches the sidebar across open and archived chats and clears it with Escape', async () => {
+  const user = userEvent.setup();
+  const world = chatWorld();
+  world.chats.find((row) => row.id === 'c1')!.archived = true;
+  const { fake } = renderKb({ world });
+  const search = await within(side()).findByRole('searchbox', { name: 'Search chats' });
+  await user.type(search, 'nothing matches this');
+  expect(await within(side()).findByText('No chats match.')).toBeInTheDocument();
+  await user.clear(search);
+  await user.type(search, 'logarithm');
+  expect(await within(side()).findByRole('button', { name: /logarithm.*archived/ })).toBeInTheDocument();
+  expect(within(side()).queryByRole('region', { name: 'Pinned' })).toBeNull();
+  expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'GET', path: '/kb/chats',
+    query: expect.objectContaining({ q: 'logarithm' }) }));
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('This chat is archived')).toBeInTheDocument();
+  await user.click(search);
+  await user.keyboard('{Escape}');
+  expect(search).toHaveValue('');
+  expect(await within(side()).findByRole('region', { name: 'Pinned' })).toBeInTheDocument();
+});
+
+it('[feature:chat.archive] keeps archived chats searchable and read-only, then restores the composer', async () => {
+  const user = userEvent.setup();
+  const { fake } = renderKb({ world: chatWorld() });
+  await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
+  await user.click(await screen.findByRole('button', { name: /More for “Why is there a logarithm/ }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Archive chat' }));
+  await screen.findByText('This chat is archived');
+  expect(fake.world.chats.find((chat) => chat.id === 'c1')?.archived).toBe(true);
+  expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
+  await within(side()).findByRole('button', { name: /logarithm.*archived/ });
+  await user.click(within(side()).getByRole('button', { name: /^All chats/ }));
+  await user.click(await screen.findByRole('searchbox', { name: 'Find in chats' }));
+  await user.paste('logarithm');
+  const all = within(screen.getByRole('region', { name: 'All chats' }));
+  await user.click(await all.findByRole('button', { name: /^Why is there a logarithm/ }));
+  await user.click(await screen.findByRole('button', { name: 'Restore' }));
+  await screen.findByRole('textbox', { name: 'Message' });
+  expect(fake.world.chats.find((chat) => chat.id === 'c1')?.archived).toBe(false);
+});
+
+describe('The open chat in the sidebar', () => {
+
+  it('switching a chat preserves the rows and moves aria-current', async () => {
     const user = userEvent.setup();
     renderKb({ world: chatWorld() });
     const first = await within(side()).findByRole('button', { name: /Why is there a logarithm/ });
     const other = within(side()).getByRole('button', { name: /Seminar questions/ });
     const rowsBefore = [...side().querySelectorAll('[data-tab-key]')];
     await user.click(first);
-    expect(first).toHaveClass('is-current');
-    expect(tabOf()).toHaveAttribute('data-tab-for', 'c1');
+    expect(activeRow()).toBe(first);
+    expect(first).toHaveAttribute('data-tab-key', 'c1');
     await user.click(other);
     expect(first.isConnected).toBe(true);
     expect(within(side()).getByRole('button', { name: /Why is there a logarithm/ })).toBe(first);
     expect([...side().querySelectorAll('[data-tab-key]')]).toEqual(rowsBefore);
-    expect(first).not.toHaveClass('is-current');
-    expect(other).toHaveClass('is-current');
-    expect(other).toHaveAttribute('aria-current', 'page');
-    expect(side().querySelectorAll('[data-testid="active-tab"]')).toHaveLength(1);
-    expect(tabOf()).toHaveAttribute('data-tab-for', 'c7');
+    expect(first).not.toHaveAttribute('aria-current');
+    expect(activeRow()).toBe(other);
+    expect(side().querySelectorAll('.sd-row[aria-current="page"]')).toHaveLength(1);
+    expect(other).toHaveAttribute('data-tab-key', 'c7');
   });
 
-  it('only a chat in the centre is bridged: New chat counts; All chats and an expanded document do not', async () => {
+  it('only an existing chat in the centre has a current row', async () => {
     const user = userEvent.setup();
     const { services } = renderKb({ world: chatWorld() });
     await within(side()).findByRole('button', { name: /Why is there a logarithm/ });
-    expect(tabOf()).toHaveAttribute('data-tab-for', '__new');
+    expect(activeRow()).toBeNull();
+    expect(side().querySelector('.kb-side__scroll button[aria-label="New chat"]')).toBeNull();
     await user.click(within(side()).getByRole('button', { name: /Why is there a logarithm/ }));
     act(() => services.ui.getState().openDocument({ type: 'material', id: 'm3' }));
-    expect(tabOf()).toHaveAttribute('data-tab-for', 'c1');
+    expect(activeRow()).toHaveAttribute('data-tab-key', 'c1');
     act(() => services.ui.getState().toggleDocExpanded());
-    expect(tabOf()).toHaveAttribute('hidden');
+    expect(activeRow()).toBeNull();
     act(() => services.ui.getState().toggleDocExpanded());
-    expect(tabOf()).toHaveAttribute('data-tab-for', 'c1');
+    expect(activeRow()).toHaveAttribute('data-tab-key', 'c1');
     await user.click(within(side()).getByRole('button', { name: /^All chats/ }));
-    expect(tabOf()).toHaveAttribute('hidden');
-    expect(side().querySelector('.kb-chatrow.is-current')).toBeNull();
+    expect(activeRow()).toBeNull();
   });
 
-  it('one «open chat» condition (FIX1 R5): class, aria-current (New chat too) and the mark agree; an expanded document closes it', async () => {
+  it('aria-current and the working mark agree when a document expands', async () => {
     const user = userEvent.setup();
     const { services } = renderKb({ world: chatWorld() });
-    const newChat = await within(side()).findByRole('button', { name: 'New chat' });
-    expect(newChat).toHaveClass('is-current');
-    expect(newChat).toHaveAttribute('aria-current', 'page');
+    await within(side()).findByRole('button', { name: /What did I miss in lecture 8/ });
+    expect(side().querySelector('.kb-side__scroll button[aria-label="New chat"]')).toBeNull();
+    expect(activeRow()).toBeNull();
     const working = within(side()).getByRole('button', { name: /What did I miss in lecture 8/ });
     await user.click(working);
-    expect(newChat).not.toHaveClass('is-current');
-    expect(newChat).not.toHaveAttribute('aria-current');
-    expect(working).toHaveClass('is-current');
+    expect(activeRow()).toBe(working);
     expect(working).toHaveAttribute('aria-current', 'page');
     // The open chat shows no mark: the thread shows the work.
-    expect(within(working).queryByRole('img', { name: 'answering' })).toBeNull();
+    expect(working.querySelector('.sl53i')).toBeNull();
     act(() => services.ui.getState().openDocument({ type: 'material', id: 'm3' }));
     act(() => services.ui.getState().toggleDocExpanded());
     // The document takes the centre: no chat is open, so no row claims it and the mark is back.
-    expect(tabOf()).toHaveAttribute('hidden');
-    expect(working).not.toHaveClass('is-current');
+    expect(activeRow()).toBeNull();
     expect(working).not.toHaveAttribute('aria-current');
-    expect(within(working).getByRole('img', { name: 'answering' })).toBeInTheDocument();
+    expect(within(working).getByText('Working')).toHaveClass('sr53');
+    expect(working.querySelector('.sl53i[data-k="pulse"]')).toBeInTheDocument();
     act(() => services.ui.getState().toggleDocExpanded());
-    expect(working).toHaveClass('is-current');
-    expect(within(working).queryByRole('img', { name: 'answering' })).toBeNull();
+    expect(activeRow()).toBe(working);
+    expect(working.querySelector('.sl53i')).toBeNull();
   });
 
   it('the thread follows the direction of the switch; the title crossfades; the same chat plays nothing', async () => {
     const user = userEvent.setup();
-    const played: Array<{ el: Element; frames: Keyframe[] }> = [];
-    const proto = HTMLElement.prototype as unknown as { animate?: unknown };
-    proto.animate = function animate(this: HTMLElement, frames: Keyframe[]) {
+    const played: Array<{ el: Element; frames: Array<Keyframe> }> = [];
+    const proto = HTMLElement.prototype;
+    const animate = Object.getOwnPropertyDescriptor(proto, 'animate');
+    Object.defineProperty(proto, 'animate', { configurable: true, writable: true, value: function animate(this: HTMLElement, frames: Array<Keyframe>) {
       played.push({ el: this, frames });
       return { cancel() {}, finish() {}, onfinish: null };
-    };
+    } });
     try {
       renderKb({ world: chatWorld() });
       const lower = await within(side()).findByRole('button', { name: /Seminar questions/ });
       const upper = within(side()).getByRole('button', { name: /Why is there a logarithm/ });
-      const thread = () => screen.getByRole('log', { name: 'Conversation' });
-      const threadMoves = () => played.filter((p) => p.el === thread()).map((p) => p.frames[0]);
+      const threadMoves = () => played.flatMap((p) => p.el === thread() ? [p.frames[0]] : []);
       await user.click(upper);
       played.length = 0;
       await user.click(lower);
       expect(threadMoves()).toEqual([{ opacity: 0, transform: 'translateY(12px)' }]);
-      const title = screen.getByRole('region', { name: 'Chat' }).querySelector('h1')!;
+      const title = screen.getByRole('region', { name: 'Chat' }).querySelector('.ch-head__t h2')!;
       expect(played.some((p) => p.el === title && JSON.stringify(p.frames) === JSON.stringify([{ opacity: 0 }, { opacity: 1 }]))).toBe(true);
       played.length = 0;
       await user.click(upper);
@@ -113,7 +155,8 @@ describe('The open chat runs into its window (decisions 24–25)', () => {
       await user.click(upper);
       expect(threadMoves()).toEqual([]);
     } finally {
-      delete proto.animate;
+      if (animate) { Object.defineProperty(proto, 'animate', animate); }
+      else { Reflect.deleteProperty(proto, 'animate'); }
     }
   });
 });
@@ -125,7 +168,8 @@ describe('Chats in the side panel', () => {
     await within(side()).findByRole('button', { name: /^All chats/ });
     expect(within(side()).queryByRole('button', { name: 'Find in chats' })).toBeNull();
     expect(within(side()).getByRole('button', { name: 'New chat' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Search' }));
+    expect(within(side()).queryByRole('button', { name: 'New' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Search or ask' }));
     expect(await screen.findByRole('dialog', { name: 'Search' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull());
@@ -134,7 +178,7 @@ describe('Chats in the side panel', () => {
     expect(within(all).getByRole('searchbox', { name: 'Find in chats' })).toBeInTheDocument();
   });
 
-  it('pinned first, then by date, a few only, "All chats · N"; answering and new-answer marks are still', async () => {
+  it('pinned first, then by date, a few only, "All chats · N" with work and unread icons', async () => {
     atMidday(); // day groups (Today / Yesterday) must not depend on when the suite runs
     renderKb({ world: chatWorld() });
     const panel = side();
@@ -142,39 +186,28 @@ describe('Chats in the side panel', () => {
     expect(within(pinned).getAllByRole('button').map((b) => b.textContent)).toEqual(['Exam preparation for ML', 'Entropy across folders']);
     const today = within(panel).getByRole('region', { name: 'Today' });
     expect(within(today).getByRole('button', { name: /What did I miss in lecture 8/ })).toBeInTheDocument();
-    expect(within(today).getByRole('img', { name: 'answering' })).toBeInTheDocument();
-    expect(within(today).getByRole('img', { name: 'new answer' })).toBeInTheDocument();
+    expect(within(today).getByText('Working')).toHaveClass('sr53');
+    expect(within(today).getByText('New answer')).toHaveClass('sr53');
     expect(within(panel).getByRole('region', { name: 'Yesterday' })).toBeInTheDocument();
     expect(within(panel).getByRole('button', { name: 'All chats · 7' })).toBeInTheDocument();
-    // No blinking: the marks have no animation class.
-    expect(panel.querySelector('.kb-chatmark--answering')?.className).not.toMatch(/pulse|blink/);
+    expect(today.querySelector('.sl53i[data-k="new"] svg + b')).toBeInTheDocument();
+    expect(today.querySelector('.sl53i[data-k="pulse"] i')).toBeInTheDocument();
   });
 
-  it('U2: the sources under an answer start folded to one line; opening them is kept after a restart', async () => {
+  it('shows the sources and their inline references immediately on opening and after a restart', async () => {
     const user = userEvent.setup();
-    const first = renderKb({ world: chatWorld() });
-    await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
-    let answer = await within(screen.getByRole('region', { name: 'Chat' })).findByRole('article', { name: 'Answer' });
-    const toggle = within(answer).getByRole('button', { name: 'Sources · 3' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(within(answer).queryByRole('group', { name: 'Sources' })).toBeNull();
-    // The footnote numbers in the text stay usable while the list is folded.
-    expect(within(answer).getAllByRole('button', { name: 'Source 1: Lecture 5' }).length).toBeGreaterThan(0);
-    const before = first.fake.calls.length;
-    await user.click(toggle);
-    expect(within(answer).getByRole('group', { name: 'Sources' })).toBeInTheDocument();
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(first.fake.calls.slice(before)).toEqual([]); // folding asks nothing of the backend
-    first.unmount();
-
-    renderKb({ world: chatWorld(), keepStorage: true });
-    await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
-    answer = await within(screen.getByRole('region', { name: 'Chat' })).findByRole('article', { name: 'Answer' });
-    expect(within(answer).getByRole('button', { name: 'Sources · 3' })).toHaveAttribute('aria-expanded', 'true');
-    expect(within(answer).getByRole('group', { name: 'Sources' })).toBeInTheDocument();
+    for (const keepStorage of [false, true]) {
+      const view = renderKb({ world: chatWorld(), keepStorage });
+      await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
+      const answer = await within(screen.getByRole('region', { name: 'Chat' })).findByRole('article', { name: 'Answer' });
+      const sources = within(answer).getByRole('group', { name: 'Sources' });
+      expect(within(sources).getAllByRole('button')).toHaveLength(3);
+      expect(within(answer).getAllByRole('button', { name: 'Source 1: Lecture 5' }).length).toBeGreaterThan(1);
+      view.unmount();
+    }
   });
 
-  it('opens a chat: the answer with page and source chips, the connection folded, the tool trail folded', async () => {
+  it('opens a chat with numbered sources, visible connection evidence and a folded work trail', async () => {
     const user = userEvent.setup();
     const { services } = renderKb({ world: chatWorld() });
     await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
@@ -193,21 +226,21 @@ describe('Chats in the side panel', () => {
     await user.click(within(pop).getByRole('button', { name: /^Open at fragment/ }));
     expect(openTarget(services.ui.getState())).toMatchObject({ type: 'material', id: 'm5', seg: 3 });
     // The answer ends with its sources, each once, numbered in order of appearance (connection included).
-    await user.click(within(answer).getByRole('button', { name: 'Sources · 3' }));
     const sources = within(answer).getByRole('group', { name: 'Sources' });
     expect(within(sources).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
       'Source 1: Lecture 5', 'Source 2: Lecture 8', 'Source 3: Textbook: Information theory, ch. 2']);
     expect(screen.getByRole('complementary', { name: 'Document' })).toBeInTheDocument();
 
-    const pill = within(answer).getByRole('button', { name: /Connection · 3 folders/ });
-    expect(pill).toHaveAttribute('aria-expanded', 'false');
-    await user.click(pill);
-    const rows = within(answer).getByRole('list', { name: 'Connection across folders' });
+    const connection = within(answer).getByRole('region', { name: 'Connection across folders' });
+    const rows = within(connection).getByRole('list', { name: 'Folder evidence' });
     expect(within(rows).getByText('S = k·ln W')).toBeInTheDocument();
     // Connection rows use the answer's numbers: Lecture 5 is 1 here as in the text.
     expect(within(rows).getAllByRole('button', { name: /^Source / }).map((b) => b.textContent)).toEqual(['2', '3', '1']);
-    expect(within(rows).getByText('Agent inference:')).toBeInTheDocument();
-    expect(within(answer).getByRole('button', { name: '1 tool call' })).toHaveAttribute('aria-expanded', 'false');
+    expect(within(connection).getByText('Agent inference')).toBeInTheDocument();
+    expect(within(connection).getByText('One formula in three disciplines')).toBeInTheDocument();
+    await user.click(within(connection).getByRole('button', { name: 'Wiki page: Entropy' }));
+    expect(openTarget(services.ui.getState())).toMatchObject({ type: 'page', id: 'p-entropy' });
+    expect(within(answer).getByRole('button', { name: /Worked.*1 step/ })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('a question shows the moment it is sent, before the backend answers; no copy is left after (bug 7)', async () => {
@@ -220,7 +253,7 @@ describe('Chats in the side panel', () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     fake.requestMock.mockImplementation(async (req) => {
-      if (req.method === 'POST' && /\/messages$/.test(req.path)) await held;
+      if (req.method === 'POST' && /\/messages$/.test(req.path)) { await held; }
       return real(req);
     });
     const input = screen.getByTestId('message-input');
@@ -233,7 +266,7 @@ describe('Chats in the side panel', () => {
     expect(mine).toHaveLength(before + 1);
     expect(mine.at(-1)).toHaveTextContent('Is it the same as KL?');
     expect(input).toHaveTextContent('');
-    release();
+    release?.();
     await waitFor(() => expect(within(centre).getAllByRole('article', { name: 'Your question' })).toHaveLength(before + 1));
     await waitFor(() => expect(fake.calls.some((c) => c.method === 'POST' && /\/messages$/.test(c.path))).toBe(true));
     // No copy is left behind once the backend's own arrives.
@@ -248,7 +281,7 @@ describe('Chats in the side panel', () => {
     await within(centre).findByRole('article', { name: 'Answer' });
     const real = fake.requestMock.getMockImplementation()!;
     fake.requestMock.mockImplementation(async (req) => {
-      if (req.method === 'POST' && /\/messages$/.test(req.path)) throw new Error('Codex is signed out.');
+      if (req.method === 'POST' && /\/messages$/.test(req.path)) { throw new Error('Codex is signed out.'); }
       return real(req);
     });
     const before = within(centre).getAllByRole('article', { name: 'Your question' }).length;
@@ -284,7 +317,8 @@ describe('Chats in the side panel', () => {
     await user.click(screen.getByTestId('message-input'));
     await user.keyboard('hit the limit{Enter}');
     const alert = await screen.findByText('Answer interrupted: subscription limit');
-    const card = alert.closest('.kb-interrupt') as HTMLElement;
+    const card = alert.closest<HTMLElement>('.kb-interrupt');
+    if (!card) { throw new Error('Missing interrupt card'); }
     expect(card).toHaveTextContent('ChatGPT subscription limit reached.');
     expect(card).toHaveTextContent(/The limit resets/);
     await user.click(within(card).getByRole('button', { name: 'Resume' }));
@@ -294,15 +328,16 @@ describe('Chats in the side panel', () => {
     expect(screen.getAllByRole('article', { name: 'Answer' })).toHaveLength(1);
   });
 
-  it('⋯ menu: export goes through the native save dialog; save to wiki opens the analysis page; delete asks first', async () => {
+  it('[feature:chat.delete] ⋯ menu: export goes through the native save dialog; save to wiki opens the analysis page; delete asks first', async () => {
     const user = userEvent.setup();
     const { fake, services } = renderKb({ world: chatWorld() });
     await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
     const centre = screen.getByRole('region', { name: 'Chat' });
     const more = await within(centre).findByRole('button', { name: /More for/ });
     await user.click(more);
-    await user.click(screen.getByRole('menuitem', { name: 'Export as .md' }));
-    await waitFor(() => expect(fake.bridge.saveTextFile).toHaveBeenCalledWith(expect.objectContaining({ suggested_name: 'Why is there a logarithm in the loss?.md' })));
+    await user.click(screen.getByRole('menuitem', { name: 'Export' }));
+    await user.click(within(await screen.findByRole('dialog', { name: 'Export chat' })).getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(fake.bridge.saveTextFile).toHaveBeenCalledWith(expect.objectContaining({ suggested_name: 'Why is there a logarithm in the loss.md' })));
     expect(await within(centre).findByRole('status')).toHaveTextContent('Exported to /Users/me/Downloads/');
 
     await user.click(more);
@@ -311,9 +346,75 @@ describe('Chats in the side panel', () => {
 
     await user.click(more);
     await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
-    const confirm = await screen.findByRole('dialog', { name: 'Delete this chat?' });
-    await user.click(within(confirm).getByRole('button', { name: 'Delete' }));
+    const title = 'Delete «Why is there a logarithm in the loss?» permanently?';
+    const preview = await screen.findByRole('dialog', { name: title });
+    expect(preview).toHaveTextContent('Materials, wiki pages and decks created from it stay in your library.');
+    await user.click(within(preview).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).not.toBeInTheDocument());
+    expect(fake.calls.some((call) => call.path === '/kb/chats/c1' && call.method === 'DELETE')).toBe(false);
+    await user.click(more);
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const confirm = await screen.findByRole('dialog', { name: title });
+    const keep = within(confirm).getByRole('checkbox', { name: /learning counts in Me/ });
+    expect(keep).toBeChecked();
+    await user.click(keep);
+    await user.click(within(confirm).getByRole('button', { name: 'Delete permanently' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+      method: 'DELETE', path: '/kb/chats/c1', query: expect.objectContaining({ keep_experience: false }),
+    })));
     await waitFor(() => expect(within(side()).queryByRole('button', { name: /Why is there a logarithm/ })).not.toBeInTheDocument());
+  });
+
+  it('shows shaping and its cancel action, then opens the page and names the wiki model on retry', async () => {
+    const user = userEvent.setup();
+    const world = chatWorld();
+    const warning = 'Chat model reached its limit. Shaped with Wiki LLM: Claude Code (wiki-model).';
+    world.saveWarnings = { 'c1-a1': warning };
+    const { services } = renderKb({ world });
+    await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
+    const centre = screen.getByRole('region', { name: 'Chat' });
+    const answer = await within(centre).findByRole('article', { name: 'Answer' });
+    let cancel: (() => void) | undefined;
+    const original = services.chats.getState().saveMessage;
+    services.chats.setState({
+      saveMessage: () => new Promise((resolve) => {
+        cancel = () => resolve({ ok: false, error: 'Wiki shaping was cancelled.' });
+      }),
+      stop: async () => { cancel?.(); return { ok: true, value: undefined }; },
+    });
+    await user.click(within(answer).getByRole('button', { name: 'Save to wiki' }));
+    expect(within(answer).getByRole('button', { name: 'Shaping for wiki…' })).toHaveAttribute('aria-busy', 'true');
+    await user.click(within(answer).getByRole('button', { name: 'Cancel wiki shaping' }));
+    expect(await within(centre).findByRole('status')).toHaveTextContent('Wiki shaping was cancelled.');
+    expect(openTarget(services.ui.getState())).toBeNull();
+    services.chats.setState({ saveMessage: original });
+    await user.click(within(answer).getByRole('button', { name: 'Save to wiki' }));
+    await waitFor(() => expect(within(centre).getByRole('status')).toHaveTextContent(warning));
+    expect(openTarget(services.ui.getState())?.type).toBe('page');
+  });
+
+  it('saving in a previous chat leaves the selected chat and reader in place', async () => {
+    const user = userEvent.setup();
+    const { services } = renderKb({ world: chatWorld() });
+    await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
+    const centre = screen.getByRole('region', { name: 'Chat' });
+    const answer = await within(centre).findByRole('article', { name: 'Answer' });
+    const save = services.chats.getState().saveMessage;
+    let release: (() => void) | undefined;
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    let finish: (() => void) | undefined;
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    services.chats.setState({ saveMessage: async (...args) => {
+      await wait;
+      const result = await save(...args);
+      finish?.();
+      return result;
+    } });
+    await user.click(within(answer).getByRole('button', { name: 'Save to wiki' }));
+    await user.click(within(side()).getByRole('button', { name: /Seminar questions/ }));
+    await act(async () => { release?.(); await finished; });
+    expect(services.chats.getState().currentId).toBe('c7');
+    expect(openTarget(services.ui.getState())).toBeNull();
   });
 
   it('a taken analysis name: the reason is shown and nothing opens (no date appended by the backend)', async () => {
@@ -352,7 +453,7 @@ describe('Chats in the side panel', () => {
     expect(await within(centre).findByRole('heading', { name: 'L1 vs L2' })).toBeInTheDocument();
   });
 
-  it('Regenerate with no agent: the reason stays under that answer with the way to fix it, and goes with the chat (QA D6/D10)', async () => {
+  it('[feature:chat.edit] Regenerate with no agent: the reason stays under that answer with the way to fix it, and goes with the chat (QA D6/D10)', async () => {
     const user = userEvent.setup();
     const world = chatWorld();
     const claude = world.agents.agents.find((a) => a.id === 'claude_code')!;
@@ -362,7 +463,7 @@ describe('Chats in the side panel', () => {
     await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
     const centre = screen.getByRole('region', { name: 'Chat' });
     const answer = await within(centre).findByRole('article', { name: 'Answer' });
-    await user.click(within(answer).getByRole('button', { name: 'Regenerate' }));
+    await user.click(within(answer).getByRole('button', { name: 'Retry' }));
     const error = await within(answer).findByRole('alert');
     expect(error).toHaveTextContent('Claude Code is not installed.');
     await new Promise((r) => { window.setTimeout(r, 50); });
@@ -380,7 +481,6 @@ describe('Chats in the side panel', () => {
     const answer = await within(screen.getByRole('region', { name: 'Chat' })).findByRole('article', { name: 'Answer' });
     expect(within(answer).getAllByRole('button', { name: 'Source 1: Lecture 5' }).length).toBeGreaterThan(0);
     await act(async () => { await services.library.getState().forgetMaterial('m5'); });
-    await user.click(within(answer).getByRole('button', { name: /^Sources · / }));
     const sources = within(answer).getByRole('group', { name: 'Sources' });
     expect(within(sources).getByRole('button', { name: 'Source 1: Lecture 5 (no longer available)' })).toBeInTheDocument();
     await user.click(within(sources).getByRole('button', { name: /Source 1/ }));
@@ -409,7 +509,7 @@ describe('Chats in the side panel', () => {
     expect(within(panel).getByRole('button', { name: 'Close' })).toBeInTheDocument();
   });
 
-  it('an empty chat a recording opened says what it is for (QA D9)', async () => {
+  it('a saved empty recording chat has no explanatory block or recording badge', async () => {
     const user = userEvent.setup();
     const world = chatWorld();
     const c2 = world.chats.find((c) => c.id === 'c2')!;
@@ -417,7 +517,9 @@ describe('Chats in the side panel', () => {
     renderKb({ world });
     await user.click(await within(side()).findByRole('button', { name: /What did I miss in lecture 8/ }));
     const centre = screen.getByRole('region', { name: 'Chat' });
-    expect(await within(centre).findByText('Ask about the lecture')).toBeInTheDocument();
+    await within(centre).findByRole('heading', { name: /What did I miss in lecture 8/ });
+    expect(within(centre).queryByText('Ask about the lecture', { exact: true })).toBeNull();
+    expect(within(centre).queryByText('during recording', { exact: true })).toBeNull();
   });
 
   it('Rename: leaving the field saves the change; an unchanged or empty name just closes it (QA D7)', async () => {
@@ -460,6 +562,8 @@ describe('Chats in the side panel', () => {
   });
 });
 
+const c = (seg: number) => ({ material_id: 's1', seg, available: true, material_title: 'Seminar', start_ms: null, end_ms: null, page: 1, quote: 'q' });
+
 describe('Answer text', () => {
   it('safe Markdown: raw HTML is text, script links and images are not live; chips stay inline', () => {
     render(
@@ -491,7 +595,7 @@ describe('Answer text', () => {
     const parts = after.messages[1]!.parts;
     expect(parts.filter((p) => p.type === 'page').every((p) => p.type === 'page' && p.available === false)).toBe(true);
     const conn = parts.find((p) => p.type === 'connection');
-    if (conn?.type !== 'connection') throw new Error('connection expected');
+    if (conn?.type !== 'connection') { throw new Error('connection expected'); }
     expect(conn.folders.find((f) => f.citation.material_id === 'm1')!.citation.available).toBe(false);
     expect(conn.folders.filter((f) => f.citation.material_id !== 'm1').every((f) => f.citation.available)).toBe(true);
     expect(after.messages[0]).toBe(chat.messages[0]);
@@ -507,8 +611,19 @@ describe('Answer text', () => {
     expect(plainText(parts)).not.toMatch(/Read page/);
   });
 
+  it('parts: groups consecutive files while preserving the position of text and subsequent files', () => {
+    const first = { type: 'file' as const, id: 'f1', name: 'first.csv', mime_type: 'text/csv', size: 16 };
+    const second = { ...first, id: 'f2', name: 'second.csv' };
+    const last = { ...first, id: 'f3', name: 'last.csv' };
+    const blocks = toBlocks([first, second, { type: 'text', text: 'After the comparison' }, last]);
+    expect(blocks).toEqual([
+      { kind: 'files', files: [first, second] },
+      { kind: 'inline', pieces: ['After the comparison'], slots: [] },
+      { kind: 'files', files: [last] },
+    ]);
+  });
+
   it('parts: citations side by side are one claim — one slot, the space before them dropped', () => {
-    const c = (seg: number) => ({ material_id: 's1', seg, available: true, material_title: 'Seminar', start_ms: null, end_ms: null, page: 1, quote: 'q' });
     const blocks = toBlocks([
       { type: 'text', text: 'One clear recommendation. ' },
       { type: 'cite', citation: c(1) }, { type: 'text', text: ' ' }, { type: 'cite', citation: c(1) },
@@ -517,7 +632,7 @@ describe('Answer text', () => {
     ]);
     expect(blocks).toHaveLength(1);
     const run = blocks[0]!;
-    if (run.kind !== 'inline') throw new Error('inline run expected');
+    if (run.kind !== 'inline') { throw new Error('inline run expected'); }
     expect(run.pieces).toEqual(['One clear recommendation.', 0, ' Next claim', 1]);
     expect(run.slots.map((s) => (s.type === 'cites' ? s.citations.map((x) => x.seg) : s.type))).toEqual([[1, 1, 2], [2]]);
   });
@@ -529,7 +644,11 @@ describe('Selecting several chats in "All chats" (0.3.1 F4)', () => {
     const { fake, services } = renderKb({ world: chatWorld() });
     await user.click(await within(side()).findByRole('button', { name: 'All chats · 7' }));
     const all = screen.getByRole('region', { name: 'All chats' });
-    const rowOf = (name: string) => within(all).getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]') as HTMLElement;
+    const rowOf = (name: string) => {
+      const row = within(all).getByRole('button', { name: new RegExp(`^${name}`) }).closest<HTMLElement>('[role="row"]');
+      if (!row) { throw new Error(`Missing row for ${name}`); }
+      return row;
+    };
     await waitFor(() => expect(rowOf('Transformer paper review')).toBeTruthy());
     const before = services.chats.getState().currentId;
     await user.click(rowOf('Transformer paper review').querySelector('[data-sel-box]')!);
@@ -538,7 +657,8 @@ describe('Selecting several chats in "All chats" (0.3.1 F4)', () => {
     await user.keyboard('{/Meta}');
     expect(services.chats.getState().currentId).toBe(before);
     const bar = within(all).getByRole('toolbar', { name: '2 selected' });
-    await user.click(within(bar).getByRole('button', { name: 'Pin' }));
+    await user.click(within(bar).getByRole('button', { name: 'Actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Pin' }));
     await waitFor(() => expect(fake.world.chats.filter((c) => c.pinned).map((c) => c.id)).toEqual(expect.arrayContaining(['c3', 'c6'])));
     await user.click(rowOf('Transformer paper review').querySelector('[data-sel-box]')!);
     expect(within(all).getByRole('toolbar', { name: '1 selected' })).toBeInTheDocument();
@@ -547,37 +667,43 @@ describe('Selecting several chats in "All chats" (0.3.1 F4)', () => {
   });
 });
 
-describe('Selecting several chats in the side panel (0.3.1 F4)', () => {
-  async function chats() {
-    const user = userEvent.setup();
-    const r = renderKb({ world: chatWorld() });
-    const panel = side();
-    await within(panel).findByRole('region', { name: 'Pinned' });
-    const rowOf = (name: string) => within(panel).getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]') as HTMLElement;
-    const tick = async (...names: string[]) => { for (const n of names) await user.click(rowOf(n).querySelector('[data-sel-box]')!); };
-    return { ...r, user, panel, rowOf, tick };
-  }
+async function chats() {
+  const user = userEvent.setup();
+  const r = renderKb({ world: chatWorld() });
+  const panel = side();
+  await within(panel).findByRole('region', { name: 'Pinned' });
+  const rowOf = (name: string) => {
+    const row = within(panel).getByRole('button', { name: new RegExp(`^${name}`) }).closest<HTMLElement>('[role="row"]');
+    if (!row) { throw new Error(`Missing row for ${name}`); }
+    return row;
+  };
+  const tick = async (...names: Array<string>) => { for (const n of names) { await user.click(rowOf(n).querySelector('[data-sel-box]')!); } };
+  return { ...r, user, panel, rowOf, tick };
+}
 
-  it('selecting doesn’t open a chat; Pin pins them with Undo; ⋯ marks as read and saves to the wiki', async () => {
+describe('Selecting several chats in the side panel (0.3.1 F4)', () => {
+
+  it('selecting doesn’t open a chat; Actions can pin with Undo, mark as read and save to the wiki', async () => {
     const { user, panel, rowOf, tick, fake, services } = await chats();
     const before = services.chats.getState().currentId;
     await tick('Transformer paper review', 'Compare regularisation');
     expect(rowOf('Transformer paper review')).toHaveAttribute('aria-selected', 'true');
     expect(services.chats.getState().currentId).toBe(before);
     const bar = within(panel).getByRole('toolbar', { name: '2 selected' });
-    expect(within(bar).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Pin', 'Export .md', 'More actions', 'Delete', 'Clear selection', 'All', 'Unread', 'Pinned', 'Older than 30 days']);
-    await user.click(within(bar).getByRole('button', { name: 'More actions' }));
+    expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Select all', 'Actions', 'Done']);
+    await user.click(within(bar).getByRole('button', { name: 'Actions' }));
     await user.click(await screen.findByRole('menuitem', { name: /Mark as read/ }));
     await waitFor(() => expect(fake.calls.some((c) => c.method === 'POST' && c.path === '/kb/chats/c3/read')).toBe(true));
     await tick('Transformer paper review', 'Compare regularisation');
-    await user.click(within(within(panel).getByRole('toolbar', { name: '2 selected' })).getByRole('button', { name: 'More actions' }));
+    await user.click(within(within(panel).getByRole('toolbar', { name: '2 selected' })).getByRole('button', { name: 'Actions' }));
     // Decision 9: a chat saved without its uncited diagrams is counted in the toast.
     fake.world.saveWarnings = { c3: 'Saved without 1 diagram: it has no quotes from your materials.' };
     await user.click(await screen.findByRole('menuitem', { name: /Save to wiki as analyses/ }));
     expect(await screen.findByTestId('toast')).toHaveTextContent(
       'Saved 2 chats to the wiki as analyses. 1 saved without diagrams: they have no quotes from your materials.');
     await tick('Transformer paper review', 'Compare regularisation');
-    await user.click(within(within(panel).getByRole('toolbar', { name: '2 selected' })).getByRole('button', { name: 'Pin' }));
+    await user.click(within(within(panel).getByRole('toolbar', { name: '2 selected' })).getByRole('button', { name: 'Actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Pin' }));
     expect(await screen.findByTestId('toast')).toHaveTextContent('Pinned 2 chats');
     expect(fake.world.chats.filter((c) => c.pinned).map((c) => c.id).sort()).toEqual(['c3', 'c4', 'c5', 'c6']);
     await user.click(within(screen.getByTestId('toast')).getByRole('button', { name: 'Undo' }));
@@ -590,6 +716,7 @@ describe('Selecting several chats in the side panel (0.3.1 F4)', () => {
     within(rowOf('Why is there a logarithm')).getByRole('button').focus();
     await user.keyboard('{Meta>}{Backspace}{/Meta}');
     const dialog = await screen.findByRole('dialog', { name: 'Delete 2 chats?' });
+    expect(within(dialog).getByRole('checkbox', { name: /learning counts in Me/ })).toBeChecked();
     expect(dialog).toHaveTextContent('Wiki pages saved from them stay');
     expect(dialog).toHaveTextContent('still answering');
     await user.click(await within(dialog).findByRole('button', { name: 'Delete 2' }));
@@ -605,7 +732,11 @@ describe('Selecting several chats in the side panel (0.3.1 F4)', () => {
     const { fake } = renderKb({ world, bridge: { chooseExportFolder: vi.fn(async () => '/Users/me/Documents/Busy') } });
     const panel = side();
     await within(panel).findByRole('region', { name: 'Pinned' });
-    const rowOf = (name: string) => within(panel).getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]') as HTMLElement;
+    const rowOf = (name: string) => {
+      const row = within(panel).getByRole('button', { name: new RegExp(`^${name}`) }).closest<HTMLElement>('[role="row"]');
+      if (!row) { throw new Error(`Missing row for ${name}`); }
+      return row;
+    };
     await user.click(rowOf('Transformer paper review').querySelector('[data-sel-box]')!);
     await user.click(rowOf('Seminar questions').querySelector('[data-sel-box]')!);
     within(rowOf('Seminar questions')).getByRole('button').focus();

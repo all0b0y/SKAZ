@@ -49,14 +49,14 @@ export function usePixelSwap<T>(value: T, plays: (shown: T, next: T) => boolean,
   } else if (!Object.is(value, s.shown) && !waiting) {
     // Derived state, set during render: the new value never paints before its cover starts.
     const t = now();
-    if (!plays(s.shown, value)) s = cancel(s); // not a change to animate (another page, loading): at once
-    else if (s.phase === 'cover' || s.phase === 'fade-out') s = { ...s, pending: { value } };
-    else if (level === 'off') s = { ...s, shown: value, phase: 'idle', played: s.played + 1, rewindFrom: null };
+    if (!plays(s.shown, value)) { s = cancel(s); } // not a change to animate (another page, loading): at once
+    else if (s.phase === 'cover' || s.phase === 'fade-out') { s = { ...s, pending: { value } }; }
+    else if (level === 'off') { s = { ...s, shown: value, phase: 'idle', played: s.played + 1, rewindFrom: null }; }
     else if (s.phase === 'reveal' && level === 'full') {
       // Re-cover from where the reveal stands: the same cells, played backwards (pixelFrame).
       const rewindFrom = Math.min(1, Math.max(0, (t - s.phaseAt) / PIXEL_HALF_MS));
       s = { ...s, pending: { value }, phase: 'cover', phaseAt: t, rewindFrom };
-    } else s = { ...s, pending: { value }, phase: level === 'full' ? 'cover' : 'fade-out', phaseAt: t, rewindFrom: null };
+    } else { s = { ...s, pending: { value }, phase: level === 'full' ? 'cover' : 'fade-out', phaseAt: t, rewindFrom: null }; }
     setState(s);
   }
 
@@ -69,7 +69,7 @@ export function usePixelSwap<T>(value: T, plays: (shown: T, next: T) => boolean,
       'fade-in': [CALM_IN_MS, (p) => ({ ...p, phase: 'idle', played: p.played + 1 })],
     };
     const next = step[state.phase];
-    if (!next) return undefined;
+    if (!next) { return undefined; }
     const id = setTimeout(() => setState(next[1]), next[0]);
     return () => clearTimeout(id);
   }, [state.phase, state.phaseAt, state.rewindFrom]);

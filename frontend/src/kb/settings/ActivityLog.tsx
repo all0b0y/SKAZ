@@ -18,7 +18,7 @@ export interface ActivityEntry {
 }
 
 interface ActivitySnapshot {
-  entries: ActivityEntry[];
+  entries: Array<ActivityEntry>;
   capacity: number;
   dropped: number;
 }
@@ -62,7 +62,7 @@ export function ActivityLogRow() {
     setState((s) => ({ ...s, loading: true }));
     try {
       const res = await bridge.request<ActivitySnapshot>({ method: 'GET', path: '/logs', query: { limit: 200 } });
-      if (!res.ok) throw new Error(res.detail);
+      if (!res.ok) { throw new Error(res.detail); }
       setState({ data: res.data, error: null, loading: false });
     } catch (error) {
       setState((s) => ({ data: s.data, error: error instanceof Error && error.message ? error.message : 'Unknown error', loading: false }));
@@ -86,7 +86,7 @@ export function ActivityLogRow() {
               {entries.map((e) => <Entry key={e.sequence} entry={e} />)}
             </ul>
           )}
-          {(state.data?.dropped ?? 0) > 0 && <p className="kb-muted">{state.data!.dropped} older entries were dropped.</p>}
+          {state.data && state.data.dropped > 0 && <p className="kb-muted">{state.data.dropped} older entries were dropped.</p>}
         </div>
         <footer className="kb-confirm__foot">
           {bridge.openLogsFolder && (

@@ -35,7 +35,8 @@ function readLegend(legend: HTMLElement): Array<[string, Array<[string, string]>
   return Array.from(legend.querySelectorAll<HTMLElement>('[data-legend-group]')).map((group) => [
     within(group).getByRole('heading').textContent ?? '',
     within(group).getAllByRole('term').map((dt) => {
-      const dd = dt.nextElementSibling as HTMLElement;
+      const dd = dt.nextElementSibling;
+      if (!dd) { throw new Error('Missing definition'); }
       expect(dd.tagName).toBe('DD');
       expect(dd).toHaveAttribute('title', dd.textContent);
       return [dt.querySelector('.kb-visually-hidden')?.textContent ?? '', dd.textContent ?? ''];
@@ -83,7 +84,7 @@ describe('Wiki terms: the legend on “?” (wiki-terms v1, variant A)', () => {
     help.focus();
     await user.keyboard('{Enter}');
     let legend = await screen.findByRole('dialog', { name: 'What the wiki labels mean' });
-    await waitFor(() => expect(legend).toContainElement(document.activeElement as HTMLElement));
+    await waitFor(() => expect(legend.contains(document.activeElement)).toBe(true));
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'What the wiki labels mean' })).not.toBeInTheDocument());
     expect(help).toHaveFocus();
@@ -108,26 +109,27 @@ describe('Wiki terms: the legend on “?” (wiki-terms v1, variant A)', () => {
     expect(readLegend(legend)).toEqual(LEGEND);
     expect(legend).toHaveTextContent('Model, budget and connection settings: Settings → Wiki and Models.');
     await user.click(within(legend).getByRole('button', { name: 'Settings → Wiki' }));
-    await screen.findByRole('dialog', { name: 'Settings' });
+    await screen.findByRole('region', { name: 'Settings' });
     expect(r.services.ui.getState().settingsSection).toBe('wiki');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'What the wiki labels mean' })).not.toBeInTheDocument());
     act(() => r.services.ui.getState().closeSettings());
     await user.click(within(side).getByRole('button', { name: 'What these labels mean' }));
     legend = await screen.findByRole('dialog', { name: 'What the wiki labels mean' });
     await user.click(within(legend).getByRole('button', { name: 'Models' }));
-    await screen.findByRole('dialog', { name: 'Settings' });
+    await screen.findByRole('region', { name: 'Settings' });
     expect(r.services.ui.getState().settingsSection).toBe('models');
   });
 });
 
+async function openSettings() {
+  const r = renderKb({ world: docWorld() });
+  await screen.findByRole('navigation', { name: 'Sections' });
+  fireEvent.keyDown(window, { key: ',', metaKey: true });
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
+  return { ...r, dialog };
+}
+
 describe('Settings → Wiki → Help → Wiki terms', () => {
-  async function openSettings() {
-    const r = renderKb({ world: docWorld() });
-    await screen.findByRole('navigation', { name: 'Sections' });
-    fireEvent.keyDown(window, { key: ',', metaKey: true });
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
-    return { ...r, dialog };
-  }
 
   it('the long list is gone; the last group “Help” has one row whose “Show…” opens the same legend', async () => {
     const user = userEvent.setup();
@@ -148,12 +150,12 @@ describe('Settings → Wiki → Help → Wiki terms', () => {
     // Esc closes the legend, not Settings; focus goes back to “Show…”.
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'What the wiki labels mean' })).not.toBeInTheDocument());
-    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Settings' })).toBeInTheDocument();
     expect(show).toHaveFocus();
     // Its footer moves Settings to Models.
     await user.click(show);
     await user.click(within(await screen.findByRole('dialog', { name: 'What the wiki labels mean' })).getByRole('button', { name: 'Models' }));
-    await waitFor(() => expect(within(dialog).getByRole('heading', { level: 3, name: 'Models' })).toBeInTheDocument());
+    await waitFor(() => expect(within(dialog).getByRole('heading', { level: 1, name: 'Defaults' })).toBeInTheDocument());
   });
 
   it('the settings search finds the row by any term’s name or a word of its meaning', async () => {

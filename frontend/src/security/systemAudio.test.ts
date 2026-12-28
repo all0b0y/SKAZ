@@ -34,8 +34,7 @@ describe('Open System Settings for a capture permission', () => {
 
 describe('macOS privacy state for Settings → Sound (B20)', () => {
   it('passes the known statuses through and reads each kind', () => {
-    const read = (kind: 'microphone' | 'screen') => (kind === 'microphone' ? 'granted' : 'denied');
-    expect(mediaAccessOf('darwin', read)).toEqual({ microphone: 'granted', screen: 'denied' });
+    expect(mediaAccessOf('darwin', (kind) => kind === 'microphone' ? 'granted' : 'denied')).toEqual({ microphone: 'granted', screen: 'denied' });
     expect(mediaAccessOf('darwin', () => 'not-determined')).toEqual({ microphone: 'not-determined', screen: 'not-determined' });
   });
 

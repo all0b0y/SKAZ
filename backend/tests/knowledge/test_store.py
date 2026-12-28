@@ -77,7 +77,39 @@ def test_an_ingest_v1_database_gains_the_job_error_code(tmp_path: Path) -> None:
         with db.read() as connection:
             row = connection.execute("SELECT job_id, error_code FROM ingest_jobs").fetchone()
         assert tuple(row) == ("job-1", None)
-        assert db.schema_versions()["ingest"] == ingest.VERSION == 2
+        assert db.schema_versions()["ingest"] == ingest.VERSION
+    finally:
+        db.close()
+
+
+def test_an_ingest_upgrade_cut_before_its_version_row_finishes_on_the_next_start(tmp_path: Path) -> None:
+    """0.4.0 review R2-02: the v3 ALTER committed, the start died before the version row; the next start
+    must not fail on \"duplicate column\" and must keep the jobs."""
+    import sqlite3
+
+    from skaz.knowledge.store.schema import ingest
+
+    path = tmp_path / "knowledge.sqlite3"
+    v2 = SimpleNamespace(NAME="ingest", VERSION=2, SQL=(
+        "CREATE TABLE IF NOT EXISTS ingest_jobs (job_id TEXT PRIMARY KEY REFERENCES jobs(id) "
+        "ON DELETE CASCADE, counters TEXT NOT NULL DEFAULT '{}', journal TEXT NOT NULL DEFAULT '[]', "
+        "error_code TEXT);"))
+    old = KnowledgeDatabase(path, modules=tuple(v2 if module is ingest else module for module in MODULES))
+    with old.write() as connection:
+        connection.execute("INSERT INTO jobs(id, kind, target_id, state, created_at, updated_at) "
+                           "VALUES ('job-1', 'ingest', 'mat-1', 'failed', 't', 't')")
+        connection.execute("INSERT INTO ingest_jobs(job_id) VALUES ('job-1')")
+    old.close()
+    raw = sqlite3.connect(path)
+    raw.execute("ALTER TABLE ingest_jobs ADD COLUMN scope TEXT NOT NULL DEFAULT 'full'")  # the cut start
+    raw.commit()
+    raw.close()
+    db = KnowledgeDatabase(path)
+    try:
+        with db.read() as connection:
+            row = connection.execute("SELECT job_id, scope FROM ingest_jobs").fetchone()
+        assert tuple(row) == ("job-1", "full")
+        assert db.schema_versions()["ingest"] == ingest.VERSION
     finally:
         db.close()
 
@@ -136,3 +168,34 @@ def test_core_v1_database_upgrades_to_quoted_citations_and_rescans_pages(tmp_pat
     assert "quote" in columns
     assert connection.execute("SELECT file_sha256 FROM pages").fetchone()[0] == ""  # re-read on next scan
     connection.close()
+
+
+def test_areas_v2_adds_own_topic_columns_and_material_topics_idempotently(tmp_path: Path) -> None:
+    """EX2 step 0: an areas v1 database gains the own-topic storage; re-running the step is safe."""
+    import sqlite3
+
+    from skaz.knowledge.store.schema import areas
+
+    path = tmp_path / "knowledge.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        "CREATE TABLE explore_areas (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES explore_areas(id),"
+        " taxonomy_id TEXT, level TEXT NOT NULL, original_name TEXT NOT NULL, name TEXT NOT NULL,"
+        " hidden INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0);"
+        "INSERT INTO explore_areas(id, level, original_name, name) VALUES ('domains-2','domain','S','S');"
+    )
+    step = areas.UPGRADES[2]
+    step(connection)
+    step(connection)
+    row = connection.execute("SELECT mapping_state, mapped_name FROM explore_areas").fetchone()
+    assert row == ("pending", None)
+    connection.execute(
+        "INSERT INTO explore_area_materials(material_id, area_id, origin, labelled_at)"
+        " VALUES ('m1','domains-2','agent','t')"
+    )
+    connection.close()
+    db = KnowledgeDatabase(path)
+    try:
+        assert db.schema_versions()["areas"] == areas.VERSION == 3
+    finally:
+        db.close()

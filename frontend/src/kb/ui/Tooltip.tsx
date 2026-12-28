@@ -1,9 +1,8 @@
-import {
-  cloneElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
-  type FocusEvent, type MouseEvent, type ReactElement,
-} from 'react';
+import { cloneElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { FocusEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
-import { boundaryFor, placePopup, type Placement } from './geometry';
+import { boundaryFor, placePopup } from './geometry';
+import type { Placement } from './geometry';
 import { useMotionLevel } from './motionLevel';
 
 /** WarmTooltip (stage 6, B5, the motion6 demo): the first tooltip of a row waits this long… */
@@ -27,7 +26,9 @@ function heat() {
 }
 function cool() {
   warmth.open = Math.max(0, warmth.open - 1);
-  if (warmth.open > 0 || !warmth.warm) return;
+  if (warmth.open > 0 || !warmth.warm) {
+    return;
+  }
   window.clearTimeout(warmth.cool);
   warmth.cool = window.setTimeout(() => { warmth.warm = false; warmth.cool = undefined; }, TOOLTIP_WARM_MS);
 }
@@ -69,7 +70,7 @@ export function Tooltip({ text, children, placement = 'bottom', describes = fals
   const id = useId();
   const level = useMotionLevel();
   const levelRef = useRef(level);
-  levelRef.current = level;
+  useLayoutEffect(() => { levelRef.current = level; }, [level]);
   const [entrance, setEntrance] = useState<Entrance | null>(null); // null = closed
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const anchorRef = useRef<HTMLElement | null>(null);
@@ -79,7 +80,7 @@ export function Tooltip({ text, children, placement = 'bottom', describes = fals
   const open = entrance !== null;
 
   const reveal = useCallback((how: Entrance) => {
-    if (!openRef.current) heat(); // shown again while open (hover, then focus): counted once
+    if (!openRef.current) { heat(); } // shown again while open (hover, then focus): counted once
     openRef.current = true;
     setEntrance(how);
   }, []);
@@ -87,13 +88,21 @@ export function Tooltip({ text, children, placement = 'bottom', describes = fals
     anchorRef.current = target;
     window.clearTimeout(timer.current);
     const cold = (): Entrance => (levelRef.current === 'full' ? 'rise' : levelRef.current === 'calm' ? 'fade' : 'none');
-    if (warmth.warm) reveal('none');
-    else if (immediate) reveal(cold());
-    else timer.current = window.setTimeout(() => reveal(cold()), TOOLTIP_WAIT_MS);
+    if (warmth.warm) {
+      reveal('none');
+    }
+    else if (immediate) {
+      reveal(cold());
+    }
+    else {
+      timer.current = window.setTimeout(() => reveal(cold()), TOOLTIP_WAIT_MS);
+    }
   }, [reveal]);
   const hide = useCallback(() => {
     window.clearTimeout(timer.current);
-    if (openRef.current) cool();
+    if (openRef.current) {
+      cool();
+    }
     openRef.current = false;
     setEntrance(null);
     setPos(null);
@@ -101,38 +110,32 @@ export function Tooltip({ text, children, placement = 'bottom', describes = fals
 
   useEffect(() => () => {
     window.clearTimeout(timer.current);
-    if (openRef.current) cool();
+    if (openRef.current) {
+      cool();
+    }
     openRef.current = false;
   }, []);
   useEffect(() => {
-    if (!open) return undefined;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') hide(); };
+    if (!open) {
+      return undefined;
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { hide(); } };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, hide]);
 
   useLayoutEffect(() => {
-    if (!open || !anchorRef.current || !tipRef.current) return;
+    if (!open || !anchorRef.current || !tipRef.current) {
+      return;
+    }
     const a = anchorRef.current.getBoundingClientRect();
     const t = tipRef.current.getBoundingClientRect();
     setPos(placePopup(a, { width: t.width, height: t.height }, placement, boundaryFor(anchorRef.current, { placement, scope: 'window' })));
   }, [open, placement, text]);
 
-  const child = children;
-  const props: TriggerProps = {
-    onMouseEnter: (event) => { child.props.onMouseEnter?.(event); show(event.currentTarget, false); },
-    onMouseLeave: (event) => { child.props.onMouseLeave?.(event); hide(); },
-    onFocus: (event) => {
-      child.props.onFocus?.(event);
-      if (event.currentTarget.matches(':focus-visible')) show(event.currentTarget, true);
-    },
-    onBlur: (event) => { child.props.onBlur?.(event); hide(); },
-  };
-  if (describes && open) props['aria-describedby'] = id;
-
   return (
     <>
-      {cloneElement(child, props)}
+      <TooltipTrigger child={children} describedBy={describes && open ? id : undefined} show={show} hide={hide} />
       {open && createPortal(
         <div
           ref={tipRef}
@@ -149,4 +152,24 @@ export function Tooltip({ text, children, placement = 'bottom', describes = fals
       )}
     </>
   );
+}
+
+function TooltipTrigger({ child, describedBy, show, hide }: {
+  child: ReactElement<TriggerProps>;
+  describedBy: string | undefined;
+  show: (target: HTMLElement, immediate: boolean) => void;
+  hide: () => void;
+}) {
+  return cloneElement(child, {
+    onMouseEnter: (event) => { child.props.onMouseEnter?.(event); show(event.currentTarget, false); },
+    onMouseLeave: (event) => { child.props.onMouseLeave?.(event); hide(); },
+    onFocus: (event) => {
+      child.props.onFocus?.(event);
+      if (event.currentTarget.matches(':focus-visible')) {
+        show(event.currentTarget, true);
+      }
+    },
+    onBlur: (event) => { child.props.onBlur?.(event); hide(); },
+    'aria-describedby': describedBy ?? child.props['aria-describedby'],
+  });
 }

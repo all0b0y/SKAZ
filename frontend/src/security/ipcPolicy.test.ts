@@ -2,11 +2,49 @@ import { describe, expect, it } from 'vitest';
 import { isAllowedExternalUrl, validateBridgeRequest } from '../../../electron/ipcPolicy';
 
 describe('Electron IPC policy', () => {
+  it('permits bounded redraw actions and requires the server to resolve all source data', () => {
+    const prefix = '/kb/materials/doc_1/figures/fig-2-3';
+    const path = prefix + '/regions/1/diagram';
+    const body = { choice: { engine: 'opencode', model: 'my-model', effort: null }, operation:'abc123-456789', orientation:'90xy', retry:false };
+    expect(validateBridgeRequest({ method:'POST', path, body })).toBeNull();
+    expect(validateBridgeRequest({ method:'POST', path, body:{...body, png:'data:bytes'} })).toMatch(/body/);
+    expect(validateBridgeRequest({ method:'POST', path, body:{...body, orientation:'45'} })).toMatch(/body/);
+    expect(validateBridgeRequest({ method:'POST', path, body:{...body, choice:{...body.choice, page_text:'other'}} })).toMatch(/body/);
+    expect(validateBridgeRequest({ method:'DELETE', path: prefix + '/requests/' + body.operation })).toBeNull();
+    expect(validateBridgeRequest({ method:'DELETE', path: prefix + '/diagrams/-1/' + 'a'.repeat(64) })).toBeNull();
+    expect(validateBridgeRequest({ method:'POST', path: prefix + '/regions/2/read' })).toBeNull();
+    expect(validateBridgeRequest({ method:'POST', path:'/kb/materials/doc_1/annotations/batch' })).toBeNull();
+    expect(validateBridgeRequest({ method:'GET', path:'/kb/settings/redraw' })).toBeNull();
+    expect(validateBridgeRequest({ method:'GET', path:'/kb/settings/redraw/models/opencode' })).toBeNull();
+    expect(validateBridgeRequest({ method:'GET', path:'/kb/settings/redraw/models/other' })).not.toBeNull();
+    expect(validateBridgeRequest({ method:'PUT', path:'/kb/settings/redraw/models/codex' })).not.toBeNull();
+    expect(validateBridgeRequest({ method:'PUT', path:'/kb/settings/redraw', body:body.choice })).toBeNull();
+  });
+
+  it('restricts account management to the six settings operations', () => {
+    for (const [method, path] of [
+      ['GET', '/kb/accounts'], ['POST', '/kb/accounts'], ['PATCH', '/kb/accounts/a-1'],
+      ['DELETE', '/kb/accounts/a-1'], ['POST', '/kb/accounts/a-1/check'],
+      ['PUT', '/kb/agents/hermes/accounts'], ['PUT', '/kb/agents/opencode/accounts'], ['PUT', '/kb/agents/codex/accounts'],
+    ] as const) { expect(validateBridgeRequest({ method, path })).toBeNull(); }
+    for (const [method, path] of [
+      ['GET', '/kb/accounts/a-1'], ['GET', '/kb/accounts/a-1/key'], ['POST', '/kb/accounts/a-1/check/other'],
+      ['PUT', '/kb/agents/other/accounts'], ['DELETE', '/kb/accounts'], ['PATCH', '/kb/accounts/..'],
+    ] as const) { expect(validateBridgeRequest({ method, path })).not.toBeNull(); }
+  });
+
+  it('allows refreshing a saved MCP catalog through the renderer', () => {
+    expect(validateBridgeRequest({ method: 'POST', path: '/kb/settings/tools/ext-1/refresh' })).toBeNull();
+    for (const path of ['/kb/settings/tools', '/kb/settings/tools/check', '/kb/settings/tools/ext-1/other']) {
+      expect(validateBridgeRequest({ method: 'POST', path })).toMatch(/not allowed/);
+    }
+  });
+
   it('allows the recording transport and settings, not neighbouring mutations', () => {
     for (const [method, path] of [
       ['GET', '/settings'], ['PUT', '/settings'], ['GET', '/sessions/a/live'], ['PATCH', '/sessions/a'],
       ['GET', '/kb/recordings/a/live'],
-    ] as const) expect(validateBridgeRequest({ method, path }), `${method} ${path}`).toBeNull();
+    ] as const) { expect(validateBridgeRequest({ method, path }), `${method} ${path}`).toBeNull(); }
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
       expect(validateBridgeRequest({ method, path: '/sessions/a/live' })).not.toBeNull();
       expect(validateBridgeRequest({ method, path: '/kb/recordings/a/live' })).not.toBeNull();
@@ -44,7 +82,7 @@ describe('Electron IPC policy', () => {
       ['POST', '/codex/connection/login'], ['POST', '/codex/connection/logout'],
       ['GET', '/codex/previews'], ['POST', '/codex/previews/p1/apply'],
       ['POST', '/codex/previews/p1/discard'], ['POST', '/codex/shell'], ['GET', '/codex/credentials'],
-    ] as const) expect(validateBridgeRequest({ method, path }), `${method} ${path}`).toMatch(/not allowed/);
+    ] as const) { expect(validateBridgeRequest({ method, path }), `${method} ${path}`).toMatch(/not allowed/); }
   });
 
   it('opens only http and https external links', () => {
@@ -58,7 +96,7 @@ describe('Electron IPC policy', () => {
 
   it('rejects traversal, absolute URLs and control characters', () => {
     for (const path of ['http://evil.test/settings', '/kb/materials/../settings',
-      '/kb/materials/%2e%2e/settings', '/kb/materials/a\\b', '/kb/materials/a\n']) {
+      '/kb/materials/%2e%2e/settings', String.raw`/kb/materials/a\b`, '/kb/materials/a\n']) {
       expect(validateBridgeRequest({ method: 'GET', path })).toMatch(/path/);
     }
   });
@@ -74,7 +112,8 @@ describe('Electron IPC policy', () => {
   it('bounds ordinary JSON and rejects non-serializable bodies', () => {
     expect(validateBridgeRequest({ method: 'PUT', path: '/settings',
       body: { model: 'x'.repeat(70_000) } })).toMatch(/body/);
-    const body: { self?: unknown } = {};
+    interface CyclicBody { self?: CyclicBody }
+    const body: CyclicBody = {};
     body.self = body;
     expect(validateBridgeRequest({ method: 'PUT', path: '/settings', body })).toMatch(/serializable/);
   });

@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .labels import score_confidence
-from .protocol import Answer, ChoiceAnswer, Question, ScoreAnswer, Undecided, YesNoAnswer
+from .protocol import Answer, ChoiceAnswer, ChoiceQuestion, Question, ScoreAnswer, Undecided, YesNoAnswer
 
 LOW_CONFIDENCE = "Not confident enough ({value:.0%} < {threshold:.0%}); the writing model decides."
 
@@ -46,7 +46,8 @@ def threshold_for(answer: Answer, thresholds: Thresholds) -> float:
 
 
 def apply_thresholds(question: Question, answer: Answer, thresholds: Thresholds) -> Answer:
-    del question  # thresholds depend on the primitive only, which the answer carries
+    if isinstance(question, ChoiceQuestion) and question.graded:
+        return answer
     value = top_probability(answer)
     if value is None:
         return answer

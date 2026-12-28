@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { KbFragment, KbRecordingLive } from '../../api/kb/types.gen';
 import { lastSeg, liveAfter } from './liveText';
 
-const answer = (after_seg: number, texts: string[], partial: string | null = 'still'): KbRecordingLive => ({
+const answer = (after_seg: number, texts: Array<string>, partial: string | null = 'still'): KbRecordingLive => ({
   material_id: 'm1', after_seg, stream: 'streaming',
   monologues: texts.map((text, i) => ({ speaker: '1', start_ms: i * 1000, end_ms: i * 1000 + 900, text })),
   partial: partial === null ? null : { speaker: '1', text: partial, translation: '' },
@@ -11,7 +11,11 @@ const answer = (after_seg: number, texts: string[], partial: string | null = 'st
 describe('Live text after the material (G1)', () => {
   it('the last fragment is the highest seg', () => {
     expect(lastSeg([])).toBe(0);
-    expect(lastSeg([{ seg: 1 }, { seg: 3 }, { seg: 2 }] as KbFragment[])).toBe(3);
+    const fragments: Array<KbFragment> = [1, 3, 2].map((seg) => ({
+      id: String(seg), seg, text: '', start_ms: null, end_ms: null, speaker: null,
+      page: null, index: seg - 1, role: 'paragraph', level: null, original_text: null, corrections: [],
+    }));
+    expect(lastSeg(fragments)).toBe(3);
   });
 
   it('fits a material at the same step as is: open monologue and grey words', () => {

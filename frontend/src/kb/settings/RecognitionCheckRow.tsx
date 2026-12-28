@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import type { KbRecognitionSettings } from '../../api/kb/types.gen';
-import type { EngineId } from '../api/names';
 import { errorText } from '../api/client';
 import { Icon } from '../ui';
 import { ENGINE_NAME, agentOf } from '../state/agents';
@@ -37,14 +36,14 @@ export function RecognitionCheckRow({ label }: { label: string }) {
     try {
       set(await client.call('PUT /kb/settings/recognition', { body: { engine: next.engine, model: next.model ?? null, effort: next.effort ?? null } }));
       setError(null);
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     }
   };
-  const chosen = value.engine !== 'same_as_wiki' && value.engine !== 'off' ? agentOf(agents, value.engine as EngineId) : undefined;
+  const chosen = value.engine !== 'same_as_wiki' && value.engine !== 'off' ? agentOf(agents, value.engine) : undefined;
   const model = chosen?.models.find((m) => m.id === value.model);
   const words = value.engine === 'same_as_wiki' ? ['Same as wiki model'] : value.engine === 'off' ? ['Off']
-    : [ENGINE_NAME[value.engine as EngineId].replace(' Agent', ''), model ? modelName(model) : value.model ?? 'agent’s own setting',
+    : [ENGINE_NAME[value.engine].replace(' Agent', ''), model ? modelName(model) : value.model ?? 'agent’s own setting',
       ...(model && value.effort ? [effortLabel(value.effort)] : [])];
   return (
     <span className="kb-recog">
@@ -52,7 +51,7 @@ export function RecognitionCheckRow({ label }: { label: string }) {
         choice={chosen ? { engine: chosen.id, model: value.model, effort: value.effort } : null}
         onChoose={(next) => {
           if (agentOf(agents, next.engine)?.state !== 'ready') {
-            setError(`${ENGINE_NAME[next.engine]} isn’t connected — set it up in Accounts & keys.`);
+            setError(`${ENGINE_NAME[next.engine]} isn’t connected — set it up in Agents & models.`);
             return;
           }
           void save({ engine: next.engine, model: next.model, effort: next.model ? next.effort : null });

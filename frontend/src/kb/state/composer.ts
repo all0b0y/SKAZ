@@ -1,6 +1,9 @@
-import { createStore, type StoreApi } from 'zustand/vanilla';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
 import type { KbQuote, KbRef } from '../../api/kb/types.gen';
 import type { Selection } from '../chat/select/model';
+import { createAttachmentDraftStore } from '../composer/attachmentDrafts041/draft';
+import type { AttachmentDraftStore } from '../composer/attachmentDrafts041/draft';
 
 /**
  * Hand-off into the message field from anywhere in the window: the selection toolbar ("Ask",
@@ -9,26 +12,22 @@ import type { Selection } from '../chat/select/model';
  * the user sees it in the field and sends it (⌘K asks in a new chat on its own, see CommandK).
  */
 export type ComposerItem =
-  | { kind: 'quote'; quote: KbQuote }
+  | { kind: 'quote'; quote: KbQuote; pin?: { source: HTMLButtonElement | null } }
   | { kind: 'mention'; ref: KbRef }
   | { kind: 'text'; text: string }
   /** P3-c: «Ask the agent» on a test question — the «📍 question N» chip of the P2 selection. */
   | { kind: 'selection'; selection: Selection };
 
 export interface ComposerBusState {
-  queue: ComposerItem[];
+  queue: Array<ComposerItem>;
   /** Bumped when the composer should take focus. */
   focusTick: number;
-  push: (items: ComposerItem[], options?: { focus?: boolean }) => void;
-  take: () => ComposerItem[];
+  push: (items: Array<ComposerItem>, options?: { focus?: boolean }) => void;
+  take: () => Array<ComposerItem>;
   /** Unsent drafts by chat (`new` = New chat): a draft is never lost or mixed into another question. */
-  drafts: Map<string, ComposerDraft>;
-}
-
-/** What a chat's field held when the user left it: its nodes and attachments, given back on return. */
-export interface ComposerDraft {
-  nodes: Node[];
-  attachments: readonly object[];
+  drafts: Map<string, Array<Node>>;
+  planDrafts: Map<string, import('../composer/planDraft').PlanDraft>;
+  attachmentDrafts: AttachmentDraftStore;
 }
 
 export type ComposerBus = StoreApi<ComposerBusState>;
@@ -38,6 +37,8 @@ export function createComposerBus(): ComposerBus {
     queue: [],
     focusTick: 0,
     drafts: new Map(),
+    planDrafts: new Map(),
+    attachmentDrafts: createAttachmentDraftStore(),
     push: (items, options = {}) => set((s) => ({
       queue: [...s.queue, ...items],
       focusTick: options.focus === false ? s.focusTick : s.focusTick + 1,

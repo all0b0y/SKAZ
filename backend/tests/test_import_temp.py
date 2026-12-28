@@ -32,3 +32,19 @@ def test_symlink_cannot_turn_cleanup_into_original_deletion(tmp_path: Path) -> N
 def test_source_path_is_not_a_job_identifier(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         ImportTemp(tmp_path).directory("../original")
+
+
+def test_discard_pcm_leaves_reusable_audio_and_other_sessions(tmp_path: Path) -> None:
+    temp = ImportTemp(tmp_path / "work")
+    session = "a" * 32
+    directory = temp.directory(session)
+    other = temp.directory("b" * 32) / "audio.s16le"
+    other.write_bytes(b"active")
+    (directory / "audio.s16le").write_bytes(b"partial")
+    ready = directory / "ready.m4a"
+    ready.write_bytes(b"prepared")
+    temp.discard_pcm(session)
+    temp.discard_pcm(session)
+    assert not (directory / "audio.s16le").exists()
+    assert ready.read_bytes() == b"prepared"
+    assert other.read_bytes() == b"active"

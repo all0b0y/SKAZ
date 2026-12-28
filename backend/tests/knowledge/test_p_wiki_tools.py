@@ -285,3 +285,70 @@ async def test_over_mcp_a_waiting_call_streams_keepalives_until_the_user_decides
     # A read tool (and a client that accepts only JSON) still gets plain JSON.
     plain = await runtime.kb_tools.call("skaz_list_folders", {}, None)
     assert not plain.is_error
+
+
+async def _approved(runtime: Any, name: str, **arguments: Any) -> str:
+    task = _call(runtime, "skaz_wiki_" + name, arguments)
+    pending = await _pending(runtime)
+    await runtime.kb_permissions.decide(pending.id, "allow")
+    return str(_result(await task)["page_id"])
+
+
+async def _concept(runtime: Any, title: str, text: str) -> str:
+    return await _approved(runtime, "create_page", title=title, kind="concept", blocks=[{"text": text}])
+
+
+@pytest.mark.parametrize("line", [
+    "- First", "  2) Second", "### Heading", "| A | B |", "A | B\n---|---", "```py", "~~~",
+])
+async def test_one_paragraph_before_wiki_consent(world: Any, line: str) -> None:
+    runtime, _, _ = world
+    task = _call(runtime, "skaz_wiki_create_page", {
+        "title": "Draft", "kind": "concept", "blocks": [{"text": "First."}, {"text": "Next.\n" + line}],
+    })
+    await _until(lambda: task.done() or runtime.kb_permissions.store.pending_permissions())
+    if not task.done():
+        await runtime.kb_permissions.decide((await _pending(runtime)).id, "deny")
+    result = await task
+    assert result.is_error and result.text == (
+        "Block 2: one paragraph per block. Send each list item as its own block."
+    )
+
+
+async def test_wiki_links_appear_in_graph_and_backlinks_and_survive_rename(
+    world: Any, kb_client: Any,
+) -> None:
+    runtime, _, _ = world
+    first = await _concept(runtime, "Цикл Карно", "Две изотермы.")
+    second = await _concept(runtime, "Цикл Отто", "См. [[Цикл Карно]] и [[Цикл Карно|этот цикл]].")
+    for title in ("Цикл Карно", "Обратимый цикл"):
+        if title == "Обратимый цикл":
+            await _approved(runtime, "rename_page", page_id=first, title=title)
+        graph = (await kb_client.get("/kb/graph")).json()
+        assert (second, first) in {(e["source"], e["target"]) for e in graph["edges"]}
+        target = (await kb_client.get(f"/kb/wiki/pages/{first}")).json()
+        assert second in {item["id"] for item in target["mentioned_in"]}
+        source = (await kb_client.get(f"/kb/wiki/pages/{second}")).json()
+        assert "этот цикл" in source["blocks"][0]["text"]
+        assert source["blocks"][0]["links"][0]["page"]["title"] == title
+
+
+async def test_wiki_missing_targets_keep_their_words(world: Any) -> None:
+    runtime, _, _ = world
+    page = await _concept(runtime, "Draft", "См. [[Неизвестно]] и [[Нет страницы|это пояснение]].")
+    assert parse_page(_page_text(runtime, page)).blocks()[0].body == "См. Неизвестно и это пояснение."
+
+
+async def test_wiki_paths_cannot_manufacture_a_citation_or_navigation_link(world: Any) -> None:
+    runtime, _, _ = world
+    text = "See [[Materials/Foo/Bar#^seg-1|source]], [[Wiki/index|index]] and [[Wiki/log.md|log]]."
+    page = await _concept(runtime, "Draft", text)
+    block = parse_page(_page_text(runtime, page)).blocks()[0]
+    assert block.body == "See source, index and log."
+    assert not block.cites
+
+
+async def test_wiki_nested_brackets_do_not_leave_raw_links(world: Any) -> None:
+    runtime, _, _ = world
+    page = await _concept(runtime, "Draft", "See [[[[Materials/Folder/Title#^seg-1|source]]]].")
+    assert "[[" not in parse_page(_page_text(runtime, page)).blocks()[0].body

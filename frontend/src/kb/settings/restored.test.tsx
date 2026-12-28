@@ -9,7 +9,7 @@ import { chatWorld } from '../test/fixtures';
 const openSettings = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  return screen.findByRole('dialog', { name: 'Settings' });
+  return screen.findByRole('region', { name: 'Settings' });
 };
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
 
@@ -69,19 +69,20 @@ describe('Settings → Privacy → Activity log', () => {
   });
 });
 
+const signOut = async (user: ReturnType<typeof userEvent.setup>, codex: HTMLElement) => {
+  await user.click(await within(codex).findByRole('button', { name: 'More for Codex' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Sign out…' }));
+  await user.click(within(await screen.findByRole('dialog', { name: 'Sign out of Codex?' })).getByRole('button', { name: 'Sign out' }));
+};
+
 describe('Settings → Accounts & keys → Codex: sign out (SKAZ’s own Codex sign-in)', () => {
   // Accounts & keys v3: Sign out… lives in ⋯ next to Check and asks first (accountsAgents.test.tsx).
-  const signOut = async (user: ReturnType<typeof userEvent.setup>, codex: HTMLElement) => {
-    await user.click(await within(codex).findByRole('button', { name: 'More for Codex' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Sign out…' }));
-    await user.click(within(await screen.findByRole('dialog', { name: 'Sign out of Codex?' })).getByRole('button', { name: 'Sign out' }));
-  };
 
   it('a signed-in Codex offers Sign out in ⋯; it signs out through /kb/agents/codex/logout and says what it removed', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const codex = row(dialog, 'Codex');
     expect(await within(codex).findByText(/Connected/)).toBeInTheDocument();
     await signOut(user, codex);
@@ -98,7 +99,7 @@ describe('Settings → Accounts & keys → Codex: sign out (SKAZ’s own Codex s
     world.failures['POST /kb/agents/codex/logout'] = { status: 409, detail: 'SKAZ couldn’t sign out of Codex: Check the Codex connection first' };
     renderKb({ world });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const codex = row(dialog, 'Codex');
     await signOut(user, codex);
     expect(await within(codex).findByRole('alert')).toHaveTextContent('Check the Codex connection first');
@@ -106,12 +107,13 @@ describe('Settings → Accounts & keys → Codex: sign out (SKAZ’s own Codex s
   });
 });
 
+const readyWorld = () => {
+  const world = chatWorld();
+  world.speech.local_model = { model: 'small', state: 'ready', progress: null, reason: null, size_bytes: 484_000_000 };
+  return world;
+};
+
 describe('Settings → Recording & speech → the speech model on this computer: delete', () => {
-  const readyWorld = () => {
-    const world = chatWorld();
-    world.speech.local_model = { model: 'small', state: 'ready', progress: null, reason: null, size_bytes: 484_000_000 };
-    return world;
-  };
 
   it('asks first with the size, then deletes only after confirming; the row says what was freed', async () => {
     const user = userEvent.setup();

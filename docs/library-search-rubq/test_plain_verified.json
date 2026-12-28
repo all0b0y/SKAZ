@@ -1,0 +1,36 @@
+{
+  "n": 100,
+  "unique_questions": 100,
+  "mode_counts": {
+    "grep": {
+      "replayed_calls": 185,
+      "started_skaz_grep": 100,
+      "hit_1": 67,
+      "hit_3": 79,
+      "hit_5": 82,
+      "correct": 70,
+      "shown_but_not_selected": 12,
+      "not_shown": 18,
+      "full_budget": 7,
+      "used_grep": 100,
+      "used_neighbors": 0,
+      "first_hit_skaz_grep": 82,
+      "first_empty": 6,
+      "found_after_empty": 4,
+      "correct_after_empty": 3
+    }
+  },
+  "direct_hits_same_questions": {
+    "1": 3,
+    "3": 4,
+    "8": 4
+  },
+  "median_tool_ms": {
+    "skaz_grep": 51.37,
+    "skaz_read": 0.01
+  },
+  "correct_in_any": 70,
+  "correct_in_all": 70,
+  "shown_in_any": 82,
+  "paired_hit_5_search_vs_grep": null
+}

@@ -13,8 +13,8 @@ describe('call chip sweep', () => {
   it('draws one dot per point, the band moving 1.4× the progress strip; no context = no work', () => {
     const pts = callSweepPoints(200, 26);
     expect(pts.length).toBeGreaterThan(80);
-    const fills: string[] = [];
-    const ctx = { set fillStyle(v: string) { fills.push(v); }, beginPath() {}, arc() {}, fill() {} } as unknown as CanvasRenderingContext2D;
+    const fills: Array<string> = [];
+    const ctx = { set fillStyle(v: string) { fills.push(v); }, beginPath() {}, arc() {}, fill() {} };
     drawCallSweep(ctx, pts, 200, 1, { ink: [0, 0, 0], accent: [255, 0, 0] });
     expect(fills).toHaveLength(pts.length);
     expect(stripBandX(1 * CALL_SWEEP_SPEED, 200)).not.toBe(stripBandX(1, 200));

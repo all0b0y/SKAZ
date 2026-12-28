@@ -5,10 +5,12 @@ Response models have no defaults unless the contract marks the field optional
 """
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator
 
+from ..agents.context_parts import ContextKind
+from ..chats.export import ExportFormat
 from ..chats.model import ToolStatus
 from ..store.database import MAX_DB_INT
 from .schemas import KbCitation, KbPageRef
@@ -16,7 +18,7 @@ from .schemas_agents import KbEngineId
 from .schemas_blocks import KbAnswerBlockPart
 from .schemas_search import KbChatSearchRulesUpdate
 from .schemas_study import KbStudyPart
-from .schemas_web import KbWebSearchPart
+from .schemas_web import KbWebCitePart, KbWebSearchPart
 from .schemas_wiki_fix import KbWikiFixPart
 
 KbChatState = Literal["idle", "answering"]
@@ -24,8 +26,9 @@ KbChatFilter = Literal["all", "pinned", "recording"]
 KbMessageRole = Literal["user", "assistant", "system"]
 KbMessageState = Literal["streaming", "done", "interrupted", "failed", "cancelled"]
 KbFailureKind = Literal["limit", "auth", "incompatible", "network", "cancelled", "other"]
+KbFailureCode = Literal["HERMES_FALLBACK_POLICY_UNAVAILABLE"]
 KbChatEventType = Literal["message", "delta", "part", "state", "title", "part_update", "removed"]
-KbPermissionKind = Literal["create", "edit", "rename", "delete"]
+KbPermissionKind = Literal["create", "edit", "rename", "delete", "mcp_call", "mcp_connect", "skill_install"]
 KbPermissionStatus = Literal["pending", "allowed", "denied", "cancelled", "undone"]
 KbQuestionStatus = Literal["pending", "answered", "superseded", "cancelled"]
 
@@ -35,6 +38,15 @@ MAX_ITEMS = 50
 
 class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class KbChatContextPart(BaseModel):
+    kind: ContextKind
+    characters: int = Field(ge=0)
+
+
+class KbChatContextParts(BaseModel):
+    parts: list[KbChatContextPart]
 
 
 class KbRef(BaseModel):
@@ -65,6 +77,15 @@ class KbSelectedItem(BaseModel):
     id: str = Field(min_length=1, max_length=200)
     #: A short label the user saw (the chip shows it).
     label: str = Field(max_length=300)
+
+
+class KbTextSelection(_Request):
+    """Words selected in one prior answer. Only the server resolves their citations."""
+
+    kind: Literal["text"]
+    message_id: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=8_000, pattern=r"\S")
+    intent: Literal["explain", "wrong"]
 
 
 class KbSelection(BaseModel):
@@ -98,6 +119,13 @@ class KbTextPart(BaseModel):
     type: Literal["text"]
     #: Markdown; render it with the safe renderer (never as HTML).
     text: str
+
+
+class KbTextOnlyPart(BaseModel):
+    """V4 disclosure marker when the user explicitly sent with text only."""
+
+    type: Literal["text_only"]
+    label: str = "Text only · Image not analysed"
 
 
 class KbCitePart(BaseModel):
@@ -145,6 +173,8 @@ class KbToolPart(BaseModel):
     status: ToolStatus = "unknown"
     started_at: str | None = None
     duration_ms: int | None = Field(default=None, ge=0)
+    found_materials: int | None = Field(default=None, ge=0)
+    read_materials: int | None = Field(default=None, ge=0)
 
 
 class KbPermissionSummary(BaseModel):
@@ -163,6 +193,8 @@ class KbPermissionChange(BaseModel):
     #: Readable block text (citation links left out); ``null`` for an added / removed side.
     before: str | None
     after: str | None
+    citations_before: int = Field(default=0, ge=0)
+    citations_after: int = Field(default=0, ge=0)
     #: from_source / connection / explanation / user_note (the wiki label of the block).
     block_kind: str | None
 
@@ -173,6 +205,8 @@ class KbPermissionPart(BaseModel):
     type: Literal["permission"]
     id: str
     kind: KbPermissionKind
+    recipient: str | None = None
+    arguments: dict[str, Any] | None = None
     engine: KbEngineId
     #: ``null`` for a page that is still to be created.
     page_id: str | None
@@ -230,7 +264,16 @@ class KbMemoryPart(BaseModel):
     undone: bool
 
 
-class KbMessagePart(RootModel[Annotated[KbKnowledgePart | KbTextPart | KbCitePart | KbPagePart
+class KbFilePart(BaseModel):
+    type: Literal["file"]
+    id: str
+    name: str
+    mime_type: str
+    size: int
+
+
+class KbMessagePart(RootModel[Annotated[
+    KbFilePart | KbKnowledgePart | KbTextPart | KbTextOnlyPart | KbCitePart | KbWebCitePart | KbPagePart
                                         | KbConnectionPart | KbToolPart
                                         | KbPermissionPart | KbQuestionPart | KbStudyPart
                                         | KbWebSearchPart | KbMemoryPart
@@ -248,6 +291,8 @@ class KbFailure(BaseModel):
     message: str
     #: When a limit resets (ISO-8601 UTC), if the agent said so.
     retry_at: str | None
+    #: Stable reason when a client must distinguish a recovery action.
+    code: KbFailureCode | None
 
 
 class KbMessageInput(BaseModel):
@@ -257,7 +302,8 @@ class KbMessageInput(BaseModel):
     #: Material ids attached with "+" (created by /kb/materials/* or /kb/imports first).
     attachments: list[str]
     #: P2: the items picked in an earlier answer this question is about (the chip «📍 …»).
-    selection: KbSelection | None = None
+    selection: KbSelection | KbTextSelection | None = None
+    text_only: bool = False
 
 
 class KbMessage(BaseModel):
@@ -270,6 +316,8 @@ class KbMessage(BaseModel):
     engine: KbEngineId | None
     model: str | None
     state: KbMessageState
+    #: Sent for every message; the default accepts older responses without a measurement.
+    work_duration_ms: int | None = Field(default=None, ge=0)
     parts: list[KbMessagePart]
     failure: KbFailure | None
     #: Wiki page this answer was saved to ("Save to wiki").
@@ -278,7 +326,17 @@ class KbMessage(BaseModel):
     input: KbMessageInput | None
 
 
+class KbDiscussFinding(BaseModel):
+    """FX-3: the Explore finding a Discuss chat is about (bound to its material when added, else its card)."""
+
+    finding_id: str
+    title: str
+    material_id: str | None = None
+    importing: bool = False
+
+
 class KbChatSummary(BaseModel):
+    archived: bool = False
     id: str
     title: str
     pinned: bool
@@ -297,9 +355,24 @@ class KbChatSummary(BaseModel):
     #: An agent's permission request or question in this chat waits for the user ("Waiting for you").
     #: Always sent; the default only keeps 0.3.0 clients and fixtures that don't know it valid.
     waiting_for_user: bool = False
+    #: 0.4.0 B3: this chat is a research task's own chat (its id); ``null`` for every other chat.
+    research_task_id: str | None = None
+    #: FX-3: set when this chat was opened by Explore's «Discuss» on a finding.
+    discuss_finding: KbDiscussFinding | None = None
+
+
+class KbArchivedChats(BaseModel):
+    chats: list[KbChatSummary]
+
+
+class KbBranchParent(BaseModel):
+    id: str
+    title: str
+    seq: int
 
 
 class KbChat(KbChatSummary):
+    branch_of: KbBranchParent | None = None
     messages: list[KbMessage]
     #: Pass as ``after`` to ``GET /kb/chats/{id}/events``.
     cursor: int
@@ -346,17 +419,29 @@ class KbOpenContext(_Request):
     open_material_id: str | None = Field(default=None, max_length=200)
     #: The deck or test block open now ("Agent sees", W2): the agent is told its card or question.
     open_study_id: str | None = Field(default=None, max_length=200)
+    #: The paper open beside a conversation of Explore, by its work id. Ordinary chats ignore it.
+    open_paper_id: str | None = Field(default=None, max_length=200)
+
+
+class KbSendTarget(_Request):
+    engine: KbEngineId
+    model: str | None = Field(default=None, max_length=200)
+    effort: str | None = Field(default=None, max_length=50)
 
 
 class KbSend(_Request):
-    text: str = Field(min_length=1, max_length=MAX_TEXT)
+    """Send a message with non-whitespace text or saved attachments. An attachment caption may be blank."""
+
+    text: str = Field(max_length=MAX_TEXT)
     mentions: list[KbRef] = Field(default_factory=list, max_length=MAX_ITEMS)
     quotes: list[KbQuote] = Field(default_factory=list, max_length=MAX_ITEMS)
     attachments: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list,
                                                                                   max_length=MAX_ITEMS)
     context: KbOpenContext = Field(default_factory=KbOpenContext)
     #: P2: the items picked in an earlier answer of this chat that the question is about.
-    selection: KbSelection | None = None
+    selection: KbSelection | KbTextSelection | None = None
+    text_only: bool = False
+    expected_target: KbSendTarget | None = None
 
 
 class KbMessageEdit(_Request):
@@ -367,6 +452,49 @@ class KbMessageEdit(_Request):
     quotes: list[KbQuote] = Field(default_factory=list, max_length=MAX_ITEMS)
     attachments: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list,
                                                                                   max_length=MAX_ITEMS)
+    text_only: bool = False
+
+
+class KbVisualPreflightRequest(_Request):
+    chat_id: str | None = Field(default=None, max_length=200)
+    engine: KbEngineId | None = None
+    model: str | None = Field(default=None, max_length=200)
+    text: str = Field(default="", max_length=MAX_TEXT)
+    mentions: list[KbRef] = Field(default_factory=list, max_length=MAX_ITEMS)
+    quotes: list[KbQuote] = Field(default_factory=list, max_length=MAX_ITEMS)
+    attachments: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list,
+                                                                                  max_length=MAX_ITEMS)
+    context: KbOpenContext = Field(default_factory=KbOpenContext)
+
+
+class KbCompatibleModel(BaseModel):
+    engine: KbEngineId
+    model_id: str
+    label: str
+    provider: str
+
+
+class KbVisualLocator(BaseModel):
+    material_id: str
+    source_kind: str
+    page: int | None
+    timestamp_ms: int | None
+    label: str
+
+
+class KbVisualPreflightResponse(BaseModel):
+    requires_visual: bool
+    supported: bool
+    engine: KbEngineId
+    model_id: str | None
+    state: Literal["supported", "unsupported", "unverified"]
+    reason_code: str | None
+    title: str | None
+    detail: str | None
+    text_only_available: bool
+    draft_preserved: bool
+    locator: KbVisualLocator | None
+    compatible_models: list[KbCompatibleModel]
 
 
 class KbSendResult(BaseModel):
@@ -409,7 +537,8 @@ class KbSavedAnalysis(KbPageRef):
 
 class KbChatExport(BaseModel):
     file_name: str
-    markdown: str
+    format: ExportFormat
+    content: str
 
 
 class KbMentions(BaseModel):

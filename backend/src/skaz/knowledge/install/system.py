@@ -13,11 +13,14 @@ import os
 import re
 import shutil
 import signal
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from ...gateways.codex_locate import search_path
+from ...gateways.desktop_cli import desktop_binary
+from ..agents.runtime_mode import bb_desktop_mode
 from ..processes import CHILDREN
 
 Version = tuple[int, int, int]
@@ -46,6 +49,18 @@ class Located:
 LocateFn = Callable[[str], Located | None]
 
 
+def profile_locator(data: Path, fallback: LocateFn) -> LocateFn:
+    """Only standalone launches use PATH to choose an agent, never the desktop backend."""
+    if not bb_desktop_mode():
+        return fallback
+
+    def approved(name: str) -> Located | None:
+        executable = desktop_binary(data, name)
+        return locate(str(executable)) if executable is not None else None
+
+    return approved
+
+
 def locate(name: str, env: Mapping[str, str] | None = None, home: Path | None = None) -> Located | None:
     path = search_path(dict(env) if env is not None else None, home)
     found = shutil.which(name, path=path)
@@ -57,7 +72,8 @@ def locate(name: str, env: Mapping[str, str] | None = None, home: Path | None = 
     node = shutil.which("node", path=os.pathsep.join([real_parent, str(binary.parent), path]))
     if node is not None and str(Path(node).parent) not in parts:
         parts.append(str(Path(node).parent))
-    parts += ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    if sys.platform != "win32":
+        parts += ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     return Located(binary, os.pathsep.join(dict.fromkeys(parts)))
 
 
@@ -100,19 +116,29 @@ async def run_capture(argv: Sequence[str], *, env: Mapping[str, str], cwd: Path 
     return Captured(process.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace"))
 
 
-def kill_group(pid: int, sig: int = signal.SIGKILL) -> None:
+def kill_group(pid: int, sig: int | None = None) -> None:
     """Signal the child's whole process group (installers spawn curl/bash/npm children)."""
-    try:
-        os.killpg(pid, sig)
-    except (ProcessLookupError, PermissionError):
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.kill(pid, sig)
+    chosen = getattr(signal, "SIGKILL", signal.SIGTERM) if sig is None else sig
+    if hasattr(os, "killpg"):
+        try:
+            os.killpg(pid, chosen)
+            return
+        except (ProcessLookupError, PermissionError):
+            pass
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.kill(pid, chosen)
 
 
 def base_env(path: str, home: Path | None = None) -> dict[str, str]:
     """The minimal environment for an agent CLI: never SKAZ's own secrets or tokens."""
     env = {"PATH": path, "HOME": str(home or Path.home()), "LANG": "en_US.UTF-8"}
-    for name in ("USER", "LOGNAME", "SHELL", "TMPDIR", "__CF_USER_TEXT_ENCODING"):
+    keep = ("USER", "LOGNAME", "SHELL", "TMPDIR", "__CF_USER_TEXT_ENCODING")
+    if sys.platform == "win32":
+        keep += (
+            "SystemRoot", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+            "TEMP", "TMP", "COMSPEC", "PATHEXT", "ProgramFiles", "ProgramFiles(x86)",
+        )
+    for name in keep:
         value = os.environ.get(name)
         if value:
             env[name] = value

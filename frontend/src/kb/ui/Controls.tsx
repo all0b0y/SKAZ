@@ -1,4 +1,5 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
 import { springEasing } from './ActiveTab';
 import { useMotionLevel } from './motionLevel';
 
@@ -25,15 +26,22 @@ export interface SwitchProps {
  * At motion «full» the knob stretches while it travels (14 → 20 → 14 px, anchored on the near edge,
  * 0.3 s); at «calm» it is the plain CSS slide, at «off» the colour changes at once.
  */
+export const PaperControls = createContext(false);
+
 export function Switch({ checked, onChange, label, disabled = false, describedBy }: SwitchProps) {
+  const paper=useContext(PaperControls);
   const level = useMotionLevel();
   const knob = useRef<HTMLSpanElement | null>(null);
   const was = useRef(checked);
   useLayoutEffect(() => {
-    if (was.current === checked) return;
+    if (was.current === checked) {
+      return;
+    }
     was.current = checked;
     const el = knob.current;
-    if (level !== 'full' || !el || typeof el.animate !== 'function') return;
+    if (level !== 'full' || !el || typeof el.animate !== 'function') {
+      return;
+    }
     const from = checked ? 0 : TRAVEL;
     const to = checked ? TRAVEL : 0;
     el.getAnimations?.().forEach((a) => a.cancel());
@@ -51,10 +59,10 @@ export function Switch({ checked, onChange, label, disabled = false, describedBy
       aria-label={label}
       aria-describedby={describedBy}
       disabled={disabled}
-      className={`kb-switch${checked ? ' is-on' : ''}`}
+      className={paper?'switch':`kb-switch${checked ? ' is-on' : ''}`}
       onClick={() => onChange(!checked)}
     >
-      <span ref={knob} className="kb-switch__knob" aria-hidden="true" />
+      {!paper&&<span ref={knob} className="kb-switch__knob" aria-hidden="true" />}
     </button>
   );
 }
@@ -78,6 +86,7 @@ export interface SegmentedProps<T extends string> {
 
 /** One-of-N choice (radiogroup). Arrow keys move and select, like native radios. */
 export function Segmented<T extends string>({ value, options, onChange, label, disabled = false, size = 'md' }: SegmentedProps<T>) {
+  const paper=useContext(PaperControls);
   const level = useMotionLevel();
   const group = useId();
   const buttons = useRef(new Map<T, HTMLButtonElement>());
@@ -85,29 +94,40 @@ export function Segmented<T extends string>({ value, options, onChange, label, d
   const was = useRef(value);
   useLayoutEffect(() => {
     const prev = was.current;
-    if (prev === value) return;
+    if (prev === value) {
+      return;
+    }
     was.current = value;
     const el = ind.current;
     const fromBtn = buttons.current.get(prev);
     const toBtn = buttons.current.get(value);
-    if (level !== 'full' || !el || !fromBtn || !toBtn || typeof el.animate !== 'function') return;
+    if (level !== 'full' || !el || !fromBtn || !toBtn || typeof el.animate !== 'function') {
+      return;
+    }
     const fromW = fromBtn.offsetWidth;
     const toW = toBtn.offsetWidth;
-    if (!fromW || !toW) return;
+    if (!fromW || !toW) {
+      return;
+    }
     const dx = fromBtn.offsetLeft - toBtn.offsetLeft;
     const dy = fromBtn.offsetTop - toBtn.offsetTop;
     el.getAnimations?.().forEach((a) => a.cancel());
     el.animate([
-      { transform: `translate(${dx}px, ${dy}px)`, width: `${fromW}px` },
-      { transform: 'translate(0px, 0px)', width: `${toW}px` },
+      { transform: `translate(${dx}px, ${dy}px) scale(${fromW / toW}, 1)`, transformOrigin: 'left center' },
+      { transform: `translate(${dx * 0.35}px, ${dy * 0.35}px) scale(1.06, .93)`, transformOrigin: 'left center', offset: 0.55 },
+      { transform: 'translate(0px, 0px) scale(1, 1)', transformOrigin: 'left center' },
     ], { duration: SEG_SPRING.duration, easing: SEG_SPRING.easing });
   }, [value, level]);
   const enabled = options.filter((o) => !o.disabled && !disabled);
   const move = (dir: 1 | -1, from: T) => {
-    if (enabled.length === 0) return;
+    if (enabled.length === 0) {
+      return;
+    }
     const i = enabled.findIndex((o) => o.value === from);
     const next = enabled[(i + dir + enabled.length) % enabled.length];
-    if (!next) return;
+    if (!next) {
+      return;
+    }
     onChange(next.value);
     // Focus moves now, with the choice, like native radios: the button already exists (only its
     // tabIndex changes on re-render), so a later frame would only let the next key start from the
@@ -115,29 +135,29 @@ export function Segmented<T extends string>({ value, options, onChange, label, d
     buttons.current.get(next.value)?.focus();
   };
   return (
-    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={`kb-seg kb-seg--${size}`}>
+    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={paper ? label==='Base'?'set-sw':label==='Accent'?'set-sw set-sw--ac':'seg set-seg' : `kb-seg kb-seg--${size}`}>
       {options.map((o) => {
         const selected = o.value === value;
         return (
           <button
             key={o.value}
             id={`${group}-${o.value}`}
-            ref={(el) => { if (el) buttons.current.set(o.value, el); else buttons.current.delete(o.value); }}
+            ref={(el) => { if (el) { buttons.current.set(o.value, el); } else { buttons.current.delete(o.value); } }}
             type="button"
             role="radio"
             aria-checked={selected}
             aria-label={o.name}
-            tabIndex={selected ? 0 : -1}
+            tabIndex={(enabled.some((option) => option.value === value) ? selected : o.value === enabled[0]?.value) ? 0 : -1}
             disabled={disabled || o.disabled}
-            className={`kb-seg__opt${selected ? ' is-on' : ''}`}
+            className={paper?undefined:`kb-seg__opt${selected ? ' is-on' : ''}`}
             onClick={() => onChange(o.value)}
             onKeyDown={(event) => {
               if (event.key === 'ArrowRight' || event.key === 'ArrowDown') { event.preventDefault(); move(1, o.value); }
               if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') { event.preventDefault(); move(-1, o.value); }
             }}
           >
-            {selected && <span ref={ind} className="kb-seg__ind" aria-hidden="true" />}
-            <span className="kb-seg__text">{o.label}</span>
+            {!paper&&selected && <span ref={ind} className="kb-seg__ind" aria-hidden="true" />}
+            {paper?o.label:<span className="kb-seg__text">{o.label}</span>}
           </button>
         );
       })}

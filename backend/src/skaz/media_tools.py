@@ -8,7 +8,7 @@ sign-in, 18+, live, unavailable); raw tool output never leaves this module.
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import errno
 import json
 import math
 import os
@@ -121,15 +121,41 @@ async def run_tool(argv: list[str], *, timeout: float = 120, max_output: int = 2
     except TimeoutError as error:
         raise MediaError("Media processing timed out. Try again or choose a local file.") from error
     finally:
-        if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            await process.wait()
-        if process.stdin is not None:
-            process.stdin.close()
-        for task in readers:
-            task.cancel()
-        await asyncio.gather(*readers, return_exceptions=True)
+        try:
+            if process.returncode is None:
+                await _terminate_group(process)
+        finally:
+            if process.stdin is not None:
+                process.stdin.close()
+            for task in readers:
+                task.cancel()
+            await asyncio.gather(*readers, return_exceptions=True)
+
+
+async def _terminate_group(process: asyncio.subprocess.Process) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError as denial:
+        # Darwin can return EPERM for a group whose last member is a zombie.
+        # Preserve the denial unless our child exits and the entire group is gone.
+        if sys.platform != "darwin" or denial.errno != errno.EPERM:
+            raise
+        try:
+            # Bound the recheck if the refusal was for a process that is still running.
+            await asyncio.wait_for(process.wait(), timeout=0.25)
+        except TimeoutError:
+            pass
+        else:
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                return
+            except PermissionError:
+                pass
+        raise
+    await process.wait()
 
 
 def _duration(value: Any) -> int:
@@ -217,6 +243,24 @@ async def video_info(url: str, *, timeout: float = 120) -> dict[str, Any]:
     return info
 
 
+def _chapters(info: dict[str, Any]) -> dict[str, Any]:
+    """Keep only the time and title from ffprobe or yt-dlp, never stream addresses."""
+    raw = info.get("chapters")
+    entries = []
+    for chapter in raw[:1000] if isinstance(raw, list) else []:
+        if not isinstance(chapter, dict):
+            continue
+        tags = chapter.get("tags")
+        title = chapter.get("title") or (tags.get("title") if isinstance(tags, dict) else None)
+        try:
+            start = float(chapter["start_time"])
+        except (TypeError, ValueError, OverflowError, KeyError):
+            continue
+        if isinstance(title, str) and title.strip() and 0 <= start <= MAX_DURATION_MS / 1000:
+            entries.append({"start_ms": round(start * 1000), "title": title.strip()[:200]})
+    return {"chapters": entries} if entries else {}
+
+
 async def _metadata(source: VideoSource) -> dict[str, Any]:
     info = await video_info(source.url)
     refusal = video_refusal(info)
@@ -228,7 +272,7 @@ async def _metadata(source: VideoSource) -> dict[str, Any]:
         raise MediaError("Only available, finished public videos can be imported.")
     return {"url": source.url, "video_id": source.video_id, "platform": source.platform,
             "title": str(info.get("title") or f"{PLATFORM_LABELS[source.platform]} video")[:200],
-            "duration_ms": _duration(info.get("duration"))}
+            "duration_ms": _duration(info.get("duration")), **_chapters(info)}
 
 
 async def youtube_metadata(url: str) -> dict[str, Any]:
@@ -251,14 +295,21 @@ async def local_metadata(path: Path) -> dict[str, Any]:
     if not path.is_absolute() or not path.is_file() or path.stat().st_size > MAX_MEDIA_BYTES:
         raise MediaError("Choose an existing media file no larger than 2 GiB.")
     raw = await run_tool([tool_path("ffprobe"), "-v", "error", "-show_format", "-show_streams",
-                          "-of", "json", "-protocol_whitelist", "file,pipe", str(path)])
+                          "-show_chapters", "-of", "json", "-protocol_whitelist", "file,pipe", str(path)])
     try:
         info = json.loads(raw)
         if not any(s.get("codec_type") == "audio" for s in info.get("streams", [])):
             raise MediaError("This file has no audio track.")
-        return {"title": path.stem[:200], "duration_ms": _duration(info["format"].get("duration"))}
+        return {"title": path.stem[:200], "duration_ms": _duration(info["format"].get("duration")),
+                **_chapters(info)}
     except (KeyError, TypeError, json.JSONDecodeError) as error:
         raise MediaError("The media information could not be read.") from error
+
+
+def _explain_audio_download(stderr: str) -> str | None:
+    if "requested format is not available" in stderr.lower():
+        return "No audio-only stream is available for this video."
+    return explain_video_failure(stderr)
 
 
 async def download_audio(url: str, directory: Path) -> Path:
@@ -266,10 +317,10 @@ async def download_audio(url: str, directory: Path) -> Path:
     source = video_source(url)
     await video_metadata(source.url)
     await run_tool([
-        *_ytdlp_args(source.platform), "--max-filesize", str(MAX_MEDIA_BYTES), "-f", "bestaudio/best",
+        *_ytdlp_args(source.platform), "--max-filesize", str(MAX_MEDIA_BYTES), "-f", "bestaudio",
         "--match-filter", "!is_live & !is_upcoming & duration <= 18000",
         "--output", str(directory / "download.%(ext)s"), "--", source.url,
-    ], timeout=3600, explain=explain_video_failure)
+    ], timeout=3600, explain=_explain_audio_download)
     files = [p for p in directory.glob("download.*") if p.suffix not in (".part", ".ytdl")]
     if len(files) != 1 or files[0].stat().st_size > MAX_MEDIA_BYTES:
         raise MediaError("No usable audio track was downloaded.")

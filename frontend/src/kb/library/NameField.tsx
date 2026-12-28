@@ -26,7 +26,7 @@ export function NameField({ label, initial = '', placeholder, onSubmit, onDone }
     ref.current?.select();
   }, []);
   useEffect(() => {
-    if (error) ref.current?.focus();
+    if (error) { ref.current?.focus(); }
   }, [error]);
 
   const submit = async () => {
@@ -36,8 +36,8 @@ export function NameField({ label, initial = '', placeholder, onSubmit, onDone }
     setBusy(true);
     const result = await onSubmit(name);
     setBusy(false);
-    if (result.ok) onDone();
-    else setError(result.error);
+    if (result.ok) { onDone(); }
+    else { setError(result.error); }
   };
 
   return (
@@ -55,14 +55,14 @@ export function NameField({ label, initial = '', placeholder, onSubmit, onDone }
         disabled={busy}
         leading="folder"
         maxLength={120}
-        onChange={(event) => { setValue(event.target.value); if (error) setError(null); }}
+        onChange={(event) => { setValue(event.target.value); if (error) { setError(null); } }}
         onKeyDown={(event) => {
           if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onDone(); }
         }}
         onBlur={(event) => {
           // Leaving an untouched field cancels; a typed name waits for Enter or an explicit cancel.
           const next = event.relatedTarget as Node | null;
-          if (!value.trim() && !(next && event.currentTarget.form?.contains(next))) onDone();
+          if (!value.trim() && !(next && event.currentTarget.form?.contains(next))) { onDone(); }
         }}
       />
     </form>

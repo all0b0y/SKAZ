@@ -8,6 +8,15 @@ on 1.17.18 shows every global path follows them). The user's ``~/.config/opencod
 never seen: the environment is allowlisted (:func:`~..install.system.base_env`). Sign-in to model
 providers happens in OpenCode itself: ``login`` opens ``opencode auth login`` for SKAZ's folder in
 Terminal; OpenCode writes the credential to SKAZ's ``auth.json``, which SKAZ never reads.
+Separately, SKAZ-managed accounts supply provider settings with private file references.
+
+OpenCode 2.0+ uses ``--standalone`` for short CLI commands (never ACP), ``debug agents`` for the
+resolved policy, JSON ``auth list`` and ``api model.list`` for credentials/catalogue (empty on 2.4.5:
+a fresh server answers before its plugins load — then one private ``opencode serve`` is asked).
+v2 permissions, variants and costs are normalized alongside v1's shapes. Per-turn MCP config sets
+``codemode: false`` so SKAZ tools stay directly callable; only instructions are kept between live
+turns, never MCP tokens.
+v2.3.0 shapes are covered by fakes from the F5 brief's offline probe; no model is called by the tests.
 
 Checked on OpenCode 1.17.18 (the installed binary, offline, isolated folder; source read from the
 bundled JavaScript of that binary — no model was called):
@@ -73,22 +82,38 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
+import sys
 import time
 import uuid
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
+
 from ...native_io import disk_call
+from ...visual_transport041.capabilities import (
+    AdapterTransportProbe,
+    parse_acp_transport_probe,
+    parse_opencode_model_visual,
+)
+from ...visual_transport041.payloads import (
+    NDJSON_MAX_FRAME_BYTES,
+    VisualAuthorizationError,
+    VisualPayloadTooLargeError,
+    build_acp_prompt_blocks,
+)
 from ..install.system import (
     Located,
     LocateFn,
@@ -98,6 +123,7 @@ from ..install.system import (
     kill_group,
     locate,
     parse_version,
+    profile_locator,
     refuse_sudo,
     run_capture,
 )
@@ -127,15 +153,29 @@ from .transcript import render_prompt
 from .usage import opencode_usage
 
 logger = logging.getLogger(__name__)
+_CATALOGUE_READ = contextvars.ContextVar("opencode_catalogue_read", default=False)
+
+
+class _QuietCatalogueRead(logging.Filter):
+    """Drops httpx's line per request while one private server is polled for its plugins."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _CATALOGUE_READ.get()
+
+
+logging.getLogger("httpx").addFilter(_QuietCatalogueRead())
 
 #: The OpenCode build SKAZ verified (ACP config options, ``debug agent``, permission rules). Older
 #: builds are refused; :func:`limits_applied` guards newer ones on every check.
 MIN_OPENCODE_VERSION: Version = (1, 17, 18)
-_VERSION = re.compile(r"^\s*v?(\d+)\.(\d+)\.(\d+)", re.MULTILINE)
+_VERSION = re.compile(r"^\s*(?:opencode\s+)?v?(\d+)\.(\d+)\.(\d+)", re.MULTILINE)
+OPENCODE_V2: Version = (2, 0, 0)
 NAME = "OpenCode"
 NOT_INSTALLED = "OpenCode is not installed."
 NO_PROVIDER = "Sign in to a model provider in OpenCode (opened from SKAZ) to use OpenCode."
-LIMITS_NOT_APPLIED = "OpenCode did not apply SKAZ's tool limits, so SKAZ stopped. Update OpenCode."
+LIMITS_NOT_APPLIED = "SKAZ couldn't verify OpenCode's tool permissions. No request was sent."
+MODE_NOT_VERIFIED = "OpenCode didn't confirm SKAZ's restricted mode. No request was sent."
+TOOL_BLOCKED = "OpenCode requested a tool not allowed for this task. SKAZ cancelled the request."
 UNREADABLE_NOTE = "OpenCode started but didn't say its version. Check it again."
 RUN_FAIL_NOTE = "SKAZ couldn't start OpenCode. Check it again; if that keeps happening, reinstall it."
 CHOOSE_MODEL = "Choose an OpenCode model in SKAZ: it has no model of a provider you signed in to."
@@ -154,10 +194,11 @@ FREE_PROVIDER_NAME = "OpenCode"
 TOOL_PREFIX = f"{MCP_SERVER_NAME}_"
 #: Largest ``setTimeout`` value; OpenCode passes it to the MCP SDK as the per-call timeout.
 MCP_TIMEOUT_MS = 2_147_483_647
-#: Built-in tools of 1.17.18 (``debug agent`` lists the always-present ones; the rest are
-#: experimental or model-dependent). All must be denied; so must any other name.
+#: Built-in tools of v1/v2 (some are experimental or model-dependent).
+#: All must be denied; so must any other name.
 BUILTIN_TOOLS = (
-    "apply_patch", "bash", "batch", "codesearch", "edit", "glob", "grep", "invalid", "list", "lsp",
+    "apply_patch", "bash", "batch", "browser", "codesearch", "edit", "execute", "glob", "grep",
+    "invalid", "list", "lsp",
     "multiedit", "patch", "plan_enter", "plan_exit", "question", "read", "skill", "task", "todoread",
     "todowrite", "webfetch", "websearch", "write",
 )
@@ -210,6 +251,11 @@ _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,200}")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _COUNT = re.compile(r"(\d+)\s+credentials?\b")
 _CREDENTIAL_TYPES = frozenset({"api", "oauth", "wellknown"})
+#: 2.4.5 ``opencode models`` polls ``plugin.list`` this often, for at most this long, before
+#: ``model.list``: the catalogue is filled only once the plugins have loaded.
+PLUGIN_POLL_S = 0.025
+PLUGIN_SETTLE_S = 5.0
+_LISTENING = re.compile(r"http://127\.0\.0\.1:\d+")
 
 
 # -- pure helpers ---------------------------------------------------------------
@@ -242,25 +288,49 @@ def _wildcard(pattern: str, name: str) -> bool:
 
 
 def _decision(rules: Sequence[Mapping[str, Any]], tool: str) -> str:
-    """What OpenCode decides for a whole tool: the last rule whose ``permission`` matches it;
-    a pattern other than ``*`` leaves the tool on (it then asks per argument)."""
+    """Whole-tool decision on normalized v1 rules. A scoped denial cannot reopen a tool;
+    a scoped allow/ask keeps at least part of it available."""
     for rule in reversed(rules):
         if _wildcard(str(rule.get("permission", "")), tool):
-            return str(rule.get("action")) if rule.get("pattern") == "*" else "partial"
+            if rule.get("pattern") == "*":
+                return str(rule.get("action"))
+            if rule.get("action") != "deny":
+                return "partial"
     return "allow"
 
 
 def limits_applied(agent: Mapping[str, Any]) -> bool:
-    """``opencode debug agent skaz`` shows SKAZ's agent with every tool but SKAZ's own off."""
+    """Resolved v1/v2 SKAZ agent: deny all tools except SKAZ's own, including unknown tools."""
     if agent.get("name") != SKAZ_AGENT or agent.get("mode") != "primary":
         return False
-    tools = agent.get("tools")
-    rules = agent.get("permission")
-    if not isinstance(tools, dict) or not isinstance(rules, list):
+    v2 = "permissions" in agent
+    tools = agent.get("tools", {} if v2 else None)
+    raw_rules = agent.get("permissions" if v2 else "permission")
+    if v2 and (agent.get("id") != SKAZ_AGENT or agent.get("hidden")):
+        return False
+    if not isinstance(tools, dict) or not isinstance(raw_rules, list):
         return False
     if any(value is not False for value in tools.values()):
         return False
-    if not all(isinstance(rule, dict) for rule in rules):
+    rules: list[dict[str, str]] = []
+    for rule in raw_rules:
+        if not isinstance(rule, dict):
+            return False
+        permission = rule.get("action" if v2 else "permission")
+        pattern = rule.get("resource" if v2 else "pattern")
+        action = rule.get("effect" if v2 else "action")
+        if (not isinstance(permission, str) or not isinstance(pattern, str)
+                or action not in ("allow", "deny", "ask")):
+            return False
+        rules.append({"permission": permission, "pattern": pattern, "action": action})
+    # v2 omits the tools map. Require the pinned deny-all base, followed only by denials or
+    # grants to the SKAZ namespace, to cover arbitrary other-server tools beyond finite probes.
+    # v1 also appends external_directory grants for its internal output files (not a tool).
+    base = next((i for i in reversed(range(len(rules)))
+                 if rules[i] == {"permission": "*", "pattern": "*", "action": "deny"}), None)
+    if v2 and (base is None or any(rule["action"] != "deny"
+                                  and not rule["permission"].startswith(TOOL_PREFIX)
+                                  for rule in rules[base + 1:])):
         return False
     probes = {*BUILTIN_TOOLS, *tools, "other_server_tool", MCP_SERVER_NAME, "x"}
     if any(_decision(rules, name) != "deny" for name in probes):
@@ -268,27 +338,77 @@ def limits_applied(agent: Mapping[str, Any]) -> bool:
     return _decision(rules, f"{TOOL_PREFIX}search") == "allow"
 
 
-def parse_credentials(text: str) -> tuple[str, ...]:
+def is_browser_login(provider: str, method: object) -> bool:
+    return method in ("oauth", "chatgpt", "browser", "device") or (
+        provider == "github-copilot" and method in (None, "")
+    )
+
+
+def parse_credentials(text: str, *, account_names: bool = False) -> tuple[str, ...]:
     """Provider names in ``opencode auth list`` (``●  Anthropic api`` …); never values (none are shown).
 
     Only the ``Credentials`` section counts: the ``Environment`` section lists keys of the
     environment, which SKAZ never passes.
     """
-    names: list[str] = []
-    for raw in _ANSI.sub("", text).splitlines():
+    text = _ANSI.sub("", text)
+    if text.lstrip().startswith("["):
+        try:
+            providers = json.loads(text)
+        except ValueError:
+            return ()
+        if not isinstance(providers, list):
+            return ()
+        names: list[str] = []
+        for provider in providers:
+            if not isinstance(provider, dict):
+                continue
+            connections = provider.get("connections")
+            name = provider.get("id") or provider.get("name")
+            if not isinstance(name, str) or not name or not isinstance(connections, list):
+                continue
+            for record in connections:
+                if not isinstance(record, dict) or record.get("type") != "credential":
+                    continue
+                # CLI operations use the provider id. Settings distinguish ChatGPT
+                # from an OpenAI API key even when both belong to that provider.
+                browser = is_browser_login(name, record.get("method"))
+                if account_names and name.casefold() == "openai" and browser:
+                    names.append("chatgpt")
+                else:
+                    names.append(name)
+        return tuple(dict.fromkeys(names))
+    names = []
+    for raw in text.splitlines():
         line = raw.strip().lstrip("┌│└●◆◇▲■•").strip()
         if not line or line.startswith("Credentials"):
             continue
         if line.startswith("Environment") or _COUNT.fullmatch(line):
             break
+        stored = re.fullmatch(r"(.+?)\s{2,}.+\s+stored", line)
+        if stored:
+            names.append(stored[1].strip())
+            continue
         name, _sep, kind = line.rpartition(" ")
         if kind in _CREDENTIAL_TYPES and name.strip():
-            names.append(name.strip())
+            browser = account_names and name.strip().casefold() == "openai" and kind == "oauth"
+            names.append("chatgpt" if browser else name.strip())
     return tuple(dict.fromkeys(names))
 
 
 def parse_models(text: str) -> list[dict[str, Any]]:
-    """``opencode models --verbose``: ``<provider>/<model>`` then that model's JSON, per model."""
+    """v1 ``models --verbose`` JSON stream or v2 ``api model.list`` JSON envelope/array."""
+    def valid(value: object) -> bool:
+        return (isinstance(value, dict) and isinstance(value.get("id"), str)
+                and isinstance(value.get("providerID"), str) and value.get("enabled") is not False)
+
+    try:
+        catalogue = json.loads(text)
+    except ValueError:
+        catalogue = None
+    if isinstance(catalogue, dict) and "data" in catalogue:
+        catalogue = catalogue["data"]
+    if isinstance(catalogue, list):
+        return [value for value in catalogue if valid(value)]
     decoder = json.JSONDecoder()
     models: list[dict[str, Any]] = []
     position = 0
@@ -302,40 +422,53 @@ def parse_models(text: str) -> list[dict[str, Any]]:
             position = start + 1
             continue
         position = end
-        if (isinstance(value, dict) and isinstance(value.get("id"), str)
-                and isinstance(value.get("providerID"), str)):
+        if isinstance(value, dict) and valid(value):
             models.append(value)
 
 
 def provider_allowed(model_id: str, credentials: Sequence[str]) -> bool:
     """A model SKAZ may use: never OpenCode's free provider unless the user signed in to it."""
     provider = model_id.split("/", 1)[0]
-    return provider != FREE_PROVIDER or FREE_PROVIDER_NAME in credentials
+    return provider != FREE_PROVIDER or any(name.casefold() == FREE_PROVIDER for name in credentials)
 
 
 def free_tier(model: Mapping[str, Any]) -> bool:
-    """OpenCode's own free models: they answer only inside the OpenCode app."""
+    """OpenCode's own free models. OpenCode 1 answers with them only inside its app, so SKAZ does not list
+    them; one chosen in a chat (BB's list) is sent, and OpenCode itself says whether it may be used."""
     if model.get("providerID") != FREE_PROVIDER:
         return False
     cost = model.get("cost")
     zero = isinstance(cost, Mapping) and not cost.get("input") and not cost.get("output")
+    if isinstance(cost, list) and cost:
+        zero = all(isinstance(c, Mapping) and not c.get("input") and not c.get("output") for c in cost)
     return zero or str(model.get("id", "")).endswith("-free")
 
 
 def model_options(models: Sequence[Mapping[str, Any]], credentials: Sequence[str]) -> tuple[ModelOption, ...]:
-    entries: list[tuple[str, str, tuple[str, ...]]] = []
+    entries: list[tuple[str, str, tuple[str, ...], tuple[str, ...], bool | None]] = []
     for model in models:
         model_id = f"{model['providerID']}/{model['id']}"
         if not provider_allowed(model_id, credentials) or free_tier(model):
             continue
         variants = model.get("variants")
-        efforts = tuple(key for key in variants if key != "default") if isinstance(variants, dict) else ()
-        entries.append((model_id, str(model.get("name") or model["id"]), efforts))
-    names = [name for _id, name, _efforts in entries]
+        efforts: tuple[str, ...] = ()
+        if isinstance(variants, dict):
+            efforts = tuple(key for key in variants if key != "default")
+        elif isinstance(variants, list):
+            efforts = tuple(item["id"] for item in variants if isinstance(item, Mapping)
+                            and isinstance(item.get("id"), str) and item["id"] != "default")
+        visual = parse_opencode_model_visual(model)
+        entries.append((model_id, str(model.get("name") or model["id"]), efforts,
+                        visual.input_modalities, visual.supports_image))
+    names = [name for _id, name, _efforts, _modalities, _supports in entries]
     def label(model_id: str, name: str) -> str:
         return name if names.count(name) == 1 else f"{name} · {model_id.split('/', 1)[0]}"
 
-    return tuple(ModelOption(model_id, label(model_id, name), efforts) for model_id, name, efforts in entries)
+    return tuple(
+        ModelOption(model_id, label(model_id, name), efforts,
+                    input_modalities=modalities, supports_image=supports)
+        for model_id, name, efforts, modalities, supports in entries
+    )
 
 
 def opencode_prompt(turn: AgentTurn) -> str:
@@ -363,10 +496,17 @@ def opencode_prompt(turn: AgentTurn) -> str:
     return prompt
 
 
-def run_config_text(instructions: str) -> str:
+def run_config_text(instructions: str, *, mcp: Mapping[str, Any] | None = None,
+                    tool_free: bool = False) -> str:
     """The per-run config file: the ``skaz`` agent's prompt, braces escaped (no ``{env:}``/``{file:}``)."""
     prompt = json.dumps(instructions, ensure_ascii=True).replace("{", "\\u007b").replace("}", "\\u007d")
-    return '{"agent": {"' + SKAZ_AGENT + '": {"prompt": ' + prompt + "}}}\n"
+    extra = ', "mcp": ' + json.dumps(mcp) if mcp is not None else ""
+    if tool_free:
+        # No MCP grant on a background job. Explicitly override the inherited skaz_* permission too.
+        if mcp is not None:
+            raise ValueError("A tool-free OpenCode run cannot register an MCP server.")
+        prompt += ', "permission": {"*": "deny", "skaz_*": "deny"}, "tools": {"*": false, "skaz_*": false}'
+    return '{"agent": {"' + SKAZ_AGENT + '": {"prompt": ' + prompt + "}}" + extra + "}\n"
 
 
 _AUTH_MARKS = ("auth", "api key", "401", "unauthorized", "credential")
@@ -407,6 +547,20 @@ def _values(option: Mapping[str, Any] | None) -> list[str]:
             out.extend(str(inner["value"]) for inner in item["options"]
                        if isinstance(inner, dict) and isinstance(inner.get("value"), str))
     return out
+
+
+def _granted_tool(raw: str, granted: frozenset[str]) -> str | None:
+    """ACP may label a SKAZ tool by its announced name or its server-qualified name.
+
+    Only accept an unambiguous match to an actual per-turn grant. Never accept a
+    bare non-SKAZ name, even if its spelling also occurs in the local tool list.
+    """
+    if not raw.startswith(TOOL_PREFIX) or raw == TOOL_PREFIX:
+        return None
+    local = raw[len(TOOL_PREFIX):]
+    if local in granted:
+        return None if raw in granted else local
+    return raw if raw in granted else None
 
 
 def _chunk_text(update: Mapping[str, Any]) -> str:
@@ -453,7 +607,18 @@ def locate_opencode(name: str = "opencode", *, home: Path | None = None) -> Loca
     found = locate(name)
     if found is not None:
         return found
-    binary = (home or Path.home()) / ".opencode" / "bin" / name
+    base_home = home or Path.home()
+    if sys.platform == "win32":
+        local_app_data = Path(os.environ.get("LOCALAPPDATA") or (base_home / "AppData" / "Local"))
+        candidates = (
+            base_home / ".opencode" / "bin" / f"{name}.exe",
+            local_app_data / "Programs" / "ai.opencode.desktop" / "resources" / f"{name}-cli.exe",
+        )
+        for candidate in candidates:
+            if candidate.is_file():
+                return Located(candidate, str(candidate.parent))
+        return None
+    binary = base_home / ".opencode" / "bin" / name
     if binary.is_file() and os.access(binary, os.X_OK):
         path = [str(binary.parent), "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         return Located(binary, os.pathsep.join(path))
@@ -486,13 +651,20 @@ class OpenCodeEngine:
     def __init__(self, data_dir: Path, *, mcp: McpAccessProvider | None = None,
                  locate_cli: LocateFn | None = None, launcher: TerminalLauncher | None = None,
                  user_home: Path | None = None, start_timeout_s: float = 120.0,
-                 status_timeout_s: float = 30.0, interrupt_grace_s: float = 5.0) -> None:
+                 status_timeout_s: float = 30.0, interrupt_grace_s: float = 5.0,
+                 native_account: Callable[[str | None], Awaitable[str | None]] | None = None,
+                 refuse_route: Callable[[str | None], str | None] | None = None) -> None:
         self.root = ensure_private_folder(data_dir / "agents" / "opencode", home=user_home)
         self.home = self.root / "home"
         self.config_home = self.root / "config"
         self.data_home = self.root / "data"
+        self.agents_dir = data_dir / "agents"
         self.cache_home = self.root / "cache"
         self.state_home = self.root / "state"
+        # Older SKAZ versions linked OpenCode's refresh locks into the user's state folder.
+        # Leave the link and its target untouched. Match electron/bbOpenCodeService.ts.
+        if (self.state_home / "opencode" / "locks").is_symlink():
+            self.state_home = self.root / "state-private"
         self.tmp = self.root / "tmp"
         self.runs_dir = self.root / "runs"
         #: N6: the stable folder of every live chat session and the run configs they started with.
@@ -501,7 +673,11 @@ class OpenCodeEngine:
         self.policy_file = self.config_home / "opencode" / "opencode.json"
         self.history_file = self.root / HISTORY_FILE
         self.mcp = mcp
-        self._locate: LocateFn = locate_cli or (lambda name: locate_opencode(name, home=user_home))
+        self._refuse_route = refuse_route
+        self._native_account = native_account
+        self._locate = locate_cli or profile_locator(
+            data_dir, lambda name: locate_opencode(name, home=user_home),
+        )
         self._launcher = launcher or TerminalLauncher(data_dir / "agents" / "launch")
         self._start_timeout = start_timeout_s
         self._status_timeout = status_timeout_s
@@ -509,9 +685,8 @@ class OpenCodeEngine:
         self._runs: dict[str, _ActiveRun] = {}
         self._facts: dict[tuple[str, float], _Facts] = {}
         self._history_tasks: set[asyncio.Task[None]] = set()
-        #: Ids of OpenCode's free-tier models from the last catalogue read (``None`` = not read yet).
-        self._free: frozenset[str] | None = None
         self.current_model: str | None = None
+        self._transport_probe: AdapterTransportProbe | None = None
 
     @property
     def id(self) -> EngineId:
@@ -528,6 +703,7 @@ class OpenCodeEngine:
         located = self._locate("opencode")
         if located is None:
             raise SessionDeleteDeferred(NOT_INSTALLED)  # not an attempt: tried again later
+        await self._read_facts(located)
         code, out = await disk_call(self._delete_sync, located, session_id)
         if code != 0 and SESSION_NOT_FOUND not in out:
             raise RuntimeError(f"OpenCode did not delete the session (exit {code}).")
@@ -583,7 +759,9 @@ class OpenCodeEngine:
             raise ValueError("OpenCode replied in an unexpected format.")
         self.sessions_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         temporary = kept.with_suffix(".tmp")
-        temporary.write_text(run_config.read_text(encoding="utf-8"), encoding="utf-8")
+        config = json.loads(run_config.read_text(encoding="utf-8"))
+        # MCP grants are per turn. Keep only the session's original instructions, never its token.
+        temporary.write_text(run_config_text(config["agent"][SKAZ_AGENT]["prompt"]), encoding="utf-8")
         temporary.chmod(0o600)
         os.replace(temporary, kept)
         history = self._read_history()
@@ -592,16 +770,48 @@ class OpenCodeEngine:
 
     # -- folder and environment ----------------------------------------------
 
+    def _validate_profile(self) -> None:
+        data = self.data_home / "opencode"
+        paths = (self.agents_dir, self.root, self.home, self.root / "keys", self.config_home,
+                 self.policy_file.parent, self.policy_file, self.policy_file.with_suffix(".tmp"),
+                 self.data_home, data, data / "auth.json", data / "opencode.db", self.state_home,
+                 self.state_home / "opencode", self.state_home / "opencode/locks", self.cache_home,
+                 self.tmp, self.runs_dir)
+        if self.root != self.agents_dir.resolve() / "opencode" or any(path.is_symlink() for path in paths):
+            raise OSError("Redirected OpenCode profile.")
+
+    def _managed_providers(self) -> dict[str, Any]:
+        # Only provider overrides belong in the pinned policy. OPENCODE_CONFIG is reserved
+        # for per-run instructions and MCP access, including when resuming a session.
+        self._validate_profile()
+        account_file = self.root / "accounts.json"
+        if account_file.is_symlink():
+            raise OSError("Redirected OpenCode account settings.")
+        try:
+            config = json.loads(account_file.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except ValueError:
+            raise OSError("Invalid OpenCode accounts file.") from None
+        providers = config.get("provider", {}) if isinstance(config, dict) else None
+        if not isinstance(providers, dict):
+            raise OSError("Invalid OpenCode account settings.")
+        return providers
+
     def prepare(self) -> None:
         """Create SKAZ's OpenCode folder and (re)write the pinned policy."""
+        self._validate_profile()
         for folder in (self.home, self.config_home, self.data_home, self.cache_home, self.state_home,
                        self.tmp, self.runs_dir, self.policy_file.parent):
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         temporary = self.policy_file.with_suffix(".tmp")
-        temporary.write_text(json.dumps(OPENCODE_POLICY, indent=2) + "\n", encoding="utf-8")
+        providers = self._managed_providers()
+        policy = {**OPENCODE_POLICY, "provider": providers} if providers else OPENCODE_POLICY
+        temporary.write_text(json.dumps(policy, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         os.replace(temporary, self.policy_file)
 
     def environment(self, located: Located, *, run_config: Path | None = None) -> dict[str, str]:
+        self._validate_profile()
         env = base_env(located.path, self.home)
         env["TMPDIR"] = str(self.tmp)
         env["XDG_CONFIG_HOME"] = str(self.config_home)
@@ -626,9 +836,14 @@ class OpenCodeEngine:
             stamp = 0.0
         return (str(located.binary), stamp)
 
-    async def _cli(self, located: Located, *args: str, timeout: float | None = None) -> tuple[int, str]:
-        self.prepare()
-        out = await run_capture([str(located.binary), *args], env=self.environment(located), cwd=self.home,
+    async def _cli(
+        self, located: Located, *args: str, timeout: float | None = None, metadata: bool = False,
+    ) -> tuple[int, str]:
+        if not metadata or not self.root.is_dir():
+            self.prepare()
+        # A browser sign-in may have created OpenCode state before its first run from Python.
+        cwd = self.root if metadata and not self.home.is_dir() else self.home
+        out = await run_capture([str(located.binary), *args], env=self.environment(located), cwd=cwd,
                                 timeout=timeout or self._status_timeout)
         return out.returncode, out.stdout
 
@@ -642,12 +857,22 @@ class OpenCodeEngine:
             return _Facts(None, False)  # never remembered: asked again next time
         limits = False
         if version >= MIN_OPENCODE_VERSION:
-            code, out = await self._cli(located, "debug", "agent", SKAZ_AGENT)
+            args = ("debug", "agents", "--standalone") if version >= OPENCODE_V2 else (
+                "debug", "agent", SKAZ_AGENT)
+            code, out = await self._cli(located, *args)
             try:
                 agent = json.loads(out) if code == 0 else None
             except ValueError:
                 agent = None
-            limits = isinstance(agent, dict) and limits_applied(agent)
+            if version >= OPENCODE_V2:
+                agents = agent if isinstance(agent, list) else []
+                skaz = [a for a in agents if isinstance(a, dict) and a.get("id") == SKAZ_AGENT]
+                limits = len(skaz) == 1 and limits_applied(skaz[0]) and all(
+                    isinstance(a, dict) and (a.get("id") == SKAZ_AGENT or a.get("hidden")
+                                            or a.get("mode") not in ("primary", "subagent"))
+                    for a in agents)
+            else:
+                limits = isinstance(agent, dict) and limits_applied(agent)
             if not limits:
                 logger.warning("OpenCode %s did not show SKAZ's tool limits (exit %s).",
                                dotted(version), code)
@@ -655,13 +880,69 @@ class OpenCodeEngine:
         self._facts[key] = facts
         return facts
 
-    async def credentials(self) -> tuple[str, ...]:
+    async def _standalone(self, located: Located, *, metadata: bool = False) -> tuple[str, ...]:
+        """v2's short CLI commands must not leave a service daemon behind; ACP has no such flag."""
+        if metadata and self._key(located) not in self._facts:
+            # Checking credentials needs just the version, never "debug agents" or a policy rewrite.
+            code, out = await self._cli(located, "--version", metadata=True)
+            version = parse_opencode_version(out) if code == 0 else None
+        else:
+            version = (await self._read_facts(located)).version
+        if version is None:
+            raise ValueError(UNREADABLE_NOTE)
+        return ("--standalone",) if version >= OPENCODE_V2 else ()
+
+    async def stored_credentials(self, *, account_names: bool = False) -> tuple[str, ...]:
         """Names of the providers signed in in SKAZ's OpenCode folder (``opencode auth list``)."""
         located = self._locate("opencode")
         if located is None:
             return ()
-        code, out = await self._cli(located, "auth", "list")
-        return parse_credentials(out) if code == 0 else ()
+        standalone = await self._standalone(located, metadata=True)
+        format_args = ("--format", "json") if standalone else ()
+        code, out = await self._cli(located, "auth", "list", *format_args, *standalone, metadata=True)
+        return parse_credentials(out, account_names=account_names) if code == 0 else ()
+
+    async def connections(self) -> list[dict[str, Any]] | None:
+        """``auth list --format json`` (v2): integrations with their connections, the active one first.
+
+        ``None`` before v2. OpenCode prints ids, labels and methods here, never a key.
+        """
+        located = self._locate("opencode")
+        if located is None:
+            return None
+        # A device sign-in or a CLI command in a different process can change the selected
+        # account immediately. Never treat a recent snapshot as authority for a new request.
+        standalone = await self._standalone(located, metadata=True)
+        if not standalone:
+            return None
+        code, out = await self._cli(located, "auth", "list", "--format", "json", *standalone, metadata=True)
+        try:
+            data = json.loads(_ANSI.sub("", out)) if code == 0 else None
+        except ValueError:
+            data = None
+        if not isinstance(data, list):
+            raise OSError("OpenCode could not list its accounts.")
+        return [item for item in data if isinstance(item, dict)]
+
+    async def change_credentials(self, *args: str, stdin: bytes | None = None) -> None:
+        """``auth import|switch|logout`` (v2). The output is never forwarded: it may echo the input."""
+        located = self._locate("opencode")
+        if located is None:
+            raise FileNotFoundError(NOT_INSTALLED)
+        standalone = await self._standalone(located)
+        if not standalone:
+            raise OSError("This OpenCode version cannot change its accounts from SKAZ.")
+        self.prepare()
+        out = await run_capture([str(located.binary), "auth", *args, *standalone],
+                                env=self.environment(located), cwd=self.home,
+                                timeout=self._status_timeout, stdin=stdin)
+        if out.returncode != 0:
+            raise OSError("OpenCode could not change its accounts.")
+
+    async def credentials(self) -> tuple[str, ...]:
+        managed = self._managed_providers()
+        stored = await self.stored_credentials()
+        return tuple(dict.fromkeys((*managed, *stored)))
 
     # -- status ---------------------------------------------------------------
 
@@ -690,6 +971,39 @@ class OpenCodeEngine:
         return EngineStatus("opencode", installed=True, version=shown, signed_in=signed_in,
                             reason=None if signed_in else NO_PROVIDER)
 
+    async def probe_visual_transport(self) -> AdapterTransportProbe:
+        """Return ACP ``promptCapabilities.image`` from the latest or fresh ``initialize`` handshake."""
+        if self._transport_probe is not None:
+            return self._transport_probe
+        located = self._locate("opencode")
+        if located is None:
+            return AdapterTransportProbe(
+                engine="opencode", transport_supports_image=False, reason=NOT_INSTALLED,
+            )
+        status = await self.status()
+        if not status.ready:
+            return AdapterTransportProbe(
+                engine="opencode",
+                transport_supports_image=False,
+                reason=status.reason or "OpenCode is not ready.",
+            )
+        self.prepare()
+        work = self.runs_dir / f"vprobe-{uuid.uuid4().hex}"
+        work.mkdir(mode=0o700, parents=True, exist_ok=True)
+        run_config = work / "skaz-run.json"
+        run_config.write_text(run_config_text("Capability probe."), encoding="utf-8")
+        try:
+            async with self._acp(located, work, run_config, _ActiveRun()) as (_connection, initialized):
+                return parse_acp_transport_probe("opencode", initialized)
+        except (_Refused, AcpError, AcpClosed, TimeoutError, OSError):
+            return AdapterTransportProbe(
+                engine="opencode",
+                transport_supports_image=False,
+                reason="SKAZ couldn't verify OpenCode ACP image capability.",
+            )
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
     async def models(self) -> Sequence[ModelOption]:
         """OpenCode's catalogue for the providers signed in in SKAZ's folder, with their efforts."""
         located = self._locate("opencode")
@@ -698,19 +1012,69 @@ class OpenCodeEngine:
         credentials = await self.credentials()
         if not credentials:
             return ()
-        code, out = await self._cli(located, "models", "--verbose", timeout=max(self._status_timeout, 60.0))
-        if code != 0:
+        standalone = await self._standalone(located)
+        args = ("api", "model.list", *standalone) if standalone else ("models", "--verbose")
+        code, out = await self._cli(located, *args, timeout=max(self._status_timeout, 60.0))
+        models = parse_models(out) if code == 0 else []
+        if standalone and not models:
+            models = parse_models(await self._served_catalogue(located))
+        elif code != 0:
             return ()
-        models = parse_models(out)
-        self._free = frozenset(f"{m['providerID']}/{m['id']}" for m in models if free_tier(m))
         return model_options(models, credentials)
 
-    async def _is_free_tier(self, model_id: str) -> bool:
-        if model_id.split("/", 1)[0] != FREE_PROVIDER:
-            return False
-        if self._free is None:
-            await self.models()
-        return model_id in (self._free or frozenset()) or model_id.endswith("-free")
+    async def _served_catalogue(self, located: Located) -> str:
+        """``model.list`` of one private ``opencode serve``, read once its plugins have loaded.
+
+        Every ``opencode api`` call starts a fresh server and asks it at once, before the plugins that
+        bring the providers have loaded, so 2.4.5 lists no model there. ``opencode models`` waits for
+        ``plugin.list`` first but prints ids only, without the variants SKAZ needs as efforts.
+        The server listens on 127.0.0.1 with a one-time password and is stopped right after.
+        """
+        self.prepare()
+        password = secrets.token_urlsafe(32)
+        argv = [str(located.binary), "serve", "--hostname", "127.0.0.1", "--port", "0"]
+        refuse_sudo(argv)
+        env = {**self.environment(located), "OPENCODE_SERVER_PASSWORD": password}
+        process = await asyncio.create_subprocess_exec(
+            *argv, cwd=str(self.home), env=env,
+            start_new_session=True, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        CHILDREN.add(process, group=True)
+        loop = asyncio.get_running_loop()
+        quiet = _CATALOGUE_READ.set(True)
+        try:
+            async with asyncio.timeout(max(self._status_timeout, 60.0)):
+                assert process.stdout is not None
+                url = None
+                while url is None:
+                    line = await process.stdout.readline()
+                    if not line:
+                        return ""
+                    match = _LISTENING.search(line.decode("utf-8", "replace"))
+                    url = match.group(0) if match else None
+                async with httpx.AsyncClient(base_url=url, auth=("opencode", password), trust_env=False,
+                                             timeout=10.0) as client:
+                    settled = loop.time() + PLUGIN_SETTLE_S
+                    while True:
+                        plugins = (await client.get("/api/plugin")).raise_for_status().json()
+                        if (isinstance(plugins, dict) and plugins.get("data")) or loop.time() >= settled:
+                            break
+                        await asyncio.sleep(PLUGIN_POLL_S)
+                    return (await client.get("/api/model")).raise_for_status().text
+        except (TimeoutError, OSError, ValueError, httpx.HTTPError) as error:
+            logger.warning("OpenCode's own server didn't list its models: %s", type(error).__name__)
+            return ""
+        finally:
+            _CATALOGUE_READ.reset(quiet)
+            if process.returncode is None:
+                kill_group(process.pid, signal.SIGTERM)
+                try:
+                    await asyncio.wait_for(process.wait(), 3)
+                except TimeoutError:
+                    kill_group(process.pid)
+                    await process.wait()
+            CHILDREN.discard(process)
 
     async def login(self) -> None:
         """Open ``opencode auth login`` for SKAZ's OpenCode folder in Terminal (SKAZ sees nothing)."""
@@ -720,24 +1084,60 @@ class OpenCodeEngine:
         self.prepare()
         env = self.environment(located)
         shown = {key: env[key] for key in SHOWN_ENV if key in env}
+        standalone = await self._standalone(located)
         await self._launcher.open(SIGN_IN_NAME, SIGN_IN_TITLE,
-                                  [str(located.binary), "auth", "login"], shown, agent="OpenCode")
+                                  [str(located.binary), "auth", "login", *standalone], shown,
+                                  agent="OpenCode")
 
     def login_progress(self) -> Literal["waiting", "done", "failed"] | None:
         """The sign-in window SKAZ opened: still open, finished, or stopped (``None``: never opened)."""
         return terminal_progress(self._launcher, SIGN_IN_NAME)
 
-    async def logout(self) -> None:
-        """``opencode auth logout <provider>`` for every provider signed in in SKAZ's OpenCode folder
-        (XDG_DATA_HOME is SKAZ's own: OpenCode outside SKAZ keeps its sign-ins). Checked with OpenCode
-        1.17.18: non-interactive with the provider's name, exit 0."""
+    async def _remove_stored(self, provider: str | None, *, oauth_only: bool) -> None:
+        """v2 removes one stored credential at a time and needs its id without a terminal."""
+        stored: list[tuple[str, str]] = []
+        for item in await self.connections() or []:
+            name = item.get("id")
+            if not isinstance(name, str) or provider not in (None, name):
+                continue
+            for connection in item.get("connections") or []:
+                if not isinstance(connection, dict) or connection.get("type") != "credential":
+                    continue
+                if oauth_only and not is_browser_login(name, connection.get("method")):
+                    continue
+                ident = connection.get("id")
+                if not isinstance(ident, str) or not ident:
+                    raise ValueError("OpenCode could not identify the account.")
+                stored.append((name, ident))
+        if provider is not None and oauth_only and len(stored) > 1:
+            raise ValueError("Choose the sign-in to remove in OpenCode.")
+        for name, ident in stored:
+            await self.change_credentials("logout", name, ident)
+
+    async def logout_provider(self, provider: str) -> None:
         located = self._locate("opencode")
         if located is None:
             raise FileNotFoundError(NOT_INSTALLED)
-        for name in await self.credentials():
-            code, _out = await self._cli(located, "auth", "logout", name)
-            if code != 0:
-                raise ValueError(f"OpenCode didn't sign out of {name}")
+        standalone = await self._standalone(located)
+        if standalone:
+            await self._remove_stored(provider, oauth_only=True)
+            return
+        raise ValueError("This OpenCode version cannot identify one sign-in. Disconnect without signing out.")
+
+    async def logout(self) -> None:
+        """Sign out of every provider stored in SKAZ's own OpenCode folder (XDG_DATA_HOME is SKAZ's:
+        OpenCode outside SKAZ keeps its sign-ins). v1: ``auth logout <provider>`` (1.17.18, exit 0);
+        v2: ``auth logout <provider> <credential id>``."""
+        if await self.connections() is not None:
+            await self._remove_stored(None, oauth_only=False)
+        else:
+            located = self._locate("opencode")
+            if located is None:
+                raise FileNotFoundError(NOT_INSTALLED)
+            for name in await self.stored_credentials():
+                code, _out = await self._cli(located, "auth", "logout", name)
+                if code != 0:
+                    raise ValueError("OpenCode couldn't sign out of the selected provider.")
         self._facts.clear()
 
     # -- SKAZ conversations in OpenCode's session store -------------------------
@@ -766,6 +1166,11 @@ class OpenCodeEngine:
         """``opencode session delete <id>`` in a worker thread (cancel-safe, unlike ``run_capture``):
         exit code and output (read only for "Session not found"; never logged)."""
         argv = [str(located.binary), "session", "delete", session_id]
+        facts = self._facts.get(self._key(located))
+        if facts is None or facts.version is None:
+            raise ValueError(UNREADABLE_NOTE)
+        if facts.version >= OPENCODE_V2:
+            argv.append("--standalone")
         refuse_sudo(argv)
         process = subprocess.Popen(argv, env=self.environment(located), cwd=str(self.home),
                                    start_new_session=True, stdin=subprocess.DEVNULL,
@@ -777,7 +1182,8 @@ class OpenCodeEngine:
             kill_group(process.pid)
             out, _ = process.communicate()
         finally:
-            CHILDREN.discard(process)
+            if process.returncode is not None:
+                CHILDREN.discard(process)
         return process.returncode, out.decode(errors="replace")
 
     async def _forget(self, session_ids: Sequence[str]) -> None:
@@ -788,8 +1194,9 @@ class OpenCodeEngine:
         tries = self._read_history()
         for session_id in session_ids:
             try:
+                await self._read_facts(located)
                 code, out = await disk_call(self._delete_sync, located, session_id)
-            except (OSError, subprocess.SubprocessError):
+            except (OSError, TimeoutError, ValueError, subprocess.SubprocessError):
                 code, out = 1, ""
             if code == 0 or SESSION_NOT_FOUND in out:
                 done.add(session_id)
@@ -824,7 +1231,7 @@ class OpenCodeEngine:
 
     @contextlib.asynccontextmanager
     async def _acp(self, located: Located, work: Path, run_config: Path,
-                   active: _ActiveRun) -> AsyncIterator[AcpConnection]:
+                   active: _ActiveRun) -> AsyncIterator[tuple[AcpConnection, dict[str, Any]]]:
         self.prepare()
         argv = [str(located.binary), "acp"]
         refuse_sudo(argv)
@@ -832,7 +1239,7 @@ class OpenCodeEngine:
             *argv, cwd=str(work), env=self.environment(located, run_config=run_config),
             start_new_session=True,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            limit=32 * 1024 * 1024,
+            limit=NDJSON_MAX_FRAME_BYTES,
         )
         CHILDREN.add(process, group=True)
         active.process = process
@@ -843,7 +1250,7 @@ class OpenCodeEngine:
         active.connection = connection
         try:
             try:
-                await connection.request("initialize", {
+                initialized = await connection.request("initialize", {
                     "protocolVersion": PROTOCOL_VERSION,
                     "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
                                            "terminal": False},
@@ -853,7 +1260,8 @@ class OpenCodeEngine:
                 raise _Refused(Failed("", "other", "OpenCode took too long to start. Try again.")) from error
             except (AcpClosed, AcpError) as error:
                 raise _Refused(Failed("", "other", "OpenCode stopped while starting.")) from error
-            yield connection
+            self._transport_probe = parse_acp_transport_probe("opencode", initialized)
+            yield connection, initialized
         finally:
             await connection.close()
             if process.returncode is None:
@@ -914,11 +1322,6 @@ class OpenCodeEngine:
             if not credentials:
                 yield Failed(run_id, "auth", NO_PROVIDER)
                 return
-            allowed = bool(turn.model) and provider_allowed(turn.model or "", credentials)
-            if allowed and await self._is_free_tier(turn.model or ""):
-                # "other", not "incompatible": the agent needs no update, the model is the problem.
-                yield Failed(run_id, "other", FREE_TIER_NOTE)
-                return
             plan = turn.session
             prompt = opencode_prompt(turn)
             self.prepare()
@@ -932,8 +1335,9 @@ class OpenCodeEngine:
                 run_config = kept
             else:
                 run_config = work / "skaz-run.json"
-                run_config.write_text(run_config_text(turn.instructions.strip() or "Answer the request."),
-                                      encoding="utf-8")
+                instructions = turn.instructions.strip() or "Answer the request."
+                config_text = run_config_text(instructions, tool_free=plan is None and not turn.tools)
+                run_config.write_text(config_text, encoding="utf-8")
             folder = work
             if plan is not None:
                 folder = self.chat_dir  # one stable folder for every chat session (its ``directory``)
@@ -945,9 +1349,20 @@ class OpenCodeEngine:
                 granted = True
                 servers.append({"type": "http", "name": MCP_SERVER_NAME, "url": access.url,
                                 "headers": [{"name": "Authorization", "value": f"Bearer {access.token}"}]})
-            async with self._acp(located, folder, run_config, active) as connection:
+                if facts.version >= OPENCODE_V2:
+                    # ACP's mcpServers schema drops codemode. Set it in OPENCODE_CONFIG instead,
+                    # before OpenCode's codemode defaults plugin can hide SKAZ tools behind execute.
+                    config = json.loads(run_config.read_text(encoding="utf-8"))
+                    run_config = work / "skaz-run.json"
+                    run_config.write_text(run_config_text(config["agent"][SKAZ_AGENT]["prompt"], mcp={
+                        MCP_SERVER_NAME: {"type": "remote", "url": access.url,
+                                          "headers": {"Authorization": f"Bearer {access.token}"},
+                                          "oauth": False, "codemode": False},
+                    }), encoding="utf-8")
+                    run_config.chmod(0o600)
+            async with self._acp(located, folder, run_config, active) as (connection, initialized):
                 events = self._session(turn, prompt, servers, folder, run_config, credentials, connection,
-                                       active)
+                                       active, initialized=initialized)
                 async for event in events:
                     yield event
         except _Refused as refusal:
@@ -956,6 +1371,7 @@ class OpenCodeEngine:
             yield Failed(run_id, "cancelled" if stopped else failure.kind,
                          "The answer was stopped." if stopped else failure.message,
                          unsent=failure.unsent and not stopped,
+                         permanent=failure.permanent and not stopped,
                          session_lost=failure.session_lost and not stopped)
         except (OSError, TimeoutError) as error:
             logger.warning("OpenCode run %s couldn't start: %s", run_id, type(error).__name__)
@@ -972,7 +1388,8 @@ class OpenCodeEngine:
 
     async def _session(self, turn: AgentTurn, prompt: str, servers: list[dict[str, Any]], work: Path,
                        run_config: Path, credentials: Sequence[str], connection: AcpConnection,
-                       active: _ActiveRun) -> AsyncIterator[AgentEvent]:
+                       active: _ActiveRun, *,
+                       initialized: Mapping[str, Any] | None = None) -> AsyncIterator[AgentEvent]:
         run_id = turn.run_id
         plan = turn.session
         if plan is not None and plan.mode != "start" and plan.session_id:
@@ -996,7 +1413,7 @@ class OpenCodeEngine:
         options = session.get("configOptions")
         mode = _config_option(options, "mode")
         if mode is None or mode.get("currentValue") != SKAZ_AGENT:
-            raise _Refused(Failed(run_id, "incompatible", LIMITS_NOT_APPLIED))
+            raise _Refused(Failed(run_id, "incompatible", MODE_NOT_VERIFIED, unsent=True))
         await self._select(turn, options, credentials, session_id, connection)
         if active.cancel.is_set():
             yield Failed(run_id, "cancelled", "The answer was stopped.")
@@ -1010,12 +1427,42 @@ class OpenCodeEngine:
                 self._keep(session_id, run_config)
                 active.forget = False
             yield SessionBound(run_id, session_id, f"turn-{uuid.uuid4().hex}")
+        if turn.visuals:
+            probe = parse_acp_transport_probe("opencode", initialized)
+            if probe.transport_supports_image is not True:
+                raise _Refused(
+                    Failed(
+                        run_id,
+                        "incompatible",
+                        probe.reason or "OpenCode ACP transport does not support images.",
+                        unsent=True,
+                    )
+                )
+            try:
+                prompt_blocks = await disk_call(
+                    build_acp_prompt_blocks,
+                    prompt,
+                    turn.visuals,
+                    engine="opencode",
+                    model_id=turn.model,
+                    session_id=session_id,
+                )
+            except (VisualAuthorizationError, VisualPayloadTooLargeError) as error:
+                raise _Refused(Failed(run_id, "incompatible", str(error), unsent=True)) from error
+        else:
+            prompt_blocks = [{"type": "text", "text": prompt}]
+        if failure := await turn.account_failure():
+            raise _Refused(failure)
+        if active.cancel.is_set():
+            yield Failed(run_id, "cancelled", "The answer was stopped.")
+            return
         watcher = asyncio.create_task(self._stop_after_cancel(active))
         try:
             request = asyncio.create_task(connection.request(
-                "session/prompt", {"sessionId": session_id, "prompt": [{"type": "text", "text": prompt}]}))
+                "session/prompt", {"sessionId": session_id, "prompt": prompt_blocks}))
             outside = False
-            async for event in self._updates(run_id, session_id, connection, request):
+            granted = frozenset(tool.name for tool in turn.tools or ())
+            async for event in self._updates(run_id, session_id, connection, request, granted):
                 if event is None:  # a tool outside SKAZ's: stop at once, never wait for its result
                     outside = True
                     active.cancel.set()
@@ -1024,9 +1471,17 @@ class OpenCodeEngine:
                     break
                 yield event
             if outside:
-                request.cancel()
-                await asyncio.gather(request, return_exceptions=True)
-                yield Failed(run_id, "incompatible", LIMITS_NOT_APPLIED)
+                # Writing the notification to stdin does not mean OpenCode has read it.
+                # Allow its cancelled prompt reply before _acp terminates the process.
+                # No more updates are consumed and a silent child cannot hold up shutdown.
+                try:
+                    await asyncio.wait({request}, timeout=min(1.0, self._grace))
+                finally:
+                    request.cancel()
+                    await asyncio.gather(request, return_exceptions=True)
+                # ACP can emit an unsolicited call even with a verified policy and no advertised
+                # tools. The model already received the request. Never resend it automatically.
+                yield Failed(run_id, "other", TOOL_BLOCKED, retry_blocked=True)
                 return
             try:
                 reply = request.result()
@@ -1092,29 +1547,48 @@ class OpenCodeEngine:
             raise _Refused(Failed(run_id, "incompatible", message))
         if wanted not in _values(model_option):
             raise _Refused(Failed(run_id, "incompatible", MODEL_UNAVAILABLE))
+        if self._refuse_route is not None:
+            reason = await disk_call(self._refuse_route, wanted)
+            if reason is not None:
+                raise _Refused(Failed(run_id, "other", reason, unsent=True, permanent=True))
+        if not turn.model and self._native_account is not None:
+            reason = await self._native_account(wanted)
+            if reason is not None:
+                raise _Refused(Failed(run_id, "auth", reason, unsent=True, permanent=True))
         if wanted != current:
-            options = (await self._set(connection, session_id, "model", wanted, run_id, MODEL_UNAVAILABLE)
-                       ).get("configOptions", options)
+            options = await self._set(connection, session_id, "model", wanted, run_id, wanted)
         if not turn.effort:
             return
         effort = _config_option(options, "effort")
         if turn.effort not in _values(effort):
             raise _Refused(Failed(run_id, "incompatible", EFFORT_UNAVAILABLE))
         if effort is not None and effort.get("currentValue") != turn.effort:
-            await self._set(connection, session_id, "effort", turn.effort, run_id, EFFORT_UNAVAILABLE)
+            await self._set(connection, session_id, "effort", turn.effort, run_id, wanted)
 
     async def _set(self, connection: AcpConnection, session_id: str, config_id: str, value: str, run_id: str,
-                   message: str) -> dict[str, Any]:
+                   model: str) -> object:
+        message = MODEL_UNAVAILABLE if config_id == "model" else EFFORT_UNAVAILABLE
         try:
-            return await connection.request("session/set_config_option",
-                                            {"sessionId": session_id, "configId": config_id, "value": value},
-                                            timeout=self._start_timeout)
+            reply = await connection.request("session/set_config_option",
+                                             {"sessionId": session_id, "configId": config_id, "value": value},
+                                             timeout=self._start_timeout)
         except (AcpError, AcpClosed, TimeoutError) as error:
             raise _Refused(Failed(run_id, "incompatible", message)) from error
+        # Even a successful reply can leave the previous model (and its provider) selected.
+        options = reply.get("configOptions")
+        selected = _config_option(options, "model")
+        if selected is None or selected.get("currentValue") != model:
+            raise _Refused(Failed(run_id, "incompatible", MODEL_UNAVAILABLE, unsent=True, permanent=True))
+        if config_id == "effort":
+            effort = _config_option(options, "effort")
+            if effort is None or effort.get("currentValue") != value:
+                raise _Refused(Failed(run_id, "incompatible", message, unsent=True, permanent=True))
+        return options
 
     async def _updates(self, run_id: str, session_id: str, connection: AcpConnection,
-                       request: asyncio.Task[dict[str, Any]]) -> AsyncIterator[AgentEvent | None]:
-        """Events of one prompt; ``None`` = OpenCode started a tool that is not SKAZ's."""
+                       request: asyncio.Task[dict[str, Any]],
+                       granted: frozenset[str]) -> AsyncIterator[AgentEvent | None]:
+        """None signals a call outside this turn's MCP grant, including every call on a Study job."""
         names: dict[str, str] = {}
         announced: set[str] = set()
         async for method, params in _until(connection, request):
@@ -1130,13 +1604,14 @@ class OpenCodeEngine:
             if kind not in ("tool_call", "tool_call_update"):
                 continue
             call_id = str(update.get("toolCallId") or "")
-            if call_id not in names:
-                title = str(update.get("title") or "")
-                if not title.startswith(TOOL_PREFIX) or len(title) == len(TOOL_PREFIX):
+            if call_id not in names or update.get("name"):
+                raw_name = str(update.get("name") or update.get("title") or "")
+                name = _granted_tool(raw_name, granted)
+                if not call_id or name is None or (call_id in names and names[call_id] != name):
                     refused("opencode", "tool")
                     yield None
                     return
-                names[call_id] = title[len(TOOL_PREFIX):]
+                names[call_id] = name
             raw = update.get("rawInput")
             status = update.get("status")
             finished = kind == "tool_call_update" and status in ("completed", "failed")

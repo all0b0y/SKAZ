@@ -1,4 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ArrowUpIcon } from '@animateicons/react/lucide/arrow-up-icon';
+import type { SquarePenIcon } from '@animateicons/react/lucide/square-pen-icon';
+import type { CheckIcon } from '@animateicons/react/lucide/check-icon';
+import type { NotificationIcon } from '@animateicons/react/huge/notification-icon';
+import type { Mic01Icon } from '@animateicons/react/huge/mic-0-1-icon';
+import type { Refresh01Icon } from '@animateicons/react/huge/refresh-0-1-icon';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
@@ -12,22 +18,22 @@ import { ICON_PLAY_MS } from './index';
 // The six feedback buttons of the animated-icons spec (2026-10-22): each icon moves when its action happens,
 // once, and never on hover. The real icons render; `iconPlays` records what was asked of them.
 vi.mock('@animateicons/react/lucide/arrow-up-icon', async (load) => ({
-  ArrowUpIcon: (await import('../test/iconPlays')).spyOnIcon('send', (await load<typeof import('@animateicons/react/lucide/arrow-up-icon')>()).ArrowUpIcon),
+  ArrowUpIcon: (await import('../test/iconPlays')).spyOnIcon('send', (await load<{ ArrowUpIcon: typeof ArrowUpIcon }>()).ArrowUpIcon),
 }));
 vi.mock('@animateicons/react/lucide/square-pen-icon', async (load) => ({
-  SquarePenIcon: (await import('../test/iconPlays')).spyOnIcon('newChat', (await load<typeof import('@animateicons/react/lucide/square-pen-icon')>()).SquarePenIcon),
+  SquarePenIcon: (await import('../test/iconPlays')).spyOnIcon('newChat', (await load<{ SquarePenIcon: typeof SquarePenIcon }>()).SquarePenIcon),
 }));
 vi.mock('@animateicons/react/lucide/check-icon', async (load) => ({
-  CheckIcon: (await import('../test/iconPlays')).spyOnIcon('check', (await load<typeof import('@animateicons/react/lucide/check-icon')>()).CheckIcon),
+  CheckIcon: (await import('../test/iconPlays')).spyOnIcon('check', (await load<{ CheckIcon: typeof CheckIcon }>()).CheckIcon),
 }));
 vi.mock('@animateicons/react/huge/notification-icon', async (load) => ({
-  NotificationIcon: (await import('../test/iconPlays')).spyOnIcon('bell', (await load<typeof import('@animateicons/react/huge/notification-icon')>()).NotificationIcon),
+  NotificationIcon: (await import('../test/iconPlays')).spyOnIcon('bell', (await load<{ NotificationIcon: typeof NotificationIcon }>()).NotificationIcon),
 }));
 vi.mock('@animateicons/react/huge/mic-0-1-icon', async (load) => ({
-  Mic01Icon: (await import('../test/iconPlays')).spyOnIcon('mic', (await load<typeof import('@animateicons/react/huge/mic-0-1-icon')>()).Mic01Icon),
+  Mic01Icon: (await import('../test/iconPlays')).spyOnIcon('mic', (await load<{ Mic01Icon: typeof Mic01Icon }>()).Mic01Icon),
 }));
 vi.mock('@animateicons/react/huge/refresh-0-1-icon', async (load) => ({
-  Refresh01Icon: (await import('../test/iconPlays')).spyOnIcon('retry', (await load<typeof import('@animateicons/react/huge/refresh-0-1-icon')>()).Refresh01Icon),
+  Refresh01Icon: (await import('../test/iconPlays')).spyOnIcon('retry', (await load<{ Refresh01Icon: typeof Refresh01Icon }>()).Refresh01Icon),
 }));
 
 const side = () => screen.getByRole('region', { name: 'Chats' });
@@ -44,12 +50,28 @@ async function openC1() {
 
 beforeEach(() => { iconPlays.length = 0; });
 
+async function loaded() {
+  const r = renderKb();
+  const bell = await screen.findByRole('button', { name: /^Notifications/ });
+  await waitFor(() => expect(bell).toHaveAccessibleName('Notifications, 1 unread'));
+  return { ...r, bell };
+}
+
+function engine(): CaptureEngine {
+  return {
+    start: vi.fn(async () => undefined), pause: vi.fn(async () => undefined), resume: vi.fn(async () => undefined),
+    stop: vi.fn(async () => true), elapsedMs: () => 0, pending: () => ({ pending: 0, failed: 0 }),
+  };
+}
+
+const unread = (r: Awaited<ReturnType<typeof loaded>>, n: number) => act(() => { r.services.notifications.setState({ unread: n }); });
+
 describe('Feedback motion of the six buttons', () => {
   it('copy: the ✓ that replaces Copy draws itself once per click; hovering moves nothing', async () => {
     const { user, answer } = await openC1();
-    const copy = within(answer).getByRole('button', { name: 'Copy' });
+    const copy = within(answer).getByRole('button', { name: 'Copy answer' });
     await user.hover(copy);
-    await user.hover(within(answer).getByRole('button', { name: 'Regenerate' }));
+    await user.hover(within(answer).getByRole('button', { name: 'Retry' }));
     expect(iconPlays).toEqual([]);
     await user.click(copy);
     const copied = await within(answer).findByRole('button', { name: 'Copied' });
@@ -61,7 +83,7 @@ describe('Feedback motion of the six buttons', () => {
 
   it('regenerate: the arrow plays once per click, not on hover', async () => {
     const { user, answer } = await openC1();
-    const regenerate = within(answer).getByRole('button', { name: 'Regenerate' });
+    const regenerate = within(answer).getByRole('button', { name: 'Retry' });
     await user.hover(regenerate);
     expect(iconPlays).toEqual([]);
     await user.click(regenerate);
@@ -71,7 +93,7 @@ describe('Feedback motion of the six buttons', () => {
   it('your message: Copy draws the ✓, Resend plays the arrow — one each', async () => {
     const { user, question } = await openC1();
     const row = within(question).getByRole('group', { name: 'Message actions' });
-    await user.click(within(row).getByRole('button', { name: 'Copy' }));
+    await user.click(within(row).getByRole('button', { name: 'Copy question' }));
     await waitFor(() => expect(iconPlays).toEqual(['check']));
     await user.click(within(row).getByRole('button', { name: 'Resend' }));
     expect(iconPlays).toEqual(['check', 'retry']);
@@ -99,11 +121,11 @@ describe('Feedback motion of the six buttons', () => {
     renderKb({ world: chatWorld() });
     await within(side()).findByRole('region', { name: 'Pinned' });
     const input = screen.getByTestId('message-input');
-    const send = screen.getByRole('button', { name: 'Send' });
-    await user.hover(send);
-    await user.click(send); // nothing typed: no message, no motion
-    expect(iconPlays).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Dictate' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
     await user.click(input);
+    await user.keyboard('{Enter}');
+    expect(iconPlays).toEqual([]);
     await user.keyboard('First question{Enter}');
     await waitFor(() => expect(iconPlays).toEqual(['send']));
   });
@@ -120,8 +142,8 @@ describe('Feedback motion of the six buttons', () => {
 
   it('edit a question: Send in the field plays the arrow', async () => {
     const { user, question } = await openC1();
-    await user.click(within(question).getByRole('button', { name: 'Edit' }));
-    const field = within(question).getByRole('textbox', { name: 'Edit your question' });
+    await user.click(within(question).getByRole('button', { name: 'Edit question' }));
+    const field = within(question).getByRole('textbox', { name: 'Edit message' });
     await user.click(field);
     await user.keyboard(' again');
     expect(iconPlays).toEqual([]);
@@ -142,26 +164,20 @@ describe('Feedback motion of the six buttons', () => {
     expect(iconPlays).toEqual([]);
   });
 
-  it('new chat: the pen plays once per click on the list entry, not on hover', async () => {
+  it('new chat: the sidebar button opens a fresh chat directly without a Research menu', async () => {
     const user = userEvent.setup();
-    renderKb({ world: chatWorld() });
-    const entry = await within(side()).findByRole('button', { name: 'New chat' });
-    await user.hover(entry);
+    const { services } = renderKb({ world: chatWorld() });
+    await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
+    expect(services.chats.getState().currentId).toBe('c1');
+    await user.click(within(side()).getByRole('button', { name: 'New chat' }));
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.queryByText('Research')).toBeNull();
+    expect(services.chats.getState().currentId).toBeNull();
     expect(iconPlays).toEqual([]);
-    await user.click(entry);
-    expect(iconPlays).toEqual(['newChat']);
   });
 
   describe('bell', () => {
     afterEach(() => { vi.useRealTimers(); });
-
-    async function loaded() {
-      const r = renderKb();
-      const bell = await screen.findByRole('button', { name: /^Notifications/ });
-      await waitFor(() => expect(bell).toHaveAccessibleName('Notifications, 1 unread'));
-      return { ...r, bell };
-    }
-    const unread = (r: Awaited<ReturnType<typeof loaded>>, n: number) => act(() => { r.services.notifications.setState({ unread: n }); });
 
     it('does not move for the unread count the first read brings, nor on hover', async () => {
       const { bell } = await loaded();
@@ -189,39 +205,35 @@ describe('Feedback motion of the six buttons', () => {
   });
 
   describe('record', () => {
-    function engine(): CaptureEngine {
-      return {
-        start: vi.fn(async () => undefined), pause: vi.fn(async () => undefined), resume: vi.fn(async () => undefined),
-        stop: vi.fn(async () => true), elapsedMs: () => 0, pending: () => ({ pending: 0, failed: 0 }),
-      };
-    }
 
-    it('the mic plays once when a recording starts, not on hover', async () => {
+    it('the record wave has five dots on hover and becomes the live meter on start', async () => {
       const user = userEvent.setup();
       renderKb({ world: docWorld(), capture: () => engine() });
-      const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' });
+      const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Start recording' });
       await waitFor(() => expect(record).not.toHaveAttribute('aria-disabled'));
       await user.hover(record);
+      expect(record.querySelectorAll('.rec-wave i')).toHaveLength(5);
       expect(iconPlays).toEqual([]);
       await user.click(record);
-      await waitFor(() => expect(iconPlays).toEqual(['mic']));
+      const live = await screen.findByTestId('record-capsule');
+      await waitFor(() => expect(live.querySelector('canvas.rec-meter')).toBeInTheDocument());
+      expect(live.querySelector('.rec-wave')).not.toBeInTheDocument();
     });
 
-    it('the starting spinner takes the mic’s place only after it has moved', async () => {
+    it('the starting spinner takes the wave’s place after feedback', async () => {
       const user = userEvent.setup();
       const stuck = engine();
-      stuck.start = vi.fn(() => new Promise<void>(() => undefined)); // the capture never comes up: stays «starting»
+      stuck.start = vi.fn(() => new Promise<void>(() => { /* Intentionally remains pending. */ })); // the capture never comes up: stays «starting»
       renderKb({ world: docWorld(), capture: () => stuck });
-      const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' });
+      const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Start recording' });
       await waitFor(() => expect(record).not.toHaveAttribute('aria-disabled'));
       await user.click(record);
       await waitFor(() => expect(record).toHaveAttribute('aria-disabled', 'true')); // phase «starting»
-      expect(record.querySelector('[data-icon="mic"]')).toBeInTheDocument();
+      expect(record.querySelector('.rec-wave')).toBeInTheDocument();
       expect(record.querySelector('.kb-spinner')).not.toBeInTheDocument();
       await waitFor(() => expect(record.querySelector('.kb-spinner')).toBeInTheDocument(), { timeout: ICON_PLAY_MS + 1500 });
-      expect(record.querySelector('[data-icon="mic"]')).not.toBeInTheDocument();
-      expect(iconPlays).toEqual(['mic']);
+      expect(record.querySelector('.rec-wave')).not.toBeInTheDocument();
+      expect(iconPlays).toEqual([]);
     });
   });
 });
-

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { cssColor } from '../../ui/color';
 import { readFxColors } from '../colors';
-import { drawPixelCover, PIXEL_CELL, pixelField, pixelFrame, type PixelField } from './pixel';
+import { drawPixelCover, PIXEL_CELL, pixelField, pixelFrame } from './pixel';
+import type { PixelField } from './pixel';
 import type { PixelPhase } from './usePixelSwap';
 
 const LIGHT_PANE = [255, 255, 251] as const;
@@ -18,7 +19,7 @@ export function PixelCover({ phase, phaseAt, rewindFrom = null }: { phase: Pixel
   useEffect(() => {
     const canvas = ref.current;
     const ctx = canvas?.getContext('2d') ?? null;
-    if (!canvas || !ctx || (phase !== 'cover' && phase !== 'reveal')) return undefined;
+    if (!canvas || !ctx || (phase !== 'cover' && phase !== 'reveal')) { return undefined; }
     const box = canvas.getBoundingClientRect();
     const w = Math.max(1, Math.round(box.width));
     const h = Math.max(1, Math.round(box.height));
@@ -37,7 +38,7 @@ export function PixelCover({ phase, phaseAt, rewindFrom = null }: { phase: Pixel
       const f = pixelFrame(phase, performance.now() - phaseAt, rewindFrom);
       drawPixelCover(ctx, field, w, h, f.threshold, f.covering, colors);
       // The cover holds full until the swap; the reveal ends when the phase does (usePixelSwap).
-      if (!f.done) raf = requestAnimationFrame(frame);
+      if (!f.done) { raf = requestAnimationFrame(frame); }
     };
     frame();
     return () => cancelAnimationFrame(raf);

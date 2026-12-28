@@ -1,0 +1,150 @@
+{
+  "split": "test",
+  "plain": true,
+  "unique_texts": 56826,
+  "missing_modes": [
+    "search",
+    "both",
+    "related"
+  ],
+  "models": {
+    "gpt-6.2-sol": 100
+  },
+  "all": {
+    "grep": {
+      "n": 100,
+      "calls": 185,
+      "duplicates": 0,
+      "redundant": 0,
+      "none": 2,
+      "invalid": 0,
+      "correct": 70,
+      "correct_article": 78,
+      "article_seen": 92,
+      "correct_or_exact_copy": 70,
+      "hit_or_exact_copy": 82,
+      "success_at_1": 0.67,
+      "success_at_3": 0.79,
+      "success_at_5": 0.82,
+      "first_empty": 6,
+      "recovery_rate": 0.666667,
+      "correct_after_empty_rate": 0.5,
+      "none_rate": 0.02,
+      "invalid_rate": 0.0,
+      "correct_rate": 0.7,
+      "citation_precision": 0.714286,
+      "correct_or_exact_copy_rate": 0.7,
+      "success_or_exact_copy_at_5": 0.82,
+      "correct_given_hit": 0.853659,
+      "correct_article_rate": 0.78,
+      "article_seen_rate": 0.92,
+      "mean_calls": 1.85,
+      "duplicate_rate": 0.0,
+      "redundant_rate": 0.0,
+      "tools": {
+        "skaz_grep": 155,
+        "skaz_read": 30
+      },
+      "errors": {},
+      "error_rate": 0.0,
+      "tokens": {
+        "totalTokens": 1471210,
+        "inputTokens": 1462742,
+        "cachedInputTokens": 1023744,
+        "outputTokens": 8468,
+        "reasoningOutputTokens": 0
+      },
+      "missing_usage": 0,
+      "mean_tokens": 14712.1,
+      "tokens_per_correct": 21017.285714,
+      "p50_seconds": 5.065,
+      "p95_seconds": 29.63,
+      "mean_tool_ms_per_run": 79.8337
+    }
+  },
+  "common_n": 100,
+  "common": {
+    "grep": {
+      "n": 100,
+      "calls": 185,
+      "duplicates": 0,
+      "redundant": 0,
+      "none": 2,
+      "invalid": 0,
+      "correct": 70,
+      "correct_article": 78,
+      "article_seen": 92,
+      "correct_or_exact_copy": 70,
+      "hit_or_exact_copy": 82,
+      "success_at_1": 0.67,
+      "success_at_3": 0.79,
+      "success_at_5": 0.82,
+      "first_empty": 6,
+      "recovery_rate": 0.666667,
+      "correct_after_empty_rate": 0.5,
+      "none_rate": 0.02,
+      "invalid_rate": 0.0,
+      "correct_rate": 0.7,
+      "citation_precision": 0.714286,
+      "correct_or_exact_copy_rate": 0.7,
+      "success_or_exact_copy_at_5": 0.82,
+      "correct_given_hit": 0.853659,
+      "correct_article_rate": 0.78,
+      "article_seen_rate": 0.92,
+      "mean_calls": 1.85,
+      "duplicate_rate": 0.0,
+      "redundant_rate": 0.0,
+      "tools": {
+        "skaz_grep": 155,
+        "skaz_read": 30
+      },
+      "errors": {},
+      "error_rate": 0.0,
+      "tokens": {
+        "totalTokens": 1471210,
+        "inputTokens": 1462742,
+        "cachedInputTokens": 1023744,
+        "outputTokens": 8468,
+        "reasoningOutputTokens": 0
+      },
+      "missing_usage": 0,
+      "mean_tokens": 14712.1,
+      "tokens_per_correct": 21017.285714,
+      "p50_seconds": 5.065,
+      "p95_seconds": 29.63,
+      "mean_tool_ms_per_run": 79.8337
+    }
+  },
+  "pairs_common": {},
+  "pairs_available": {},
+  "plain_vs_original": {
+    "search": {
+      "n": 100,
+      "wins": 8,
+      "losses": 12,
+      "ties": 80,
+      "mcnemar_exact_p": 0.5034446716308594
+    },
+    "grep": {
+      "n": 100,
+      "wins": 16,
+      "losses": 6,
+      "ties": 78,
+      "mcnemar_exact_p": 0.052478790283203125
+    },
+    "both": {
+      "n": 100,
+      "wins": 7,
+      "losses": 9,
+      "ties": 84,
+      "mcnemar_exact_p": 0.803619384765625
+    },
+    "related": {
+      "n": 100,
+      "wins": 5,
+      "losses": 7,
+      "ties": 88,
+      "mcnemar_exact_p": 0.7744140625
+    }
+  }
+}
