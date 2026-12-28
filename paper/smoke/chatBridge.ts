@@ -297,7 +297,6 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
       if (chat === tables) {
         Object.assign(probe, { resolveComparison() {
           report.parts[10] = { ...compare, id: 'last-table' }
-          report.state = 'done'
           event.sender.send(channels.bbChanged, id)
         } })
       }
