@@ -122,6 +122,7 @@
   "POST /kb/questions/{question_id}/answer": "internal: Replies to agent questions use bbCapability.interactions.answer.",
   "POST /kb/science/search": "unplaced: Paper uses Explore runs without a separate scientific search form.",
   "POST /kb/science/works/{work_id}/text": "unplaced: Paper does not request the full text of an individual science work.",
+  "POST /kb/settings/keys/{provider}/check": "internal: Paper verifies keys on save via PUT /kb/settings/keys/{provider} and checks saved accounts via POST /kb/accounts/{id}/check.",
   "POST /kb/settings/science/full-text-hint/dismiss": "unplaced: Paper has no full-text hint dismissal action.",
   "POST /kb/study-library/{page_id}/archive": "unplaced: The deck panel supports unarchiving but has no archive request.",
   "POST /kb/study-library/{page_id}/keep": "unplaced: The deck panel has no keep action.",

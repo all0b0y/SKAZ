@@ -573,7 +573,8 @@ class ClaudeCodeEngine:
                 kill_group(running.pid)
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(running.wait(), 5)
-            CHILDREN.discard(running)
+            if running is not None and running.returncode is not None:
+                CHILDREN.discard(running)
             if granted and self.mcp is not None:
                 self.mcp.revoke(run_id)
             shutil.rmtree(run_dir, ignore_errors=True)

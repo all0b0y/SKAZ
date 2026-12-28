@@ -1135,7 +1135,8 @@ class HermesEngine:
             process.communicate()
             raise
         finally:
-            CHILDREN.discard(process)
+            if process.returncode is not None:
+                CHILDREN.discard(process)
             watch.check()
         return process.returncode, out.decode(errors="replace")
 

@@ -190,7 +190,8 @@ class GatewayDaemon:
             sig = signal.SIGINT  # Hermes' planned stop
         sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
         try:
-            if sig == sigkill and hasattr(os, "getpgid") and hasattr(os, "killpg") and os.getpgid(self.pid) == self.pid:
+            if (sig == sigkill and hasattr(os, "getpgid") and hasattr(os, "killpg")
+                    and os.getpgid(self.pid) == self.pid):
                 os.killpg(self.pid, sig)
             else:
                 os.kill(self.pid, sig)

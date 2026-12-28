@@ -1182,7 +1182,8 @@ class OpenCodeEngine:
             kill_group(process.pid)
             out, _ = process.communicate()
         finally:
-            CHILDREN.discard(process)
+            if process.returncode is not None:
+                CHILDREN.discard(process)
         return process.returncode, out.decode(errors="replace")
 
     async def _forget(self, session_ids: Sequence[str]) -> None:

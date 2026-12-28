@@ -671,7 +671,9 @@ async def _terminate(process: asyncio.subprocess.Process) -> None:
                 process.kill()
             await process.wait()
     finally:
-        CHILDREN.discard(process)
+        # Shutdown can cancel the wait above and still needs to signal a live server.
+        if process.returncode is not None:
+            CHILDREN.discard(process)
 
 
 def _gigabytes(value: int) -> str:

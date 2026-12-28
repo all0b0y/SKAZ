@@ -104,7 +104,7 @@ function drawKoi(ctx:CanvasRenderingContext2D,{x,shore,r,width,height}:Stage,t:n
   const reach = Math.min(width/2+80,r*4.4), lap = reach*2+260, way = (t*46+lap*0.25)%lap-reach
   const alpha = smooth((reach-Math.abs(way))/90)
   if (alpha<=0) {return}
-  sprite(ctx,{k:'koi',vi:0,vx:1,vy:0,x:x+way,y:shore+Math.min(r*1.25,(height-shore)*0.62)+Math.sin(t*0.9)*6,ph:t*0.6,th:Math.sin(t*1.1)*0.07,size:14},8,dark,width,height,alpha)
+  sprite(ctx,{k:'koi',vi:0,vx:1,x:x+way,y:shore+Math.min(r*1.25,(height-shore)*0.62)+Math.sin(t*0.9)*6,ph:t*0.6,th:Math.sin(t*1.1)*0.07,size:14},8,dark,width,height,alpha)
 }
 
 const token = (host:HTMLElement,name:string)=>{
