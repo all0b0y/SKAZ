@@ -94,7 +94,7 @@ test('Ask without an agent preserves the draft and the setup previews perform no
   await expect(field).toHaveValue('Keep this question')
   expect(await sends(app)).toEqual([])
   expect(await app.evaluate(() => globalThis.paperChatHarness.paperBB
-    .filter(r => r.action && !['statuses','models'].includes(r.action)))).toEqual([])
+    .filter(r => r.action && !['statuses','models','installStatus'].includes(r.action)))).toEqual([])
 })
 
 test('Older reveals a hidden model, Favorites chooses it, and ArrowRight changes the sent effort', async ({ app, page }) => {

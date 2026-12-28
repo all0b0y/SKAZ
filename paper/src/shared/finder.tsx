@@ -8,7 +8,7 @@ import { report } from './state';
 type Options<T> = {
   ids: Array<string>;
   // Select across a paged result without mounting the off-screen rows.
-  all?: {scope: unknown; retainVisible?: boolean; load?: (signal: AbortSignal) => Promise<Map<string,T>>};
+  all?: {scope: unknown; revision?: unknown; retainVisible?: boolean; load?: (signal: AbortSignal) => Promise<Map<string,T>>};
   onOpen:(id:string)=>void;
   previewId?: string;
   onSelect?:()=>void;
@@ -44,10 +44,9 @@ export function useFinder<T = never>(opts: Options<T>) {
     set(prev => prev.size ? new Set() : prev);
     anchor.current = null;
   }, [stop]);
-  const scope = opts.all?.scope;
-  const retainVisible = opts.all?.retainVisible;
-  const {onCopy} = opts;
-  const previous = useRef(scope);
+  const {scope, revision, retainVisible, load} = opts.all ?? {};
+  const {ids, onCopy} = opts;
+  const previous = useRef({scope, revision});
   // Sidebars and main tables share the bottom toolbar. Moving to a different
   // list must also cancel any unfinished Select All in the previous one.
   useEffect(() => {
@@ -69,36 +68,16 @@ export function useFinder<T = never>(opts: Options<T>) {
     const now = new Set(opts.ids);
     return new Set([...picked].filter(id => now.has(id)));
   },[picked,opts.ids,records]);
-  useLayoutEffect(() => {
-    if (previous.current === scope) {return;}
-    previous.current = scope;
-    // A session refresh can leave every hand-picked chat in the visible list.
-    // In that case actions resolve them again against the new summaries.
-    if (retainVisible && !records && !request.current && picked.size && selected.size === picked.size) {return;}
-    // An index or agent refresh invalidates the batch. A following Delete
-    // must not fall through to whichever one of its rows still has focus.
-    const focused = document.activeElement;
-    if ((picked.size || request.current) && canFocus(focused) && focused.dataset.finder === group) {
-      focused.blur();
-    }
+  const collect = useCallback(() => {
+    const copy = copyAfterLoad.current;
     clear();
-  }, [scope,clear,group,picked.size,selected.size,records,retainVisible]);
-  useLayoutEffect(() => {
-    if (records && request.current) {
-      request.current.abort();
-      request.current = undefined;
+    // A refreshed list may now fit on one page.
+    if (!load) {
+      set(new Set(ids));
+      if (copy) {onCopy?.(ids);}
+      return;
     }
-    if (records && copyAfterLoad.current) {
-      copyAfterLoad.current = false;
-      onCopy?.([...selected]);
-    }
-  }, [records,selected,onCopy]);
-  function selectAll() {
-    opts.onSelect?.();
-    const load = opts.all?.load;
-    if (request.current) {return;}
-    if (!load || records) {set(new Set(records?.keys() ?? opts.ids)); return;}
-    clear();
+    copyAfterLoad.current = copy;
     const job = new AbortController();
     request.current = job;
     document.addEventListener('keydown', e => {
@@ -111,6 +90,38 @@ export function useFinder<T = never>(opts: Options<T>) {
     }).catch((error:unknown) => {
       if (!job.signal.aborted) {clear(); report(error);}
     });
+  }, [clear,ids,load,onCopy]);
+  useLayoutEffect(() => {
+    const sameScope = previous.current.scope === scope;
+    if (sameScope && previous.current.revision === revision) {return;}
+    previous.current = {scope, revision};
+    if (sameScope && request.current && !records) {collect(); return;}
+    // A session refresh can leave every hand-picked chat in the visible list.
+    // In that case actions resolve them again against the new summaries.
+    if (retainVisible && !records && !request.current && picked.size && selected.size === picked.size) {return;}
+    // An index or agent refresh invalidates the batch. A following Delete
+    // must not fall through to whichever one of its rows still has focus.
+    const focused = document.activeElement;
+    if ((picked.size || request.current) && canFocus(focused) && focused.dataset.finder === group) {
+      focused.blur();
+    }
+    clear();
+  }, [scope,revision,collect,clear,group,picked.size,selected.size,records,retainVisible]);
+  useLayoutEffect(() => {
+    if (records && request.current) {
+      request.current.abort();
+      request.current = undefined;
+    }
+    if (records && copyAfterLoad.current) {
+      copyAfterLoad.current = false;
+      onCopy?.([...selected]);
+    }
+  }, [records,selected,onCopy]);
+  function selectAll() {
+    opts.onSelect?.();
+    if (request.current) {return;}
+    if (!load || records) {set(new Set(records?.keys() ?? ids)); return;}
+    collect();
   }
   const active = selected.size > 0;
   useEffect(() => {

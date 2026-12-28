@@ -27,6 +27,7 @@ const archive = {...chat,id:'archive',archived:true,title:'Old answers'}
 beforeEach(() => {
   vi.clearAllMocks()
   vi.stubGlobal('ResizeObserver',class {observe() {} disconnect() {}})
+  vi.stubGlobal('IntersectionObserver',class {observe() {} disconnect() {}})
   api.useData.mockReturnValue({data:{rows:[chat,archive],next:null,bound:new Set()},reload:api.reload})
   document.body.classList.add('kb-app')
 })
@@ -39,6 +40,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** A first page with more chats after it. */
+const partly = (rows:Array<Entry>) => ({rows,next:{offset:36,legacy:null,archive:null},bound:new Set<string>()})
 const showHistory = () => fireEvent.click(screen.getByRole('button',{name:'All chats'}))
 const rowOf = (title:string) => screen.getByText(title,{selector:'.sd-row .t'}).closest('button')!
 
@@ -121,6 +124,42 @@ it('retains hits available from either search provider', async () => {
   const local = await loadPage('QA')
   expect(local.rows[0]?.id).toBe('archive')
   expect(local.warning?.message).toMatch(/Search unavailable/)
+})
+
+it('finishes Select All when the list refreshes while it is still being collected', async () => {
+  const second = {...chat,id:'second',title:'Second'}
+  const page = (updated:string) => partly([{...chat,updated_at:updated}])
+  const answers:Array<(value:unknown) => void> = []
+  api.bbList.mockImplementation(() => new Promise(resolve => {answers.push(resolve)}))
+  api.useData.mockReturnValue({data:page('2026-12-20'),reload:api.reload})
+  const view = render(<Catalog/>)
+  showHistory()
+  const chosen = () => [...view.container.querySelectorAll('[aria-selected=true]')].map(row => row.getAttribute('data-chat-id'))
+  fireEvent.keyDown(rowOf('QA'),{key:'a',code:'KeyA',metaKey:true})
+  expect(answers).toHaveLength(1)
+  // An answer in another chat renews the first page before the rest has arrived.
+  api.useData.mockReturnValue({data:page('2026-12-21'),reload:api.reload})
+  view.rerender(<Catalog/>)
+  expect(chosen()).toEqual([])
+  await act(async () => {for (const answer of answers) {answer({chats:[second],boundChatIds:[],total:37})}})
+  expect(chosen()).toEqual(['original'])
+})
+
+it('drops an unfinished Select All when the filter changes', async () => {
+  const answers:Array<(value:unknown) => void> = []
+  api.bbList.mockImplementation(() => new Promise(resolve => {answers.push(resolve)}))
+  api.useData.mockImplementation((key:string) => ({data:partly(key.endsWith(':') ? [chat,{...chat,id:'other',title:'Other'}] : [chat]),reload:api.reload}))
+  vi.useFakeTimers()
+  try {
+    const view = render(<Catalog/>)
+    showHistory()
+    fireEvent.keyDown(rowOf('QA'),{key:'a',code:'KeyA',metaKey:true})
+    fireEvent.change(screen.getByRole('searchbox',{name:'Search chats'}),{target:{value:'QA'}})
+    act(() => {vi.advanceTimersByTime(200)})
+    await act(async () => {for (const answer of answers) {answer({chats:[],boundChatIds:[],total:2})}})
+    expect(answers).toHaveLength(1)
+    expect(view.container.querySelectorAll('[aria-selected=true]')).toHaveLength(0)
+  } finally {vi.useRealTimers()}
 })
 
 it('keeps archive read-only across F2, Enter, double click and context menu', () => {

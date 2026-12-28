@@ -483,7 +483,7 @@ test('native typed response and product-scoped decisions use independent request
   await expect(page.locator('.ap53__diff del')).toHaveText('First reading')
   await expect(page.locator('.ap53__diff ins')).toHaveText('Second reading')
   await page.getByRole('group', { name: 'Search the web?' }).getByRole('button', {name: /Always allow in this chat|Разрешить всегда в этом чате/}).click()
-  await page.getByRole('group', { name: 'Correct the summary?' }).getByText('Allow once').click()
+  await page.getByRole('group', { name: 'Fix “Correct the summary?” in wiki' }).getByRole('button', { name: 'Fix in wiki' }).click()
   await page.getByText('Links', { exact: true }).click()
   await expect(page.locator('.x-note__list a')).toHaveText('Reading group')
   const decisions = await app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.interactionId))

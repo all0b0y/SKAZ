@@ -208,6 +208,8 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
     if (!compare || compare.type !== 'answer_block') {throw new Error('Missing fixture comparison')}
     for (let n = 0; n < 9; n++) {report.parts.push({ ...compare, id: 'compare' + n })}
     report.parts.push({ ...compare, id: 'last-table', state: 'drawing', block: null }, { type: 'text', text: 'End of comparison' })
+    // A block is only being drawn while its answer is still being written.
+    report.state = 'streaming'
     for (let n = 1; n <= 55; n++) {add('list' + n, 'Reading ' + n)}
     add('distant', 'Distant title')
     // Opt in from chatEdit only. The disposable library already has an empty
@@ -295,6 +297,7 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
       if (chat === tables) {
         Object.assign(probe, { resolveComparison() {
           report.parts[10] = { ...compare, id: 'last-table' }
+          report.state = 'done'
           event.sender.send(channels.bbChanged, id)
         } })
       }

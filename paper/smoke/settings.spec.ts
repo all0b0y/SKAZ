@@ -296,9 +296,15 @@ test('Native storage pickers cancel, privacy flows and release info',async ({pag
   }
   await select(page,'privacy');
   await expect(body(page).locator('tbody tr').first()).toBeVisible();
-  await expect(row(page,'p-agent')).toContainText('Codex');
+  await expect(row(page,'p-agent').first()).toContainText('Codex');
   await expect(row(page,'p-soniox')).toContainText('Off');
-  await expect(body(page).getByRole('table')).toBeInViewport({ratio:0.9});
+  // The table is longer than the window: it fits in width and its last row is reached by scrolling.
+  const table = body(page).getByRole('table');
+  expect(await table.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+    el.getBoundingClientRect().right <= document.documentElement.clientWidth)).toBe(true);
+  const last = table.locator('tbody tr').last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ratio:0.9});
   await select(page,'about');
   await expect(row(page,'version').locator('.set-v')).toHaveText(/\d+\.\d+/);
   const canvas = page.locator('.set-about__art canvas');

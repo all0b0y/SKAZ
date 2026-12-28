@@ -65,7 +65,7 @@ test('N denies search and the wiki correction independently, with no search link
   await page.locator('.sd-list [data-chat-id=permissions]').click()
   await pressDecision(page, 'Search the web?', 'n')
   await expect(page.locator('.ap53__diff ins')).toHaveText('Second reading')
-  await pressDecision(page, 'Correct the summary?', 'n')
+  await pressDecision(page, 'Fix “Correct the summary?” in wiki', 'n')
   await expect(page.locator('.turn.is-last .th')).toHaveAttribute('data-state', 'done')
   await expect(page.locator('.turn.is-last').getByText('Links', { exact: true })).toHaveCount(0)
   await page.locator('.turn.is-last .th__sum').click()

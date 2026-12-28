@@ -336,7 +336,7 @@ export default function Catalog({ current, routeId = current?.id }: { current?: 
   const stale = query !== search.trim()
   const finder = useFinder<Entry>({
     ids, onOpen: openChat,
-    all: { scope: first, retainVisible: true, load: !all ? undefined : page?.next || error || !page || stale ? async signal => {
+    all: { scope: query, revision: first, retainVisible: true, load: !all ? undefined : page?.next || error || !page || stale ? async signal => {
       if (error) {throw error}
       if (!page || stale) {throw new Error('Wait for the chat list to load.')}
       return collectAll(query, page, current, signal)

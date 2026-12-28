@@ -272,7 +272,7 @@ test('Install a selected local SKILL.md, undo removal, then remove without delet
       const request = args.at(-1);
       const local = request && typeof request === 'object' && 'message' in request &&
         request.message === 'Install this skill?' && 'detail' in request &&
-        typeof request.detail === 'string' && request.detail.startsWith('SKILL.md\n');
+        typeof request.detail === 'string' && request.detail.split('\n\n').includes('SKILL.md');
       return {response:local ? 1 : 0,checkboxChecked:false};
     };
   },file);
@@ -457,7 +457,7 @@ test('chooses who answers the wiki’s small decisions and shows what the checks
   await settings(page,'models');
   const decisions = row(page,'decisions');
   await decisions.scrollIntoViewIfNeeded();
-  await expect(decisions.getByRole('radio')).toHaveText(['This computer','OpenRouter','Subscription','Wiki model']);
+  await expect(decisions.getByRole('radio')).toHaveText(['This computer','OpenRouter','Agent','Wiki model']);
   await page.screenshot({path:info.outputPath('decisions.png')});
   await decisions.getByRole('radio',{name:'This computer'}).click();
   const dialog = page.getByRole('dialog');
