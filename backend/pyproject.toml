@@ -1,6 +1,6 @@
 [project]
 name = "skaz"
-version = "0.4.2"
+version = "0.5.0"
 description = "SKAZ local backend: audio ingestion, ASR, temporal agent, notes"
 requires-python = ">=3.11"
 dependencies = [

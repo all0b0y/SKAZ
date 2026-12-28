@@ -106,7 +106,7 @@ Karten aus deinen Materialien melden sich, wenn es Zeit ist, sie zu wiederholen.
 
 <img src="../images/app-study.webp" alt="Die Study-Ansicht von SKAZ mit fälligen Karten" width="880">
 
-<sub>SKAZ 0.4.2 mit einer vorbereiteten Demo-Bibliothek. Notizen, Antwort und Karten wurden für die Bilder geschrieben.</sub>
+<sub>SKAZ 0.5.0 mit einer vorbereiteten Demo-Bibliothek. Notizen, Antwort und Karten wurden für die Bilder geschrieben.</sub>
 
 ## 🫧 Agenten kümmern sich um den Teich
 

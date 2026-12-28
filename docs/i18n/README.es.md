@@ -106,7 +106,7 @@ Las tarjetas hechas con tus materiales regresan cuando toca repasarlas.
 
 <img src="../images/app-study.webp" alt="La pantalla Study de SKAZ con tarjetas listas para repasar" width="880">
 
-<sub>SKAZ 0.4.2 con una biblioteca de demostración preparada. Las notas, la respuesta y las tarjetas se escribieron para las imágenes.</sub>
+<sub>SKAZ 0.5.0 con una biblioteca de demostración preparada. Las notas, la respuesta y las tarjetas se escribieron para las imágenes.</sub>
 
 ## 🫧 Los agentes cuidan el estanque
 

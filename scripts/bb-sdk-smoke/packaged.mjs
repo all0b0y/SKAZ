@@ -181,7 +181,7 @@ async function launch(label) {
       packaged: current.isPackaged, version: current.getVersion(), data: current.getPath('userData'),
       documents: current.getPath('documents'), electron: process.versions.electron,
     }));
-    assert.deepEqual(appInfo, { packaged: true, version: '0.4.2', data: profile,
+    assert.deepEqual(appInfo, { packaged: true, version: '0.5.0', data: profile,
       documents: join(profile, 'Documents'), electron: '44.9.3' });
     const page = await app.firstWindow({ timeout: 30_000 });
     await page.locator('#root > *').first().waitFor({ state: 'visible' });

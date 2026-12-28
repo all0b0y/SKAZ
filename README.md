@@ -104,7 +104,7 @@ Cards made from your materials return when it is time to review them.
 
 <img src="docs/images/app-study.webp" alt="The Study screen of SKAZ with cards that are ready for review" width="880">
 
-<sub>SKAZ 0.4.2 with an authored demonstration library. The notes, the answer and the cards were written for the pictures.</sub>
+<sub>SKAZ 0.5.0 with an authored demonstration library. The notes, the answer and the cards were written for the pictures.</sub>
 
 ## 🫧 Agents look after the pond
 
