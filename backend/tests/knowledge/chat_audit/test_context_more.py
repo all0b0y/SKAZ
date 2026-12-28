@@ -157,8 +157,11 @@ async def test_an_open_page_follows_its_edit(client, kb_app):  # noqa: F811
     assert "Совсем новые слова страницы." in await released(client, chat, "edited")
     with kb.db.write() as connection:
         connection.execute("DELETE FROM pages WHERE id=?", (page,))
-    gone = await released(client, chat, "gone")
-    assert "Совсем новые слова" not in gone and page in gone, "не сказано, что страницы больше нет"
+    # An excerpt of a removed page is withdrawn, not sent: the reply names the page only.
+    gone = await _control(client, "check-dispatch", {**chat, "request_id": "gone", "release_profile": True})
+    assert gone.status_code == 409 and gone.json()["detail"] == "BB_SOURCES_CHANGED"
+    notice = gone.json()["text"]
+    assert "Совсем новые слова" not in notice and page in notice, "не сказано, что страницы больше нет"
 
 
 async def test_an_open_material_and_its_mention_are_one_block(client, kb_app):  # noqa: F811

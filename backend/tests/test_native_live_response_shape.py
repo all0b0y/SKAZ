@@ -116,14 +116,14 @@ def test_transcription_recording_ships_no_translation_fields(
     assert snapshot["final_tokens"][0]["speaker_number"] == 1
 
 
+@pytest.mark.parametrize("mode", ["translation", "transcription"])
 def test_live_response_ships_nothing_the_renderer_cannot_name(
-    config: AppConfig, outbound: FakeHttp, monkeypatch: pytest.MonkeyPatch,
+    config: AppConfig, outbound: FakeHttp, monkeypatch: pytest.MonkeyPatch, mode: str,
 ) -> None:
     """Guards against a new heavy field silently entering the per-second path."""
-    for mode in ("translation", "transcription"):
-        snapshot = _record(config, outbound, monkeypatch, mode)
-        assert not snapshot.keys() - LIVE_RESPONSE_ALLOWED, (
-            f"{mode}: unknown fields in the live response — either a client reads "
-            f"them (add to nativeLive.ts and to LIVE_RESPONSE_ALLOWED) or they "
-            f"must not be sent every second."
-        )
+    snapshot = _record(config, outbound, monkeypatch, mode)
+    assert not snapshot.keys() - LIVE_RESPONSE_ALLOWED, (
+        f"{mode}: unknown fields in the live response — either a client reads "
+        f"them (add to nativeLive.ts and to LIVE_RESPONSE_ALLOWED) or they "
+        f"must not be sent every second."
+    )

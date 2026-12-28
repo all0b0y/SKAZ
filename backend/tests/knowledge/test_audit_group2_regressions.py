@@ -17,6 +17,7 @@ from skaz.knowledge.markdown.source import FragmentInput
 from skaz.knowledge.mcp.bb_compose import _checked_input, _Report
 from skaz.knowledge.mcp.bb_models import BbCompose
 from skaz.knowledge.mcp.tokens import McpRunScope, McpTokens
+from skaz.knowledge.memory.switch import memory_access
 from skaz.knowledge.permissions.store import RunRef
 from skaz.knowledge.permissions.waits import RunWaits
 from skaz.knowledge.permissions.web_search import WebSearchBroker, WebSearchStore
@@ -67,8 +68,8 @@ async def test_bb_multiturn_resets_calls_extends_ttl_and_forget_cancels_waits(
     assert runtime.kb_bb_mcp._tokens.count_call(grant) is False
 
     # Dispatching a new turn resets the call budget and extends activation lifetime.
-    with runtime.kb.db.write() as conn:
-        ok = runtime.kb_bb_mcp._dispatch(conn, aid, "msg-2", runtime.kb_bb_mcp._clock_ms() + 1000, 0)
+    with memory_access(runtime.kb) as access, runtime.kb.db.write() as conn:
+        ok = runtime.kb_bb_mcp._dispatch(conn, aid, "msg-2", runtime.kb_bb_mcp._clock_ms() + 1000, 0, access)
         assert ok is True
     assert runtime.kb_bb_mcp._tokens.count_call(grant) is True
 

@@ -91,7 +91,7 @@ describe('interface spec', () => {
   // A page can be right and its tests green while the window refuses the request: 'method/path not allowed'.
   it('lets every request of the interface through to the backend', () => {
     const known = new Map([['agent', 'codex'], ['engine', 'codex'], ['provider', 'openrouter'], ['figure_id', 'fig-1-1'],
-      ['region', '1'], ['variant', 'legacy'], ['operation', 'request-0001']]);
+      ['region', '1'], ['variant', 'legacy'], ['operation', 'request-0001'], ['undo_id', '0'.repeat(32)]]);
     const passes = (route: string) => ['a', '1', 'st-1'].some((id) => {
       const [method = '', path = ''] = route.replaceAll(/\{([^}]+)\}/g, (_, name: string) => known.get(name) ?? id).split(' ');
       return !validateBridgeRequest({ method, path })?.startsWith('method/path not allowed');

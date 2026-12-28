@@ -6,17 +6,21 @@ import asyncio
 
 from skaz.knowledge.agents.tools import ToolContext
 from skaz.knowledge.markdown.source import FragmentInput
+from skaz.knowledge.mcp.bb_history import Personalization
 from skaz.knowledge.mcp.bb_models import AllSources, BbActivate, BbBind, BbCompose, BbSourceInput, BbThread
 from skaz.knowledge.mcp.bb_runtime import BbChatMcp
 from skaz.knowledge.mcp.bb_turns import remember_input
+from skaz.knowledge.memory.switch import memory_access
 
 FOLDER = "Полевые заметки"
 
 
 def activate(bb, thread, receipt, question, **inputs):
     fields = thread.model_dump()
+    with memory_access(bb.bindings.kb) as access, bb.bindings.kb.db.read() as connection:
+        personal = Personalization(version=access.dispatch_version(connection))
     remember_input(bb.bindings, BbCompose(**fields, request_id=receipt,
-                   input=BbSourceInput(text=question, **inputs)), None, None)
+                   input=BbSourceInput(text=question, **inputs)), "", personal)
     grant = bb.activate(BbActivate(**fields, request_id=f"grant-{thread.chat_id}", dispatch_message_id=receipt))
     return ToolContext(grant.activation_id)
 

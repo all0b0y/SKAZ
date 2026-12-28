@@ -1,3 +1,4 @@
+# ruff: noqa: E501 (component lines read best whole)
 """The A2UI canvas: display-only components in a ``skaz-canvas`` fence, checked into one block."""
 from __future__ import annotations
 

@@ -39,6 +39,7 @@ from skaz.knowledge.decisions.local import (
 from skaz.knowledge.decisions.policy import Thresholds
 from skaz.knowledge.decisions.protocol import ChoiceAnswer, ChoiceQuestion, Undecided, YesNoQuestion
 from skaz.knowledge.decisions.service import LOCAL_MODEL_KEY, DecisionProvider, DecisionService
+from skaz.knowledge.processes import CHILDREN
 from skaz.secrets import MemorySecretStore
 from tests.conftest import TOKEN
 
@@ -556,3 +557,35 @@ def test_the_app_forgets_the_old_choice_and_clears_its_files(tmp_path: Path) -> 
     with TestClient(app, base_url="http://127.0.0.1", headers=headers) as client:
         assert client.get("/kb/decisions").json()["local"]["model_title"] == "T-Decision-1 2B"
         assert not qwen.exists()
+
+
+async def test_a_server_that_ignores_the_stop_stays_listed_until_it_has_exited(tmp_path: Path) -> None:
+    """Quitting gives up on a slow stop and then kills what is still listed (``knowledge.shutdown``)."""
+    stubborn = ("import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                "print('up', flush=True); time.sleep(600)")
+
+    async def launch(_argv: Sequence[str], env: dict[str, str], _log: Path) -> asyncio.subprocess.Process:
+        process = await asyncio.create_subprocess_exec(sys.executable, "-c", stubborn, env=env,
+                                                       stdout=asyncio.subprocess.PIPE)
+        assert process.stdout is not None
+        await process.stdout.readline()
+        started.append(process)
+        return process
+
+    started: list[asyncio.subprocess.Process] = []
+    async with httpx.AsyncClient() as http:
+        manager = LlamaServerManager(tmp_path, http, model=model(), launcher=launch, start_timeout_s=600)
+        starting = asyncio.create_task(manager._start())
+        try:
+            while not (started and started[0].pid in CHILDREN.running()):
+                await asyncio.sleep(0.01)
+            closing = asyncio.create_task(manager.aclose())
+            await asyncio.sleep(0.3)
+            for task in (closing, starting):
+                task.cancel()
+            await asyncio.gather(closing, starting, return_exceptions=True)
+            assert started[0].returncode is None and started[0].pid in CHILDREN.running()
+        finally:
+            started[0].kill()
+            await started[0].wait()
+        assert started[0].pid not in CHILDREN.running()  # an exited one is dropped from the list

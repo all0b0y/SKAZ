@@ -11,11 +11,11 @@ import pytest
 from skaz.knowledge.agents.engine import EngineId
 from skaz.knowledge.chats import context, live
 from tests.knowledge.test_chat_prompt_sections import section
-from tests.knowledge.test_chats_api import Env, env
-from tests.knowledge.test_me_experience import CODE, TRANSFER, history
+from tests.knowledge.test_chats_api import Env
+from tests.knowledge.test_me_experience import CODE, TRANSFER, chat_env, env, history
 from tests.knowledge.test_me_prompt_cache import last
 
-__all__ = ["env"]
+__all__ = ["chat_env", "env"]
 
 
 @pytest.mark.parametrize("engine", ["codex", "hermes", "opencode", "claude_code"])

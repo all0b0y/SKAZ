@@ -336,11 +336,9 @@ def test_the_specialist_is_told_facts_about_the_user_and_not_other_conversations
     from skaz.knowledge.memory.store import Episode
 
     monkeypatch.setattr(recall, "current_facts", lambda *_: [])
-    monkeypatch.setattr(recall, "_hits", lambda _db, table, _words: [1] if "episode" in table else [])
+    monkeypatch.setattr(recall, "_hits", lambda _db, table, *_: [1] if "episode" in table else [])
     monkeypatch.setattr(recall, "facts_by_id", lambda *_: [])
-    case = Episode.__new__(Episode)
-    object.__setattr__(case, "id", 1)
-    object.__setattr__(case, "chat_id", "other")
+    case = Episode(1, "other", 1, "2026-12-01", "The agents", "Agreed on a plan", "")
     monkeypatch.setattr(recall, "episodes", lambda *_, **__: [case])
     monkeypatch.setattr(recall, "case_line", lambda _: "- the talk with the main agent")
     with sqlite3.connect(":memory:") as db:
