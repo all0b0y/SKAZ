@@ -1,12 +1,15 @@
 <div align="center">
 
-<img src="../../icon/icon.png" alt="SKAZ" width="128" height="128">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/skaz-pond-dark.webp">
+  <img src="../images/skaz-pond-light.webp" alt="SKAZ. Eine runde Figur schaut aus einem Teich, auf dem Kopf ein Schmetterling, unten schwimmen Karpfen." width="880">
+</picture>
 
-# SKAZ
+### Das meiste, was du speicherst, geht einfach unter. Hier schwimmt es.
 
-### Aus Informationen wird Wissen, auf dem du aufbauen kannst
+SKAZ macht aus Informationen Wissen, auf dem du aufbauen kannst
 
-Sammeln und verknüpfen · verstehen und lernen · wiederholen und weiterdenken
+[**Website**](https://all0b0y.github.io/SKAZ/) · [**Installation**](#-installation) · [**Agenten**](#-agenten-kümmern-sich-um-den-teich) · [**Funktionen**](#-funktionen) · [**Datenschutz**](#-datenschutz-und-daten) · [**Aufbau**](#-aufbau) · [**Mitmachen**](../../CONTRIBUTING.md)
 
 [![Release](https://img.shields.io/github/v/release/all0b0y/SKAZ?include_prereleases&label=release&color=2c2e31)](https://github.com/all0b0y/SKAZ/releases/latest)
 ![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple_Silicon-111111)
@@ -15,15 +18,17 @@ Sammeln und verknüpfen · verstehen und lernen · wiederholen und weiterdenken
 
 [English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · **Deutsch** · [简体中文](README.zh-CN.md)
 
-<br>
+</div>
 
-<a href="../images/skaz-intro.mp4"><img src="../images/skaz-intro.webp" alt="SKAZ — lesen, speichern und sammeln" width="880"></a>
+```bash
+curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash
+```
 
-<sub>Intro ohne Ton · <a href="../images/skaz-intro.mp4">MP4, 3 s</a></sub>
+<div align="center">
 
-<br><br>
+<a href="../images/skaz-film.mp4"><img src="../images/skaz-film.webp" alt="Der Film über SKAZ: Notizen fallen in einen Teich, werden zu Fischen und kommen mit der Seite zurück, von der sie stammen" width="880"></a>
 
-[**Installation**](#-installation) · [**So nutzt du SKAZ**](#-von-informationen-zu-wissen) · [**Funktionen**](#-funktionen) · [**Datenschutz**](#-datenschutz-und-daten) · [**Aufbau**](#-aufbau) · [**Mitmachen**](../../CONTRIBUTING.md)
+<sub><a href="../images/skaz-film.mp4">Den ganzen Film ansehen</a> · 55 s, mit Ton, auf Englisch</sub>
 
 </div>
 
@@ -42,8 +47,6 @@ Deine Materialien und dein Wiki liegen als Markdown-Dateien in einem Ordner dein
 > Intel-Macs sind nicht geprüft. Die Oberfläche gibt es vorerst nur auf Englisch.
 
 ## 💡 Warum SKAZ
-
-<p align="center"><a href="../images/skaz-forget.mp4"><img src="../images/skaz-forget.webp" alt="Gelesenes verblasst — Wörter verschwinden von einer Buchseite" width="880"></a></p>
 
 Informationen zu speichern heißt noch nicht, sie zu verstehen, zu behalten oder nutzen zu können.
 Eine hilfreiche Erklärung verschwindet im Chat, Notizen verlieren ihren Kontext, und der Einstieg
@@ -85,64 +88,61 @@ bleiben von Belegen aus deiner eigenen Bibliothek getrennt.
 
 ## 👀 So sieht es aus
 
-<p align="center"><a href="../images/skaz-read.mp4"><img src="../images/skaz-read.webp" alt="Du liest so viel — Informationen werden zum Ausgangspunkt für Wissen" width="880"></a></p>
+### Frag, und die Quelle taucht mit auf
 
-### Quellen sammeln
+Eine Fußnote öffnet die zitierte Stelle neben der Antwort. So kannst du sie prüfen und weiterlesen.
 
-Füge ein PDF, Webartikel und eigene Texte derselben Bibliothek hinzu.
+<img src="../images/app-chat.webp" alt="Ein SKAZ-Chat: eine Antwort über das Vergessen, daneben die markierte Stelle bei Ebbinghaus" width="880">
 
-<a href="../images/demo-collect.mp4"><img src="../images/demo-collect.webp" alt="Ebbinghaus' Buch, Artikel und Text zu einer SKAZ-Bibliothek hinzufügen" width="880"></a>
+### Sieh, was zusammenhängt
 
-### Wissen verknüpfen
+Jeder Ordner ist eine Insel aus Seiten. Die Linien zeigen, wo ein Gedanke auf einen anderen trifft.
 
-Erkunde Quellennotizen und verknüpfte Begriffsseiten. Erkenne, was aus einer Quelle stammt und was der Agent erschlossen hat.
+<img src="../images/app-graph.webp" alt="Der SKAZ-Graph: Inseln für Gedächtnis, Schlaf und Training, durch Linien verbunden" width="880">
 
-<a href="../images/demo-connect.mp4"><img src="../images/demo-connect.webp" alt="Verknüpfte Wiki-Seiten über Gedächtnis und zeitlich verteilte Wiederholung erkunden" width="880"></a>
+### Wichtiges kommt zurück
 
-### Fragen durchgehen
+Karten aus deinen Materialien melden sich, wenn es Zeit ist, sie zu wiederholen.
 
-Frage zu deinen Materialien und folge einer Erklärung mit Quellenverweisen.
+<img src="../images/app-study.webp" alt="Die Study-Ansicht von SKAZ mit fälligen Karten" width="880">
 
-<a href="../images/demo-ask.mp4"><img src="../images/demo-ask.webp" alt="Nach der Vergessenskurve fragen und eine Antwort mit Quellenverweisen lesen" width="880"></a>
+<sub>SKAZ 0.4.2 mit einer vorbereiteten Demo-Bibliothek. Notizen, Antwort und Karten wurden für die Bilder geschrieben.</sub>
 
-### Die Quelle prüfen
+## 🫧 Agenten kümmern sich um den Teich
 
-Öffne einen Beleg an der zitierten Passage und lies den ursprünglichen Zusammenhang.
+In Explore wohnt eine runde schwarze Figur. Jedes Thema, das du ihr gibst, bekommt einen Spezialisten mit eigenem Gesicht und eigenem Gedächtnis.
 
-<a href="../images/demo-source.mp4"><img src="../images/demo-source.webp" alt="Einen Beleg an der zitierten Passage in Ebbinghaus' Buch öffnen" width="880"></a>
+<table>
+<tr>
+<td align="center" width="25%"><img src="../images/agent-finds.png" alt="" width="120"><br><b>Findet Artikel</b></td>
+<td align="center" width="25%"><img src="../images/agent-checks.png" alt="" width="120"><br><b>Prüft Zitate</b></td>
+<td align="center" width="25%"><img src="../images/agent-asks.png" alt="" width="120"><br><b>Fragt dich</b></td>
+<td align="center" width="25%"><img src="../images/agent-tidies.png" alt="" width="120"><br><b>Räumt nachts auf</b></td>
+</tr>
+<tr>
+<td valign="top">Sucht in Runden bei OpenAlex und arXiv, stellt einen Artikel an die erste Stelle und sagt, warum er passt.</td>
+<td valign="top">Eine Aussage aus einer Quelle braucht ihr wörtliches Zitat. Ohne Zitat keine Aussage.</td>
+<td valign="top">Widersprechen sich zwei Quellen, zeigt er beide Fassungen, und du entscheidest.</td>
+<td valign="top">Führt Wiederholungen in den Notizen eines Themas zusammen und schließt Fragen, die eine spätere Notiz beantwortet hat. Das lässt sich rückgängig machen.</td>
+</tr>
+</table>
 
-### Gelerntes auffrischen
-
-Erstelle Karten aus deinen Materialien, decke eine Antwort auf und prüfe dein Wissen.
-
-<a href="../images/demo-learn.mp4"><img src="../images/demo-learn.webp" alt="Eine Karte zum Gedächtnis wiederholen und die Antwort aufdecken" width="880"></a>
-
-<sub>Aufnahmen von SKAZ 0.3.2 in einem isolierten Demoprofil. Notizen, Agentenantworten und Karten sind
-vorbereitete Demodaten, keine live erzeugten KI-Ausgaben. Alle Animationen und MP4s sind ohne Ton;
-klicke auf eine Aufnahme, um ihre MP4 in voller Größe zu öffnen.</sub>
+<img src="../images/app-explore.webp" alt="Die Explore-Ansicht von SKAZ: die Figur, ein Feld für Fragen und neue Artikel zu zwei Themen" width="880">
 
 ## ✨ Funktionen
 
-
 | | |
 |---|---|
-| 📚 **Quellen zusammenbringen** | PDFs, Text- und Markdown-Dateien, eingefügter Text, Webartikel, Audio- und Videodateien sowie Videolinks von YouTube, VK Video, RuTube und Vimeo. Verwende nur Material, das du verarbeiten darfst. |
-| 🧠 **Eine vernetzte Wissensbasis** | Quellennotizen, gemeinsame Begriffsseiten über Ordner hinweg und gespeicherte Analysen bilden ein Wiki. Quellenbasierte Aussagen, erschlossene Verbindungen und Erklärungen des Agenten sind getrennt gekennzeichnet. Bei widersprüchlichen Quellen werden beide Fassungen gezeigt, und du entscheidest. |
-| 💬 **Verstehen mit Quellen** | Frage zur ganzen Bibliothek, vergleiche Ideen oder greife eine Erklärung wieder auf. Belege öffnen die passende Passage, Dokumentseite oder Zeitmarke. Mit **@** verweist du auf eine Seite, ein Material oder einen Chat. Antworten können Diagramme mit einer Ansicht in voller Größe enthalten. |
-| 🃏 **Lernen und wiederholen** | Erstelle Karteikarten und Tests aus einer Seite, einem Material oder einem Chat; richtige Antworten sind durch geprüfte Quellenzitate belegt. Speichere Stapel und Tests im Wiki. Gespeicherte Karten verwenden **FSRS für zeitlich verteilte Wiederholung**. Wiederhole fällige Inhalte, übe schwierige Karten oder greife ein Thema wieder auf. |
-| 🌐 **Über die Bibliothek hinaus** | Suche im Chat nach weiteren Quellen. Du siehst die genaue Anfrage und wählst Allow once, Allow in this chat oder Deny; an die Suche geht nur die Anfrage. Prüfe die Ergebnisse und füge eine ausgewählte Seite mit einem Klick zur Bibliothek hinzu. |
-| 🗂️ **Dein Wissen bleibt zugänglich** | Materialien und Wiki liegen in einem Ordner mit `.md`-Dateien. Öffne ihn in **Obsidian** oder exportiere als Markdown mit Quellenfußnoten. Deine eigenen Änderungen an Wiki-Seiten sind vor dem Agenten geschützt. |
-| 🎙️ **Live-Aufnahme** | Mikrofon, auf Wunsch zusammen mit dem Ton des Macs (Zoom, Videos; macOS 14.2+ und Systemberechtigung nötig). Erkennung mit **Soniox** (Cloud-Streaming, Sprechertrennung, Übersetzung) oder **Whisper auf diesem Computer** (funktioniert offline). SKAZ wechselt den Dienst nie stillschweigend. |
 | 📚 **Jede Quelle** | PDF, Dokumente, Text- und Markdown-Dateien, Audio- und Videodateien, Webartikel (bereinigt), eingefügter Text beliebiger Länge und Videolinks von YouTube, VK Video, RuTube und Vimeo. Verwende nur Material, das du verarbeiten darfst. |
 | 🧠 **Ein lebendiges Wiki** | Notizen zu jeder Quelle, eine Seite pro Begriff über alle Ordner hinweg und gespeicherte Analysen. Jede Aussage ist gekennzeichnet: Zitat aus einer Quelle, vom Agenten gefolgerte Verbindung oder Erklärung des Agenten. Widersprechen sich Quellen, werden beide Fassungen gezeigt, und du entscheidest. |
 | 💬 **Chats mit Fußnoten** | Frag zur ganzen Bibliothek oder beschränke einen Chat unter **Search & sources** auf ausgewählte Quellen, mit Ausschlüssen für diesen Chat. Fußnoten öffnen die genaue Stelle einer Aufnahme oder die Seite eines Dokuments. Mit **@** verweist du auf eine Seite, ein Material oder einen Chat. |
 | 🧱 **Strukturierte Antworten** | Vergleiche mit anpassbaren Spaltenbreiten, Zeitachsen, Schritte, Definitionen, Begriffskarten, Kennzahlen und Diagramme. Quellenlinks bleiben bei den Elementen, die sie belegen. Kopiere einen Block als Markdown oder wähle ein Element aus, um dazu zu fragen. |
 | 🃏 **Karteikarten und Tests** | Bitte um Karteikarten oder einen Test zu einer Seite, einem Material oder einem Chat. Jede richtige Antwort ist durch ein geprüftes Zitat belegt. Karten werden mit FSRS-Wiederholung gelernt; Stapel und Tests lassen sich im Wiki speichern. |
-| 🌐 **Websuche, mit deinem OK** | Du siehst die genaue Anfrage vor dem Senden und wählst Allow once, Allow in this chat oder Deny. Die Ergebnisse zeigen die geltenden Website-Regeln; du entscheidest, ob eine Seite in die Bibliothek kommt. |
+| 🌐 **Websuche, mit deinem OK** | Du siehst die genaue Anfrage vor dem Senden und wählst Allow once, Allow in this chat oder Deny. Die Ergebnisse zeigen die geltenden Website-Regeln; du entscheidest, ob eine Seite in die Bibliothek kommt. Der Agent kann öffentliche Seiten aus genehmigten Suchergebnissen lesen, ohne sie zuerst zu importieren. Lange Seiten werden in begrenzten Teilen desselben Snapshots gelesen. **Add to library** ist eine eigene Aktion; Lesen allein fügt kein Material hinzu. |
 | 🧪 **Search Beta** | Aktiviere **Beta search features** unter **Settings → Search** für **Only these sites** (eine Beschränkung) und **Prefer** (eine Präferenz). Standardmäßig aus; Ausschalten pausiert diese Regeln für neue Suchen, behält aber deine Listen. **Never** und die Quellenfilter der Bibliothek bleiben aktiv. |
-| 📖 **Webseiten lesen** | Der Agent kann öffentliche Seiten aus genehmigten Suchergebnissen lesen, ohne sie zuerst zu importieren. Lange Seiten werden in begrenzten Teilen desselben Snapshots gelesen. **Add to library** ist eine eigene Aktion; Lesen allein fügt kein Material hinzu. |
-| 🤖 **Dein Agent** | **Codex**, **Claude Code**, **Hermes Agent** oder **OpenCode**, mit deinem eigenen Abo oder Schlüssel; SKAZ kann sie für dich installieren. Agenten lesen die Bibliothek über SKAZ-Werkzeuge und ändern Wiki-Seiten nur, wenn du es erlaubst, mit Undo; deine eigenen Notizen bleiben unberührt. Wähle ein Modell pro Chat und markiere Favoriten mit einem Stern. Kleine Ablageentscheidungen können ein lokales Modell oder OpenRouter übernehmen. |
-| ✍️ **Erkennungskorrekturen** | Eine optionale Prüfung findet wahrscheinliche Erkennungsfehler, korrigiert die sicheren und markiert die zweifelhaften nur. Jede Korrektur lässt sich rückgängig machen. |
+| 🤖 **Dein Agent** | Wähle in der Desktop-App **Codex**, **Hermes Agent** oder **OpenCode**. Melde dich bei jedem Agenten einzeln an oder weise einen Anbieterschlüssel zu. Wähle pro Chat ein Modell und markiere Favoriten. Agenten lesen die Bibliothek über die Werkzeuge von SKAZ und fragen, bevor sie Wiki-Seiten ändern; diese Änderungen kannst du rückgängig machen. Kleine Ablageentscheidungen kann ein lokales Modell oder OpenRouter übernehmen. |
+| 🎙️ **Live-Aufnahme** | Mikrofon, auf Wunsch zusammen mit dem Ton des Macs (Zoom, Videos; macOS 14.2+ und Systemberechtigung nötig). Erkennung mit **Soniox** (Cloud-Streaming, Sprechertrennung, Übersetzung) oder **Whisper auf diesem Computer** (funktioniert offline). SKAZ wechselt den Dienst nie stillschweigend. Eine optionale Prüfung findet wahrscheinliche Erkennungsfehler, korrigiert die sicheren und markiert die zweifelhaften nur. Jede Korrektur lässt sich rückgängig machen. |
+| 🗂️ **Dein Wissen bleibt zugänglich** | Materialien und Wiki liegen in einem Ordner mit `.md`-Dateien. Öffne ihn in **Obsidian** oder exportiere als Markdown mit Quellenfußnoten. Deine eigenen Änderungen an Wiki-Seiten sind vor dem Agenten geschützt. |
 | 🔄 **Updates** | SKAZ prüft GitHub-Releases beim Start und einmal am Tag und installiert ein geprüftes Update über **Settings → About**. |
 | 🎨 **Darstellung** | Helle/dunkle Basis, Akzent, Dichte, Bewegung und optionale Oberflächentöne unter **Settings → Appearance**. Voreinstellungen bieten einen Ausgangspunkt; die Regler bleiben unabhängig. |
 
@@ -177,8 +177,10 @@ Lieber den aktuellen Code ausführen? Siehe [Entwicklungs-Setup](../../CONTRIBUT
 
 ### 🚀 Erster Start
 
-1. **Agent.** Wähle Codex, Claude Code, Hermes Agent oder OpenCode und melde dich mit deinem eigenen Konto
-   an. SKAZ kann den Agenten für dich installieren. Es gelten Bedingungen, Limits und Kosten des Anbieters.
+1. **Agent.** Wähle Codex, Hermes Agent oder OpenCode. Installiere den Agenten in SKAZ oder erlaube
+   diesem Profil, ein bereits installiertes Programm zu nutzen. Melde dich in SKAZ an und prüfe, welches
+   Abo oder welcher Schlüssel für jeden Anbieter gewählt ist. Es gelten Bedingungen, Limits und Kosten
+   des Anbieters.
 2. **Spracherkennung (optional).** Wenn du mit Audio arbeitest, füge einen Soniox-Schlüssel hinzu
    und erlaube das Senden von Audio an Soniox. Alternativ wählst du **Whisper on this computer**
    und lädst ein Sprachmodell (Größe vorher sichtbar, kein Schlüssel nötig). Textmaterialien
@@ -191,6 +193,12 @@ Lieber den aktuellen Code ausführen? Siehe [Entwicklungs-Setup](../../CONTRIBUT
    und kehre zum Wiederholen oder für eine ausführlichere Erklärung zurück.
 
 Alles lässt sich später unter **Settings** ändern.
+
+**Settings → Defaults** steuert neue Chats und die Arbeit im Hintergrund. Explore nutzt den
+Standardagenten und dessen zuletzt gewähltes Modell für Suchbegriffe und Neuheitsprüfungen. Lernen und
+Gedächtnis können dieser Wahl folgen oder eigene Modelle nutzen. Prüfe die getrennten Einstellungen für
+Wiki-Texte, Ablageentscheidungen und das Neuzeichnen von Diagrammen, bevor du Materialien teilst. Wird
+eine gespeicherte Vorgabe nicht mehr unterstützt, wähle einen Ersatz, bevor davon abhängige Arbeit beginnt.
 
 > [!IMPORTANT]
 > Hol die Zustimmung ein, bevor du andere Menschen aufnimmst. Soniox, die Agenten und OpenRouter

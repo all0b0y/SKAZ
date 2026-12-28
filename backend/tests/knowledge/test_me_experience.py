@@ -13,9 +13,20 @@ from skaz.knowledge.chats.model import MessageInput
 from skaz.knowledge.me.adapters import accept_chat
 from skaz.knowledge.me.graph import MeGraphStore
 from tests.knowledge.chat_support import text
-from tests.knowledge.test_chats_api import Env, env
+from tests.knowledge.test_chats_api import Env
+from tests.knowledge.test_chats_api import env as chat_env
 
-__all__ = ["env"]  # Re-export the shared pytest fixture.
+__all__ = ["chat_env", "env"]
+
+
+@pytest.fixture
+def env(chat_env: Env) -> Env:
+    """This suite exercises admitted formats with explicit Chat consent in an isolated profile."""
+    graph = chat_env.runtime.kb_me_graph
+    graph.set_controls(graph.open().revision, chat=True)
+    graph.admitted = frozenset({"reply_format"})
+    return chat_env
+
 
 PROMPT = "Сравни медиану и среднее арифметическое."
 TRANSFER = "Чем отличаются среднее арифметическое и медиана?"

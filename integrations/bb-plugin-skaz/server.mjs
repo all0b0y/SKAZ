@@ -11,13 +11,23 @@ const RECEIPT_PREFIX = 'SKAZ transport receipt ';
 const SECTION_LABEL = 'SKAZ context';
 const SECTION_PREFIX = 'skaz-dispatch:';
 const DEFERRED_PREFIX = 'SKAZ deferred profile ';
-const PROFILE_BLOCK = /<skaz_me_turn>\n[\s\S]*?<\/skaz_me_turn>/gu;
 const RECEIPT = /^SKAZ transport receipt [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 const PROVIDERS = new Set(['codex', 'acp-hermes-agent', 'acp-opencode']);
 const wait = () => ({ action: /** @type {const} */ ('wait'), reason: 'Preparing the current SKAZ context.',
   recheckAt: Date.now() + 1200 });
 const reject = () => ({ action: /** @type {const} */ ('reject'),
   message: 'SKAZ memory or source access changed. Refresh this message before sending.' });
+const accountChanged = () => ({ action: /** @type {const} */ ('reject'),
+  message: 'The account changed. Review the selected connection and send this message again.' });
+
+/** @param {Response} response */
+async function conflict(response) {
+  try {
+    return (await response.json())?.detail;
+  } catch {
+    return null;
+  }
+}
 
 /** @typedef {import('@get-bb/plugin-sdk').PluginAgentConfigurationContext} AgentContext */
 
@@ -79,6 +89,8 @@ export default function skazPlugin(bb) {
   const dataDir = bb.server.experimental_dataDir;
   if (!isAbsolute(dataDir)) { throw new Error('SKAZ requires a private BB data directory'); }
   const directory = join(dataDir, 'skaz-mcp-grants');
+  /** @type {Map<string, number>} */
+  const releases = new Map();
   bb.experimental_hooks.on('message.dispatch', async (context) => {
     const candidates = context.input.blocks.filter((part) => part.type === 'text' && part.visibility === 'agent-only'
       && typeof part.text === 'string' && (part.text === SECTION_LABEL || part.text.startsWith(RECEIPT_PREFIX)));
@@ -105,54 +117,54 @@ export default function skazPlugin(bb) {
       const credentials = { Authorization: `Bearer ${active.grant}`, 'X-SKAZ-Dispatch-Key': active.dispatchKey };
       const queued = context.queuedMessages?.length === 1 ? context.queuedMessages[0] : undefined;
       const marker = candidate.text === SECTION_LABEL ? DEFERRED_PREFIX.trimEnd() : DEFERRED_PREFIX + id;
-      const deferred = context.input.blocks.some((part) => part.type === 'text'
-        && part.visibility === 'agent-only' && part.text === marker);
-      // A dispatch hook also runs before BB checks thread-busy and host-offline waits.
-      // A waiting question must neither acquire the previous answer's budget nor reveal a profile.
-      const held = queued && (['active', 'starting', 'running', 'stopping'].includes(context.thread.status)
-        || context.thread.hasPendingInteraction || (queued.sendAt ?? 0) > Date.now());
+      // Native input owns the last hidden slot. Never parse quoted delimiters in the
+      // user's message or splice a personal block into an older, unverifiable prefix.
+      const slot = context.input.blocks.at(-1);
+      const lastText = slot?.type === 'text' && slot.visibility === 'agent-only'
+        && slot !== candidate && typeof slot.text === 'string' ? slot.text : undefined;
+      const question = context.input.blocks.find((part) => part.type === 'text' && part.visibility !== 'agent-only');
+      const visible = question?.type === 'text' ? question.text : undefined;
+      const deferred = lastText === marker;
+      // A busy thread must not receive the profile or consume the active answer's budget.
+      if (queued && (['active', 'starting', 'running', 'stopping'].includes(context.thread.status)
+        || context.thread.hasPendingInteraction || (queued.sendAt ?? 0) > Date.now())) { return wait(); }
       try {
-        // A queue can contain several messages behind one provider connection. Switch
-        // the budget only on dispatch. The second credential stays outside MCP.
-        const meBlocks = context.input.blocks.flatMap((part) =>
-          part.type === 'text' && part.visibility === 'agent-only' && typeof part.text === 'string'
-            ? (part.text.match(PROFILE_BLOCK) ?? []) : []);
-        if (held && !meBlocks.length) { return wait(); }
-        if (!held && !deferred) {
-          const profileHash = createHash('sha256').update(meBlocks.join('\n')).digest('hex');
+        if (!deferred) {
+          const previous = context.input.blocks.at(-2);
+          const prepared = previous?.type === 'text' && previous.visibility === 'agent-only'
+            && previous !== candidate ? previous.text : '';
+          const plan = visible?.startsWith('[SKAZ plan changes]\n')
+            && visible.endsWith('Please update the plan with your planning tool and follow the revised steps.');
+          const packet = lastText === undefined || plan ? '' : JSON.stringify([
+            id, createHash('sha256').update(visible ?? '').digest('hex'),
+            createHash('sha256').update(prepared ?? '').digest('hex'), lastText,
+          ]);
+          const profileHash = createHash('sha256').update(packet).digest('hex');
           const response = await fetch(`${url}/dispatch/${id}`, {
             method: 'POST', redirect: 'error', signal: AbortSignal.timeout(1500),
             headers: { ...credentials, 'X-SKAZ-Profile-Hash': profileHash },
           });
-          if (response.status === 204) { return { action: 'proceed' }; }
+          if (response.status === 204) { releases.delete(id); return { action: 'proceed' }; }
           if (response.status !== 409) { return wait(); }
-          if (!queued || meBlocks.length !== 1 || (await response.json()).detail !== 'BB_ME_CHANGED') {
-            return reject();
-          }
+          const reason = await conflict(response);
+          if (reason === 'BB_ACCOUNT_CHANGED') { return accountChanged(); }
+          if (!queued || reason !== 'BB_ME_CHANGED') { return reject(); }
         }
-        if (!queued || queued.threadId !== threadId || meBlocks.length !== (deferred ? 0 : 1)) { return reject(); }
+        if (!queued || queued.threadId !== threadId || !visible || !lastText) { return reject(); }
         const last = queued.content.at(-1);
-        if (last?.type !== 'text' || last.visibility !== 'agent-only'
-          || (deferred ? last.text !== marker : !last.text.includes(meBlocks[0]))) { return reject(); }
-        const input = queued.content.slice(0, -1);
-        if (held) {
-          // Pre-upgrade drafts included source notes, the personal block and the delivery check
-          // in a single hidden part. Preserve the notes. The check is rebuilt at release.
-          const notes = last.text.slice(0, last.text.indexOf(meBlocks[0])).trimEnd();
-          if (notes) { input.push({ ...last, text: notes }); }
-          input.push({ ...last, text: marker });
-        } else {
-          const response = await fetch(`${url}/profile/${id}`, {
-            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(1500), headers: credentials,
-          });
-          if (response.status === 409) { return reject(); }
-          if (response.status !== 200) { return wait(); }
-          const result = await response.json();
-          if (typeof result.text !== 'string' || !result.text.trim()) { return reject(); }
-          const replacement = deferred ? result.text
-            : last.text.replaceAll(PROFILE_BLOCK, () => result.text.match(PROFILE_BLOCK)?.[0] ?? '');
-          input.push({ ...last, text: replacement });
+        if (last?.type !== 'text' || last.visibility !== 'agent-only' || last.text !== lastText) { return reject(); }
+        const attempts = releases.get(id) ?? 0;
+        if (attempts >= 3) {return reject();}
+        const response = await fetch(`${url}/profile/${id}`, {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(1500), headers: credentials,
+        });
+        if (response.status === 409) {
+          return (await conflict(response)) === 'BB_ACCOUNT_CHANGED' ? accountChanged() : reject();
         }
+        if (response.status !== 200) { return wait(); }
+        const result = await response.json();
+        if (typeof result.text !== 'string' || !result.text.trim()) { return reject(); }
+        const input = [...queued.content.slice(0, -1), { ...last, text: result.text }];
         const fingerprint = JSON.stringify(queued.content);
         // BB disallows editing a claimed row. Returning wait releases that claim. CAS only the same
         // unchanged row, then re-enter the normal hook. No call to send() may bypass the next check.
@@ -164,6 +176,8 @@ export default function skazPlugin(bb) {
               || current.waitingOn.pluginId !== bb.pluginId || JSON.stringify(current.content) !== fingerprint
               || readGrant(directory, { ...context, provider }, true)?.dispatchKey !== active.dispatchKey) { return; }
             await queue.update({ threadId, queuedMessageId: queued.id, expectedUpdatedAt: current.updatedAt, input });
+            if (releases.size >= 512) { releases.delete(releases.keys().next().value ?? ''); }
+            releases.set(id, attempts + 1);
             await bb.experimental_hooks.recheck('message.dispatch');
           })().catch(() => { /* An edited, deleted or newly claimed row wins. BB retries its own wait. */ });
         }, 0);

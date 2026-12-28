@@ -436,9 +436,8 @@
 .a50__steps li[data-s=done] i { background: var(--kb-accent); box-shadow: none; }
 .a50__steps li[data-s=done] i::after { content: ''; position: absolute; left: 4.5px; top: 3px; width: 3.5px; height: 6px; border: solid var(--kb-on-accent); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 [data-motion=calm] .a50__steps li i::after, [data-shot] .a50__steps li i::after { animation: none; }
-.a50__bar { height: 3px; border-radius: 2px; background: var(--kb-line); overflow: hidden; }
-.a50__bar i { display: block; height: 100%; background: var(--kb-accent); transform: scaleX(0); transform-origin: 0 50%; transition: transform 140ms var(--e50); }
-.a50__acts { display: flex; align-items: center; gap: 8px; padding: 0 4px; }
+.a50__rows .a50__install { grid-template-columns: auto minmax(0,1fr); gap: 10px; }
+.a50__acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 4px; }
 .a50__ok { display: inline-flex; align-items: center; gap: 7px; margin-right: auto; font-size: 13px; font-weight: 600; color: var(--kb-text); --is: 16px; }
 .a50__ok .i { color: var(--kb-ok); }
 .a50__who { display: flex; align-items: center; gap: 10px; }

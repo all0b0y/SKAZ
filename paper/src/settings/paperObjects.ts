@@ -19,7 +19,7 @@ export const WIDE = new Set(['speech-languages', 'search-never', 'search-only', 
 
 // js/settings51.js
 export const AREA = { chat: 'Chat', practice: 'Practice', personal: 'Personal profile' } as const;
-export const STATUS = { ready: 'In use', not_used: 'Not used', shadow: 'Learning · not used', conflict: 'Conflicting instructions' } as const;
+export const STATUS = { ready: 'Available', historical: 'Earlier version', too_large: 'Too long to use', needs_context: 'Needs context', not_used: 'Not used', shadow: 'Learning · not used', conflict: 'Conflicting instructions' } as const;
 export const AROW = { codex: 'agent-codex', claude_code: 'agent-claude', hermes: 'agent-hermes', opencode: 'agent-opencode' } as const;
 // js/agents50.js, without its illustrative account and version values.
 export const AGENT_STEPS = {
@@ -51,7 +51,3 @@ export const PROVIDER_LABELS = [
   ['lmstudio', 'LM Studio', 'lmstudio'],
   ...AVAIL,
 ] as const;
-
-// js/settings.js privacyTable(rows)
-export const PRIVACY = { 'p-soniox': ['Audio of your recordings', 'While recording, if Soniox is on', '—'], 'p-agent': ['Your messages and the passages they cite', 'When you ask', 'Per the agent’s terms'],
-      'p-openrouter': ['Wiki text, if a wiki job uses it', 'During wiki jobs', 'Per the provider'], 'p-local': ['Everything else: files, wiki, cards, keys', 'Always', 'Until you delete it'] } as const;

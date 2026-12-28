@@ -28,6 +28,7 @@ from ..store.schema.bb_chat_bindings import save_snapshot
 from .bb_adoptions import BbAdoption, active_library_id, pending_adoption
 from .bb_answer_stamps import AnswerStamps
 from .bb_delivery import Deliveries
+from .bb_files import conversation_files
 from .bb_models import (
     FIXED_SCOPES,
     BbBind,
@@ -53,7 +54,7 @@ WITH RECURSIVE leaves(ancestor, leaf) AS (
     SELECT k.parent_chat_id, a.leaf FROM bb_chat_continuations k JOIN leaves a ON a.ancestor = k.chat_id
 )
 SELECT b.*, c.title, c.title_auto, c.model, c.effort, c.recording_material_id, k.parent_chat_id,
-       k.expected_parent_scope_revision, k.continuation_version, k.include_history, l.leaf,
+       k.expected_parent_scope_revision, k.continuation_version, k.include_history, k.shared_files, l.leaf,
        p.library_id AS parent_library, p.scope AS parent_scope, p.scope_generation AS parent_generation,
        r.rules AS parent_rules
 FROM bb_chat_bindings b JOIN chat_threads c ON c.id = b.chat_id
@@ -306,6 +307,7 @@ class BbChatBindings:
                          expected_parent_scope_revision=_parent_revision(row, rules),
                          continuation_version=row["continuation_version"],
                          include_history=bool(row["include_history"]),
+                         shared_files=json.loads(row["shared_files"] or "[]"),
                          discuss_finding=(badges.get(row["chat_id"]) if badges is not None else
                                           discuss_badge(self.kb.db, self.finding_owner(row["chat_id"])))
                          if scope.kind == "finding" else None, recording_material_id=recording_id)
@@ -371,6 +373,10 @@ class BbChatBindings:
             raise BbBindingConflict("BB_GLOBAL_SEARCH_RULES")
         if request.continuation and not request.parent_chat_id:
             raise BbBindingConflict("BB_BINDING_MISMATCH")
+        if request.shared_files and (
+            not request.include_history or len(set(request.shared_files)) != len(request.shared_files)
+        ):
+            raise BbBindingConflict("BB_BINDING_MISMATCH")
         if (request.include_history or request.continuation_version) and not request.continuation:
             raise BbBindingConflict("BB_BINDING_MISMATCH")
         if (request.parent_chat_id is None) != (request.expected_parent_scope_revision is None):
@@ -388,6 +394,7 @@ class BbChatBindings:
                                 actual.expected_parent_scope_revision,
                                 present["expected_parent_scope_revision"])
                             or actual.include_history != request.include_history
+                            or actual.shared_files != request.shared_files
                             or actual.continuation_version != request.continuation_version))):
                     raise BbBindingConflict("BB_BINDING_MISMATCH")
                 return actual, False
@@ -411,6 +418,10 @@ class BbChatBindings:
                     raise BbBindingConflict("BB_CONTINUATION_EXISTS")
                 if parent.scope_revision != request.expected_parent_scope_revision:
                     raise BbBindingConflict("BB_SCOPE_CHANGED")
+                if request.shared_files and not set(request.shared_files).issubset(
+                    conversation_files(connection, parent.chat_id)
+                ):
+                    raise BbBindingConflict("BB_BINDING_MISMATCH")
                 prior = self.rules.chat(parent.chat_id)
                 inherited = replace(prior, everywhere_once=False,
                                     web_mode="off" if prior.web_mode == "off" else "ask")
@@ -476,9 +487,9 @@ class BbChatBindings:
                 connection.execute(
                     "INSERT INTO bb_chat_continuations "
                     "(chat_id, parent_chat_id, expected_parent_scope_revision, continuation_version, "
-                    "include_history) VALUES (?, ?, ?, ?, ?)",
+                    "include_history, shared_files) VALUES (?, ?, ?, ?, ?, ?)",
                     (request.chat_id, request.parent_chat_id, request.expected_parent_scope_revision,
-                     request.continuation_version, request.include_history),
+                     request.continuation_version, request.include_history, json.dumps(request.shared_files)),
                 )
                 connection.execute(
                     "UPDATE bb_chat_activations SET revoked = 1 WHERE chat_id = ? AND revoked = 0",

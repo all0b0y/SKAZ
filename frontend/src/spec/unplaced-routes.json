@@ -114,7 +114,6 @@
   "POST /kb/materials/{material_id}/new-topic": "unplaced: Move topic dialog (material/MoveTopicDialog.tsx)",
   "POST /kb/materials/{material_id}/notes": "unplaced: the existing Notes job publishes immediately. Reader drafts have a separate Save action.",
   "POST /kb/me/edits/{edit_id}/undo": "unplaced: Profile entry history has no action to undo a chat edit.",
-  "POST /kb/me/entries/{entry_id}/restore": "unplaced: Profile entry history is read-only.",
   "POST /kb/me/skills": "unplaced: The tools panel installs external skills without creating a profile skill.",
   "POST /kb/me/skills/{skill_id}/versions/{version}/restore": "unplaced: The tools panel cannot restore an earlier profile skill version.",
   "POST /kb/notifications/{notification_id}/dismiss": "unplaced: The inbox marks notices read or resolved without a separate dismiss action.",

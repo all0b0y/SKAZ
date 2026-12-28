@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { get, publishData, send } from '../core';
+import { get, invalidate, publishData, send } from '../core';
 import type { RedrawSettings } from '../types';
 import { REDRAW_KEY, REDRAW_PATH } from '../wiki/redraw';
 import { Dropdown, useJob } from './controls';
@@ -79,7 +79,10 @@ export function RedrawPicker({ providers, settings }: {
         const choice = choices.get(key);
         if (!choice) {return;}
         setChecking(key);
-        check(async () => publishData(REDRAW_KEY, await send<RedrawSettings>('PUT', REDRAW_PATH, choice)));
+        check(async () => {
+          publishData(REDRAW_KEY, await send<RedrawSettings>('PUT', REDRAW_PATH, choice));
+          invalidate('settings:privacy');
+        });
       }}/>}
   </>;
 }

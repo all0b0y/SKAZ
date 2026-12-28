@@ -240,12 +240,22 @@ export class BbBootstrap {
 
   /** Wait up to budgetMs for a ready session; undefined when it did not come up in time. */
   async whenReady(budgetMs: number): Promise<BbSession | undefined> {
+    this.activity.touch('whenReady');
+    return this.getSession() ?? this.startUntil(budgetMs, () => this.getSession(), POLL_MS);
+  }
+
+  /** Wait up to budgetMs for the agent runtime itself. It serves agents and their models
+   * before a library is open, so it can be there without a session. */
+  async whenConnected(budgetMs: number): Promise<BbProviderContext | undefined> {
+    // A failed start is repeated at the pace of the retry tick, not on every poll.
+    return this.startUntil(budgetMs, () => this.getProviderContext(), RETRY_MS);
+  }
+
+  /** Let the start in progress settle before each look: halfway through it the workspace is still missing. */
+  private async startUntil<T>(budgetMs: number, read: () => T | undefined, pauseMs: number): Promise<T | undefined> {
     const now = this.options.now ?? Date.now;
     const deadline = now() + budgetMs;
-    this.activity.touch('whenReady');
     for (;;) {
-      const ready = this.getSession();
-      if (ready) { return ready; }
       const remaining = deadline - now();
       if (remaining <= 0 || this.lifetime.signal.aborted) { return undefined; }
       let watchdog: ReturnType<typeof setTimeout> | undefined;
@@ -255,8 +265,10 @@ export class BbBootstrap {
           watchdog.unref();
         })]);
       } finally { clearTimeout(watchdog); }
-      if (!this.getSession() && !this.lifetime.signal.aborted && deadline - now() > 0) {
-        const pause = this.unavailable ? deadline - now() : Math.min(POLL_MS, deadline - now());
+      const ready = read();
+      if (ready) { return ready; }
+      if (!this.lifetime.signal.aborted && deadline - now() > 0) {
+        const pause = this.unavailable ? deadline - now() : Math.min(pauseMs, deadline - now());
         await new Promise<void>(resolve => {
           const wake = () => {
             clearTimeout(timer);

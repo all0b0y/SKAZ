@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import httpx
 import pytest
@@ -21,6 +22,11 @@ from tests.conftest import TOKEN
 CONTROL = "/kb/internal/bb"
 TOOL = "skaz_get_fragment"
 MAIN = {"Authorization": f"Bearer {TOKEN}"}
+
+# Each test client retains only the components it actually received, as the BB queue does.
+_packets: WeakKeyDictionary[httpx.AsyncClient, dict[tuple[str, str], tuple[str, str, str]]] = (
+    WeakKeyDictionary()
+)
 
 
 @pytest.fixture
@@ -43,7 +49,20 @@ def _tuple(chat_id: str = "chat-bb", thread_id: str = "thread-bb") -> dict[str, 
 
 
 async def _control(client: httpx.AsyncClient, name: str, data: dict[str, Any]) -> httpx.Response:
-    return await client.post(f"{CONTROL}/{name}", headers=MAIN, json=data)
+    response = await client.post(f"{CONTROL}/{name}", headers=MAIN, json=data)
+    if response.is_success and data.get("request_id") and name in ("compose", "check-dispatch"):
+        key = data["chat_id"], data["request_id"].lower()
+        packets = _packets.setdefault(client, {})
+        if name == "compose" and not data.get("plan_change"):
+            result = response.json()
+            question = result.get("question") or data["input"].get("text", "")
+            visible = question if question.strip() else "Review the attached material."
+            text = result["text"]
+            packets[key] = (visible, "", text) if data.get("defer_profile") else (visible, text, "")
+        elif data.get("release_profile") and key in packets:
+            question, _, prefix = packets[key]
+            packets[key] = question, response.json()["text"], prefix
+    return response
 
 
 async def _binding(client: httpx.AsyncClient, fields: dict[str, Any],

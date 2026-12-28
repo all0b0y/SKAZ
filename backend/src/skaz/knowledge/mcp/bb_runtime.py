@@ -30,6 +30,7 @@ from ..chats.model import MessageInput
 from ..chats.wiki_fix import FIX_TOOL
 from ..errors import KnowledgeError, LibraryUnavailable, NotFound
 from ..me.prompt import EDIT_TOOL
+from ..memory.switch import MemoryAccess, memory_access
 from ..permissions.ask_tool import ASK_TOOL
 from ..permissions.source_scope import Narrowing, SourceScope, refuse_args
 from ..permissions.store import RunRef
@@ -445,7 +446,8 @@ class BbChatMcp:
                  instructions: Callable[[ResolvedBinding], str] | None = None) -> BbGrant:
         now = self._clock_ms()
         with self._lock:
-            with self.bindings.kb.db.write() as connection:
+            kb = self.bindings.kb
+            with memory_access(kb, protect=True) as access, kb.db.write() as connection:
                 bound = self.bindings.resolve(connection, request)
                 if bound.binding.continuation_leaf_id:
                     raise BbBindingConflict("BB_ACTIVATION_STALE")
@@ -468,7 +470,8 @@ class BbChatMcp:
                 scope = McpRunScope(activation_id, self._granted(bound))
                 prompt = instructions(bound) if instructions else ""
                 if request.dispatch_message_id is not None:
-                    self._dispatch(connection, activation_id, request.dispatch_message_id, now, len(prompt))
+                    self._dispatch(connection, activation_id, request.dispatch_message_id, now,
+                                   len(prompt), access, acknowledged=True)
                 # Restore the receipt as well as the deadline on a retry or backend restart.
                 expires, message_id = connection.execute(
                     "SELECT expires_at_ms, read_message_id FROM bb_chat_activations WHERE id = ?",
@@ -684,16 +687,18 @@ class BbChatMcp:
             session = self._dispatch_session(thread_id, headers)
             if session is None:
                 return False
-            with self.bindings.kb.db.write() as connection:
+            kb = self.bindings.kb
+            with memory_access(kb, protect=True) as access, kb.db.write() as connection:
                 sent = self._dispatch(connection, session.activation_id, message_id, self._clock_ms(),
-                                      session.instruction_characters,
+                                      session.instruction_characters, access,
                                       payload_hash=headers.get("x-skaz-profile-hash"))
             if sent:
                 self.bindings.deliveries.dispatched(session.thread.chat_id, message_id)
             return sent
 
     def _dispatch(self, connection: sqlite3.Connection, activation_id: str, message_id: str,
-                  now: int, instruction_characters: int, *, payload_hash: str | None = None) -> bool:
+                  now: int, instruction_characters: int, access: MemoryAccess, *,
+                  payload_hash: str | None = None, acknowledged: bool = False) -> bool:
         # Reusing a grant for a new message invalidates the old tools' in-flight research leases.
         # A retry for the same receipt keeps both the notes and its durable library budget.
         row = connection.execute(
@@ -705,8 +710,8 @@ class BbChatMcp:
         bound = self.bindings.resolve_chat(row["chat_id"])
         if bound.at_grant(connection, row) is None:
             raise BbBindingConflict("BB_SCOPE_CHANGED")
-        guard_dispatch(connection, self.bindings, row["chat_id"], message_id, bound,
-                       start=True, payload_hash=payload_hash)
+        guard_dispatch(connection, self.bindings, row["chat_id"], message_id, bound, access,
+                       start=True, payload_hash=payload_hash, acknowledged=acknowledged)
         if row["read_message_id"] != message_id:
             chat_id = row["chat_id"]
             # A timed-out question stays actionable until a new message actually dispatches.

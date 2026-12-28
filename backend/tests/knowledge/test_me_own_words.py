@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from skaz.knowledge.me.graph import GraphControls, GraphEntry, GraphState
+from skaz.knowledge.me.graph import Area, EntryKind, GraphControls, GraphEntry, GraphState, Origin
 from skaz.knowledge.me.policy import (
     PROFILE_CHARS,
     PROFILE_HEAD,
@@ -88,14 +88,14 @@ def test_saved_text_drops_the_request_to_remember() -> None:
     assert saved_text("Всегда отвечай кратко.") == "Всегда отвечай кратко."
 
 
-def _entry(entry_id: str, text: str, revision: int, *, area: str = "chat", kind: str = "instruction",
-           scope: str | None = None, origin: str = "user", enabled: bool = True) -> GraphEntry:
-    return GraphEntry(id=entry_id, revision=revision, text=text, area=area, kind=kind,  # type: ignore[arg-type]
-                      scope=scope, origin=origin, enabled=enabled)  # type: ignore[arg-type]
+def _entry(entry_id: str, text: str, revision: int, *, area: Area = "chat", kind: EntryKind = "instruction",
+           scope: str | None = None, origin: Origin = "user", enabled: bool = True) -> GraphEntry:
+    return GraphEntry(id=entry_id, revision=revision, text=text, area=area, kind=kind,
+                      scope=scope, origin=origin, enabled=enabled)
 
 
-def _state(*entries: GraphEntry, **controls: bool) -> GraphState:
-    return GraphState(revision=len(entries), controls=GraphControls(**controls),
+def _state(*entries: GraphEntry) -> GraphState:
+    return GraphState(revision=len(entries), controls=GraphControls(),
                       entries={entry.id: [entry] for entry in entries})
 
 

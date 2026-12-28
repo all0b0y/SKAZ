@@ -1,17 +1,19 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import { prepareAccountTools } from '../bbAccountEnv';
 import { createBbProviders } from './providers';
 import type { BbProviderContext } from './providers';
 import { signInProcess } from './signInProcess';
+import { HermesInstallTimeout, installPrivateHermes } from './hermesInstaller';
 import { CODEX_VERSION, installPrivateCodex, supportsPrivateProviderInstall } from './providerNpmInstallers';
 
 vi.mock('./signInProcess',()=>({signInProcess:vi.fn(async()=>undefined)}));
-vi.mock('./hermesInstaller',()=>({installPrivateHermes:vi.fn()}));
+vi.mock(import('./hermesInstaller'),async load=>({...await load(),installPrivateHermes:vi.fn()}));
 vi.mock(import('./providerNpmInstallers'),async load=>({
   ...await load(),
   installPrivateCodex:vi.fn(),installPrivateOpenCode:vi.fn(),supportsPrivateProviderInstall:vi.fn(()=>false),
@@ -30,6 +32,47 @@ function fixture() {
   };
   return createBbProviders({getContext:()=>context,profileDirectory:'profile',terminalCwd:'test'});
 }
+
+it('reports the live Hermes stage across repeated clicks and reconnects without sharing command errors',async()=>{
+  const providerId='acp-hermes-agent';
+  const context:BbProviderContext={hostId:'test', client:{terminals:undefined,
+    system:{providerStates:async()=>({providers:[]})},
+    providers:{catalog:async()=>[{id:providerId,enabled:true,available:true,pluginEnabled:true}],models:vi.fn(),setEnabled:vi.fn()},
+  }};
+  let connected=true;
+  const service=createBbProviders({getContext:()=>connected?context:undefined,profileDirectory:'fixture',terminalCwd:'fixture'});
+  const install={action:'install',providerId,kind:'install'};
+  const status=()=>service.dispatch({action:'installStatus',providerId});
+  let release!:()=>void;
+  const pending=new Promise<void>(done=>{release=done;});
+  vi.mocked(supportsPrivateProviderInstall).mockReturnValueOnce(true).mockReturnValueOnce(true);
+  vi.mocked(installPrivateHermes).mockImplementationOnce(async(_dir,_signal,notify)=>{
+    notify?.('python-deps');
+    await pending;
+    throw new Error('Private file and command output '+randomUUID());
+  }).mockImplementationOnce(async(_dir,_signal,notify)=>{
+    notify?.('download');
+    throw new HermesInstallTimeout(30);
+  });
+  try {
+    expect(await status()).toMatchObject({install:{status:'idle'}});
+    await service.dispatch(install);
+    const running={status:'running',stage:'python-deps'};
+    expect(await status()).toMatchObject({install:running});
+    expect(await service.dispatch(install)).toMatchObject({install:running});
+    expect(installPrivateHermes).toHaveBeenCalledOnce();
+    connected=false;
+    expect(await status()).toMatchObject({install:running});
+    release();
+    await vi.waitFor(async()=>expect(await status()).toEqual({ok:true,action:'installStatus',
+      install:{status:'failed',stage:'python-deps'}}));
+    connected=true;
+    await service.dispatch(install);
+    await vi.waitFor(async()=>expect(await status()).toEqual({ok:true,action:'installStatus',
+      install:{status:'failed',stage:'download',timeoutSeconds:30}}));
+    expect(installPrivateHermes).toHaveBeenCalledTimes(2);
+  } finally {release();await service.close();}
+});
 
 it.skipIf(process.platform==='win32').each([false,true])(
   'checks the private Codex wrapper and version before completing installation (stale first probe: %s)',async stale=>{
@@ -89,12 +132,16 @@ it('never starts a command for unconsented or mismatched requests and never forw
     if (!result.ok || result.action!=='startSignIn') {throw new Error('Setup unavailable');}
     const task=vi.mocked(signInProcess).mock.calls[0]?.[0];
     if (!task || task.manual) {throw new Error('Missing automatic sign-in');}
+    expect(service.busy('codex')).toBe(true);
+    expect(service.busy('acp-opencode')).toBe(false);
+    expect(await service.dispatch({action:'setEnabled',providerId:'codex',enabled:false})).toMatchObject({ok:false});
     const secret=randomUUID();
     task.receive(secret+'\n');
     const read={action:'signInOutput',providerId:'codex',sessionId:result.sessionId};
     expect(await service.dispatch(read)).toEqual({action:'signInOutput',ok:true,signIn:{status:'starting'}});
     task.finish(false);
     expect(await service.dispatch(read)).toEqual({action:'signInOutput',ok:true,signIn:{status:'failed'}});
+    expect(service.busy('codex')).toBe(false);
     expect(signInProcess).toHaveBeenCalledTimes(1);
     await service.dispatch({...request,action:'openSignInTerminal'});
     expect(vi.mocked(signInProcess).mock.calls[1]?.[0].manual).toBe(true);
@@ -148,4 +195,71 @@ it('drops cached models on setEnabled, sign-in and a new BB session',async()=>{
     await service.dispatch(ask);
     expect(models).toHaveBeenCalledTimes(4);
   } finally {await service.close();}
+});
+
+it.skipIf(process.platform === 'win32')('requires Enable for a system program only in the chosen profile',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'system-agent-'));
+  const one=join(root,'one');
+  const two=join(root,'two');
+  const bin=join(root,'bin');
+  const marker=join(root,'version');
+  mkdirSync(bin);
+  writeFileSync(join(bin,'codex'),'#!/bin/sh\ntouch "' + marker + '"\necho ok\n',{mode:0o700});
+  writeFileSync(join(bin,'hermes'),'#!/bin/sh\necho other\n',{mode:0o700});
+  const sdk=modelsFixture();
+  const service=createBbProviders({getContext:()=>sdk.context,profileDirectory:one,terminalCwd:one});
+  try {
+    const wrappers=await prepareAccountTools(one,bin);
+    const others=await prepareAccountTools(two,bin);
+    expect(existsSync(marker)).toBe(false);
+    expect(spawnSync(join(wrappers,'codex')).status).not.toBe(0);
+    const providerId='codex';
+    const request={action:'statuses',providerId};
+    expect(await service.dispatch(request)).toMatchObject({providers:[{enabled:false,installedCli:'blocked'}]});
+    expect(await service.dispatch({action:'models',providerId})).toMatchObject({ok:false});
+    expect(await service.dispatch({action:'setEnabled',providerId,enabled:true})).toMatchObject({ok:false});
+    expect(existsSync(marker)).toBe(false);
+    expect(await service.dispatch({action:'setEnabled',providerId,enabled:true,installedCli:true}))
+      .toMatchObject({providers:[{enabled:true,installedCli:'allowed'}]});
+    const grant=join(one,'data','agents','installed-cli','codex');
+    expect(readFileSync(grant,'utf8')).toBe(join(bin,'codex'));
+    const shadow=join(root,'alternate');
+    mkdirSync(shadow);
+    writeFileSync(join(shadow,'codex'),'#!/bin/sh\nexit 2\n',{mode:0o700});
+    await prepareAccountTools(one,shadow+':'+bin);
+    expect(spawnSync(join(wrappers,'codex')).status).toBe(0);
+    expect(spawnSync(join(others,'codex')).status).not.toBe(0);
+    expect(spawnSync(join(wrappers,'hermes')).status).not.toBe(0);
+    await service.dispatch({action:'setEnabled',providerId,enabled:false});
+    expect(existsSync(grant)).toBe(false);
+    expect(spawnSync(join(wrappers,'codex')).status).not.toBe(0);
+    expect(await service.dispatch(request)).toMatchObject({providers:[{enabled:false,installedCli:'blocked'}]});
+  } finally {
+    await service.close();
+    await sdk.service.close();
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+it.skipIf(process.platform==='win32')('accepts private links to a bundled vendor but never runs an external target as a private install',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'private-program-'));
+  const tools=join(root,'bb-provider-tools');
+  const bin=join(tools,'bin');
+  const launcher=join(bin,'codex');
+  const outside=join(root,'outside');
+  const inside=join(tools,'vendor');
+  const marker=join(root,'started');
+  try {
+    mkdirSync(bin,{recursive:true});
+    writeFileSync(outside,'#!/bin/sh\ntouch "'+marker+'"\n',{mode:0o700});
+    writeFileSync(inside,'#!/bin/sh\necho installed\n',{mode:0o700});
+    symlinkSync(outside,launcher);
+    const wrappers=await prepareAccountTools(root,bin);
+    expect(spawnSync(join(wrappers,'codex')).status).not.toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    rmSync(launcher);
+    symlinkSync(inside,launcher);
+    await prepareAccountTools(root,bin);
+    expect(execFileSync(join(wrappers,'codex'),[],{encoding:'utf8'}).trim()).toBe('installed');
+  } finally {rmSync(root,{recursive:true,force:true});}
 });

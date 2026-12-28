@@ -68,7 +68,7 @@ from ..agents.engine import (
     session_support,
 )
 from ..agents.last_choice import LastChoice
-from ..agents.registry import ENGINE_NAMES, EngineRegistry, EngineUnavailable
+from ..agents.registry import ENGINE_NAMES, EngineRegistry, EngineUnavailable, confirmed_default
 from ..agents.runtime_mode import BB_ENGINES, bb_desktop_mode
 from ..agents.tools import ToolRegistry
 from ..agents.usage_log import RunUsage, UsageLog
@@ -84,12 +84,13 @@ from ..logsafe import error_note
 from ..markdown.text import name_key
 from ..me import MeError
 from ..me.access import graph_store, me_store
-from ..me.adapters import accept_chat, is_branching
-from ..me.experience import delivered, original, own_input
+from ..me.adapters import accept_chat
+from ..me.experience import delivered, own_input
 from ..me.graph import GraphEdit, GraphUnavailable, MeGraphStore, SourceChange
-from ..me.policy import Projection, ProjectionReader, TurnContext, review_requested, task_for
+from ..me.policy import Projection, ProjectionReader
 from ..me.prompt import held_after_turn, marks, needs_reseed, snapshot, with_me
 from ..me.tools import graph_memory_part
+from ..me.turn import format_directive, projection_version, turn_context
 from ..permissions.ask_tool import ASK_TOOL, NATIVE_QUESTIONS
 from ..permissions.broker import RESTARTED, PermissionBroker
 from ..permissions.broker import STOPPED as STOPPED_WAIT
@@ -113,7 +114,7 @@ from ..sources.service import SourceService
 from ..sources.visual import PreparedVisual, VisualSourceUnsupported
 from ..study.agent import study_agent
 from ..study.scheduling import Mode
-from ..study.store import StudyBlock
+from ..study.store import StudyBlock, study_version
 from . import shaping
 from .analysis import NOTHING_TO_SAVE, ONLY_UNCITED_DIAGRAMS, AnalysisRefused, AnalysisWriter, Section
 from .blocks import AnswerBlocks, finish_drawing
@@ -300,6 +301,7 @@ class ChatService:
         self._sources_provider = sources
         self.repo = ChatRepository(kb.db)
         self._me_reader = ProjectionReader()
+        self.invalidate_bb_memory: Callable[[], None] | None = None
         self.usage_log = UsageLog(kb.db)
         self.summaries = ChatSummaries(kb.db, self.usage_log)
         self.background_engine: Callable[[AgentEngine], AgentEngine] = lambda engine: engine
@@ -376,6 +378,10 @@ class ChatService:
     def state_of(self, chat_id: str) -> ChatState:
         return "answering" if chat_id in self._runs or chat_id in self._reserved else "idle"
 
+    @property
+    def answering(self) -> bool:
+        return bool(self._runs or self._reserved)
+
     def _waiting_chats(self) -> set[str]:
         """Chats with a pending permission request or question (one query; a worker thread)."""
         store = self.permissions.store if self.permissions is not None else (
@@ -418,12 +424,16 @@ class ChatService:
         async with self._parts.hold(message_id):
             run = self._runs.get(chat_id)
             if run is not None and run.message.id == message_id:
+                if isinstance(part, MemoryPart) and any(_same_part(p, part) for p in run.message.parts):
+                    return
                 self._add_part(run, part)
                 self._list.touch(chat_id)
                 return
             stored = await disk_call(self.repo.message, chat_id, message_id)
             if stored is None:
                 return  # the chat or the answer is gone
+            if isinstance(part, MemoryPart) and any(_same_part(p, part) for p in stored.parts):
+                return
             message = stored.with_parts([*stored.parts, part])
             await disk_call(self.repo.save_message, message)
         self._feed(chat_id).emit("message", message.id, message=message)
@@ -854,7 +864,7 @@ class ChatService:
             await self._stop_run(run)
         graph = graph_store(self.kb)
         if graph is not None:
-            sources = frozenset(message.id for message in await disk_call(self.repo.messages, chat_id))
+            sources = frozenset(message.me_source for message in await disk_call(self.repo.messages, chat_id))
             change = SourceChange(scope=chat_id, sources=sources, keep_experience=keep_experience)
             deleted = await disk_call(graph.change_source, change, partial(self.repo.delete, chat_id))
         else:
@@ -1186,7 +1196,8 @@ class ChatService:
             kept = target.input.selection if target.input is not None else None
             edited_input = replace(given, context=context, selection=kept)
             visuals, text_only_mode = await self._authorize_visuals(chat, edited_input)
-            question = replace(target, parts=(TextPart(given.text),), input=edited_input)
+            question = replace(target, parts=(TextPart(given.text),), input=edited_input,
+                               source_version=new_id("source"))
             now = utc_now()
             updates: dict[str, Any] = {"updated_at": now, "last_preview": preview(question.parts),
                                        "unread": False}
@@ -1195,12 +1206,18 @@ class ChatService:
             if merged != chat.folder_ids:
                 updates["folder_ids"] = merged
             replacement = self._new_answer(chat, question.id, now, text_only=text_only_mode)
-            rewrite = partial(self.repo.rewrite_from, question, replacement, updates)
+            affected = (target, *(m for m in messages if m.seq > target.seq))
+            versions = tuple((m.id, m.me_source) for m in affected)
+            rewrite = partial(self.repo.rewrite_from, question, replacement, updates,
+                              expected_versions=versions)
             graph = graph_store(self.kb)
+            epoch = None
             if graph is None:
                 removed, answer = await disk_call(rewrite)
             else:
-                sources = frozenset(message.id for message in messages if message.seq >= target.seq)
+                with contextlib.suppress(GraphUnavailable):
+                    epoch = await disk_call(graph.source_epoch, "chat")
+                sources = frozenset(m.me_source for m in affected)
                 change = SourceChange(sources=sources)
                 removed, answer = await disk_call(graph.change_source, change, rewrite)
                 await self.drop_graph_sessions()
@@ -1212,7 +1229,8 @@ class ChatService:
             feed.emit("removed", gone)
         feed.emit("message", question.id, message=question)
         feed.emit("message", answer.id, message=answer)
-        self._start(chat, engine, answer, question, prior, visuals=visuals)
+        self._start(chat, engine, answer, question, prior, visuals=visuals,
+                    fresh_user=True, observe_epoch=epoch)
         return question, answer
 
     @staticmethod
@@ -1291,32 +1309,18 @@ class ChatService:
 
     def _graph_projection(self, graph: MeGraphStore, question: Message, given: MessageInput,
                           prior: Sequence[Message], fresh_user: bool) -> Projection:
-        practice_scope = None
-        chat_id = question.chat_id
-        picked = given.selection
-        # Quoted or attached material is not evidence of an intent or a declaration.
-        text = given.text if not (given.quotes or given.attachments) else ""
-        block_id = picked.block_id if picked is not None and picked.kind == "study" else None
-        if block_id is None and review_requested(text):
-            block_id = given.context.study_id
-        if block_id is not None and self.study is not None:
-            with contextlib.suppress(KnowledgeError):
-                block = self.study.get(block_id)
-                if (block.chat_id == chat_id and block.kind == "deck"
-                        and block.mode in {"due", "hard", "quick10", "all"}):
-                    practice_scope = block.id
         state = graph.open()
-        task = task_for(text, practice_scope is not None)
-        if task == "unknown" and is_branching(question, prior):
-            task = "branching"
-        clean = own_input(given) and given.selection is None
-        recall = (original(state.replies, question, prior)
-                  if clean and state.controls.learning_epoch("chat") else None)
-        return self._me_reader.read(
-            state, TurnContext(chat_id, text, task, practice_scope is not None, practice_scope,
-                               saved_original=recall, experience_allowed=clean),
-            graph.admitted, opportunity=fresh_user,
-        )
+        admitted = graph.admitted
+        ctx = turn_context(state, question.chat_id, given, question=question, prior=prior,
+                           study=self.study.get if self.study is not None else None)
+        selected = self._me_reader.read(state, ctx, admitted, opportunity=fresh_user)
+        return replace(selected, authorization=projection_version(state, admitted))
+
+    def _study_version(self, given: MessageInput) -> str:
+        picked = given.selection
+        selected = picked.block_id if picked and picked.kind == "study" else None
+        with self.kb.db.read() as conn:
+            return study_version(conn, given.context.study_id, selected)
 
     def graph_edit_source(self, run_id: str) -> tuple[Message, str, str] | None:
         for run in self._runs.values():
@@ -1369,6 +1373,10 @@ class ChatService:
             scope = scope_of(await disk_call(SearchRulesStore(self.kb.db, self.kb.settings).chat, chat.id))
             resolver.library_allows = scope.allows if scope is not None else None
             context_sizes: Counter[ContextKind] = Counter()
+            study_stamp = ""
+            if (question.input.context.study_id
+                    or (question.input.selection and question.input.selection.kind == "study")):
+                study_stamp = await disk_call(self._study_version, question.input)
             request = await disk_call(builder.request, chat, question.input, self._other_chat, scope,
                                       counts=context_sizes)
             # N7-4: the narrowed sources, told before the question each turn (kept in code by the tools).
@@ -1381,9 +1389,6 @@ class ChatService:
             skills = await disk_call(enabled_skills, self.kb.settings)
             # N6 «Я»: read when the turn is built too; chats are the only turns that carry it (decision 15).
             graph = graph_store(self.kb)
-            if graph is not None and run.observe_epoch is not None:
-                with contextlib.suppress(MeError):
-                    await disk_call(accept_chat, graph, question, prior, run.observe_epoch)
             me = None
             if graph is None:
                 with contextlib.suppress(GraphUnavailable):
@@ -1445,23 +1450,39 @@ class ChatService:
             )
             reseeded = False
             heated = False
+            refreshed = False
             while True:
                 payload = request
                 if projection is not None and projection.block:
                     payload = f"{projection.block}\n\n{request}"
                 turn_instructions = told
                 if projection is not None and projection.reply_format:
-                    turn_instructions += f"\n\n<me_reply_format>{projection.reply_format}</me_reply_format>"
+                    turn_instructions += "\n\n" + format_directive(projection)
                 turn = await self._turn(run, chat, prior, entries, payload, turn_instructions, gate, skills)
+                if study_stamp and study_stamp != await disk_call(self._study_version, question.input):
+                    # A study excerpt is part of the request itself. Dropping only the personal
+                    # projection would still expose the old card or question.
+                    terminal = Failed(run.run_id, "other", "The study material changed. Review it and retry.")
+                    work_ended_at = time.monotonic()
+                    break
                 if graph is not None and projection is not None:
-                    epoch = None
+                    current = None
                     with contextlib.suppress(GraphUnavailable):
-                        epoch = await disk_call(graph.current_epoch)
-                    if epoch != projection.epoch:
+                        current = projection_version(await disk_call(graph.open), graph.admitted)
+                    if current != projection.authorization:
+                        self._me_reader.invalidate()
                         projection = None
-                        run.graph_epoch, run.graph_sensitive = None, False
+                        if not refreshed and current is not None:
+                            refreshed = True
+                            with contextlib.suppress(GraphUnavailable):
+                                projection = await disk_call(
+                                    self._graph_projection, graph, question, question.input, prior, False,
+                                )
+                        run.graph_epoch = projection.epoch if projection else None
+                        run.graph_sensitive = bool(projection and projection.block)
                         if context is not None:
-                            context = replace(context, graph_epoch=None, graph_stamp=None)
+                            context = replace(context, graph_epoch=run.graph_epoch,
+                                              graph_stamp=projection.stamp if projection else None)
                             entries = await self._plan_session(
                                 run, chat, prior, context, enabled_external_skills, legacy_skills,
                             )
@@ -1563,7 +1584,7 @@ class ChatService:
             if callable(closer):
                 with contextlib.suppress(BaseException):
                     await closer()
-            await self._finish(run, terminal, work_ended_at)
+            await self._finish(run, terminal, work_ended_at, prior)
 
     # -- the live agent session (N6) ---------------------------------------------------
 
@@ -1872,6 +1893,8 @@ class ChatService:
         if graph is None:
             return
         self._me_reader.invalidate()
+        if self.invalidate_bb_memory:
+            await disk_call(self.invalidate_bb_memory)
         epoch = None
         with contextlib.suppress(GraphUnavailable):
             epoch = await disk_call(graph.current_epoch)
@@ -2015,7 +2038,7 @@ class ChatService:
         await disk_call(self.repo.save_message, run.message)
 
     async def _finish(self, run: _Run, terminal: Completed | Failed | None,
-                      work_ended_at: float | None) -> None:
+                      work_ended_at: float | None, prior: Sequence[Message]) -> None:
         self.tools.research.forget(run.run_id)
         work_duration_ms = (round((work_ended_at - run.started_at) * 1000)
                             if work_ended_at is not None else None)
@@ -2056,10 +2079,13 @@ class ChatService:
                         updates["last_preview"] = preview(message.parts)
                 await disk_call(self.repo.save_message, message, updates)
                 if (state == "done" and run.observe_epoch and run.question and not run.deleted
-                        and run.fresh_user):
+                        and run.fresh_user and not run.stopping):
                     graph = graph_store(self.kb)
                     if graph is not None:
                         with contextlib.suppress(MeError):
+                            # Only a persisted, completed pair may confirm an earlier answer.
+                            # Both writes also check the original consent epoch and source version.
+                            await disk_call(accept_chat, graph, run.question, prior, run.observe_epoch)
                             attempt = await disk_call(delivered, run.question, message, run.observe_epoch)
                             if attempt is not None:
                                 await disk_call(graph.record_reply, attempt)
@@ -2322,7 +2348,9 @@ class ChatService:
         if failure.kind != "limit" or failure.transient:
             raise AnalysisRefused(failure.message)
         settings = await disk_call(read_settings, self.kb.settings)
-        alternate = cast(EngineId, settings.engine or self.registry.default())
+        alternate = cast(EngineId, settings.engine or await disk_call(
+            confirmed_default, self.registry.settings,
+        ))
         limit = f"Chat model reached its limit. {failure.message}"
         if alternate in await disk_call(read_engine_pauses, self.kb.settings):
             raise ChatConflict(limit + " The wiki agent is paused on a quota limit.", "ENGINE_LIMIT")

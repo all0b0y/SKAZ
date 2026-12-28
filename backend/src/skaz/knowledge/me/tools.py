@@ -20,9 +20,17 @@ from ..agents.tools import SkazTool, ToolContext, ToolInputError, ToolRegistry, 
 from ..chats.model import MemoryPart, MessageInput
 from . import DESCRIPTION_MAX, ID_PATTERN, PROFILE, SKILL_CAP, TITLE_MAX, MeEdit, MeError, builtin
 from .access import me_store
-from .experience import ranked
 from .graph import Area, MeGraphStore
-from .policy import MAX_SAVED_CHARS, NotOwnWords, own_span, saved_text
+from .policy import (
+    MAX_SAVED_CHARS,
+    NotOwnWords,
+    TurnContext,
+    local_only,
+    own_span,
+    saved_text,
+    search_replies,
+    task_for,
+)
 from .prompt import EDIT_TOOL, SKILL_TOOL
 
 if TYPE_CHECKING:  # chats.service imports this module
@@ -192,10 +200,16 @@ def graph_tool(chats: ChatService, store: MeGraphStore) -> SkazTool:
             raise ToolInputError(NOT_IN_CHAT)
         question, answer_id, epoch = current
         text = own_words(question.input, args.text)
+        assert question.input is not None
+        try:
+            scoped = local_only(question.input.text, *own_span(question.input.text, args.text))
+        except NotOwnWords as error:
+            raise ToolInputError(str(error)) from error
         try:
             edit_id = await disk_call(
                 store.remember, text=text, area=SAVED_AREAS[args.kind], chat_id=question.chat_id,
-                source_id=question.id, answer_id=answer_id, epoch=epoch, scoped=args.scope == "this_chat",
+                source_id=question.me_source, answer_id=answer_id, epoch=epoch,
+                scoped=scoped or args.scope == "this_chat",
             )
         except MeError as error:
             raise ToolInputError(error.message) from error
@@ -215,18 +229,33 @@ def graph_search_tool(chats: ChatService, store: MeGraphStore) -> SkazTool:
         current = chats.mark_me_search(context.run_id) if context is not None else None
         if current is None:
             raise ToolInputError(NOT_IN_CHAT)
-        _, epoch = current
+        chat_id, epoch = current
+        source = chats.graph_edit_source(context.run_id) if context is not None else None
+        if (source is None or source[0].input is None or source[0].chat_id != chat_id
+                or source[2] != epoch):
+            raise ToolInputError(NOT_IN_CHAT)
+        text = source[0].input.text
+        turn = TurnContext(chat_id, text, task_for(text), False)
 
         def lookup() -> list[str]:
             state = store.open()
             if not state.controls.learning_epoch("chat") or state.controls.epoch != epoch:
                 raise ToolInputError(ME_OFF)
-            result = ranked(state.replies, args.query)
-            if store.current_epoch() != epoch:
+            admitted = store.admitted
+            result = search_replies(state, args.query, turn, admitted)
+            latest = store.open()
+            if (latest.generation != state.generation or latest.revision != state.revision
+                    or latest.controls != state.controls or store.admitted != admitted):
                 raise ToolInputError(ME_OFF)
             return result
 
-        return {"observations": await disk_call(lookup)}
+        try:
+            observations = await disk_call(lookup)
+        except MeError as error:
+            raise ToolInputError(ME_OFF) from error
+        if context is None or chats.graph_edit_source(context.run_id) != source:
+            raise ToolInputError(NOT_IN_CHAT)
+        return {"observations": observations}
 
     return SkazTool("skaz_me_search",
                     "Find observed response formats for a paraphrase of this chat task. Read only. "

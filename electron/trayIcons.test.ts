@@ -44,6 +44,30 @@ describe('tray icons', () => {
     }
   });
 
+  it('macOS: the character of the app icon, its eyes cut out, above a line of water', () => {
+    const image = readPng(trayIconSet('darwin').x2);
+    const alpha = (x: number, y: number) => image.pixel(x, y)[3];
+    const row = (y: number) => Array.from({ length: image.width }, (_, x) => alpha(x, y));
+    /** Runs of see-through pixels strictly inside the solid part of a row. */
+    const holes = (y: number) => {
+      const solid = row(y).map((a) => a > 128);
+      const inner = solid.slice(solid.indexOf(true), solid.lastIndexOf(true) + 1);
+      return inner.filter((on, i) => !on && inner[i - 1]).length;
+    };
+    const rows = Array.from({ length: image.height }, (_, y) => y);
+    const eyes = rows.filter((y) => y < 20 && holes(y) === 2);
+    expect(eyes.length).toBeGreaterThanOrEqual(4); // about 2 pt tall
+    for (const y of rows) { expect(row(y)).toEqual([...row(y)].reverse()); } // symmetrical
+    const width = (y: number) => row(y).filter((a) => a > 128).length;
+    const water = rows.filter((y) => y > Math.max(...eyes) && holes(y) > 0);
+    expect(water.length).toBeGreaterThanOrEqual(6); // two lines of 2 pt, sharp at 1x
+    expect(row(water[0]!)[0]).toBe(255); // the surface runs from edge to edge, wider than the head
+    expect(Math.max(...eyes.map(width))).toBeLessThan(image.width - 4);
+    // Few long dashes: a row of small squares under the face would look like the teeth of a skull.
+    for (const y of water) { expect(holes(y)).toBeLessThanOrEqual(2); }
+    expect(alpha(0, 0)).toBe(0);
+  });
+
   it.each(['win32', 'linux'] as const)('%s: a 16 px + @2x plate, not a template: readable on dark and light bars', (platform) => {
     const set = trayIconSet(platform);
     expect(set.template).toBe(false);
@@ -52,7 +76,7 @@ describe('tray icons', () => {
       expect([image.width, image.height]).toEqual([size, size]);
       const middleTop = image.pixel(size >> 1, Math.round(size * 0.3));
       const middleEdge = image.pixel(1, size >> 1);
-      expect(middleTop[0]).toBeGreaterThan(200); // the light tree…
+      expect(middleTop[0]).toBeGreaterThan(200); // the light character…
       expect(middleEdge[0]).toBeLessThan(80); // …on the dark plate
       expect(middleEdge[3]).toBe(255);
     }

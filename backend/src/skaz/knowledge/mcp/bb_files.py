@@ -374,17 +374,19 @@ def _part(store: ChatFiles, file: ChatFile, args: ReadFileArgs, search: _Search)
     return page(args.offset)
 
 
-def _conversation(kb: KnowledgeService, chat: str) -> list[str]:
-    # Stop at the first edge without history. Only sent messages contribute attachments.
-    with kb.db.read() as db:
-        rows = db.execute(
-            "WITH RECURSIVE history(chat_id) AS (SELECT ? UNION "
-            "SELECT c.parent_chat_id FROM bb_chat_continuations c JOIN history h ON c.chat_id=h.chat_id "
-            "WHERE c.include_history=1) "
-            "SELECT f.value FROM history h JOIN bb_chat_turn_inputs t ON t.chat_id=h.chat_id "
-            "JOIN json_each(t.user_input, '$.attachments') f "
-            "WHERE json_valid(t.user_input) AND t.dispatched_at IS NOT NULL ORDER BY t.id, f.key", (chat,))
-        return list(dict.fromkeys(str(row[0]) for row in rows if is_chat_file(str(row[0]))))
+def conversation_files(db: sqlite3.Connection, chat: str) -> list[str]:
+    # A continuation receives a frozen subset of its parent's accessible files at bind time.
+    # Later sends by a parent cannot expand the selection. Local questions count only once sent.
+    rows = db.execute(
+        "SELECT f.value FROM bb_chat_continuations c JOIN json_each(c.shared_files) f "
+        "WHERE c.chat_id=? AND c.include_history=1 "
+        "UNION ALL SELECT value FROM ("
+        "SELECT f.value FROM bb_chat_turn_inputs t JOIN json_each(t.user_input, '$.attachments') f "
+        "WHERE t.chat_id=? AND json_valid(t.user_input) AND t.dispatched_at IS NOT NULL "
+        "ORDER BY t.id, f.key)",
+        (chat, chat),
+    )
+    return list(dict.fromkeys(str(row[0]) for row in rows if is_chat_file(str(row[0]))))
 
 
 def read_file_tool(kb: KnowledgeService, turn: Callable[[str], RunRef | None]) -> SkazTool:
@@ -393,7 +395,8 @@ def read_file_tool(kb: KnowledgeService, turn: Callable[[str], RunRef | None]) -
         if ref is None or (context.message_id and ref.message_id.lower() != context.message_id.lower()):
             raise ToolInputError("This chat turn is no longer active.")
         store = file_store(kb)
-        ids = _conversation(kb, ref.chat_id)
+        with kb.db.read() as db:
+            ids = conversation_files(db, ref.chat_id)
         file = store.get(args.file_id) if args.file_id and args.file_id in ids else None
         if file is None:
             files = [{"file_id": entry.id, "name": entry.name, "characters": entry.characters,

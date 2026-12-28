@@ -48,6 +48,7 @@ from .bb_sources import (
     prepare_windows,
     source_revision,
     source_stamps,
+    study_stamp,
 )
 
 _WORDLESS = frozenset({"BB_SOURCE_NO_TEXT", "BB_PAGE_NO_TEXT", "BB_REGION_NO_TEXT"})
@@ -140,6 +141,7 @@ class Composed:
     additions: tuple[Addition, ...] = ()
     opened: dict[str, str] = field(default_factory=dict)
     revision: str | None = None
+    study_version: str = ""
 
 
 class _Report:
@@ -438,6 +440,7 @@ def _assemble(
                   if key and key not in explicit and _allowed(scope, key)}
     with kb.db.read() as conn:
         opened = source_stamps(conn, kb, opened_ids)
+        study_version = study_stamp(conn, request.input)
         initial = (source_revision(conn, request.input, kb=kb)
                    if all(is_chat_file(key) or _allowed(scope, key) for key in explicit) else None)
     given = _checked_input(original, reader, scope, study, chat.id, request,
@@ -616,7 +619,8 @@ def _assemble(
     verified_review = review(request, own, given.selection) if review and given.selection else None
     prepared = "\n\n".join(note for note in (*notes, verified_review) if note)
     counts["skills"] += len(prepared) - len(text)
-    prepared_turn = Composed(prepared, counts, pictures, tuple(additions), opened, resolved.grant_revision)
+    prepared_turn = Composed(prepared, counts, pictures, tuple(additions), opened,
+                             resolved.grant_revision, study_version)
     return prepared_turn, report.result
 
 

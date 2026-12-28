@@ -34,6 +34,8 @@
 .cmp-example p { margin: 4px 0; font-size: 15px; }
 .hm-mode:focus-visible, .fp-mode:focus-visible { outline: 2px solid var(--kb-accent); outline-offset: -2px; }
 
+/* The animals are drawn for the page, not for the bright Send. */
+.cmp-go[data-held] { background: var(--kb-raise); color: var(--kb-text); }
 .cmp-alert--x { display: flex; align-items: flex-start; gap: 6px; }
 .cmp-alert--x > span { flex: 1; min-width: 0; }
 .cmp-alert--x > button { flex: none; }

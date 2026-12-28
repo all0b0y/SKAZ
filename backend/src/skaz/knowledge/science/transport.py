@@ -127,12 +127,14 @@ class ScienceTransport:
         fetcher: SafeFetcher,
         *,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        refused: Callable[[str], Awaitable[None]] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.store = store
         self.http = http
         self.key = key
+        self.refused = refused
         self.fetcher = fetcher
         self.now = now
         self.sleep = sleep
@@ -142,10 +144,11 @@ class ScienceTransport:
 
     # -- gates -----------------------------------------------------------------------------------------
 
-    async def _gate(self, call: Call, key: str | None) -> None:
+    async def _gate(self, call: Call, key: str | None, *, checking_key: bool = False) -> None:
         if not await disk_call(self.store.enabled):
             raise ScienceConsentRequired()
-        if call.host in (openalex.API_HOST, openalex.CONTENT_HOST):
+        # The free candidate probe has its own quota. Only a saved replacement clears a prior wait.
+        if not checking_key and call.host in (openalex.API_HOST, openalex.CONTENT_HOST):
             allowance = openalex.ALLOWANCE_KEY if key else openalex.ALLOWANCE_KEYLESS
             now = self.now()
             retry_at = await disk_call(self.store.reserve, call.cost, allowance, now)
@@ -165,14 +168,15 @@ class ScienceTransport:
                     await self.sleep(wait)
             self._last[provider] = self.monotonic()
 
-    async def _open(self, call: Call, run_id: str | None, key: str | None = None) -> str:
+    async def _open(self, call: Call, run_id: str | None, key: str | None = None,
+                    *, checking_key: bool = False) -> str:
         # Check the live approval after pacing and before booking a chat request, also on retries.
         if guard := _chat_guard.get():
             await self._pace(call.provider)
             await guard(call)
-            await self._gate(call, key)
+            await self._gate(call, key, checking_key=checking_key)
         else:
-            await self._gate(call, key)
+            await self._gate(call, key, checking_key=checking_key)
             await self._pace(call.provider)
         # Pacing can wait seconds: ``journal_open`` re-checks consent in the same write as the journal row,
         # right before the request leaves (review R1-02).
@@ -193,8 +197,10 @@ class ScienceTransport:
 
     async def body(self, call: Call, *, run_id: str | None = None) -> bytes | None:
         """The answer's body; ``None`` when the base says the thing does not exist (404 / 410)."""
-        key = await disk_call(self.key) if call.host in (openalex.API_HOST, openalex.CONTENT_HOST) else None
+        uses_key = call.host in (openalex.API_HOST, openalex.CONTENT_HOST)
         for attempt in (0, 1):
+            # A previous request may have rejected or replaced the key while this one waited.
+            key = await disk_call(self.key) if uses_key else None
             record_id = await self._open(call, run_id, key)
             headers = {"Accept": call.accept, "User-Agent": USER_AGENT}
             if key:
@@ -224,7 +230,10 @@ class ScienceTransport:
                     else:
                         await self._close(record_id, "failed", status)
                         if key and status == 401:
-                            await disk_call(self.store.set_key_works, False)  # Settings says so
+                            if self.refused:
+                                await self.refused(key)
+                            elif key == await disk_call(self.key):
+                                await disk_call(self.store.set_key_works, False)
                         logger.warning(
                             "Science request failed: %s %s %s", call.provider, call.operation, status
                         )
@@ -245,7 +254,7 @@ class ScienceTransport:
         call = Call("openalex", "metadata", f"{openalex.API}/works/{openalex.KNOWN_WORK}",
                     KbSciencePayload(ids=[openalex.KNOWN_WORK]), params={"select": "id"})
         try:
-            record_id = await self._open(call, None, key)
+            record_id = await self._open(call, None, key, checking_key=True)
         except ScienceStop:
             return None
         headers = {"Accept": call.accept, "User-Agent": USER_AGENT, "Authorization": f"Bearer {key}"}
@@ -255,7 +264,7 @@ class ScienceTransport:
             await self._close(record_id, "failed", None)
             return None
         await self._close(record_id, "succeeded" if answer.is_success else "failed", answer.status_code)
-        return True if answer.is_success else False if answer.status_code == 401 else None
+        return True if answer.is_success else False if answer.status_code in (401, 403) else None
 
     async def _read(self, response: httpx.Response) -> bytes:
         chunks: list[bytes] = []

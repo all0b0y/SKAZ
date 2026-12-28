@@ -12,7 +12,7 @@ from typing import Any, Protocol, cast
 
 from ..agents.engine import EngineId, ModelOption, background_effort
 from ..agents.last_choice import LastChoice
-from ..agents.registry import DEFAULT_ENGINE, DEFAULT_ENGINE_KEY, ENGINE_IDS
+from ..agents.registry import ENGINE_IDS, confirmed_default
 
 STUDY_AGENT_KEY = "study.agent"
 UNAVAILABLE = "The Study model isn’t available. Choose another in Settings → Defaults → Study model."
@@ -58,8 +58,7 @@ def study_agent(settings: _Settings, key: str = STUDY_AGENT_KEY) -> StudyAgent:
     own = chosen(settings, key)
     if own is not None:
         return own
-    value = settings.get(DEFAULT_ENGINE_KEY)
-    engine = cast(EngineId, value) if value in ENGINE_IDS else DEFAULT_ENGINE
+    engine = confirmed_default(settings)
     model, effort = LastChoice(settings).get(engine) or (None, None)
     return StudyAgent(engine, model, effort)
 

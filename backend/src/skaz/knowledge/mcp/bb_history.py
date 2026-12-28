@@ -1,16 +1,20 @@
 """Earlier chats for the agent: keep each finished answer and read them with SQL from another chat."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import sqlite3
 from collections.abc import Callable, Sequence
-from datetime import UTC
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from pydantic import Field
 
 from ...native_io import disk_call
 from ..agents.tools import SkazTool, ToolContext, ToolInputError, _Args
+from ..api.chats import to_input
+from ..api.schemas_chats import KbOpenContext
 from ..chats.history import (
     SETTING,
     answer_missing,
@@ -21,21 +25,25 @@ from ..chats.history import (
     record_question,
 )
 from ..chats.history_sql import EXAMPLES, TABLES, HistoryQueryError, query_history
+from ..chats.model import Message, TextPart
 from ..chats.resolve import MaterialReader
 from ..chats.text import plain_text
 from ..errors import KnowledgeError
 from ..explore.calls import from_agent
-from ..memory.switch import memory_enabled
+from ..ids import material_timestamp
+from ..memory.recall import memory_block
+from ..memory.switch import memory_access
 from ..permissions.source_scope import SourceScope
 from ..service import KnowledgeService
 from ..store.database import KNOWLEDGE_DB_NAME
-from .bb_bindings import BbBindingConflict, BbChatBindings
-from .bb_models import BbComplete, BbCompose, BbHistory, BbOpenChat, BbOpenChats
+from ..study.store import StudyStore
+from .bb_bindings import BbBindingConflict, BbChatBindings, ResolvedBinding
+from .bb_models import BbComplete, BbHistory, BbOpenChat, BbOpenChats, BbSourceInput, BbThread
 from .bb_projection import project_answer
 
 if TYPE_CHECKING:
-    from ..memory.service import ChatMemory
     from ..permissions.store import RunRef
+    from .bb_me import BbMeEdits
 
 CHAT_HISTORY = "skaz_chat_history"
 CHATS_PER_READ = 1_000
@@ -83,9 +91,18 @@ def chat_history_tool(kb: KnowledgeService, turn: Callable[[str], RunRef | None]
         if not history_enabled(kb):
             raise ToolInputError("The user turned off searching earlier chats in Settings > Me.")
         try:
-            return {"status": "ok", **query_history(kb.data_dir / KNOWLEDGE_DB_NAME, sql,
-                                                    library_id=library_id, current_chat_id=ref.chat_id,
-                                                    memory=memory_enabled(kb))}
+            with memory_access(kb) as access, kb.db.read() as conn:
+                version = access.version(conn)
+                enabled = access.enabled(conn)
+            result = query_history(kb.data_dir / KNOWLEDGE_DB_NAME, sql, library_id=library_id,
+                                   current_chat_id=ref.chat_id, memory=enabled)
+            if (not ref.same_run(turn(run_id)) or kb.view().library_id != library_id
+                    or not history_enabled(kb)):
+                raise ToolInputError("Access to earlier chats changed.")
+            with memory_access(kb, protect=True) as fresh, kb.db.read() as conn:
+                if enabled and fresh.version(conn) != version:
+                    raise ToolInputError("Access to memory changed.")
+            return {"status": "ok", **result}
         except HistoryQueryError as error:
             raise ToolInputError(str(error)) from None
 
@@ -98,16 +115,89 @@ def chat_history_tool(kb: KnowledgeService, turn: Callable[[str], RunRef | None]
                     max_output_bytes=_MAX_BYTES, untrusted_result=True, user_file=True)
 
 
-def turn_memory(bindings: BbChatBindings, memory: ChatMemory, request: BbCompose, me: str | None,
-                include: Callable[[str], bool]) -> str:
-    """What SKAZ remembers, for one question. A chat with chosen sources gets nothing from other chats.
-    The specialist of a topic learns who the user is, not what was discussed elsewhere."""
-    with bindings.kb.db.read() as connection:
-        bound = bindings.resolve(connection, request)
-    if bound.sources is not None:
-        return ""
-    return memory.block(request.chat_id, request.input.text, known=me or "",
-                        cases=bound.binding.scope.kind != "topic", include=include)
+@dataclass(frozen=True)
+class Personalization:
+    profile: str = ""
+    memory: str = ""
+    version: str = ""
+    epoch: str | None = None
+
+
+def receipt_question(row: sqlite3.Row) -> Message:
+    """A request ID is unique inside its chat. Order by dispatch, never by queue reservation."""
+    given = BbSourceInput.model_validate_json(row["user_input"]).model_copy(update={
+        "context": KbOpenContext.model_validate_json(row["open_context"]),
+    })
+    source = hashlib.sha256(f"{row['chat_id']}|{row['request_id'].lower()}".encode()).hexdigest()
+    seq = int(datetime.fromisoformat(row["dispatched_at"]).timestamp() * 1_000_000) * 2
+    return Message(row["request_id"], row["chat_id"], seq, "user", "done", row["dispatched_at"],
+                   input=to_input(given), source_version="bb-note-" + source)
+
+
+def delivered_window(conn: sqlite3.Connection, bound: ResolvedBinding, chat_id: str, before: str,
+                     *, limit: int, epoch: str | None = None) -> list[Message]:
+    """Visible pairs, including only answers already delivered at the time of this question."""
+    rows = conn.execute(
+        "SELECT * FROM bb_chat_turn_inputs WHERE chat_id = ? AND answer_id IS NOT NULL "
+        "AND dispatched_at < ? AND completed_at <= ? ORDER BY dispatched_at DESC, id DESC LIMIT ?",
+        (chat_id, before, before, limit),
+    ).fetchall()
+    history: list[Message] = []
+    for row in rows:
+        if (epoch is not None and row["learning_epoch"] != epoch) or bound.at_grant(conn, row) is None:
+            # Do not join two parts of a discussion across a permission boundary.
+            break
+        try:
+            question = receipt_question(row)
+        except ValueError:
+            log.warning("Cannot use a prior turn with malformed receipt metadata")
+            break
+        answer = Message(row["answer_id"], chat_id, question.seq + 1, "assistant", "done",
+                         row["completed_at"], (TextPart(""),), reply_to=question.id)
+        history.extend((answer, question))
+    history.reverse()
+    return history
+
+
+def turn_memory(bindings: BbChatBindings, thread: BbThread, given: BbSourceInput,
+                me: BbMeEdits | None, include: Callable[[str], bool], *,
+                available_bytes: int | None = None,
+                bound: ResolvedBinding | None = None) -> Personalization:
+    """One checked snapshot for both parts. Ranking never runs inside a library transaction."""
+    from .bb_setup_mode import is_setup
+
+    kb = bindings.kb
+    with memory_access(kb) as access:
+        state = access.state
+        setup = is_setup(given)
+        profile = ""
+        represented: tuple[str, ...] = ()
+        epoch = None
+        if not setup and state is not None and me is not None and state.controls.enabled:
+            prior: list[Message] = []
+            if given.selection is not None:
+                with kb.db.read() as conn:
+                    current = bound or bindings.resolve(conn, thread)
+                    prior = delivered_window(conn, current, thread.chat_id, material_timestamp(),
+                                             limit=me.history_limit)
+            projection = me.render(state, thread.chat_id, given, study=StudyStore(kb.db).block,
+                                   available_bytes=available_bytes, prior=prior, admitted=access.admitted)
+            profile = me.inline_profile(projection)
+            represented = tuple(state.entries[key][-1].text for key, _ in projection.included)
+            epoch = state.controls.epoch
+        with kb.db.read() as conn:
+            allowed = bound or bindings.resolve(conn, thread)
+            version = access.dispatch_version(conn)
+            memory = ""
+            if (not setup and allowed.sources is None and access.enabled(conn)
+                    and (access.legacy or me is not None)):
+                memory = memory_block(
+                    conn, allowed.binding.library_id, datetime.now().date().isoformat(), given.text,
+                    whole=True, chat_id=thread.chat_id, known=represented,
+                    excluded=access.hidden_personal(thread.chat_id),
+                    with_cases=allowed.binding.scope.kind != "topic", include=include,
+                )
+        return Personalization(profile, memory, version, epoch)
 
 
 def _keep(bindings: BbChatBindings, chat_id: str, sources: SourceScope | None,
@@ -144,15 +234,15 @@ def open_chats(bindings: BbChatBindings, skip: int = 0) -> BbOpenChats:
 
 
 def fill_history(bindings: BbChatBindings, request: BbHistory) -> None:
-    with bindings.kb.db.read() as connection:
+    with memory_access(bindings.kb, protect=True) as access, bindings.kb.db.write() as connection:
         sources = bindings.resolve(connection, request).sources
-    with bindings.kb.db.write() as connection:
+        remember = access.enabled(connection)
         for item in request.answers:
             if item.question and item.asked_at:
                 note = from_agent(connection, request.chat_id, item.question)
                 record_question(connection, request.chat_id, item.request_id,
                                 item.asked_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                "" if note else item.question, remember=not note)
+                                "" if note else item.question, remember=remember and not note)
     _keep(bindings, request.chat_id, sources,
           [(item.request_id, item.text) for item in request.answers if item.text],
           whole_chat=not request.partial)

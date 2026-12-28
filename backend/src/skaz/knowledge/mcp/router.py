@@ -55,8 +55,9 @@ async def bb_queued_profile(thread_id: str, message_id: Identifier, request: Req
 async def bb_dispatch(thread_id: str, message_id: Identifier, request: Request) -> Response:
     runtime = cast(BbChatMcp, request.app.state.runtime.kb_bb_mcp)
     try:
-        if not await disk_call(runtime.dispatch_message, thread_id, request.headers, message_id):
-            return _unauthorized()
+        async with request.app.state.runtime.accounts.lock:
+            if not await disk_call(runtime.dispatch_message, thread_id, request.headers, message_id):
+                return _unauthorized()
     except BbBindingConflict as exc:
         return JSONResponse({"detail": exc.code}, status_code=409, headers={"Cache-Control": "no-store"})
     return Response(status_code=204, headers={"Cache-Control": "no-store"})

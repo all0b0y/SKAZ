@@ -25,7 +25,8 @@ function permitted(method: Method, path: string): boolean {
   if (method === 'GET' && (path === '/kb/library' || path === '/kb/status' || path === '/kb/accounts')) { return true; }
   if (/[\r\n]/u.test(path)) { return false; }
   if (method === 'GET') {
-    return /^\/kb\/internal\/bb\/adoption\/[a-zA-Z0-9_-]{1,128}$/u.test(path)
+    return /^\/kb\/accounts\/route\/(?:codex|hermes|opencode)(?:\?provider=[a-zA-Z0-9_.-]{1,80})?$/u.test(path)
+      || /^\/kb\/internal\/bb\/adoption\/[a-zA-Z0-9_-]{1,128}$/u.test(path)
       || path === '/kb/internal/bb/deletions'
       || /^\/kb\/internal\/bb\/history(?:\?skip=[0-9]{1,9})?$/u.test(path)
       || path === '/kb/internal/bb/settings/humanizer'

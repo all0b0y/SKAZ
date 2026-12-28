@@ -1,4 +1,5 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react'
+import { libraryKey } from '../shared/library'
 import { isPageHidden } from '../shared/visibility'
 import type { Draft } from '../chats/model'
 import type { Choice } from './Picker'
@@ -152,12 +153,17 @@ function createDraft(key:string) {
     discard() {deleted = true;window.clearTimeout(timer);document = empty;publish()}
   }
 }
-export function dropDraft(key:string) {
+// A chat's id belongs to its library already. The two fields for a new chat are the same in each one.
+const own = (key:string) => key === 'new' || key === 'beside' ? libraryKey(key) : key
+
+export function dropDraft(name:string) {
+  const key = own(name)
   stores.get(key)?.discard()
   stores.delete(key)
   return window.skazPaper?.draft?.(key,null)
 }
-export function draftStore(key:string) {
+export function draftStore(name:string) {
+  const key = own(name)
   const current = stores.get(key)
   if (current) {return current}
   const next = createDraft(key)

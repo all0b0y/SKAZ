@@ -620,7 +620,11 @@ async def undo_product(chat_id: Identifier, record_id: Identifier, request: Requ
             or not await disk_call(runtime.kb_bb_mcp.owns_activation, permission.run_id, chat_id)):
         raise HTTPException(status_code=404, detail="This change is unavailable.")
     if _is_me(permission) and runtime.kb_bb_me is not None:
-        await runtime.kb_bb_me.undo(permission)
+        try:
+            await runtime.kb_bb_me.undo(permission)
+        finally:
+            # The graph can commit even if recording the UI acknowledgement fails.
+            await runtime.kb_chats.drop_graph_sessions()
     elif permission.kind in WIKI_KINDS:
         await runtime.kb_wiki_edits.undo(record_id)
     else:

@@ -122,7 +122,7 @@ import signal
 import subprocess
 import uuid
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -150,6 +150,7 @@ from ..install.system import (
     kill_group,
     locate,
     parse_version,
+    profile_locator,
     refuse_sudo,
     run_capture,
 )
@@ -179,7 +180,7 @@ from .hermes_launchers import LauncherTampered, LauncherWatch, launcher_files, u
 from .history import seed_prompt
 from .mcp_access import MCP_SERVER_NAME, MCP_TOOL_PREFIX, NO_TOOL_ACCESS, McpAccessProvider, tool_name
 from .registry import FirstRun
-from .shared_logins import SharedLogin, shared_login
+from .runtime_mode import bb_desktop_mode
 from .transcript import render_prompt
 from .usage import hermes_usage
 
@@ -565,6 +566,7 @@ class HermesEngine:
                  status_timeout_s: float = 20.0, interrupt_grace_s: float = 5.0,
                  first_run_gate: bool = False,
                  refuse_route: Callable[[str | None], str | None] | None = None,
+                 native_account: Callable[[str | None], Awaitable[str | None]] | None = None,
                  disabled_fallbacks: Callable[[], tuple[str, ...]] | None = None) -> None:
         root = data_dir / "agents"
         self.agents_dir = root
@@ -577,8 +579,9 @@ class HermesEngine:
         self.runs_dir = root / "hermes-runs"
         self.mcp = mcp
         self._refuse_route = refuse_route
+        self._native_account = native_account
         self._disabled_fallbacks = disabled_fallbacks
-        self._fallback_locator: LocateFn = locate_cli or locate
+        self._fallback_locator = locate_cli or profile_locator(data_dir, locate)
         self.private_binary = data_dir.parent / "bb-provider-tools" / "bin" / "hermes"
         self.account_routes = self.policy_dir / "accounts.json"
         self._launcher = launcher or TerminalLauncher(root / "launch")
@@ -602,15 +605,9 @@ class HermesEngine:
         return "hermes"
 
     @property
-    def shared(self) -> SharedLogin | None:
-        """SKAZ's profile in the user's own Hermes, with the user's sign-ins."""
-        return shared_login(self.agents_dir, "hermes")
-
-    @property
     def home(self) -> Path:
-        """``HERMES_HOME`` of every command: that profile, else SKAZ's own folder."""
-        shared = self.shared
-        return shared.path if shared is not None else self.private_home
+        """All versions of the CLI use the current SKAZ profile."""
+        return self.private_home
 
     @property
     def sessions(self) -> SessionSupport:
@@ -647,19 +644,23 @@ class HermesEngine:
     # -- folder and environment ----------------------------------------------
 
     def _locate(self, name: str) -> Located | None:
-        """Use this profile's private installation first, in the same order as the desktop. With the
-        user's sign-ins, the user's own Hermes."""
-        shared = self.shared
-        if name == "hermes" and shared is not None:
-            return shared.located()
+        """Use this profile's private installation first, in the same order as the desktop."""
         binary = self.private_binary
-        if (name == "hermes" and binary.is_file()
+        if (not bb_desktop_mode() and name == "hermes" and binary.is_file()
                 and binary.resolve().is_relative_to(binary.parents[1].resolve())):
             return Located(binary, os.pathsep.join((str(binary.parent), "/usr/bin", "/bin")))
         return self._fallback_locator(name)
 
+    def _validate_profile(self) -> None:
+        paths = (self.agents_dir, self.home, self.policy_dir, self.account_routes,
+                 self.policy_dir / "config.yaml", self.policy_dir / "config.tmp",
+                 self.home / "auth.json", self.home / ".env", self.home / "config.yaml")
+        if self.home != self.agents_dir.resolve() / "hermes-home" or any(p.is_symlink() for p in paths):
+            raise ValueError("Unexpected Hermes profile.")
+
     def prepare(self) -> None:
         """Create the private Hermes folder and (re)write the pinned SKAZ policy."""
+        self._validate_profile()
         self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.policy_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         target = self.policy_dir / "config.yaml"
@@ -668,14 +669,17 @@ class HermesEngine:
         policy = HERMES_POLICY.copy()
         if self.account_routes.is_file():
             routes = json.loads(self.account_routes.read_text(encoding="utf-8"))
-            policy.update({k: routes[k] for k in ("model", "fallback_providers", "fallback_model")
-                           if k in routes})
+            # An assignment allows the user to choose a provider. It does not authorize
+            # redirecting a failed request to it, including older SKAZ fallback lists.
+            if "model" in routes:
+                policy["model"] = routes["model"]
+            policy.update(fallback_providers=[], fallback_model=None)
         temporary.write_text(json.dumps(policy, indent=2) + "\n", encoding="utf-8")
         os.replace(temporary, target)
 
     def checked(self) -> bool:
         """The user's ``first_check`` passed (or an earlier SKAZ's ``prepare``); SKAZ may start Hermes."""
-        return (not self._gate or self.checked_marker.is_file() or self.shared is not None
+        return (not self._gate or self.checked_marker.is_file()
                 or (self.agents_dir / LEGACY_PREPARED_FILE).is_file())
 
     def first_run(self) -> FirstRun:
@@ -698,10 +702,9 @@ class HermesEngine:
         return any(self.home.glob(_REPAIR_UNFINISHED))
 
     def environment(self, located: Located) -> dict[str, str]:
+        self._validate_profile()
         env = base_env(located.path, self._user_home)
-        shared = self.shared
-        env["HERMES_HOME"] = str(shared.path if shared is not None
-                                 else ensure_private_home(self.private_home, home=self._user_home))
+        env["HERMES_HOME"] = str(ensure_private_home(self.private_home, home=self._user_home))
         env["HERMES_MANAGED_DIR"] = str(self.policy_dir)
         env["HERMES_RUNTIME_DIR"] = str(self.runtime_dir(located))
         return env
@@ -900,7 +903,11 @@ class HermesEngine:
             raise FileNotFoundError(NOT_INSTALLED)
         if self.repair_unfinished():
             return Captured(1, "", REPAIR_NOTE)
-        self.prepare()
+        if args[:2] != ("auth", "list"):
+            self.prepare()
+        elif not self.home.is_dir():
+            self._validate_profile()
+            self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         watch = self.watch(located)
         try:
             return await run_capture([str(located.binary), *args], env=self.environment(located),
@@ -1424,6 +1431,8 @@ class HermesEngine:
             listing = await self._local_command(connection, session_id, "/tools")
         if not tools_listing_allowed(listing):
             raise _Refused(Failed(run_id, "incompatible", LIMITS_NOT_APPLIED))
+        if failure := await turn.account_failure():
+            raise _Refused(failure)
         if active.cancel.is_set():
             yield Failed(run_id, "cancelled", "The answer was stopped.")
             return
@@ -1498,12 +1507,16 @@ class HermesEngine:
                             session_id: str, requests: _Requests, *, scoped: bool = False) -> None:
         state = session.get("models") or {}
         current = state.get("currentModelId")
+        model = turn.model or (current if isinstance(current, str) else None)
         if self._refuse_route is not None:
-            model = turn.model or (current if isinstance(current, str) else None)
             reason = await disk_call(self._refuse_route, model)
             if reason is not None:
                 raise _Refused(Failed(turn.run_id, "other", reason, unsent=True, permanent=True))
         if not turn.model:
+            if self._native_account is not None:
+                reason = await self._native_account(model)
+                if reason is not None:
+                    raise _Refused(Failed(turn.run_id, "auth", reason, unsent=True, permanent=True))
             return
         available = {str(m.get("modelId")) for m in state.get("availableModels") or [] if isinstance(m, dict)}
         if not scoped and turn.model not in available:

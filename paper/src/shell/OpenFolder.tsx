@@ -3,17 +3,19 @@ import { get, go, Icon, Popover, useData } from '../core';
 import { catalog, kindOf, sizeOf, useFolder, useFolders } from '../materials/catalog';
 import type { Material, Page } from '../materials/catalog';
 import { LoadingOverlay } from '../shared/AnimalLoader';
+import { libraryKey } from '../shared/library';
 
 const EditDialog = lazy(() => import('../materials/Controls').then(module => ({ default: module.EditDialog })));
 const storageKey = 'paper.openFolder';
 const SHOWN = 3;
 
-let kept: string | undefined;
+const kept = new Map<string, string>();
 let folded = false;
-/** Only a folder's id is stored. A library without that folder falls back to its own first one. */
+/** Only a folder's id is stored, for each library its own. Without it, the first one with materials is open. */
 function remembered() {
-  try {return kept ?? localStorage.getItem(storageKey) ?? undefined;}
-  catch {return kept;}
+  const key = libraryKey(storageKey);
+  try {return kept.get(key) ?? localStorage.getItem(key) ?? undefined;}
+  catch {return kept.get(key);}
 }
 
 /** The folder the user works in: its newest materials, and a chat that reads only them. */
@@ -31,10 +33,11 @@ export function OpenFolder() {
   if (!folder) {return null;}
 
   function pick(id: string) {
-    kept = id;
+    const key = libraryKey(storageKey);
+    kept.set(key, id);
     setMenu(null);
     choose(id);
-    try {localStorage.setItem(storageKey, id);} catch { /* Kept for this window. */ }
+    try {localStorage.setItem(key, id);} catch { /* Kept for this window. */ }
   }
   return <section className="sb-folder" aria-label="Open folder">
     <div className="sd-group">Open folder

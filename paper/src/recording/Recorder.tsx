@@ -8,6 +8,8 @@ import { rec, clock as formatClock } from '../reference/rec';
 import { recordingLevel } from '../settings/device';
 import type { Stream } from './capture';
 import {isElement,slot} from '../shared/dom';
+import {useOpenLibrary} from '../shared/library';
+import {reportRecording} from './now';
 
 const Options=lazy(()=>import('./Options'));
 type Phase='idle'|'on'|'paused';
@@ -23,7 +25,8 @@ export function Recorder({ready}:{ready:boolean}) {
   const host=slot('#kb-rec');
   const look=useLook();
   const metering=useRoute().s==='settings';
-  const [picked,select]=useState<KbFolder>();
+  const library=useOpenLibrary();
+  const [picked,select]=useState<{folder:KbFolder;library:string|null}>();
   // Palette and intake shortcuts can arrive while the initial request is in flight.
   const pending=useRef<Promise<KbFolder>>();
   function folderRequest(){
@@ -31,7 +34,8 @@ export function Recorder({ready}:{ready:boolean}) {
     return pending.current;
   }
   const {data:initial,error,reload}=useData(ready?'folders:recording':null,folderRequest);
-  const target=picked ?? initial;
+  // A folder of another library is not a place to record into. While none is open, the choice stays.
+  const target=picked && (!library || picked.library===library) ? picked.folder : initial;
   const unavailable=!target && error;
   const [phase,setPhase]=useState<Phase>('idle');
   const [anchor,setAnchor]=useState<HTMLElement|null>(null);
@@ -91,6 +95,10 @@ export function Recorder({ready}:{ready:boolean}) {
       invalidate('folders');
     }
   }
+  useEffect(()=>{
+    reportRecording(phase==='idle'&&!busy ? undefined : {title:material.current?.title??'',paused:phase==='paused'});
+    return ()=>reportRecording(undefined);
+  },[phase,busy]);
   useLayoutEffect(()=>{operate.current=action=>{
     if(task.current) {return task.current;}
     setOperation(action==='rec-stop'?'Saving recording':action==='rec-start'?'Starting recording':
@@ -181,7 +189,7 @@ export function Recorder({ready}:{ready:boolean}) {
       invalidate('folders');
       toast('This recording now goes to «'+folder.name+'»');
     }
-    select(folder);
+    select({folder,library});
   }
   if(busy){return createPortal(<span role="status" aria-label={operation}><AnimalLoader size="icon"/></span>,activity);}
   if(!anchor || unavailable){return null;}

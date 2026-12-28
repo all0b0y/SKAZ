@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Dialog, get, Icon, invalidate, RequestError, send, toast, useData } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
 import { useScience } from '../shared/science';
+import { refreshAccounts } from './accounts';
 import type { KbDecisions, KbKeys, KbKeyStatus, KbScienceSettings, KbSpeechSettings, KbSpeechSettingsUpdate, KbStudySettings, KbWikiSettings, KbWikiSettingsUpdate } from '../types';
 import { LANGS } from './paperObjects';
 import { languages } from './catalog';
@@ -96,6 +97,7 @@ export function KeyField({label, placeholder, configured, valid, save, remove}: 
         if (wrong) {setError(wrong);}
         else {setEditing(false);}
       } catch {
+        field.value = '';
         // Keep secrets and the provider's raw error out of notifications.
         setError('Could not save or verify the key.');
       }
@@ -103,15 +105,17 @@ export function KeyField({label, placeholder, configured, valid, save, remove}: 
   }
   if (configured && !editing && !error) {return <>
     <span className="set-key">••••••••</span>
-    <State tone={valid ? 'ok' : undefined}>{valid === null ? 'Saved' : valid ? 'Works' : 'Invalid'}</State>
+    <State tone={valid ? 'ok' : undefined}>{valid === null ? 'Saved · not verified' : valid ? 'Works' : 'Invalid'}</State>
     <button type="button" className="btn ghost sm" onClick={() => setEditing(true)}>Change</button>
     {remove && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(remove)}>Remove</button>}
   </>;}
   return <><span className="o51-key"><input type="password" autoComplete="off" autoFocus={editing} spellCheck={false} ref={input}
     aria-label={label} disabled={busy} placeholder={placeholder}
     onKeyDown={e => { if (e.key === 'Enter') {check();} if (e.key === 'Escape') { e.stopPropagation(); setEditing(false); setError(''); } }}/>
-    <button type="button" className="btn line sm" title="Save to the system keychain and verify with the provider" disabled={busy} onClick={check}>{busy ? 'Checking' : 'Check'}</button>
-  </span>{error && <span role="alert" className="t-meta">{error}</span>}</>;
+    <button type="button" className="btn line sm" title="Verify with the provider and save in your SKAZ profile" disabled={busy} onClick={check}>{busy ? 'Checking' : 'Check'}</button>
+  </span>{configured && <button type="button" className="btn ghost sm" disabled={busy}
+    onClick={()=>{setEditing(false);setError('');}}>Cancel</button>}
+    {error && <span role="alert" className="t-meta">{error}</span>}</>;
 }
 
 export function Secret({provider}: {provider: 'soniox'|'openrouter'}) {
@@ -121,12 +125,14 @@ export function Secret({provider}: {provider: 'soniox'|'openrouter'}) {
   const path = '/kb/settings/keys/' + provider;
   async function save(key: string) {
     try {
-      await send('PUT', path, { key });
-      const { valid } = await send<KbKeyStatus>('POST', path + '/check');
+      const { valid } = await send<KbKeyStatus>('PUT', path, { key });
       return valid === true ? undefined : valid === false ? 'The key was refused.' : 'The service did not verify the key.';
+    } catch (error) {
+      if (error instanceof RequestError && error.status===422) {return 'The key was refused. It was not saved.';}
+      if (error instanceof RequestError && error.status===503) {return 'Could not verify or apply this key. Check Accounts and try again.';}
+      throw error;
     } finally {
-      invalidate('settings:keys');
-      invalidate('decisions');
+      await refreshAccounts();
     }
   }
   return <KeyField label={provider === 'soniox' ? 'Soniox API key' : 'OpenRouter key'} placeholder={provider === 'soniox' ? 'Paste the key' : 'sk-or-…'}
@@ -135,12 +141,13 @@ export function Secret({provider}: {provider: 'soniox'|'openrouter'}) {
 
 async function putCatalogueKey(key: string) {
   await send<KbScienceSettings>('PUT', '/kb/settings/science/openalex-key', { key });
-  invalidate('settings:science');
+  await refreshAccounts();
 }
 async function saveCatalogueKey(key: string) {
   try { await putCatalogueKey(key); return; }
   catch (error) {
     if (error instanceof RequestError && error.status === 422) {return 'OpenAlex does not know this key. It was not saved.';}
+    if (error instanceof RequestError && error.status === 502) {return 'OpenAlex could not verify this key. Your previous key is unchanged.';}
     throw error;
   }
 }

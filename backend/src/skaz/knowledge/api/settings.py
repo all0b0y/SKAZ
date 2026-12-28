@@ -15,7 +15,7 @@ from ...gateways.asr import LocalModelBusy
 from ...local_models import CacheSafetyError
 from ...native_io import disk_call
 from ...routes.deps import RuntimeDep
-from ...routes.settings import update_settings
+from ...routes.settings import store_verified_key, update_settings
 from ...runtime import Runtime
 from ...schemas import SettingsUpdate
 from ..chats.history import SETTING as CHAT_HISTORY
@@ -141,7 +141,7 @@ async def read_keys(runtime: RuntimeDep) -> KbKeys:
 async def store_key(provider: KbKeyProvider, body: KbKeyUpdate, runtime: RuntimeDep) -> KbKeyStatus:
     """Save (or, with an empty key, delete) a key in the app's secret store. The key is never returned."""
     value = body.key.get_secret_value().strip()
-    await update_settings(SettingsUpdate(provider_keys={provider: SecretStr(value)}), runtime)
+    await store_verified_key(SettingsUpdate(provider_keys={provider: SecretStr(value)}), runtime)
     checks: KeyChecks = runtime.kb_keys
     await disk_call(checks.forget, provider)
     return _key_view(await disk_call(checks.status, provider))

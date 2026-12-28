@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
+import { lstatSync } from 'node:fs';
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { record } from './bb/capabilityValues';
 import { bbProcessExists, hasErrorCode, privateBbText } from './bbRuntimePolicy';
-import { sharedAgents } from './bbSharedLogins';
 import { agentSearchPath } from './shellPath';
 
 const run = promisify(execFile);
@@ -14,13 +14,14 @@ const defaultPort = 49_374;
 
 export function openCodeEnv(profile: string) {
   const root = join(profile, 'data', 'agents', 'opencode');
-  const shared = sharedAgents(profile).opencode;
+  // A previous version linked the refresh locks to the user's own OpenCode.
+  // Use fresh state for those profiles, without following or removing the link.
+  const locks = lstatSync(join(root, 'state', 'opencode', 'locks'), {throwIfNoEntry:false});
   return {
-    // Logins and chats live in this database. Everything below stays SKAZ's own.
-    ...shared && { OPENCODE_DB: shared.path },
     HOME: join(root, 'home'), XDG_CONFIG_HOME: join(root, 'bb-config'),
     XDG_CACHE_HOME: join(root, 'cache'), XDG_DATA_HOME: join(root, 'data'),
-    XDG_STATE_HOME: join(root, 'state'), OPENCODE_CONFIG: join(root, 'accounts.json'),
+    XDG_STATE_HOME: join(root, locks?.isSymbolicLink() ? 'state-private' : 'state'),
+    OPENCODE_CONFIG: join(root, 'accounts.json'),
   };
 }
 
@@ -65,7 +66,8 @@ async function ownsService(env: Environment, port: number) {
     return cwd.includes('n' + await realpath(env.HOME))
       && (await check('-iTCP:' + port, '-sTCP:LISTEN')).includes('n' + host + ':' + port);
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 1) { return false; }
+    // With no local ownership probe, keep the listener untouched and reserve a different port.
+    if (hasErrorCode(error,'ENOENT') || (error instanceof Error && 'code' in error && error.code === 1)) { return false; }
     throw error;
   }
 }
@@ -109,7 +111,7 @@ async function privateDirectories(profile: string, env: Environment, create: boo
   }
 }
 
-export async function prepareOpenCodeService(profile: string, binary: string) {
+export async function prepareOpenCodeProfile(profile: string) {
   const env = openCodeEnv(profile);
   await privateDirectories(profile, env, true);
   try {
@@ -117,6 +119,11 @@ export async function prepareOpenCodeService(profile: string, binary: string) {
   } catch (error) {
     if (!hasErrorCode(error, 'EEXIST') || !(await lstat(env.OPENCODE_CONFIG)).isFile()) { throw error; }
   }
+  return env;
+}
+
+export async function prepareOpenCodeService(profile: string, binary: string) {
+  const env = await prepareOpenCodeProfile(profile);
   let port = configPort(env);
   if (port && await ownsService(env, port)) { return; }
   // Keep the old port across launches if free. Hold the replacement while the

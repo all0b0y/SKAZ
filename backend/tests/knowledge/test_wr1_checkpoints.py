@@ -224,6 +224,6 @@ def test_pending_date_checks_survive_rebuild_and_interrupted_v2_upgrade(ready: K
         assert conn.execute("SELECT count(*) FROM publication_local_review").fetchone()[0] == 2
         indexer._prune_checkpoints(conn)
         assert [row[0] for row in conn.execute("SELECT id FROM publication_local_review")] == [kept]
-    indexer.clear_index(ready.db)
+    ready.connect(str(ready.documents_dir / "Another library"))
     with ready.db.read() as conn:
         assert not conn.execute("SELECT id FROM publication_local_review").fetchall()

@@ -94,43 +94,77 @@ function questionFiles(message: BbChatMessage) {
     const name = file.name.replaceAll(/[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu, '').replaceAll(/\s+/gu,' ').trim();
     const safe = name && !ENVELOPE.test(name) && !CREDENTIAL.test(name) && !CREDENTIAL.test(name.replaceAll('_',' ')) &&
       !/(?:^|[^\p{L}\d])(?:secret|token|password|api[-_ ]?key)\s*[:=]/iu.test(name);
-    return ['File ' + file.id + ' · ' + (safe ? name : '…')];
+    return [{ id:file.id, name:safe ? name : '…' }];
   });
 }
 
-/** A pre-update approval covered only the visible transcript. Match that
- * exact version without retroactively authorizing any filenames. */
-export function continuationPreview(binding: BbChatBinding, page: Snapshot, approvedVersion?: string | null) {
-  const preview = buildPreview(binding, page, true);
-  if (approvedVersion && preview.version !== approvedVersion) {
-    const previous = buildPreview(binding, page, false);
+/** The prompt and the tool grant use the same explicit selection. The picker can
+ * display eligible filenames locally even when none will go to the next provider. */
+export function continuationPreview(binding: BbChatBinding, page: Snapshot, sharedFiles: Array<string> = [],
+  approvedVersion?: string | null) {
+  const current = buildPreview(binding, page, sharedFiles, 'selection');
+  if (!approvedVersion || sharedFiles.length || current.version === approvedVersion) {return current;}
+  // A migrated chat may still be waiting for its first turn. Reproduce the
+  // exact historic digest, but transfer only text within the approved window.
+  for (const mode of ['legacy-files', 'legacy-text'] as const) {
+    const previous = buildPreview(binding, page, [], mode);
     if (previous.version === approvedVersion) {return previous;}
   }
-  return preview;
+  return current;
 }
 
-function buildPreview(binding: BbChatBinding, page: Snapshot, includeFiles: boolean) {
-  const lines: Array<string> = [];
-  const included: Array<string> = [];
-  let remaining = MAX_CONTEXT_CHARS;
+function clipped(line:string, remaining:number) {
+  return line.length <= remaining ? line : line.slice(0, remaining - 1).replace(/[\uD800-\uDBFF]$/u, '') + '…';
+}
+
+function buildPreview(binding: BbChatBinding, page: Snapshot, sharedFiles: Array<string>,
+  mode: 'selection' | 'legacy-files' | 'legacy-text') {
+  const inherited = new Set(binding.shared_files);
+  const candidates = new Map<string, {id:string; name:string}>();
+  const rows = [];
   for (const message of [...page.chat.messages].reverse()) {
     if (message.role === 'system' || message.state !== 'done' || message.bbAssistant?.beforePartial) { continue; }
     const words = shareableMessageText(message);
     if (!words && visibleText(message)) {continue;}
-    const files = includeFiles ? questionFiles(message) : [];
-    const body = [words, ...files].filter(Boolean).join('\n');
-    if (!body) { continue; }
+    const files = mode === 'legacy-text' ? [] : questionFiles(message).filter(file =>
+      mode === 'legacy-files' || !message.bbOriginChatId || inherited.has(file.id));
+    if (!words && !files.length) {continue;}
+    rows.push({message,words,files});
+    for (const file of files) {
+      if (candidates.size < 50) {candidates.set(file.id, file);}
+    }
+    if (rows.length === MAX_CONTEXT_ROWS) {break;}
+  }
+  const chosen = new Set(sharedFiles);
+  const includedFiles = new Set<string>();
+  const lines: Array<string> = [];
+  const reviewed: Array<string> = [];
+  const included: Array<string> = [];
+  let remaining = MAX_CONTEXT_CHARS;
+  for (const {message,words,files} of rows) {
+    const attachments = mode === 'legacy-files' ? files : files.filter(file => chosen.has(file.id) && candidates.has(file.id));
+    const body = [words, ...attachments.map(file => 'File ' + file.id + ' · ' + file.name)].filter(Boolean).join('\n');
+    if (!body) {continue;}
     const prefix = message.role === 'user' ? 'User: ' : 'Assistant: ';
     const line = prefix + body;
-    if (line.length > remaining && lines.length) { break; }
-    lines.unshift(line.length <= remaining ? line : line.slice(0, remaining - 1).replace(/[\uD800-\uDBFF]$/u, '') + '…');
+    if (line.length > remaining && reviewed.length) { break; }
+    const approved = clipped(line,remaining);
+    reviewed.unshift(approved);
+    if (mode === 'legacy-files') {
+      if (words) {lines.unshift(prefix.length + words.length >= remaining ? approved : prefix + words);}
+    } else {
+      if (line.length <= remaining) {for (const file of attachments) {includedFiles.add(file.id);}}
+      lines.unshift(approved);
+    }
     included.unshift(message.id);
     remaining -= line.length + 2;
-    if (remaining < 20 || lines.length === MAX_CONTEXT_ROWS) { break; }
+    if (remaining < 20) {break;}
   }
   const text = lines.join('\n\n');
   const version = createHash('sha256').update(JSON.stringify([
-    binding.library_id, binding.chat_id, binding.thread_id, binding.scope_revision, included, text,
+    binding.library_id, binding.chat_id, binding.thread_id, binding.scope_revision, included, reviewed.join('\n\n'),
+    ...(sharedFiles.length ? [sharedFiles] : []),
   ])).digest('hex');
-  return { kind: 'continuation' as const, text, version };
+  return { kind: 'continuation' as const, text, version, files: mode === 'selection' ? [...candidates.values()] : [],
+    selectionComplete: includedFiles.size === sharedFiles.length };
 }

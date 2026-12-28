@@ -1,8 +1,11 @@
 import type { ElectronApplication, Page } from 'playwright'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import { CHANNELS } from '../../electron/channels'
 import type {
   BbCapabilityRequest, BbCapabilityResponse, BbChatMessage, BbChatQueueItem, BbChatRequest, BbChatResponse, BbChatSnapshot,
-  BbResolvedApproval, KbChatSummary, KbStudyShelfEntry, KbPageRef, KbPage,
+  BbResolvedApproval, KbAccounts, KbChatSummary, KbStudyShelfEntry, KbPageRef, KbPage,
   BbNativeInteraction, BbProductInteraction, BbProviderRequest, BbProviderResult, KbCitation, KbMaterial, KbMaterialAdded, KbMaterialSummary, KbMessageInput,
 } from '../src/types'
 
@@ -55,9 +58,35 @@ export async function addCitationSamples(app:ElectronApplication, page:Page) {
   },rows)
 }
 
+// Let the real account registry verify an isolated CLI fixture. The script
+// only reports a login status. All model calls stay in the BB simulator.
+async function installDemoLogin(app: ElectronApplication, page: Page) {
+  const profile = await app.evaluate(({app}) => process.env.SKAZ_PROFILE === 'test'
+    && app.getPath('userData') === process.env.SKAZ_OPTIN_SMOKE_USER_DATA ? app.getPath('userData') : '')
+  if (!basename(profile).startsWith('skaz-paper-') || dirname(profile) !== await realpath(tmpdir())) {
+    throw new Error('Expected a disposable Paper profile')
+  }
+  const tools = join(profile,'bb-provider-tools')
+  const bin = join(tools,'bin')
+  for (const directory of [tools,bin]) {
+    await mkdir(directory,{recursive:true,mode:0o700})
+    if (await realpath(directory) !== directory) {throw new Error('Unexpected fixture path')}
+  }
+  const win = process.platform === 'win32'
+  const script = win ? '@echo off\r\nif not "%*"=="login status" exit /b 1\r\necho Logged in using ChatGPT\r\n' :
+    '#!/bin/sh\n[ "$*" = "login status" ] || exit 1\necho "Logged in using ChatGPT"\n'
+  await writeFile(join(bin,win ? 'codex.cmd' : 'codex'),script,{flag:'wx',mode:0o700})
+  await page.evaluate(async()=>{
+    const result = await window.skaz.request<KbAccounts>({method:'POST',path:'/kb/accounts',
+      body:{provider:'chatgpt',kind:'signin',agents:['codex']}})
+    if (!result.ok) {throw new Error(result.detail)}
+    const account = result.data.accounts.find(row=>row.provider==='chatgpt' && row.state==='ok')
+    if (!account || result.data.applied?.codex?.openai !== account.id) {throw new Error('Simulated Codex login was not applied')}
+  })
+}
+
 /** One disposable Electron process per test. Replace BB IPC only after the
- * isolated local library is ready. This fixture never launches an agent or
- * pretends to validate a provider, its latency, or its authentication. */
+ * isolated local library is ready. This does not test a live provider. */
 export async function installChatBridge(app: ElectronApplication, page: Page) {
   const reference = await page.evaluate(async () => {
     const reply = await window.skaz.request<Array<KbMaterialSummary>>({ method: 'GET', path: '/kb/materials', query: { limit: 20 } })
@@ -200,9 +229,14 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
         providers: (['codex', 'acp-hermes-agent', 'acp-opencode'] as const).map(id => ({
           id, health: 'ready', enabled: true, canInstall: false, canUpdate: false, canSignIn: false, version: null,
         })) }}
-      if (input.action === 'models') {return { ok: true, action: 'models',
-        models: ['paper-demo', 'paper-second'].map((id, i) => ({ id, displayName: i ? 'Paper Second' : 'Paper Demo',
-          isDefault: !i, defaultReasoning: 'medium', reasoning: ['low', 'medium', 'high'], routeProviderId: null })) }}
+      if (input.action === 'models') {
+        const ids = input.providerId === 'codex' ? ['paper-demo','paper-second'] :
+          input.providerId === 'acp-hermes-agent' ? ['ollama:paper-demo','openrouter:paper-second'] :
+          ['ollama/paper-demo','openrouter/paper-second']
+        return { ok: true, action: 'models',
+          models: ids.map((id, i) => ({ id, displayName: i ? 'Paper Second' : 'Paper Demo',
+            isDefault: !i, defaultReasoning: 'medium', reasoning: ['low', 'medium', 'high'], routeProviderId: null })) }
+      }
       return { ok: false, error: 'This action is outside the simulated provider.' }
     })
     ipcMain.handle(channels.bbCapability, (event, input: BbCapabilityRequest): BbCapabilityResponse => {
@@ -440,6 +474,7 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
     ipcMain.handle(channels.saveTextFile, () => ({ saved: true }))
     ipcMain.handle(channels.bbExportItems, () => { throw new Error('No external export in the simulated provider.') })
   }, { channels: CHANNELS, reference })
+  await installDemoLogin(app,page)
 }
 
 // Opt in before opening Decision. The command, file and permission are inert

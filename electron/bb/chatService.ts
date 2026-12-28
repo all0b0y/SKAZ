@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { bbQuestionTitle } from '../../frontend/src/api/bbChat';
+import { requiresProviderReview } from '../../frontend/src/api/bbAccountRoutes';
+import type { RouteProviderLookup } from '../../frontend/src/api/bbAccountRoutes';
 import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatScope, BbChatSend } from '../../frontend/src/api/bbChat';
 import type { KbChatSummary, KbFailure } from '../../frontend/src/api/kb/types.gen';
 import type { BbChatBinding, BbChatBindings, PreparedInput } from './chatBindings';
@@ -36,6 +38,8 @@ export interface BbChatSession {
 type BoundRequest = Exclude<BbChatRequest, { op: 'list' | 'send' | 'cancelSend' | 'previewSources' | 'saveAnswer' | 'saveChat' | 'export' | 'deleteArchived' | 'compact' }>;
 
 export interface BbChatServiceOptions {
+  getRouteProviderId?: RouteProviderLookup;
+  beforePrompt?: (providerId: BbChatProvider, model?: string | null, revision?: string | null) => Promise<void>;
   observe?: ObserveChat;
   warn?: (message: string) => void;
   getSession: () => BbChatSession | undefined;
@@ -283,6 +287,9 @@ async function retryMessage(threads: BbChatSdk['threads'], thread: ChatSdkThread
 
 export function createBbChatService(options: BbChatServiceOptions) {
   const { getSession, bindings, outbox } = options;
+  function changedProvider(binding: BbChatBinding, model?: string | null) {
+    return requiresProviderReview(binding.provider_id, binding.model, model, options.getRouteProviderId);
+  }
   const plansByClient = new WeakMap<BbChatSdk, Map<string, PlanPage>>();
   const interrupted = new WeakMap<BbChatSdk, Map<string, Set<string>>>();
   const pending = new Map<string, { fingerprint: string; reply: Promise<BbChatResponse> }>();
@@ -433,10 +440,21 @@ export function createBbChatService(options: BbChatServiceOptions) {
   }
 
   async function verifyManualProfile(conn: BbChatSession, binding: BbChatBinding, requestId: string,
-    updated: ChatSdkQueueItem, input: Array<ChatSdkPrompt>, profile: string) {
+    updated: ChatSdkQueueItem, input: Array<ChatSdkPrompt>, profile: string, beforeCheck?: () => Promise<void> | undefined) {
     try {
+      if (beforeCheck) {await beforeCheck();}
       checkCurrent(conn);
-      await bindings.checkDispatch?.(binding, requestId, profile);
+      const question = updated.content[0];
+      const slot = updated.content.at(-1);
+      if (question?.type !== 'text' || question.visibility === 'agent-only' || !question.text
+        || slot?.type !== 'text' || slot.visibility !== 'agent-only' || slot.text !== profile
+        || updated.content.length !== input.length || updated.content.some((part, index) =>
+          part.type !== input[index]?.type || part.text !== input[index]?.text)) {
+        throw new BbChatError('BB_ME_CHANGED', 'Review the original request before sending.');
+      }
+      const previous = updated.content.length > 3 ? updated.content.at(-2) : undefined;
+      const prepared = previous?.type === 'text' && previous.visibility === 'agent-only' ? previous.text : '';
+      await bindings.checkDispatch?.(binding, requestId, profile, question.text, prepared);
       checkCurrent(conn);
     } catch (error) {
       // The row is still held. Only undo this exact write, never a subsequent edit.
@@ -609,7 +627,12 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const conn = resumed ?? session();
     checkCurrent(conn);
     const threads = conn.client.threads;
-    if (bound) { checkBinding(bound, conn); }
+    if (bound) {
+      checkBinding(bound, conn);
+      if (changedProvider(bound, request.model)) {
+        fail('BB_PROVIDER_FIXED', 'Review the conversation before changing providers.');
+      }
+    }
     const row: ChatSendRecord = previous ?? { requestId: request.requestId, chatId, fingerprint,
       phase: 'reserve', threadId: null, queuedId: null, libraryId: conn.libraryId };
     if (!previous) { outbox.save(row); }
@@ -655,6 +678,8 @@ export function createBbChatService(options: BbChatServiceOptions) {
         const began = performance.now();
         const prepared = await composeInput(bound, request, conn);
         await bindings.authorize(bound);
+        await bindings.checkDispatch?.(bound, request.requestId);
+        await options.beforePrompt?.(bound.provider_id,bound.model,request.accountRevision);
         checkCurrent(conn);
         if (signal.aborted) {
           outbox.save({...row,threadId,phase:'cancelled'});
@@ -785,10 +810,13 @@ export function createBbChatService(options: BbChatServiceOptions) {
     if (!planEdit && bindings.releaseProfile && (steer || resume || (!active(thread) && !thread.hasPendingInteraction))) {
       profile = await bindings.releaseProfile(binding, request.requestId);
       input.push({ type: 'text', visibility: 'agent-only', text: profile });
-    } else if (!planEdit) {
+    } else {
       await bindings.checkDispatch?.(binding, request.requestId);
-      if (bindings.releaseProfile) { input.push(deferredProfile()); }
+      if (!planEdit && bindings.releaseProfile) { input.push(deferredProfile()); }
     }
+    // The selected account can change while composing or waiting for a grant.
+    // Keep the draft held if the current provider cannot confirm the selection.
+    await options.beforePrompt?.(provider,reservationRequest.model ?? binding.model,request.accountRevision);
     checkCurrent(conn);
     if (signal.aborted) {return cancelHeld(conn,row,binding);}
     if (!request.chatId || adoption || thread.title === pendingTitle(row.chatId)) {
@@ -1164,6 +1192,14 @@ export function createBbChatService(options: BbChatServiceOptions) {
       delete result.retryMessageId;
     }
     result.chat.chainIds = segments.map(segment => segment.chat_id);
+    if (!raw && !preview) {
+      // Bindings are ordered oldest to newest, even across a switch without history.
+      result.chat.chainChoices = {};
+      for (const segment of segments) {
+        const model = segment.model?.trim() ? segment.model : null;
+        result.chat.chainChoices[ENGINES[segment.provider_id]] = { model, effort: model ? segment.effort ?? null : null };
+      }
+    }
     let current = index;
     while (current > 0 && !result.older && result.chat.messages.length < 40) {
       const previous = segments[--current];
@@ -1200,10 +1236,16 @@ export function createBbChatService(options: BbChatServiceOptions) {
     return thread;
   }
 
-  async function previewChange(row: BbChatBinding, conn: BbChatSession, approvedVersion?: string) {
+  async function previewChange(row: BbChatBinding, conn: BbChatSession, sharedFiles: Array<string> = []) {
     const thread = await readyForChange(row, conn);
     const page = await snapshot({ op: 'snapshot', chatId: row.chat_id }, row, conn, false, true, thread);
-    return { thread, cursor: page.chat.cursor, preview: continuationPreview(row, page, approvedVersion) };
+    const preview = continuationPreview(row, page, sharedFiles);
+    if (!preview.selectionComplete) {
+      return fail('BB_PREVIEW_CHANGED', 'Some files no longer fit the preview. Choose fewer files or refresh the list.');
+    }
+    return { thread, cursor: page.chat.cursor, preview: { ...preview,
+      ...(sharedFiles.length && { plainVersion:continuationPreview(row, page).version }) } };
+
   }
 
   async function emptySession(request: ReservationRequest, conn: BbChatSession, work: ChatSendRecord, provider: BbChatProvider) {
@@ -1237,13 +1279,17 @@ export function createBbChatService(options: BbChatServiceOptions) {
       return fail('BB_REQUEST_IN_USE', 'This ID belongs to another action.');
     }
     if (previous?.phase === 'sent') { return { kind: 'forked', chatId: previous.chatId }; }
-    if (request.providerId === row.provider_id) { return fail('BB_SAME_AGENT', 'Choose a different agent to continue.'); }
+    if (request.providerId === row.provider_id && (row.provider_id === 'codex' || !request.model || request.model === row.model)) {
+      return fail('BB_SAME_AGENT', 'Choose a different agent or model provider to continue.');
+    }
+    const sharedFiles = request.sharedFiles ?? [];
+    if (!request.includeHistory && sharedFiles.length) {return fail('BB_CHAT_MISMATCH', 'Files require a history review.');}
     const work: ChatSendRecord = previous ?? { requestId: request.requestId, chatId: randomUUID(), fingerprint, continuation:'publish',
       libraryId: conn.libraryId, phase: 'reserve', queuedId: null, threadId: null };
     const { threads } = conn.client;
     let child = previous ? await bindings.find(work.chatId) : null;
     if (!child) {
-      const { preview, thread, cursor } = await previewChange(row, conn, request.version);
+      const { preview, thread, cursor } = await previewChange(row, conn, sharedFiles);
       if (request.version !== preview.version) { return fail('BB_PREVIEW_CHANGED', 'This chat changed. Review the new preview first.'); }
       const threadId = await emptySession(request, conn, work, request.providerId);
       // The reservation took time. Check for a new turn and revalidate
@@ -1251,6 +1297,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
       const source = await readyForChange(row, conn, { thread, cursor });
       if (source.pinnedAt !== null) { checkThread({ thread_id: threadId, project_id: conn.projectId,
         provider_id: request.providerId }, await threads.pin({ threadId })); }
+      await options.beforePrompt?.(request.providerId, request.model, request.accountRevision);
       checkCurrent(conn);
       const title = nativeTitle(source, row);
       child = await bindings.bind({ chat_id: work.chatId, thread_id: threadId, project_id: conn.projectId, host_id: conn.hostId,
@@ -1258,11 +1305,16 @@ export function createBbChatService(options: BbChatServiceOptions) {
         title, title_auto: row.title_auto && title === row.title,
         scope: row.scope, expected_library_id: conn.libraryId,
         parent_chat_id: row.chat_id, expected_parent_scope_revision: row.scope_revision,
-        continuation: true, continuation_version: request.version, include_history: request.includeHistory });
+        continuation: true, continuation_version: request.version, include_history: request.includeHistory, shared_files:sharedFiles });
     }
     checkCurrent(conn);
     if (!child.continuation || child.chat_id !== work.chatId || child.parent_chat_id !== row.chat_id || child.thread_id !== work.threadId
-      || child.provider_id !== request.providerId || child.continuation_version !== request.version || child.include_history !== request.includeHistory) {
+      || child.provider_id !== request.providerId || child.model !== (request.model ?? null)
+      || child.continuation_version !== request.version || child.include_history !== request.includeHistory
+      || JSON.stringify(child.shared_files ?? []) !== JSON.stringify(sharedFiles)) {
+      // Reopening a hidden thread may recover an interrupted publication. It
+      // must never publish a binding that failed its confirmation checks.
+      outbox.save({ ...work, phase:'uncertain' });
       return fail('BB_CHAT_MISMATCH', 'The agent session does not match the confirmed preview.');
     }
     checkBinding(child, conn);
@@ -1331,8 +1383,8 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const parent = chain.at(-2);
     if (!parent) { return fail('BB_PREVIEW_CHANGED', 'This conversation is no longer available.'); }
     const source = await snapshot({ op: 'snapshot', chatId: parent.chat_id }, parent, conn, false, true);
-    const preview = continuationPreview(parent, source, binding.continuation_version);
-    if (preview.version !== binding.continuation_version) {
+    const preview = continuationPreview(parent, source, binding.shared_files, binding.continuation_version);
+    if (!preview.selectionComplete || preview.version !== binding.continuation_version) {
       return fail('BB_PREVIEW_CHANGED', 'The approved conversation changed. Review it again before continuing.');
     }
     return preview.text ? HISTORY_PREFIX + preview.text : undefined;
@@ -1452,6 +1504,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
       return fail('BB_NOTHING_TO_COMPACT', 'Nothing to compact yet.');
     }
     await bindings.authorize(row);
+    await options.beforePrompt?.(row.provider_id,row.model);
     checkCurrent(conn);
     if (row.provider_id === 'acp-hermes-agent') {
       const sent = await threads.send({ threadId, input: [{ type: 'text', text: HERMES_COMPACT }],
@@ -1515,7 +1568,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
         if (!saved || saved.chatId !== chatId || saved.threadId !== threadId || saved.queuedId !== item.id ||
           (saved.libraryId && saved.libraryId !== conn.libraryId) || !['queued', 'sending'].includes(saved.phase)) {continue;}
         // The native queue still owns dispatch. Only refresh the thread grant.
-        if (!planChangeNote(queueText(item))) {await bindings.checkDispatch?.(row, saved.requestId);}
+        await bindings.checkDispatch?.(row, saved.requestId);
         checkCurrent(conn);
         if (!writing.has(chatId) && bindings.grantExpired?.(row)) {await bindings.authorize(row, true);}
         checkCurrent(conn);
@@ -1530,11 +1583,16 @@ export function createBbChatService(options: BbChatServiceOptions) {
       if (previous.state !== 'failed') { return; }
       if (!outbox.askedCompactions?.(row.library_id, threadId).has(previous.seq)) { compactFailed.add(chatId); }
       const waiting = (await threads.queuedMessages.list({ threadId })).find(item => !hiddenReservation(item));
-      if (waiting) { await exclusive(chatId, () => handleBound({ op: 'queueSend', chatId, queuedId: waiting.id }, false)); }
+      if (waiting) {
+        checkCurrent(conn);
+        await exclusive(chatId, () => handleBound({ op: 'queueSend', chatId, queuedId: waiting.id }, false));
+      }
     } else if (compactLater.has(chatId)) {
+      checkCurrent(conn);
       await startCompaction(chatId, false);
     } else if (thread.status === 'idle' && !compactFailed.has(chatId) && await needsCompaction(threads, threadId)
       && !(await threads.queuedMessages.list({ threadId })).some(item => !hiddenReservation(item))) {
+      checkCurrent(conn);
       await startCompaction(chatId, true).catch((error: unknown) => { compactFailed.add(chatId); throw error; });
     }
   }
@@ -1652,7 +1710,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
       if (!raw && !request.before) {await recoverPublication(conn, row);}
       return snapshot(request, row, conn, raw);
     }
-    if (request.op === 'previewContinuation') { return (await previewChange(row, conn)).preview; }
+    if (request.op === 'previewContinuation') { return (await previewChange(row, conn, request.sharedFiles)).preview; }
     if (request.op === 'continueWith') { return continueWith(request, row, conn); }
     switch (request.op) {
       case 'stop': {
@@ -1673,6 +1731,8 @@ export function createBbChatService(options: BbChatServiceOptions) {
           return fail('BB_RETRY_UNAVAILABLE', 'Only the current failed message can be retried.');
         }
         await bindings.authorize(row);
+        await options.beforePrompt?.(row.provider_id,row.model);
+        checkCurrent(conn);
         const reply = await threads.retry({ threadId, turnRequestId: target.turnRequestId });
         return { kind: 'done', delivery: reply.delivery };
       }
@@ -1703,7 +1763,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
         break;
       case 'markRead': await threads.markRead({ threadId }); break;
       case 'configure': case 'rename': {
-        if (request.op === 'configure' && request.providerId && request.providerId !== row.provider_id) {
+        if (request.op === 'configure' && ((request.providerId && request.providerId !== row.provider_id) || changedProvider(row, request.model))) {
           return fail('BB_PROVIDER_FIXED', 'Review the conversation before continuing with another agent.');
         }
         const op = request.op;
@@ -1796,6 +1856,9 @@ export function createBbChatService(options: BbChatServiceOptions) {
             return fail('BB_QUEUE_ITEM_UNAVAILABLE', 'Review this message and send it again.');
           }
           if (saved) {
+            // Recomposition replaces the backend receipt. Verify the original
+            // queued account first, before refreshing authorization or content.
+            await bindings.checkDispatch?.(row,receiptId);
             checkCurrent(conn);
             const prepared = await composeInput(row, { op: 'send', chatId: row.chat_id, requestId: receiptId, ...saved }, conn);
             checkCurrent(conn);
@@ -1818,13 +1881,18 @@ export function createBbChatService(options: BbChatServiceOptions) {
             if (profile !== undefined) { input.push({ type: 'text', visibility: 'agent-only', text: profile }); }
             const updated = await threads.queuedMessages.update({ ...target, expectedUpdatedAt: item.updatedAt, input });
             if (profile !== undefined) {
-              await verifyManualProfile(conn, row, receiptId, updated, input, profile);
+              await verifyManualProfile(conn, row, receiptId, updated, input, profile,
+                () => options.beforePrompt?.(row.provider_id,row.model));
               verified = true;
             }
           }
         }
         checkCurrent(conn);
-        if (!verified && receiptId && !planChangeNote(queueText(item))) { await bindings.checkDispatch?.(row, receiptId); }
+        if (!verified) {
+          await options.beforePrompt?.(row.provider_id,row.model);
+          checkCurrent(conn);
+          if (receiptId) { await bindings.checkDispatch?.(row, receiptId); }
+        }
         checkCurrent(conn);
         const reply = await threads.queuedMessages.send({ ...target, mode: 'auto' });
         if (reply.delivery === 'sent') {

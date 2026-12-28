@@ -49,7 +49,7 @@ async def test_graph_profile_reaches_every_turn_as_turn_data(graph_env: Env) -> 
     client = graph_env.client
     view = (await client.get("/kb/me")).json()
     assert view["schema_version"] == 2
-    assert view["chat"] and view["study"]
+    assert not view["chat"] and not view["study"]
     assert (await client.get("/kb/me/skills/profile")).status_code == 404
     entry = (await client.post("/kb/me/entries", json={
         "text": RULE, "area": "chat", "expected_revision": view["revision"],
@@ -193,11 +193,11 @@ async def test_study_adapter_needs_consent_and_does_not_assume_two_choices(graph
     assert response_text not in ledger.model_dump_json()
 
 
-async def test_new_profile_enables_both_sources_without_special_flags(kb_client: httpx.AsyncClient) -> None:
+async def test_new_profile_waits_for_consent(kb_client: httpx.AsyncClient) -> None:
     view = (await kb_client.get("/kb/me")).json()
-    assert view["schema_version"] == 2 and view["enabled"] and view["study"] and view["chat"]
+    assert view["schema_version"] == 2 and view["enabled"] and not view["study"] and not view["chat"]
     changed = (await kb_client.put("/kb/me/learning", json={
-        "chat": False, "expected_revision": view["revision"],
+        "study": True, "expected_revision": view["revision"],
     })).json()
     assert changed["study"] and not changed["chat"]
 
@@ -227,6 +227,7 @@ async def test_delete_chat_replays_selected_retention_after_recovery(graph_env: 
 
     chat_id = (await graph_env.chat())["id"]
     graph = graph_env.runtime.kb_me_graph
+    graph.set_controls(graph.open().revision, chat=True)
     epoch = graph.source_epoch("chat")
     for index in range(2):
         event = TrustedEvent(
@@ -384,3 +385,65 @@ async def test_chat_entry_revision_survives_graph_toggles_but_not_concurrent_edi
     assert (await client.delete(path, params={"expected_revision": changed["revision"]})).is_success
     await graph_env.answered((await graph_env.chat())["id"], "Second question.")
     assert all("ЯСЕНЬ-281" not in msg.content for msg in answers(graph_env)[-1].messages)
+
+
+async def test_sqlite_interruption_fences_both_memories(graph_env: Env) -> None:
+    from skaz.knowledge.memory.store import Source, add_fact
+
+    runtime = graph_env.runtime
+    graph = runtime.kb_me_graph
+    chat = (await graph_env.chat())["id"]
+    graph.create(text="Private profile", area="personal")
+    state = graph.open()
+    marker = "Disposable fact"
+    with runtime.kb.db.write() as db:
+        sql = "INSERT INTO chat_exchanges(chat_id,request_id,asked_at,question,answer) VALUES (?,?,?,?,?)"
+        stamp = "2026-02-02T00:00:00Z"
+        key = db.execute(sql, (chat, "before", stamp, marker, "yes")).lastrowid
+        add_fact(db, "fact", marker, [Source(key, chat, stamp, marker)])
+        db.execute("CREATE TRIGGER stop_test BEFORE DELETE ON memory_facts "
+                   "BEGIN SELECT RAISE(ABORT, 'stop'); END")
+    assert marker in runtime.kb_memory.block("other", "question")
+    response = await graph_env.client.delete("/kb/me/data", params={"expected_revision": state.revision})
+    assert response.status_code == 503
+    assert response.json()["code"] == "erase_pending"
+    assert not runtime.kb_memory.block("other", "question")
+    blocked = (await graph_env.client.get("/kb/me")).json()
+    assert blocked["status"] == "recovery_required" and blocked["erase_pending"]
+    assert not blocked["recovery_token"]
+    with runtime.kb.db.write() as db:
+        db.execute("DROP TRIGGER stop_test")
+        new = db.execute(sql, (chat, "after", stamp, "new", "yes")).lastrowid
+    recovered = graph.retry()
+    assert recovered.generation != state.generation
+    assert not recovered.entries and recovered.controls.enabled
+    with runtime.kb.db.read() as db:
+        assert not db.execute("SELECT * FROM memory_facts").fetchall()
+        seen = {row[0] for row in db.execute("SELECT exchange_id FROM memory_read")}
+        assert key in seen and new not in seen
+    replay = await graph_env.client.delete("/kb/me/data", params={"expected_revision": state.revision})
+    assert replay.status_code == 409
+
+
+async def test_repeated_edit_saves_only_current_declaration(graph_env: Env) -> None:
+    from skaz.knowledge.chats.model import MessageInput
+    from tests.knowledge.chat_support import finished
+
+    chat = (await graph_env.chat())["id"]
+    engine = agent(graph_env)
+    graph = graph_env.runtime.kb_me_graph
+    question_id = ""
+    for number, text in enumerate(("Always use short answers.", "Always begin with an example.",
+                                   "Always write in plain English.")):
+        engine.calls = [(EDIT_TOOL, {"text": text, "kind": "instruction"})]
+        if number == 0:
+            reply = await graph_env.answered(chat, text)
+            answer = graph_env.chats.repo.message(chat, reply["id"])
+            assert answer and answer.reply_to
+            question_id = answer.reply_to
+        else:
+            question, _ = await graph_env.chats.edit(chat, question_id, MessageInput(text))
+            await finished(graph_env.chats)
+            assert question.id == question_id
+        assert not engine.outcomes[-1].is_error
+        assert [rows[-1].text for rows in graph.open().entries.values()] == [text]

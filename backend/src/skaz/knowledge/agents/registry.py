@@ -24,6 +24,7 @@ from .engine import (
     Failed,
     ModelOption,
 )
+from .runtime_mode import BB_ENGINES, bb_desktop_mode
 
 ENGINE_IDS: tuple[EngineId, ...] = ("codex", "claude_code", "hermes", "opencode")
 ENGINE_NAMES: dict[EngineId, str] = {"codex": "Codex", "claude_code": "Claude Code", "hermes": "Hermes Agent",
@@ -61,6 +62,22 @@ class SettingsStore(Protocol):
     def get(self, key: str, default: Any = None) -> Any: ...
 
     def set(self, key: str, value: Any) -> None: ...
+
+
+def configured_default(settings: SettingsStore, *, desktop: bool) -> EngineId | None:
+    """A new library starts with Codex. An unsupported saved choice still needs a decision."""
+    value = settings.get(DEFAULT_ENGINE_KEY)
+    if desktop and value is not None and (not isinstance(value, str) or value not in BB_ENGINES):
+        return None
+    return cast(EngineId, value) if value in ENGINE_IDS else DEFAULT_ENGINE
+
+
+def confirmed_default(settings: SettingsStore) -> EngineId:
+    """A picker placeholder must never silently become the recipient of a background request."""
+    engine = configured_default(settings, desktop=bb_desktop_mode())
+    if engine is None:
+        raise EngineUnavailable(DEFAULT_ENGINE, "Choose an available agent in Settings → Defaults.", "check")
+    return engine
 
 
 @dataclass(frozen=True)
@@ -250,8 +267,7 @@ class EngineRegistry:
         return self.engines[engine]
 
     def default(self) -> EngineId:
-        value = self.settings.get(DEFAULT_ENGINE_KEY)
-        return cast(EngineId, value) if value in ENGINE_IDS else DEFAULT_ENGINE
+        return configured_default(self.settings, desktop=bb_desktop_mode()) or DEFAULT_ENGINE
 
     def set_default(self, engine: EngineId) -> EngineId:
         if engine not in ENGINE_IDS:

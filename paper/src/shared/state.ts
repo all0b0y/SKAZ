@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from 'react';
 import type { KbCitation } from '../types';
+import { atom } from './atom';
 import { mark } from './metrics';
 import { chime, silence } from './sound';
 
@@ -11,17 +11,6 @@ export type Look = {
   glass: boolean; glassField: boolean; zoo: Array<string>; zooSize: string; zooCount: string; zooScene: string;
   sounds: string; provIcons: string; restore: boolean; systemTheme: boolean;
 };
-
-function atom<T>(initial: T) {
-  let value = initial;
-  const listeners = new Set<() => void>();
-  const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
-  const get = () => value;
-  return { get, use: () => useSyncExternalStore(subscribe, get), set(next: T) {
-    value = next;
-    listeners.forEach(fn => fn());
-  } };
-}
 
 const system = matchMedia('(prefers-color-scheme: dark)');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -116,6 +105,12 @@ const intake = atom<{ folderId?: string; files?: Array<File> } | null>(null);
 export const useIntake = intake.use;
 export function addMaterial(folderId?: string, files?: Array<File>) { intake.set({ folderId, files }); }
 export const closeIntake = () => intake.set(null);
+/** Another library is open: the same section, without the material, page or chat of the last one. */
+export function leaveLibrary() {
+  const { s, p } = route.get();
+  intake.set(null);
+  go(s, s === 'settings' ? p : {});
+}
 
 export type ToastAction = {label: string; icon?: string; onClick: () => void | Promise<void>};
 const notice = atom<{ message: string; tone: 'info' | 'ok' | 'error'; action?: ToastAction } | null>(null);

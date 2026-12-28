@@ -63,6 +63,12 @@ class LibraryUnavailable(KnowledgeError):
     status_code = 503
 
 
+class LibraryBusy(KnowledgeError):
+    """Another library can't be opened while SKAZ records or processes in this one."""
+
+    status_code = 409
+
+
 class LibraryConflict(KnowledgeError):
     """The chosen place cannot hold a new library (foreign content, outside the sandbox)."""
 

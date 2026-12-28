@@ -237,20 +237,19 @@ async def test_fallback_reorders_and_skips_refused_until_confirmed(
     state = "ok"
     await kb_client.post(f"{ROOT}/{second}/check")
     assert delivered == [second, first]
-    await kb_client.delete(f"{ROOT}/{first}")
+    assert (await kb_client.delete(f"{ROOT}/{first}")).status_code == 200
+    assert kb_app.state.runtime.api_key("openrouter") is None
+    assert (await kb_client.put(f"{ROOT}/{second}/direct")).status_code == 200
     assert kb_app.state.runtime.api_key("openrouter") == b
 
 
-async def test_external_accounts_are_removed_in_the_agent_and_signin_cannot_be_transferred(
+async def test_external_accounts_are_read_only_and_signin_cannot_be_transferred(
     kb_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rows, removed_rows = [("hermes", "openrouter"), ("hermes", "chatgpt")], []
+    rows = [("hermes", "openrouter"), ("hermes", "chatgpt")]
 
     async def external(_: Any) -> list[tuple[str, str]]:
-        return [row for row in rows if row not in removed_rows]
-
-    async def remove(_: Any, agent: str, provider: str) -> None:
-        removed_rows.append((agent, provider))
+        return rows
 
     async def signed_in(*args: object) -> bool:
         return True
@@ -259,7 +258,6 @@ async def test_external_accounts_are_removed_in_the_agent_and_signin_cannot_be_t
         assert all(row.kind == "signin" and row.key is None for row in [*before, *after])
 
     monkeypatch.setattr("skaz.knowledge.account_service.external_accounts", external)
-    monkeypatch.setattr("skaz.knowledge.account_service.remove_external", remove)
     monkeypatch.setattr("skaz.knowledge.account_service.signin_state", signed_in)
     monkeypatch.setattr("skaz.knowledge.account_service.sync_agent", sync)
     result = await kb_client.post(ROOT, json={"provider": "chatgpt", "kind": "signin", "agents": ["hermes"]})
@@ -271,13 +269,15 @@ async def test_external_accounts_are_removed_in_the_agent_and_signin_cannot_be_t
     assert moved.status_code == 422
     result = await kb_client.post(ROOT, json={"provider": "chatgpt", "kind": "signin", "agents": ["codex"]})
     assert result.json()["agents"]["codex"] == [owned]
-    removed = (await kb_client.delete(f"{ROOT}/{owned}")).json()
+    assert (await kb_client.delete(f"{ROOT}/{owned}")).status_code == 409
+    removed = (await kb_client.delete(f"/kb/agents/hermes/accounts/{owned}")).json()
+    assert removed["agents"]["codex"] == [owned]
     # Hermes keeps the user's own ChatGPT sign-in: it shows again as added in Hermes.
     assert removed["agents"]["hermes"] == [existing, "external-hermes-chatgpt"]
     assert (await kb_client.delete(f"{ROOT}/external-codex-openrouter")).status_code == 404
     gone = await kb_client.delete(f"{ROOT}/{existing}")
-    assert gone.status_code == 200 and removed_rows == [("hermes", "openrouter")]
-    assert gone.json()["agents"]["hermes"] == ["external-hermes-chatgpt"]
+    assert gone.status_code == 409
+    assert (await kb_client.get(ROOT)).json()["agents"]["hermes"] == removed["agents"]["hermes"]
 
 
 async def test_signin_does_not_assume_success_when_the_cli_is_missing(
@@ -390,11 +390,11 @@ def test_migrate_file_keys_reopens_and_retries_without_importing_env(
         vault.set("openrouter", key)
         store = AccountStore(db, vault)
 
-        def interrupt(_: str) -> None:
+        def interrupt(_provider: str, _copy: str) -> None:
             raise OSError("interrupted migration")
 
         with monkeypatch.context() as patch:
-            patch.setattr(vault, "delete", interrupt)
+            patch.setattr(vault, "retire_legacy", interrupt)
             with pytest.raises(OSError):
                 store.migrate(labels)
         for _ in range(2):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import logging
 from pathlib import Path
 from threading import Lock
@@ -38,8 +39,24 @@ class LocalEncoder:
                     self._runtime = tokenizer, runtime
                 except Exception as error:
                     log.warning("Me local encoder unavailable (%s); using word search.", type(error).__name__)
+                if self is ENCODER and self._runtime is not None:
+                    # Register after native imports so teardown precedes their exit handlers.
+                    # Short-lived encoder instances must not be retained until process exit.
+                    atexit.register(self._release)
                 self._ready = True
             return self._runtime
+
+    def _release(self) -> None:
+        with self._lock:
+            # Leave _ready set so later exit handlers cannot recreate the session.
+            self._runtime = None
+
+    @property
+    def mode(self) -> str:
+        """Report availability without initializing the encoder or recording input."""
+        if not self._ready:
+            return "unloaded"
+        return "cpu" if self._runtime else "words"
 
     def vector(self, text: str) -> tuple[float, ...]:
         runtime = self._load()

@@ -92,6 +92,22 @@ class KnowledgeDatabase:
                 self._connection.execute("PRAGMA synchronous=FULL")
 
     @contextmanager
+    def beside(self, path: Path) -> Iterator[None]:
+        """Another database of this schema, attached as ``shelf`` to move rows between the two.
+
+        Foreign keys are off meanwhile, so rows move as they are and nothing cascades: the caller
+        settles the links before it commits. Outside a transaction only (SQLite ignores both there).
+        """
+        with self._lock:
+            self._connection.execute("ATTACH DATABASE ? AS shelf", (str(path),))
+            try:
+                self._connection.execute("PRAGMA foreign_keys=OFF")
+                yield
+            finally:
+                self._connection.execute("PRAGMA foreign_keys=ON")
+                self._connection.execute("DETACH DATABASE shelf")
+
+    @contextmanager
     def search_reader(self, stopped: threading.Event) -> Iterator[None]:
         """One read-only WAL snapshot for this worker, including nested repository reads.
 

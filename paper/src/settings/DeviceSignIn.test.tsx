@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { requestProvider } from './providers';
 import { AccountSignIn } from './DeviceSignIn';
@@ -10,7 +10,22 @@ const sessionId=crypto.randomUUID();
 const open=vi.fn();
 const copyText=vi.fn(async (_text:string)=>undefined);
 
-afterEach(()=>{vi.unstubAllGlobals();vi.resetAllMocks();});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.resetAllMocks();});
+
+function continueSignIn() {
+  expect(screen.getByText(/questions and relevant material text to OpenAI/)).toBeTruthy();
+  expect(requestProvider).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Continue to sign in'}));
+}
+
+it('can decline before starting a device or terminal session',async()=>{
+  const close=vi.fn();
+  render(<AccountSignIn agent="codex" provider="chatgpt" onSuccess={vi.fn()} onClose={close}/>);
+  fireEvent.click(screen.getByText('Cancel'));
+  await Promise.resolve();
+  expect(close).toHaveBeenCalledOnce();
+  expect(requestProvider).not.toHaveBeenCalled();
+});
 
 it('opens the device link once, copies only its code and waits for the agent to finish',async()=>{
   vi.stubGlobal('open',open);
@@ -22,6 +37,7 @@ it('opens the device link once, copies only its code and waits for the agent to 
     .mockResolvedValueOnce({action:'signInOutput',ok:true,signIn:{status:'running',url,code}})
     .mockResolvedValue({action:'signInOutput',ok:true,signIn:{status:'finished'}});
   render(<AccountSignIn agent="codex" provider="chatgpt" onSuccess={success} onClose={vi.fn()}/>);
+  continueSignIn();
   const copy=await screen.findByRole('button',{name:'Copy code'});
   expect(screen.getByText('Sign in to ChatGPT for Codex')).toBeTruthy();
   expect(open).toHaveBeenCalledExactlyOnceWith(url,'_blank','noopener,noreferrer');
@@ -40,6 +56,7 @@ it('requires a click for Terminal and cancels a pending attempt on close',async(
     .mockResolvedValueOnce({action:'openSignInTerminal',ok:true,sessionId})
     .mockResolvedValue({action:'signInOutput',ok:true,signIn:{status:'terminal'}});
   const ui=render(<AccountSignIn agent="codex" provider="chatgpt" onSuccess={success} onClose={vi.fn()}/>);
+  continueSignIn();
   const fallback=await screen.findByRole('button',{name:'Open in Terminal'});
   expect(screen.getByRole('alert').textContent?.includes(failure)).toBe(false);
   expect(request).toHaveBeenCalledTimes(1);
@@ -57,6 +74,7 @@ it('closes a late session after unmount without polling it or registering an acc
     resolveStart=()=>resolve({action:'startSignIn',ok:true,sessionId});
   })).mockResolvedValue({action:'cancelSignIn',ok:true});
   const ui=render(<AccountSignIn agent="codex" provider="chatgpt" onSuccess={success} onClose={vi.fn()}/>);
+  continueSignIn();
   await waitFor(()=>expect(request).toHaveBeenCalledTimes(1));
   ui.unmount();
   resolveStart();

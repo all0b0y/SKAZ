@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import type { BbProviderInstallStage } from '../../frontend/src/api/bbProviders';
 import { bbProviderToolsPath } from '../bbRuntime';
 import { privateDirectory } from './providerNpmInstallers';
 
@@ -10,7 +11,13 @@ const COMMIT = 'a6d60eda2aa6d0bf59189a79647ca8e35600a141';
 const INSTALLER = `https://api.github.com/repos/NousResearch/hermes-agent/contents/scripts/install.sh?ref=${COMMIT}`;
 const INSTALLER_SHA256 = '8d965a522cc93defb2690c3928591fb0a2a8b85e8ed727efe385cf868a89068a';
 const INSTALLER_SIZE = 69_661;
-const TIME_LIMIT_MS = 600_000;
+const INSTALL_LIMIT = 600;
+const DOWNLOAD_LIMIT = 30;
+export class HermesInstallTimeout extends Error {
+  constructor(readonly timeoutSeconds: typeof INSTALL_LIMIT | typeof DOWNLOAD_LIMIT) {
+    super('The Hermes installation timed out.');
+  }
+}
 const DEFAULT_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 const PROFILE = `(version 1)
 (allow default)
@@ -36,7 +43,7 @@ function shellLiteral(value: string): string {
 async function verifiedScript(signal: AbortSignal): Promise<Buffer> {
   const response = await fetch(INSTALLER, {
     headers: { accept: 'application/vnd.github.raw+json', 'user-agent': 'SKAZ/0.4.2' },
-    redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+    redirect: 'error', signal,
   });
   if (!response.ok || response.body === null) { throw new Error('The official Hermes installer is unavailable.'); }
   const reader = response.body.getReader();
@@ -93,9 +100,12 @@ function recordedEnvironment(value: unknown): string | undefined {
   return venv.environment;
 }
 
-export async function installPrivateHermes(profileDirectory: string, parentSignal: AbortSignal) {
+export async function installPrivateHermes(profileDirectory: string, parentSignal: AbortSignal,
+  progress?: (stage: BbProviderInstallStage) => void) {
+  progress?.('prepare');
   if (process.platform !== 'darwin' || process.arch !== 'arm64') { throw new Error('Private Hermes install is unavailable for this platform.'); }
-  const signal = AbortSignal.any([parentSignal, AbortSignal.timeout(TIME_LIMIT_MS)]);
+  const deadline = AbortSignal.timeout(INSTALL_LIMIT * 1000);
+  const signal = AbortSignal.any([parentSignal, deadline]);
   const bin = bbProviderToolsPath(profileDirectory);
   const parent = dirname(bin);
   await privateDirectory(parent);
@@ -124,14 +134,23 @@ export async function installPrivateHermes(profileDirectory: string, parentSigna
     const env = { ...baseEnv, HERMES_HOME: root, HERMES_RUNTIME_DIR: tools };
     const options = { cwd: directory, env, signal };
     // xcode-select -p is read-only; avoid the vendor's global developer tools install fallback.
+    progress?.('tools');
     await run('/usr/bin/sandbox-exec', [...scoped, '/usr/bin/xcode-select', '-p'], options);
-    await writeFile(installer, await verifiedScript(signal), { mode: 0o600, flag: 'wx' });
-    for (const stage of ['repository', 'venv', 'python-deps']) {
+    progress?.('download');
+    const download = AbortSignal.timeout(DOWNLOAD_LIMIT * 1000);
+    const scriptBytes = await verifiedScript(AbortSignal.any([signal, download])).catch((error: unknown) => {
+      if (download.aborted && !signal.aborted) {throw new HermesInstallTimeout(DOWNLOAD_LIMIT);}
+      throw error;
+    });
+    await writeFile(installer, scriptBytes, { mode: 0o600, flag: 'wx' });
+    for (const stage of ['repository', 'venv', 'python-deps'] as const) {
+      progress?.(stage);
       await run('/usr/bin/sandbox-exec', [...scoped, '/bin/bash', installer, '--channel', 'main', '--commit', COMMIT,
         '--dir', source, '--hermes-home', root, '--non-interactive', '--skip-browser', '--skip-computer-use', '--stage', stage], options);
     }
     // This selects the source installer’s committed venv and does not install
     // Node products, shell hooks, desktop software or a login service.
+    progress?.('verify');
     const installKey = createHash('sha256').update(source).digest('hex').slice(0, 16);
     const facts = join(root, 'installs', installKey);
     const environment = recordedEnvironment(JSON.parse(await readFile(join(facts, 'facts.json'), 'utf8')));
@@ -147,14 +166,19 @@ export async function installPrivateHermes(profileDirectory: string, parentSigna
     const script = `#!/bin/sh\nexport HERMES_RUNTIME_DIR=${shellLiteral(tools)} HERMES_INSTALL_STATE_DIR=${shellLiteral(state)}\n`
       + `exec ${shellLiteral(python)} -I -c ${shellLiteral(ENTRY)} ${shellLiteral(source)} "$@"\n`;
     await writeFile(launch, script, { mode: 0o700, flag: 'wx' });
+    progress?.('acp');
     await run('/usr/bin/sandbox-exec', [...scoped.slice(0, -1), PROFILE + '\n(deny network*)', launch, 'acp', '--check'], {
       ...options, env: { ...baseEnv, HERMES_HOME: join(directory, 'check-home') },
     });
+    progress?.('publish');
     const staged = join(directory, 'publish-hermes');
     await symlink(launch, staged);
     signal.throwIfAborted();
     await rename(staged, join(bin, 'hermes'));
     published = true;
+  } catch (error) {
+    if (deadline.aborted && !parentSignal.aborted) {throw new HermesInstallTimeout(INSTALL_LIMIT);}
+    throw error;
   } finally {
     if (!published) { await rm(directory, { recursive: true, force: true }); }
   }

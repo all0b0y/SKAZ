@@ -20,7 +20,7 @@ WIKI_STUDY_CHAT_ID = "chat-wiki-study"
 #: v2 (0.3.1 P): agents' permission requests, "Allow in this chat" grants and agents' questions.
 #: v3: preserve earlier wiki decisions and add chat-scoped permissions for external MCP.
 #: v5: measured work for a finished assistant attempt.
-VERSION = 6
+VERSION = 7
 
 _WORK_DURATION_COLUMN = "work_duration_ms INTEGER CHECK (work_duration_ms >= 0)"
 
@@ -118,8 +118,13 @@ def _add_question_detail(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE agent_questions ADD COLUMN detail TEXT")
 
 
+def _add_source_version(connection: sqlite3.Connection) -> None:
+    if not any(row[1] == "source_version" for row in connection.execute("PRAGMA table_info(chat_messages)")):
+        connection.execute("ALTER TABLE chat_messages ADD COLUMN source_version TEXT")
+
+
 UPGRADES = {2: PERMISSIONS_SQL, 3: _mcp_permissions, 4: _mcp_permissions, 5: _add_work_duration,
-            6: _add_question_detail}
+            6: _add_question_detail, 7: _add_source_version}
 
 
 def _chat_tables_sql(message_columns: str = "") -> str:
@@ -173,4 +178,4 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chat_fts USING fts5(
 _CHATS_V1 = _chat_tables_sql()
 
 #: Chat tables first: the agent-control tables reference ``chat_threads``.
-SQL = _chat_tables_sql(f"    {_WORK_DURATION_COLUMN},\n") + PERMISSIONS_SQL
+SQL = _chat_tables_sql(f"    {_WORK_DURATION_COLUMN},\n    source_version TEXT,\n") + PERMISSIONS_SQL

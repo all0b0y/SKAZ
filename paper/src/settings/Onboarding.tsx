@@ -53,11 +53,11 @@ function Agents() {
               aria-expanded={setup === id} onClick={() => setSetup(setup === id ? undefined : id)}>{actionLabels[task]}</button>}
           </div>
         </div>
-        {setup === id && isEngine(id) && <div className="a50-in"><AgentSetup engine={id}/></div>}
+        {setup === id && isEngine(id) && <div className="a50-in"><AgentSetup engine={id} onboarding/></div>}
       </Fragment>;
     })}</div>
     <p className="o50-note">One agent is enough to start. Others can wait.</p>
-    <div className="set-list o51-keys"><Row label="OpenRouter key" wide hint="Optional · for wiki jobs if you choose. Kept in the system keychain.">
+    <div className="set-list o51-keys"><Row label="OpenRouter key" wide hint="Optional for wiki decisions. Encrypted in your SKAZ profile. Agents you select keep working copies.">
       <Secret provider="openrouter"/>
     </Row></div>
   </>;
@@ -70,7 +70,7 @@ function Speech() {
     <Row label="Recognise speech with" hint="Recordings and live translation"><SpeechService tour/></Row>
     <div className="o51-asr" data-for={local ? 'local':'soniox'}>
       {local ? <Row label="Speech model" hint="Whisper · nothing leaves this computer"><Whisper/></Row> :
-        <Row label="Soniox API key" hint="From your Soniox account. Kept in the system keychain. Allow cloud speech in Recording & speech before use." wide>
+        <Row label="Soniox API key" hint="Encrypted in your SKAZ profile. Allow cloud speech in Recording & speech before use." wide>
           <Secret provider="soniox"/>
         </Row>}
     </div>

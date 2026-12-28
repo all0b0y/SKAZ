@@ -1,5 +1,6 @@
 import { planQuestion } from './bbPlan';
 import type { AgentPlan } from './bbPlan';
+import type { BbProviderEngine } from './bbProviders';
 import type { KbChat, KbChatExport, KbChatSummary, KbChatSearchRulesUpdate, KbMessage, KbMessageInput, KbOpenContext, KbSavedAnalysis } from './kb/types.gen';
 
 export type BbChatProvider = 'codex' | 'acp-hermes-agent' | 'acp-opencode';
@@ -104,6 +105,8 @@ export type BbChatMessage = KbMessage & {
   bbCompactions?: Array<BbCompaction>;
 };
 export type BbChatSnapshot = { plan?: AgentPlan; chainIds?: Array<string>;
+  /** Picker only. An entry with no model needs an explicit choice when returning to this agent. */
+  chainChoices?: Partial<Record<BbProviderEngine, Pick<KbChat, 'model' | 'effort'>>>;
   /** The agent can compact its context when asked. */
   canCompact?: true;
   /** A compaction is running: the agent is busy, but it is not answering. */
@@ -113,6 +116,8 @@ export interface BbChatSend {
   op: 'send';
   requestId: string;
   libraryId?: string;
+  /** null means the profile had no account revision when the user confirmed. */
+  accountRevision?: string | null;
   startedAt?: number;
   chatId?: string;
   input: KbMessageInput & { reader_anchor?: string; sources_revision?: string };
@@ -128,14 +133,14 @@ export interface BbChatSend {
 export type BbSourcePreview = { kind: 'sources'; pictures_over_limit?: number; sources: Array<{ kind: 'mention' | 'attachment' | 'quote'; index: number;
   state: 'included' | 'partial' | 'unavailable' | 'omitted'; reason?: string; from_seg?: number;
   start_char?: number; useful_chars?: number; packet_chars?: number }>; revision?: string; requires_visual: boolean; can_text_only: boolean };
-export type BbPreviewRequest = Omit<BbChatSend, 'op' | 'requestId' | 'startedAt' | 'libraryId'> & { op: 'previewSources' };
+export type BbPreviewRequest = Omit<BbChatSend, 'op' | 'requestId' | 'startedAt' | 'libraryId' | 'accountRevision'> & { op: 'previewSources' };
 
 export type BbChatRequest = BbChatSend | BbPreviewRequest
   | { op: 'cancelSend'; requestId: string }
   | { op: 'list'; search?: string; includeArchived?: boolean; limit?: number; offset?: number }
-  | { op: 'previewContinuation'; chatId: string }
+  | { op: 'previewContinuation'; chatId: string; sharedFiles?: Array<string> }
   | { op: 'continueWith'; chatId: string; requestId: string; providerId: BbChatProvider; model?: string | null;
-      reasoning?: string | null; version: string; includeHistory: boolean }
+      reasoning?: string | null; version: string; includeHistory: boolean; sharedFiles?: Array<string>; accountRevision?: string | null }
   | { op: 'snapshot'; chatId: string; before?: BbChatCursor }
   | { op: 'queue' | 'archive' | 'restore' | 'markRead'; chatId: string }
   | { op: 'compact'; chatId: string }
@@ -160,7 +165,7 @@ export type BbChatResponse =
     /** The conversation belongs to Explore: to the topic, or to the main agent when there is none. */
     explore?: { topicId?: string } }
   | { kind: 'list'; chats: Array<KbChatSummary>; boundChatIds: Array<string>; total?: number; incompleteSearch?: boolean }
-  | { kind: 'continuation'; version: string; text: string }
+  | { kind: 'continuation'; version: string; text: string; files?: Array<{ id: string; name: string }>; plainVersion?: string }
   | BbSourcePreview
   | { kind: 'sent'; chatId: string; requestId: string; delivery: 'sent' | 'queued' | 'uncertain' }
   | { kind: 'queue'; items: Array<BbChatQueueItem> }

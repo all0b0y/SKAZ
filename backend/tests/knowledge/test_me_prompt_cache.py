@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from skaz.knowledge.agents.engine import AgentTurn, SessionSupport
-from tests.knowledge.test_chats_api import Env, env
+from tests.knowledge.test_chats_api import Env
 from tests.knowledge.test_me_experience import (
     CODE,
     OVERRIDE,
@@ -18,11 +18,13 @@ from tests.knowledge.test_me_experience import (
     TRANSFER,
     UNRELATED,
     WEAK,
+    chat_env,
+    env,
     history,
     probe,
 )
 
-__all__ = ["env"]
+__all__ = ["chat_env", "env"]
 
 NUMERIC = "Найди медиану и среднее арифметическое для чисел 2, 4, 12. Укажи оба результата."
 
@@ -34,6 +36,18 @@ def last(env: Env) -> AgentTurn:
 def preference(turn: AgentTurn) -> str:
     match = re.search(r"<me_reply_format>([^<]+)</me_reply_format>", turn.instructions)
     return match[1] if match else ""
+
+async def test_failed_followup_never_votes_on_previous_answer(env: Env) -> None:
+    from skaz.knowledge.agents.engine import Failed
+    from tests.knowledge.test_me_experience import EXPLICIT
+
+    chat, answer = await history(env, TABLE, "")
+    graph = env.runtime.kb_me_graph
+    assert not graph.open().replies.attempts[answer].reactions
+    env.agents.scripts["codex"] = lambda _: [Failed("", "other", "simulated rejection")]
+    failed = await env.answered(chat, EXPLICIT)
+    assert failed["state"] == "failed"
+    assert not graph.open().replies.attempts[answer].reactions
 
 
 @pytest.mark.parametrize(("case", "reply", "expected"), [
@@ -121,6 +135,117 @@ async def test_revoked_format_is_removed_from_both_roles_before_dispatch(
     assert (await task)["state"] == "done"
     assert not preference(last(env))
     assert "confirmed=3" not in last(env).messages[-1].content
+
+
+@pytest.mark.parametrize("live", [False, True])
+async def test_revoking_admission_before_dispatch_keeps_independent_rules(
+    env: Env, monkeypatch: pytest.MonkeyPatch, live: bool,
+) -> None:
+    if live:
+        env.agents.engines["codex"].session_support = SessionSupport(live=True, revert=True)
+    for _ in range(3):
+        await history(env, TABLE)
+    graph = env.runtime.kb_me_graph
+    rule = "Всегда указывай валюту для цен."
+    graph.create(text=rule, area="chat")
+    original = env.chats._turn
+    prepared = []
+
+    async def withdraw(*args: Any, **kwargs: Any) -> AgentTurn:
+        turn = await original(*args, **kwargs)
+        prepared.append(preference(turn))
+        if len(prepared) == 1:
+            graph.admitted = frozenset()
+        return turn
+
+    monkeypatch.setattr(env.chats, "_turn", withdraw)
+    actual = await probe(env, TRANSFER)
+    assert prepared[0] and not preference(last(env))
+    assert rule in actual and "<me_evidence>" not in actual
+    assert len(prepared) == 2
+
+
+async def test_removed_practice_source_never_reaches_the_local_engine(
+    env: Env, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from skaz.knowledge.study.store import StudyBlock, StudyStore
+
+    chat = (await env.chat())["id"]
+    rule = "При повторении дай сначала попробовать самому."
+    env.runtime.kb_me_graph.create(text=rule, area="practice")
+    now = "2026-12-01T12:00:00Z"
+    deck = StudyBlock("review", chat, "q", "deck", "Растения", "codex", "agent", {"cards": []},
+                      None, "due", None, "none", None, "chat", 0, "question", {}, now, now)
+    StudyStore(env.runtime.kb.db).add_block(deck)
+    prepared = []
+    original = env.chats._turn
+
+    async def withdraw(*args: Any, **kwargs: Any) -> AgentTurn:
+        turn = await original(*args, **kwargs)
+        prepared.append(turn.messages[-1].content)
+        if len(prepared) == 1:
+            with env.runtime.kb.db.write() as conn:
+                conn.execute("DELETE FROM study_blocks WHERE id=?", (deck.id,))
+        return turn
+
+    monkeypatch.setattr(env.chats, "_turn", withdraw)
+    reply = await env.answered(chat, "Давай повторим по этим карточкам.", context={"open_study_id": deck.id})
+    assert reply["state"] == "failed"
+    assert rule in prepared[0]
+    for turn in env.agents.engines["codex"].turns:
+        assert all(rule not in message.content and deck.title not in message.content
+                   for message in turn.messages)
+
+
+async def test_bb_and_local_send_the_same_admitted_format_and_respect_override(
+    env: Env, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.knowledge.test_bb_chat_mcp import _control
+    from tests.knowledge.test_chat_history import _open
+
+    for _ in range(3):
+        await history(env, TABLE)
+    fields, _ = await _open(env.client, "format")
+    graph = env.runtime.kb_me_graph
+    for step, (question, allow, directed) in enumerate((
+        (TRANSFER, False, False), (TRANSFER, True, True),
+        (OVERRIDE, True, False), (TRANSFER, False, False),
+    )):
+        graph.admitted = frozenset({"reply_format"}) if allow else frozenset()
+        await probe(env, question)
+        shape = preference(last(env))
+        assert bool(shape) == directed
+        for held in (True, False):
+            check = {**fields, "request_id": f"format-{step}-{int(held)}"}
+            response = await _control(env.client, "compose", {
+                **check, "input": {"text": question}, "defer_profile": held,
+            })
+            assert response.is_success, response.text
+            content = response.json()["text"]
+            if held:
+                assert "<me_reply_format>" not in content
+                release = await _control(env.client, "check-dispatch", {**check, "release_profile": True})
+                assert release.is_success, release.text
+                content += release.json()["text"]
+            assert re.findall(r"<me_reply_format>([^<]+)</me_reply_format>", content) == (
+                [shape] if directed else []
+            )
+    # The operator can change admission independently from the user controls. A
+    # temporary change during selection cannot broaden the original snapshot.
+    original = env.runtime.kb_bb_me.render
+
+    def temporary_admission(*args: Any, **kwargs: Any) -> Any:
+        graph.admitted = frozenset({"reply_format"})
+        try:
+            return original(*args, **kwargs)
+        finally:
+            graph.admitted = frozenset()
+
+    monkeypatch.setattr(env.runtime.kb_bb_me, "render", temporary_admission)
+    response = await _control(env.client, "compose", {
+        **fields, "request_id": "temporary", "input": {"text": TRANSFER},
+    })
+    assert response.is_success and "<me_reply_format>" not in response.json()["text"]
 
 
 async def test_one_discussion_and_equally_supported_alternatives_have_no_default(env: Env) -> None:

@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...gateways.codex_locate import search_path
+from ...gateways.desktop_cli import desktop_binary
+from ..agents.runtime_mode import bb_desktop_mode
 from ..processes import CHILDREN
 
 Version = tuple[int, int, int]
@@ -45,6 +47,18 @@ class Located:
 
 #: ``locate`` or a test double: binary name -> where it is, or None.
 LocateFn = Callable[[str], Located | None]
+
+
+def profile_locator(data: Path, fallback: LocateFn) -> LocateFn:
+    """Only standalone launches use PATH to choose an agent, never the desktop backend."""
+    if not bb_desktop_mode():
+        return fallback
+
+    def approved(name: str) -> Located | None:
+        executable = desktop_binary(data, name)
+        return locate(str(executable)) if executable is not None else None
+
+    return approved
 
 
 def locate(name: str, env: Mapping[str, str] | None = None, home: Path | None = None) -> Located | None:

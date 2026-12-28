@@ -10,13 +10,12 @@
  *   - reduced motion: nothing moves, the roots pulse slowly in opacity; no fall on error.
  *
  * Everything is CSS animation (no JS frame loop), paused while the window is hidden. Geometry
- * comes from the icon's own modules, colours from the theme tokens.
+ * comes from `treeGeometry.ts`, colours from the theme tokens.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { CROWN_CIRCLES, ROOT_CELLS, TRUNK_PATH } from './treeGeometry.ts';
-import { GROVE_CROWNS, rootColour } from './appIcon.ts';
-import type { FolderColour } from './appIcon.ts';
+import { CROWN_CIRCLES, GROVE_CROWNS, ROOT_CELLS, TRUNK_PATH, rootColour } from './treeGeometry.ts';
+import type { FolderColour } from './treeGeometry.ts';
 import './LoadingTree.css';
 
 export type LoadingTreePhase = 'starting' | 'error' | 'ready';

@@ -22,6 +22,7 @@ from ..markdown.text import quote_in_fragment
 from ..service import KnowledgeService
 from ..sources.reader import reader_version
 from ..sources.service import SourceService
+from ..study.store import study_version
 from .bb_bindings import BbBindingConflict
 from .bb_models import BbSavedInput, BbSourceInput, Revision
 
@@ -31,6 +32,12 @@ def explicit_ids(given: BbSourceInput | BbSavedInput) -> set[str]:
     ids.update(ref.id for ref in given.mentions if ref.type != "chat")
     ids.update(q.id for q in given.quotes if q.source != "chat")
     return ids
+
+
+def study_stamp(conn: sqlite3.Connection, given: BbSourceInput) -> str:
+    picked = given.selection
+    selected = picked.block_id if picked and picked.kind == "study" else None
+    return study_version(conn, given.context.open_study_id, selected)
 
 
 def source_stamps(conn: sqlite3.Connection, kb: KnowledgeService, ids: set[str]) -> dict[str, str]:

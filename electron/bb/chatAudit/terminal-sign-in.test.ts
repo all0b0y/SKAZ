@@ -24,8 +24,6 @@ vi.mock('node:child_process', async original => {
 });
 vi.mock('../../shellPath', () => ({ agentSearchPath: async () => '/usr/bin:/bin' }));
 vi.mock('../../bbRuntime', () => ({ bbProviderToolsPath: (profile: string) => join(profile, 'bin') }));
-vi.mock('../../bbSharedLogins', () => ({ sharedAgents: () => ({}) }));
-vi.mock('../../bbAccountEnv', () => ({ providerLoginEnv: () => ({ CODEX_HOME: folders.home }) }));
 
 import { signInProcess } from '../signInProcess';
 

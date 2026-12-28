@@ -89,6 +89,11 @@ class LegacySpeech:
 
     # -- recordings ---------------------------------------------------------
 
+    def live_sessions(self) -> set[str]:
+        """Recorded now, or stopped with its last speech still being recognized."""
+        return {*self._runtime.native_tasks,
+                *(key for key, stream in self._runtime.native_streams.items() if stream.processing)}
+
     def recording_state(self, session_id: str) -> RecordingState | None:
         """What the recorder does now; ``None`` when the session is gone."""
         stream = self._runtime.native_streams.get(session_id)
@@ -108,6 +113,9 @@ class LegacySpeech:
         return stream.state if stream is not None else "inactive"
 
     # -- imports ------------------------------------------------------------
+
+    def imports_running(self) -> int:
+        return self._runtime.imports.active
 
     async def start_import(self, request: ImportRequest) -> ImportRecord:
         return await self._runtime.imports.start(request)

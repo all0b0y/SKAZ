@@ -96,14 +96,33 @@ it('CH-07 requests a reference when composing and verifies the precise released 
     expect(request).toHaveBeenLastCalledWith('POST', '/kb/internal/bb/compose',
       expect.objectContaining({ defer_profile: true, request_id: 'receipt' }));
     const block = '<skaz_me_turn>\nPrivate entry.\n</skaz_me_turn>';
-    request.mockResolvedValueOnce({ text: block + '\n\n<reply_check>Rules</reply_check>' });
-    const release = await methods.releaseProfile(binding, 'receipt');
-    expect(request).toHaveBeenLastCalledWith('POST', '/kb/internal/bb/check-dispatch',
-      expect.objectContaining({ release_profile: true, request_id: 'receipt' }));
-    await methods.checkDispatch(binding, 'receipt', release);
-    expect(request).toHaveBeenLastCalledWith('POST', '/kb/internal/bb/check-dispatch',
-      expect.objectContaining({ profile_hash: createHash('sha256').update(block).digest('hex') }));
+    const memory = '<skaz_memory_turn>\nЯблоко\r\nЕсть перекус.\n</skaz_memory_turn>';
+    for (const parts of [[block], [memory], [memory, block], []]) {
+      request.mockResolvedValueOnce({ text: [...parts, '<reply_check>Rules</reply_check>'].join('\n\n') });
+      const release = await methods.releaseProfile(binding, 'receipt');
+      expect(request).toHaveBeenLastCalledWith('POST', '/kb/internal/bb/check-dispatch',
+        expect.objectContaining({ release_profile: true, request_id: 'receipt' }));
+      await methods.checkDispatch(binding, 'receipt', release, input.text, 'Notes');
+      const question = createHash('sha256').update(input.text).digest('hex');
+      const prepared = createHash('sha256').update('Notes').digest('hex');
+      const value = JSON.stringify(['receipt', question, prepared, release]);
+      expect(request).toHaveBeenLastCalledWith('POST', '/kb/internal/bb/check-dispatch',
+        expect.objectContaining({ profile_hash: createHash('sha256').update(value).digest('hex') }));
+    }
+    expect(JSON.stringify(request.mock.calls)).not.toContain('Яблоко');
     expect(JSON.stringify(request.mock.calls)).not.toContain('Private entry.');
+  } finally { await service.close(); }
+});
+
+it('explains how to recover a queued prompt that predates the selected account', async () => {
+  const request = vi.fn().mockRejectedValue(new BbBackendError(409,'BB_ACCOUNT_CHANGED'));
+  const service = createProductBbChatService({ backend: {request}, bootstrap: {getSession: () => undefined}, journalPath: ':memory:' });
+  try {
+    const methods = vi.mocked(createBbChatService).mock.calls.at(-1)?.[0].bindings;
+    if (!methods?.releaseProfile || !methods.checkDispatch) { throw new Error('Missing bindings'); }
+    const changed = {code:'BB_ACCOUNT_CHANGED', message:expect.stringMatching(/account.*queue.*send/i)};
+    await expect(methods.releaseProfile(binding,'receipt')).rejects.toMatchObject(changed);
+    await expect(methods.checkDispatch(binding,'receipt')).rejects.toMatchObject(changed);
   } finally { await service.close(); }
 });
 

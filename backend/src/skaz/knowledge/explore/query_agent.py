@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from typing import Any, TypeVar
 
 from ...native_io import disk_call
-from ..agents.background_registry import BackgroundLookup
+from ..agents.background_registry import BackgroundLookup, job_default
 from ..agents.engine import AgentTurn, Failed, TurnMessage, collect
 from ..agents.last_choice import LastChoice
 from ..agents.prompting import untrusted_block
@@ -257,7 +257,7 @@ class ShortAgent:
             raise QueryAgentRequired("Choose a chat agent before starting this search.")
         try:
             registry = self._registry()
-            engine_id = await disk_call(registry.default)
+            engine_id = await disk_call(job_default, registry)
             choice = await disk_call(LastChoice(registry.settings).get, engine_id)
             engine = await registry.require_known(engine_id)
         except KnowledgeError as error:

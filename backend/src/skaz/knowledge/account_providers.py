@@ -76,7 +76,7 @@ _PROVIDERS = (
     _key("opencode-go", "OpenCode Go", "opencode.ai/zen/go/v1"),
     _key("gmi", "GMI Cloud", "api.gmi-serving.com/v1"),
     # SKAZ's own non-chat keys survive migration without gaining any agent permissions.
-    Provider("soniox", "Soniox", "key", (), "https://api.soniox.com/v1/models"),
+    Provider("soniox", "Soniox", "key", (), "https://api.soniox.com/v1/files?limit=1"),
     Provider("openalex", "OpenAlex", "key", ()),
 )
 PROVIDERS = {p.id: p for p in _PROVIDERS}
@@ -125,6 +125,8 @@ async def _probe(
         response = await http.get(endpoint, headers=headers, follow_redirects=False, timeout=10.0)
         if response.status_code in (401, 403):
             return "refused", []
+        if provider == "soniox" and response.is_success:
+            return "ok", []
         if response.status_code != 200:
             return "unchecked", []
         body = response.json()

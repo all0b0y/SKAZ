@@ -69,7 +69,8 @@ class MeVault:
                 finally:
                     os.close(descriptor)
         try:
-            os.chmod(self.key_path, 0o600)
+            if stat.S_IMODE(self.key_path.stat().st_mode) != 0o600:
+                os.chmod(self.key_path, 0o600)
         except OSError:
             log.warning("Could not restrict permissions on the Me key file.")
         return Fernet(self.key_path.read_bytes().strip())

@@ -24,6 +24,7 @@ from tests.knowledge.chat_support import Agents, connect, finished, text
 from tests.knowledge.chat_support import install as install_agents
 from tests.knowledge.ingest_support import settle
 from tests.knowledge.test_bb_chat_mcp import _binding, _control, _mcp, _read, _tuple
+from tests.knowledge.test_bb_turn_receipts import _packet_hash
 from tests.knowledge.test_chats_api import Env
 
 PROMPT_SUFFIX = f"\n\n{REPLY_CHECK}\n\nThe user's message:\n"
@@ -193,6 +194,7 @@ async def test_bb_counts_dispatched_instructions_not_queued_turns_or_grant_retri
     first = await prepare("turn-one")
     assert await counts(env, chat_id) == {}
     headers = {"Authorization": "Bearer " + grant["grant"], "X-SKAZ-Dispatch-Key": grant["dispatch_key"]}
+    headers["X-SKAZ-Profile-Hash"] = _packet_hash("turn-one", "Private user question", first)
     path = f"/kb/mcp/bb/{fields['thread_id']}/dispatch/turn-one"
     assert (await env.client.post(path)).status_code == 401
     assert await counts(env, chat_id) == {}
@@ -215,7 +217,8 @@ async def test_bb_counts_dispatched_instructions_not_queued_turns_or_grant_retri
     materials = 2 * recording + excerpt
     expected = {"materials": materials, "skills": total + len(second) - materials}
     assert await counts(env, chat_id) == expected
-    await prepare("turn-one")
+    repeated = await prepare("turn-one")
+    headers["X-SKAZ-Profile-Hash"] = _packet_hash("turn-one", "Private user question", repeated)
     assert (await env.client.post(path, headers=headers)).status_code == 204
     assert await counts(env, chat_id) == expected
 

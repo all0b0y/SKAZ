@@ -40,6 +40,7 @@ from . import (
     freshness,
     graph_delta,
     ingest,
+    known_libraries,
     library_access,
     library_search,
     lookup,
@@ -118,6 +119,7 @@ MODULES: tuple[SchemaModule, ...] = (
     wiki_choices,
     library_search,
     chat_context,
+    known_libraries,
 )
 
 _VERSIONS_SQL = """

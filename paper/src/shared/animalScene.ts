@@ -94,6 +94,25 @@ function syncClock() {
   }
 }
 
+/** Calls `step` with the seconds passed while the canvas can be seen, until the signal is aborted. */
+export function keepDrawing(canvas:HTMLCanvasElement,step:(seconds:number)=>void,signal:AbortSignal) {
+  if (signal.aborted) {return}
+  const visible = (show:boolean)=>{
+    if (show && !signal.aborted) {active.add(step)}
+    else {active.delete(step)}
+    syncClock()
+  }
+  signal.addEventListener('abort',()=>visible(false),{once:true})
+  // Distinct handlers let each signal release its own event subscriptions.
+  const onVisibility = ()=>{if (!signal.aborted) {syncClock()}}
+  document.addEventListener('visibilitychange',onVisibility,{signal})
+  document.addEventListener('paper-visibility',onVisibility,{signal})
+  if (typeof IntersectionObserver==='undefined') {visible(true); return}
+  const observer = new IntersectionObserver(([entry])=>visible(!!entry?.isIntersecting))
+  signal.addEventListener('abort',()=>observer.disconnect(),{once:true})
+  observer.observe(canvas)
+}
+
 export function mountScene(canvas:HTMLCanvasElement,kind:Animal,dark:boolean,animate:boolean,controller:AbortController,size:LoaderSize) {
   const {signal} = controller
   const ctx = canvas.getContext('2d')
@@ -104,13 +123,7 @@ export function mountScene(canvas:HTMLCanvasElement,kind:Animal,dark:boolean,ani
     try {drawScene(ctx,kind,dark,time,size)}
     catch {controller.abort()}
   }
-  const visible = (show:boolean)=>{
-    if (show && !signal.aborted) {active.add(step)}
-    else {active.delete(step)}
-    syncClock()
-  }
   signal.addEventListener('abort',()=>{
-    visible(false)
     delete canvas.dataset.animal
     ctx.clearRect(0,0,168,112)
   },{once:true})
@@ -118,13 +131,5 @@ export function mountScene(canvas:HTMLCanvasElement,kind:Animal,dark:boolean,ani
   step(0)
   if (signal.aborted) {return}
   canvas.dataset.animal = kind
-  if (!animate) {return}
-  // Distinct handlers let each signal release its own event subscriptions.
-  const onVisibility = ()=>{if (!signal.aborted) {syncClock()}}
-  document.addEventListener('visibilitychange',onVisibility,{signal})
-  document.addEventListener('paper-visibility',onVisibility,{signal})
-  if (typeof IntersectionObserver==='undefined') {visible(true); return}
-  const observer = new IntersectionObserver(([entry])=>visible(!!entry?.isIntersecting))
-  signal.addEventListener('abort',()=>observer.disconnect(),{once:true})
-  observer.observe(canvas)
+  if (animate) {keepDrawing(canvas,step,signal)}
 }

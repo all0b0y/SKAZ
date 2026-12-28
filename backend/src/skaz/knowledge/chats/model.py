@@ -465,6 +465,13 @@ class Message:
     #: Monotonic work for a finished assistant attempt; absent for an unfinished or unmeasured attempt.
     work_duration_ms: int | None = None
 
+    source_version: str | None = None
+
+    @property
+    def me_source(self) -> str:
+        """The initial edition uses the original ID so pre-upgrade references stay valid."""
+        return self.source_version or self.id
+
     def with_parts(self, parts: Sequence[Part]) -> Message:
         return replace(self, parts=tuple(parts))
 

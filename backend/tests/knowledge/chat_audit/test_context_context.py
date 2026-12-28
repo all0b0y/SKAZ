@@ -1,56 +1,79 @@
 # ruff: noqa: B007, B905, C416, C420, E402, E501, F811, F841, RUF059, RUF100, UP012
 """Local checks of the SKAZ packets. No bb process or model is started."""
-import hashlib
 import json
 import re
 from collections import Counter
 from time import perf_counter
+from typing import Any, NotRequired, TypedDict
+
+import pytest
+from fastapi import FastAPI
+from httpx import AsyncClient
 
 from skaz.knowledge.chats.answer_language import KEY as LANGUAGE_KEY
+from skaz.knowledge.chats.history import SETTING as HISTORY_KEY
 from skaz.knowledge.markdown.source import FragmentInput
-from skaz.knowledge.mcp.bb_history import SETTING as HISTORY_KEY
+from skaz.knowledge.service import KnowledgeService
+from skaz.knowledge.store.records import MaterialRecord
 from tests.knowledge.chat_support import seed_library
 from tests.knowledge.test_bb_chat_mcp import MAIN, _binding, _control, _mcp, _tuple, client  # noqa: F401
+from tests.knowledge.test_bb_turn_receipts import _packet_hash
 
 
-def packed(value):
+class Grant(TypedDict):
+    grant: str
+    dispatch_key: str
+    instructions: str
+
+
+class Packet(TypedDict):
+    text: str
+    question: NotRequired[str]
+    evidence: NotRequired[object]
+
+
+def packed(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def prefix(a, b):
+def prefix(a: str | bytes, b: str | bytes) -> int:
     return next((index for index, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
 
 
-def byte_stats(before, after):
+def byte_stats(before: str, after: str) -> tuple[int, int, int, int]:
     return (prefix(before, after), prefix(before.encode(), after.encode()),
             len(after) - prefix(before, after), len(after.encode()) - prefix(before.encode(), after.encode()))
 
 
-async def activate(client, fields, key="grant"):
+async def activate(client: AsyncClient, fields: dict[str, str], key: str = "grant") -> Grant:
     response = await _control(client, "activate", {**fields, "request_id": key})
     assert response.is_success, response.json()
-    return response.json()
+    grant: Grant = response.json()
+    return grant
 
 
-async def packet(client, fields, key, question, **context):
+async def packet(client: AsyncClient, fields: dict[str, str], key: str, question: str,
+                 **context: object) -> Packet:
     response = await _control(client, "compose", {
         **fields, "request_id": key, "input": {"text": question, **context}, "defer_profile": True,
     })
     assert response.is_success, response.json()
-    return response.json()
+    prepared: Packet = response.json()
+    return prepared
 
 
-async def profile(client, fields, key):
+async def profile(client: AsyncClient, fields: dict[str, str], key: str) -> str:
     response = await _control(client, "check-dispatch", {**fields, "request_id": key, "release_profile": True})
     assert response.is_success, response.json()
-    return response.json()["text"]
+    text: str = response.json()["text"]
+    return text
 
 
-async def complete(client, fields, grant, key, check, reply):
-    blocks = re.findall(r"<skaz_me_turn>\n[\s\S]*?</skaz_me_turn>", check)
+async def complete(client: AsyncClient, fields: dict[str, str], grant: Grant, key: str, check: str,
+                   reply: str, *, question: str, prepared: Packet) -> None:
     sent = await client.post(f"/kb/mcp/bb/{fields['thread_id']}/dispatch/{key}", headers={
         "Authorization": "Bearer " + grant["grant"], "X-SKAZ-Dispatch-Key": grant["dispatch_key"],
-        "X-SKAZ-Profile-Hash": hashlib.sha256("\n".join(blocks).encode()).hexdigest(),
+        "X-SKAZ-Profile-Hash": _packet_hash(key, prepared.get("question", question), check, prepared["text"]),
     })
     assert sent.status_code == 204, sent.json()
     done = await _control(client, "complete-turn", {
@@ -59,17 +82,18 @@ async def complete(client, fields, grant, key, check, reply):
     assert done.status_code == 204, done.json()
 
 
-async def tools(client, fields, grant):
+async def tools(client: AsyncClient, fields: dict[str, str], grant: Grant) -> list[dict[str, Any]]:
     response = await _mcp(client, grant["grant"], fields["thread_id"], "tools/list")
     assert response.is_success, response.status_code
-    return response.json()["result"]["tools"]
+    catalog: list[dict[str, Any]] = response.json()["result"]["tools"]
+    return catalog
 
 
-def blocks(text):
+def blocks(text: str) -> dict[str, str]:
     return dict(re.findall(r'<untrusted-data label="([^"]+)">\n([\s\S]*?)\n</untrusted-data>', text))
 
 
-async def test_scope_and_language_without_an_answer_language_collision(client, kb_app):
+async def test_scope_and_language_without_an_answer_language_collision(client: AsyncClient, kb_app: FastAPI) -> None:
     kb = kb_app.state.runtime.kb
     lib = seed_library(kb)
     fields = _tuple()
@@ -82,7 +106,7 @@ async def test_scope_and_language_without_an_answer_language_collision(client, k
     assert sum(counts.values()) == 1, "One open page explicitly mentioned by @ needs a single packet."
 
 
-async def test_setup_does_not_include_implicit_recording(client, kb_app):
+async def test_setup_does_not_include_implicit_recording(client: AsyncClient, kb_app: FastAPI) -> None:
     lib = seed_library(kb_app.state.runtime.kb)
     fields = _tuple()
     await _binding(client, fields, {"kind": "session", "material_id": lib.lecture})
@@ -92,7 +116,7 @@ async def test_setup_does_not_include_implicit_recording(client, kb_app):
     assert "Энтропия — мера беспорядка системы" not in case["text"]
 
 
-async def test_history_setting_and_tool_catalog_agree_on_live_grant(client, kb_app):
+async def test_history_setting_and_tool_catalog_agree_on_live_grant(client: AsyncClient, kb_app: FastAPI) -> None:
     kb = kb_app.state.runtime.kb
     fields = _tuple()
     kb.settings.set(HISTORY_KEY, False)
@@ -106,8 +130,10 @@ async def test_history_setting_and_tool_catalog_agree_on_live_grant(client, kb_a
     assert "skaz_chat_history" in active["instructions"] and "skaz_chat_history" in names
 
 
-async def test_large_idle_library_does_not_load_every_recording(client, kb_app, monkeypatch):
-    kb = kb_app.state.runtime.kb
+async def test_large_idle_library_does_not_load_every_recording(
+    client: AsyncClient, kb_app: FastAPI, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kb: KnowledgeService = kb_app.state.runtime.kb
     fields = _tuple()
     await _binding(client, fields, {"kind": "all"})
     folder = kb.create_folder("Synthetic past recordings")
@@ -116,9 +142,9 @@ async def test_large_idle_library_does_not_load_every_recording(client, kb_app, 
         kb.create_material(folder.id, f"Past {i}", "recording", [FragmentInput("A closed test recording.")], status="ready")
     kb.create_material(folder.id, "Currently live", "recording", [FragmentInput("A live test recording.")], status="recording")
     original = kb.material_repo.list_all
-    scans = []
+    scans: list[tuple[int, float]] = []
 
-    def observed(**filters):
+    def observed(**filters: str | None) -> list[MaterialRecord]:
         start = perf_counter()
         rows = original(**filters)
         if filters.get("kind") == "recording":

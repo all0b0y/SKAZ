@@ -1,12 +1,15 @@
 <div align="center">
 
-<img src="../../icon/icon.png" alt="SKAZ" width="128" height="128">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/skaz-pond-dark.webp">
+  <img src="../images/skaz-pond-light.webp" alt="SKAZ。一个圆圆的角色从池塘里探出头，头上停着一只蝴蝶，水下有锦鲤游动。" width="880">
+</picture>
 
-# SKAZ
+### 你存下的东西大多只是沉底。在这里，它们会游动。
 
-### 让零散信息成为可以积累、温习和拓展的知识
+SKAZ 让信息成为可以继续积累的知识
 
-收集与关联 · 理解与学习 · 复习与探索
+[**网站**](https://all0b0y.github.io/SKAZ/) · [**安装**](#-安装) · [**智能体**](#-智能体照看这片池塘) · [**功能**](#-功能) · [**隐私**](#-隐私与数据) · [**工作原理**](#-工作原理) · [**参与贡献**](../../CONTRIBUTING.md)
 
 [![Release](https://img.shields.io/github/v/release/all0b0y/SKAZ?include_prereleases&label=release&color=2c2e31)](https://github.com/all0b0y/SKAZ/releases/latest)
 ![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple_Silicon-111111)
@@ -15,15 +18,17 @@
 
 [English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · **简体中文**
 
-<br>
+</div>
 
-<a href="../images/skaz-intro.mp4"><img src="../images/skaz-intro.webp" alt="SKAZ — 阅读、保存与收集" width="880"></a>
+```bash
+curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash
+```
 
-<sub>无声开场 · <a href="../images/skaz-intro.mp4">MP4，3 秒</a></sub>
+<div align="center">
 
-<br><br>
+<a href="../images/skaz-film.mp4"><img src="../images/skaz-film.webp" alt="SKAZ 短片：笔记落入池塘，变成游鱼，再带着出处的那一页回来" width="880"></a>
 
-[**安装**](#-安装) · [**使用流程**](#-从信息到知识) · [**功能**](#-功能) · [**隐私**](#-隐私与数据) · [**工作原理**](#-工作原理) · [**参与贡献**](../../CONTRIBUTING.md)
+<sub><a href="../images/skaz-film.mp4">观看完整短片</a> · 55 秒，有声，英文</sub>
 
 </div>
 
@@ -40,8 +45,6 @@ SKAZ 是一款 macOS 应用，帮助你整理信息、理解内容，并随时�
 > SKAZ 面向 Apple Silicon 上的 macOS；Windows、Linux 和 Intel Mac 未经验证。目前界面仅提供英文。
 
 ## 💡 为什么选择 SKAZ
-
-<p align="center"><a href="../images/skaz-forget.mp4"><img src="../images/skaz-forget.webp" alt="读过的内容逐渐遗忘 — 文字从书页上消失" width="880"></a></p>
 
 保存信息不等于理解、记住并能够运用。一段有用的解释可能埋在聊天记录里，笔记可能失去上下文，
 曾经理解的主题也会变得难以重新拾起。
@@ -76,63 +79,61 @@ AI 可能出错。引用能帮你核实答案，但不能保证答案正确。
 
 ## 👀 实际效果
 
-<p align="center"><a href="../images/skaz-read.mp4"><img src="../images/skaz-read.webp" alt="你读过很多内容 — 信息是知识的起点" width="880"></a></p>
+### 提问，答案带着来源浮上来
 
-### 收集来源
+点开脚注，被引用的段落会显示在回答旁边，方便你核对并继续阅读。
 
-将 PDF、网页文章和自己的文字加入同一个资料库。
+<img src="../images/app-chat.webp" alt="SKAZ 聊天：一段关于遗忘的回答，旁边是所依据的艾宾浩斯原文" width="880">
 
-<a href="../images/demo-collect.mp4"><img src="../images/demo-collect.webp" alt="将艾宾浩斯的著作、文章和文字加入 SKAZ 资料库" width="880"></a>
+### 看清什么与什么相连
 
-### 关联已有知识
+每个文件夹都是一座由页面组成的岛，连线显示想法在哪里相遇。
 
-探索来源笔记和相互关联的概念页面，分清哪些内容来自来源、哪些是智能体的推断。
+<img src="../images/app-graph.webp" alt="SKAZ 关系图：记忆、睡眠和训练三座岛由连线相接" width="880">
 
-<a href="../images/demo-connect.mp4"><img src="../images/demo-connect.webp" alt="探索关于记忆和间隔重复的关联 wiki 页面" width="880"></a>
+### 重要的内容会回来
 
-### 逐步解答疑问
+根据你的资料制作的卡片，会在该复习的时候出现。
 
-就资料提问，阅读附有来源引用的解释。
+<img src="../images/app-study.webp" alt="SKAZ 的 Study 界面，卡片已可复习" width="880">
 
-<a href="../images/demo-ask.mp4"><img src="../images/demo-ask.webp" alt="就遗忘曲线提问，并阅读附有来源引用的回答" width="880"></a>
+<sub>SKAZ 0.4.2，使用预先准备的演示资料库。笔记、回答和卡片均为截图而编写。</sub>
 
-### 核实原始来源
+## 🫧 智能体照看这片池塘
 
-在对应段落打开引用，阅读原文上下文。
+Explore 里住着一个圆圆的黑色角色。你交给它的每个主题，都会有一位专家，有自己的面孔和记忆。
 
-<a href="../images/demo-source.mp4"><img src="../images/demo-source.webp" alt="打开艾宾浩斯著作中被引用的原文段落" width="880"></a>
+<table>
+<tr>
+<td align="center" width="25%"><img src="../images/agent-finds.png" alt="" width="120"><br><b>寻找论文</b></td>
+<td align="center" width="25%"><img src="../images/agent-checks.png" alt="" width="120"><br><b>核对引文</b></td>
+<td align="center" width="25%"><img src="../images/agent-asks.png" alt="" width="120"><br><b>向你提问</b></td>
+<td align="center" width="25%"><img src="../images/agent-tidies.png" alt="" width="120"><br><b>夜间整理</b></td>
+</tr>
+<tr>
+<td valign="top">在 OpenAlex 和 arXiv 中分轮搜索，把一篇论文排在最前，并说明它为何合适。</td>
+<td valign="top">来自来源的陈述必须有逐字引文。没有引文，就没有陈述。</td>
+<td valign="top">当两个来源不一致时，同时展示两种说法，由你决定。</td>
+<td valign="top">合并主题笔记中的重复内容，并关闭后来笔记已经回答的问题。可以撤销。</td>
+</tr>
+</table>
 
-### 温习学过的内容
-
-根据资料制作卡片，揭示答案，检验自己的掌握程度。
-
-<a href="../images/demo-learn.mp4"><img src="../images/demo-learn.webp" alt="复习关于记忆的卡片并查看答案" width="880"></a>
-
-<sub>在独立演示配置中录制的 SKAZ 0.3.2 界面。笔记、智能体回答和卡片均为预先编写的演示数据，
-并非实时 AI 输出。所有动画及 MP4 均无声；点击录屏可打开全尺寸 MP4。</sub>
+<img src="../images/app-explore.webp" alt="SKAZ 的 Explore 界面：角色、提问框，以及两个主题中的新论文" width="880">
 
 ## ✨ 功能
 
-
 | | |
 |---|---|
-| 📚 **汇集不同来源** | PDF、文本和 Markdown 文件、粘贴文本、网页文章、音频和视频文件，以及 YouTube、VK Video、RuTube 和 Vimeo 的视频链接。请仅使用你有权处理的资料。 |
-| 🧠 **相互关联的知识库** | 来源笔记、跨文件夹共用的概念页面和已保存的分析组成同一个 wiki。基于来源的陈述、推断出的关联和智能体的解释分别标注。来源有矛盾时，两种说法都会列出，由你判断。 |
-| 💬 **依据来源理解内容** | 就整个资料库提问、比较观点，或重新阅读解释。引用会打开对应段落、文档页码或时间点。用 **@** 指向页面、资料或聊天。回答可以包含图表，并可全尺寸查看。 |
-| 🃏 **学习与复习** | 根据页面、资料或聊天生成卡片和测验，正确答案有经过核对的来源引文支持。将卡组和测验保存到 wiki；已保存的卡片使用 **FSRS 间隔重复**。复习到期内容、练习较难的卡片，或重新学习某个主题。 |
-| 🌐 **探索资料库之外的知识** | 在聊天中搜索更多来源。你会看到确切的搜索词，并选择 Allow once、Allow in this chat 或 Deny；只将搜索词发送给搜索服务。查看结果后，可一键将选定页面加入资料库。 |
-| 🗂️ **随时访问自己的知识** | 资料和 wiki 存放在一个包含 `.md` 文件的文件夹里。可用 **Obsidian** 打开，也可导出为带来源脚注的普通 Markdown。你对 wiki 页面的修改受到保护，智能体不会覆盖。 |
-| 🎙️ **实时录制** | 麦克风，也可同时录制 Mac 的声音（Zoom、视频；需要 macOS 14.2+ 和系统授权）。识别可选 **Soniox**（云端流式、说话人分离、翻译）或 **本机 Whisper**（离线可用）。SKAZ 从不悄悄切换服务。 |
 | 📚 **任何来源** | PDF、文档、文本和 Markdown 文件、音频和视频文件、网页文章（已清理）、任意长度的粘贴文本，以及 YouTube、VK Video、RuTube 和 Vimeo 的视频链接。请仅使用你有权处理的资料。 |
 | 🧠 **活的 wiki** | 每个来源都有笔记，每个概念在所有文件夹中只有一页，还可以保存分析。每条陈述都有标记：来源引文、智能体推断的关联，或智能体的解释。来源之间有矛盾时，两种说法都会列出，由你决定。 |
 | 💬 **带脚注的聊天** | 可以就整个资料库提问，也可以在 **Search & sources** 中将聊天限定为所选来源，并为该聊天排除来源。脚注会打开录音中的确切时刻或文档的对应页。用 **@** 指向某个页面、资料或聊天。 |
 | 🧱 **结构化回答** | 包括可调整列宽的对比表、时间线、步骤、定义、概念卡片、关键数字和图表。来源链接随其支持的条目保留。可以将内容块复制为 Markdown，或选中条目继续提问。 |
 | 🃏 **卡片和测验** | 让智能体根据页面、资料或聊天生成卡片或测验。每个正确答案都有经过核对的引文支撑。卡片按 FSRS 间隔重复复习；卡组和测验可以保存到 wiki。 |
-| 🌐 **网络搜索，须经你同意** | 发送前会显示确切的搜索词，你可以选择 Allow once、Allow in this chat 或 Deny。结果会显示当前生效的网站规则；是否加入资料库仍由你决定。 |
+| 🌐 **网络搜索，须经你同意** | 发送前会显示确切的搜索词，你可以选择 Allow once、Allow in this chat 或 Deny。结果会显示当前生效的网站规则；是否加入资料库仍由你决定。智能体可以读取已获批准的搜索结果中的公开网页，无需先导入。长页面会从同一快照中分段读取，每段大小受限。**Add to library** 是单独的操作；仅读取不会添加资料。 |
 | 🧪 **Search Beta** | 在 **Settings → Search** 中开启 **Beta search features**，即可使用 **Only these sites**（限制）和 **Prefer**（偏好）。默认关闭；关闭后会暂停这些规则对新搜索的作用，但保留列表。**Never** 和资料库来源筛选仍然生效。 |
-| 📖 **读取网页** | 智能体可以读取已获批准的搜索结果中的公开网页，无需先导入。长页面会从同一快照中分段读取，每段大小受限。**Add to library** 是单独的操作；仅读取不会添加资料。 |
-| 🤖 **你的智能体** | **Codex**、**Claude Code**、**Hermes Agent** 或 **OpenCode**，使用你自己的订阅或密钥；SKAZ 可以替你安装。智能体通过 SKAZ 工具读取资料库，只有在你允许后才会修改 wiki 页面，并可撤销（Undo）；你自己的笔记不会被改动。每个聊天可以单独选择模型，常用模型可加星标收藏。归档之类的小决定可以交给本地模型或 OpenRouter。 |
-| ✍️ **识别纠错** | 可选的检查会找出可能的识别错误，修正有把握的部分，只高亮存疑之处。每处修正都可撤销。 |
+| 🤖 **你的智能体** | 在桌面应用中选择 **Codex**、**Hermes Agent** 或 **OpenCode**。每个智能体分别登录，或指定服务商密钥。可为每个聊天选择模型，并为常用模型加星标。智能体通过 SKAZ 的工具读取资料库，编辑 wiki 页面前会先询问；这些编辑可以撤销。细小的归档决定可以交给本地模型或 OpenRouter。 |
+| 🎙️ **实时录制** | 麦克风，也可同时录制 Mac 的声音（Zoom、视频；需要 macOS 14.2+ 和系统授权）。识别可选 **Soniox**（云端流式、说话人分离、翻译）或 **本机 Whisper**（离线可用）。SKAZ 从不悄悄切换服务。可选的检查会找出可能的识别错误，修正有把握的部分，只高亮存疑之处。每处修正都可撤销。 |
+| 🗂️ **随时访问自己的知识** | 资料和 wiki 存放在一个包含 `.md` 文件的文件夹里。可用 **Obsidian** 打开，也可导出为带来源脚注的普通 Markdown。你对 wiki 页面的修改受到保护，智能体不会覆盖。 |
 | 🔄 **更新** | SKAZ 在启动时和每天一次检查 GitHub 发布，并可在 **Settings → About** 中安装经过校验的更新。 |
 | 🎨 **外观** | 在 **Settings → Appearance** 中选择浅色或深色基础、强调色、密度、动效和可选界面音效。预设提供起点，各项设置仍可独立调整。 |
 
@@ -163,8 +164,8 @@ curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash
 
 ### 🚀 首次启动
 
-1. **智能体。** 选择 Codex、Claude Code、Hermes Agent 或 OpenCode，并用你自己的账号登录。SKAZ 可以替你
-   安装智能体。服务商的资格条件、额度和费用均适用。
+1. **智能体。** 选择 Codex、Hermes Agent 或 OpenCode。在 SKAZ 中安装智能体，或允许此配置使用已安装的
+   程序。在 SKAZ 内登录，并检查每个服务商选用的是哪个订阅或密钥。服务商的资格条件、额度和费用均适用。
 2. **语音（可选）。** 如果处理音频，请添加 Soniox 密钥并允许向 Soniox 发送音频，或者选择
    **Whisper on this computer** 并下载语音模型（会先显示大小；无需密钥）。文字资料不需要语音识别。
 3. **资料库。** 选择资料库存放位置；SKAZ 会建议“文稿”中的一个文件夹。
@@ -173,6 +174,10 @@ curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash
 5. **回顾学过的内容。** 生成卡片或测验并保存到 wiki，之后回来复习，或进一步理解其中的内容。
 
 所有选择之后都可以在 **Settings** 中更改。
+
+**Settings → Defaults** 控制新聊天和后台工作。Explore 使用默认智能体及其最近选用的模型来生成搜索词和
+检查新颖性。学习和记忆可以沿用这一选择，也可以使用各自的模型。分享资料之前，请检查 wiki 写作、归档决定和
+图表重绘的单独设置。如果已保存的默认项不再受支持，请先选择替代项，再开始依赖它的工作。
 
 > [!IMPORTANT]
 > 录制他人之前请先征得同意。Soniox、各智能体和 OpenRouter 有各自的价格和政策；MIT 许可证不涵盖它们的使用。

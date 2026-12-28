@@ -3,8 +3,7 @@ import path from 'node:path';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FALL_DEPTH, LoadingTree, ROOT_PIXELS, VIEW_BOX } from './LoadingTree';
-import { CROWN_CIRCLES, ROOT_CELLS } from './treeGeometry';
-import { GROVE_CROWNS, rootColour } from './appIcon';
+import { CROWN_CIRCLES, GROVE_CROWNS, ROOT_CELLS, rootColour } from './treeGeometry';
 
 const css = readFileSync(path.join(__dirname, 'LoadingTree.css'), 'utf8');
 

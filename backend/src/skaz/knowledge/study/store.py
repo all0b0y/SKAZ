@@ -5,6 +5,7 @@ A plain repository; callers run it off the event loop (``disk_call``).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
@@ -25,6 +26,19 @@ Side = Literal["question", "answer"]
 
 def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def study_version(conn: sqlite3.Connection, opened: str | None, selected: str | None) -> str:
+    """A card flip is harmless. Deleting, moving or replacing a deck invalidates its excerpt."""
+    ids = {key for key in (opened, selected) if key}
+    if not ids:
+        return ""
+    blocks = conn.execute(
+        "SELECT id, chat_id, message_id, kind, mode, page_id, origin, title, payload, created_at "
+        "FROM study_blocks WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+        (json.dumps(sorted(ids)),),
+    )
+    return hashlib.sha256(json.dumps([tuple(row) for row in blocks]).encode()).hexdigest()
 
 
 @dataclass(frozen=True)

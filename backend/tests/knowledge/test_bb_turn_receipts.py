@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from typing import Any
 
 import httpx
 import pytest
 
-from .test_bb_chat_mcp import CONTROL, MAIN, _binding, _control, _mcp, _tuple, client  # noqa: F401
+from .test_bb_chat_mcp import CONTROL, MAIN, _binding, _control, _mcp, _packets, _tuple, client  # noqa: F401
 from .test_bb_product_controls import _pending
 
 FIRST = "Always use short answers."
@@ -24,9 +25,9 @@ SECOND = "Always use long answers."
     ("Во всех чатах? Не уверен", "choose"),
 ])
 def test_scope_is_explicit_or_decided_by_user(words: str, scope: str) -> None:
-    from skaz.knowledge.mcp.bb_me import _destination
+    from skaz.knowledge.me.policy import destination
 
-    assert _destination(words) == scope
+    assert destination(words, 0, len(words)) == scope
 
 
 def test_study_uses_only_unequivocal_own_knowledge_questions() -> None:
@@ -48,10 +49,20 @@ async def _start(http: httpx.AsyncClient) -> tuple[dict[str, str], dict[str, Any
     return fields, active.json(), f"{CONTROL}/product/{fields['chat_id']}"
 
 
+def _packet_hash(receipt: str, question: str, release: str, prefix: str = "") -> str:
+    visible = hashlib.sha256(question.encode()).hexdigest()
+    prepared = hashlib.sha256(prefix.encode()).hexdigest()
+    data = json.dumps([receipt.lower(), visible, prepared, release],
+                      ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
 async def _dispatch(http: httpx.AsyncClient, fields: dict[str, str], grant: dict[str, Any],
                     receipt: str) -> httpx.Response:
+    packet = _packets.get(http, {}).get((fields["chat_id"], receipt.lower()))
     return await http.post(f"/kb/mcp/bb/{fields['thread_id']}/dispatch/{receipt}", headers={
         "Authorization": "Bearer " + grant["grant"], "X-SKAZ-Dispatch-Key": grant["dispatch_key"],
+        **({"X-SKAZ-Profile-Hash": _packet_hash(receipt, *packet)} if packet else {}),
     })
 
 
@@ -185,7 +196,9 @@ async def test_study_consent_cannot_be_answered_late_or_from_a_new_turn(
 
 
 @pytest.mark.parametrize("choice", ["all_chats", "this_chat"])
-async def test_me_pending_turn_is_bound_to_dispatch(client: httpx.AsyncClient, choice: str) -> None:  # noqa: F811
+async def test_me_pending_turn_is_bound_to_dispatch(
+    client: httpx.AsyncClient, choice: str, kb_app: Any,  # noqa: F811
+) -> None:
     fields, grant, product = await _start(client)
     assert (await _compose(client, fields, "turn-A", FIRST)).is_success
     assert (await _dispatch(client, fields, grant, "turn-a")).status_code == 204
@@ -224,7 +237,10 @@ async def test_me_pending_turn_is_bound_to_dispatch(client: httpx.AsyncClient, c
     another = await _compose(client, other, "other", "Describe ice")
     assert FIRST in own.json()["text"]
     assert (FIRST in another.json()["text"]) == (choice == "all_chats")
+    reader = kb_app.state.runtime.kb_bb_me.reader
+    assert reader._prepared is not None
     assert (await client.post(f"{product}/{row['id']}/undo", headers=MAIN)).status_code == 204
+    assert reader._prepared is None
     release = await _control(client, "check-dispatch", {**deferred, "release_profile": True})
     assert release.is_success and FIRST not in release.text
     assert (await _dispatch(client, fields, grant, "turn-c")).status_code == 409
@@ -397,6 +413,9 @@ async def test_turn_inputs_use_available_filenames_without_paths(
 async def test_only_done_turns_teach_me_once(client: httpx.AsyncClient, kb_app: Any) -> None:  # noqa: F811
     fields, grant, _ = await _start(client)
     graph = kb_app.state.runtime.kb_me_graph
+    assert (await client.put("/kb/me/learning", headers=MAIN, json={
+        "chat": True, "expected_revision": graph.open().revision,
+    })).is_success
 
     async def deliver(key: str, text: str, answer: str) -> dict[str, str]:
         assert (await _compose(client, fields, key, text)).is_success
@@ -636,9 +655,6 @@ async def test_queued_memory_is_revoked_before_manual_or_automatic_delivery(
 async def test_profile_is_loaded_at_release_after_grant_replacement(
     client: httpx.AsyncClient, action: str,  # noqa: F811
 ) -> None:
-    import hashlib
-    import re
-
     fields, grant, _ = await _start(client)
     me = (await client.get("/kb/me", headers=MAIN)).json()
     entry = (await client.post("/kb/me/entries", headers=MAIN, json={
@@ -675,23 +691,19 @@ async def test_profile_is_loaded_at_release_after_grant_replacement(
     dispatch = path.replace("/profile/", "/dispatch/")
     headers["X-SKAZ-Profile-Hash"] = "a" * 64
     assert (await client.post(dispatch, headers=headers)).status_code == 409
-    blocks = re.findall(r"<skaz_me_turn>\n[\s\S]*?</skaz_me_turn>", prepared)
-    headers["X-SKAZ-Profile-Hash"] = hashlib.sha256("\n".join(blocks).encode()).hexdigest()
+    headers["X-SKAZ-Profile-Hash"] = _packet_hash("queued", "How does a motor work?", prepared,
+                                                 held.json()["text"])
     assert (await client.post(dispatch, headers=headers)).status_code == 204
 
 
 async def test_pre_upgrade_queue_rechecks_after_two_changes_and_recovery(
     client: httpx.AsyncClient, kb_app: Any,  # noqa: F811
 ) -> None:
-    import hashlib
-    import re
-
     from skaz.knowledge.mcp.bb_models import BbActivate
     from skaz.knowledge.mcp.bb_runtime import BbChatMcp
 
     def digest(text: str) -> str:
-        blocks = re.findall(r"<skaz_me_turn>\n[\s\S]*?</skaz_me_turn>", text)
-        return hashlib.sha256("\n".join(blocks).encode()).hexdigest()
+        return _packet_hash("legacy", "Describe nature", text)
 
     fields, grant, _ = await _start(client)
     me = (await client.get("/kb/me", headers=MAIN)).json()
@@ -732,3 +744,58 @@ async def test_pre_upgrade_queue_rechecks_after_two_changes_and_recovery(
     assert stale.status_code == 409
     headers["X-SKAZ-Profile-Hash"] = digest(latest)
     assert (await client.post(dispatch, headers=headers)).status_code == 204
+
+
+async def test_account_change_requires_review_before_automatic_or_manual_dispatch(
+    client: httpx.AsyncClient, kb_app: Any,  # noqa: F811
+) -> None:
+    fields, grant, _ = await _start(client)
+    service = kb_app.state.runtime.accounts
+    assert (await _compose(client, fields, "held", "Review before sending.")).is_success
+    service._advance_revision()
+    refused = await _dispatch(client, fields, grant, "held")
+    assert refused.status_code == 409 and refused.json()["detail"] == "BB_ACCOUNT_CHANGED"
+    check = await _control(client, "check-dispatch", {**fields, "request_id": "held"})
+    assert check.status_code == 409 and check.json()["detail"] == "BB_ACCOUNT_CHANGED"
+    assert (await _compose(client, fields, "fresh", "Use the new account.")).is_success
+    assert (await _dispatch(client, fields, grant, "fresh")).status_code == 204
+
+
+async def test_plan_edit_cannot_leave_the_queue_with_a_new_account(
+    client: httpx.AsyncClient, kb_app: Any,  # noqa: F811
+) -> None:
+    from .test_bb_product_controls import _change_plan
+
+    fields, grant, _ = await _start(client)
+    await _change_plan(client, fields)
+    check = {**fields, "request_id": "edit-plan"}
+    assert (await _control(client, "check-dispatch", check)).status_code == 204
+    kb_app.state.runtime.accounts._advance_revision()
+    for response in (await _dispatch(client, fields, grant, "edit-plan"),
+                     await _control(client, "check-dispatch", check)):
+        assert response.status_code == 409 and response.json()["detail"] == "BB_ACCOUNT_CHANGED"
+    # Reopening the same queued edit must not reauthorize it under the new account.
+    await _change_plan(client, fields)
+    assert (await _dispatch(client, fields, grant, "edit-plan")).status_code == 409
+    assert (await _control(client, "cancel-turn", check)).status_code == 204
+    cancelled = await _dispatch(client, fields, grant, "edit-plan")
+    assert cancelled.status_code == 409 and cancelled.json()["detail"] == "BB_RECEIPT_CANCELLED"
+
+
+def test_plan_receipt_upgrade_leaves_existing_chats_intact() -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from skaz.knowledge.store.schema import bb_chat_bindings
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript("PRAGMA foreign_keys = ON; CREATE TABLE bb_chat_bindings(chat_id TEXT PRIMARY KEY);"
+                         "INSERT INTO bb_chat_bindings VALUES ('existing');")
+        migration = bb_chat_bindings.UPGRADES[11]
+        assert isinstance(migration, str)
+        db.executescript(migration)
+        db.execute("INSERT INTO bb_plan_receipts (chat_id, request_id) VALUES ('existing', 'queued')")
+        db.executescript(migration)
+        assert db.execute("SELECT request_id FROM bb_plan_receipts").fetchone() == ("queued",)
+        db.execute("DELETE FROM bb_chat_bindings")
+        assert db.execute("SELECT COUNT(*) FROM bb_plan_receipts").fetchone() == (0,)

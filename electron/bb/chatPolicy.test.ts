@@ -8,11 +8,28 @@ const send = {
 };
 
 describe('BB chat wire boundary', () => {
+  it('accepts only a known account revision format when sending or changing recipient', () => {
+    const change = { op: 'continueWith', chatId: 'chat-a', requestId: send.requestId,
+      version: 'a'.repeat(64), includeHistory: true, providerId: 'codex' };
+    for (const request of [send, change]) {
+      expect(isBbChatRequest({ ...request, accountRevision: 'b'.repeat(32) })).toBe(true);
+      expect(isBbChatRequest({ ...request, accountRevision: null })).toBe(true);
+      expect(isBbChatRequest({ ...request, accountRevision: 'not-a-version' })).toBe(false);
+      expect(isBbChatRequest({ ...request, accountRevision: [] })).toBe(false);
+    }
+  });
+
   it('keeps agent changes scoped to a confirmed preview', () => {
     const change = { op: 'continueWith', chatId: 'chat-a', requestId: send.requestId,
       version: 'a'.repeat(64), includeHistory: false, providerId: 'codex' };
     expect(isBbChatRequest({ op: 'previewContinuation', chatId: change.chatId })).toBe(true);
     expect(isBbChatRequest(change)).toBe(true);
+    const file = 'file-' + 'c'.repeat(32);
+    const transfer = { ...change, includeHistory: true, sharedFiles: [file] };
+    expect(isBbChatRequest(transfer)).toBe(true);
+    expect(isBbChatRequest({ ...transfer, includeHistory: false })).toBe(false);
+    expect(isBbChatRequest({ ...transfer, sharedFiles: ['bad'] })).toBe(false);
+    expect(isBbChatRequest({ ...transfer, sharedFiles: [file, file] })).toBe(false);
     expect(isBbChatRequest({ ...change, version: '' })).toBe(false);
     expect(isBbChatRequest({ ...change, messageId: 'first' })).toBe(false);
     expect(isBbChatRequest({ ...change, includeHistory: undefined })).toBe(false);

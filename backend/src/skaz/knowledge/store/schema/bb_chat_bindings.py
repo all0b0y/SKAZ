@@ -5,7 +5,17 @@ import sqlite3
 from typing import Any
 
 NAME = "bb_chat_bindings"
-VERSION = 9
+VERSION = 11
+
+_PLAN_RECEIPTS = """
+CREATE TABLE IF NOT EXISTS bb_plan_receipts (
+    chat_id TEXT NOT NULL REFERENCES bb_chat_bindings(chat_id) ON DELETE CASCADE,
+    request_id TEXT NOT NULL COLLATE NOCASE,
+    account_revision TEXT,
+    cancelled INTEGER NOT NULL DEFAULT 0 CHECK (cancelled IN (0, 1)),
+    PRIMARY KEY (chat_id, request_id)
+);
+"""
 
 _SNAPSHOTS = """
 CREATE TABLE IF NOT EXISTS bb_source_snapshots (
@@ -98,7 +108,8 @@ CREATE TABLE IF NOT EXISTS bb_chat_continuations (
     parent_chat_id TEXT NOT NULL REFERENCES bb_chat_bindings(chat_id) ON DELETE CASCADE,
     expected_parent_scope_revision TEXT NOT NULL,
     continuation_version TEXT,
-    include_history INTEGER NOT NULL CHECK(include_history IN (0, 1))
+    include_history INTEGER NOT NULL CHECK(include_history IN (0, 1)),
+    shared_files TEXT NOT NULL DEFAULT '[]'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS bb_continuation_child ON bb_chat_continuations(parent_chat_id);
 """
@@ -130,7 +141,7 @@ CREATE TABLE IF NOT EXISTS bb_chat_activations (
 
 CREATE UNIQUE INDEX IF NOT EXISTS bb_chat_activations_live
     ON bb_chat_activations(chat_id) WHERE revoked = 0;
-""" + _MESSAGE_READS + _TURNS + _TOOL_GRANTS + _SNAPSHOTS
+""" + _MESSAGE_READS + _TURNS + _TOOL_GRANTS + _SNAPSHOTS + _PLAN_RECEIPTS
 
 
 def _add_library_reads(connection: sqlite3.Connection) -> None:
@@ -177,5 +188,15 @@ def _add_open_context(connection: sqlite3.Connection) -> None:
             connection.execute(f"ALTER TABLE bb_chat_turn_inputs ADD COLUMN {name} {kind}")
 
 
+def _add_shared_files(connection: sqlite3.Connection) -> None:
+    # Old approvals described text only. Never infer file access from include_history.
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(bb_chat_continuations)")}
+    if "shared_files" not in columns:
+        connection.execute(
+            "ALTER TABLE bb_chat_continuations ADD COLUMN shared_files TEXT NOT NULL DEFAULT '[]'"
+        )
+
+
 UPGRADES = {2: _add_library_reads, 3: _TURNS, 4: _add_study_choice, 5: _add_test_consent, 6: _TOOL_GRANTS,
-            7: _add_source_snapshots, 8: _share_snapshots, 9: _add_open_context}
+            7: _add_source_snapshots, 8: _share_snapshots, 9: _add_open_context, 10: _add_shared_files,
+            11: _PLAN_RECEIPTS}

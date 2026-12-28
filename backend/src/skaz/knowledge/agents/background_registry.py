@@ -7,7 +7,16 @@ from typing import Protocol
 
 from .background import BackgroundEngine
 from .engine import AgentEngine, AgentEvent, AgentTurn, EngineId, EngineStatus, Failed, ModelOption
-from .registry import AgentView, EngineRegistry, EngineUnavailable, SettingsStore
+from .registry import (
+    DEFAULT_ENGINE,
+    AgentView,
+    EngineRegistry,
+    EngineUnavailable,
+    SettingsStore,
+    configured_default,
+    confirmed_default,
+)
+from .runtime_mode import bb_desktop_mode
 
 EXCLUDED_CLAUDE = "Claude Code is not included in this SKAZ release. Choose a supported agent for this task."
 LEGACY_BACKGROUND_REASONS = {
@@ -24,6 +33,10 @@ class BackgroundLookup(Protocol):
     def default(self) -> EngineId: ...
     def last_view(self, engine: EngineId) -> AgentView | None: ...
     async def require_known(self, engine: EngineId) -> AgentEngine: ...
+
+
+def job_default(registry: BackgroundLookup) -> EngineId:
+    return confirmed_default(registry.settings) if bb_desktop_mode() else registry.default()
 
 
 def background_routes() -> list[dict[str, str]]:
@@ -81,8 +94,11 @@ class BackgroundAgentRegistry:
     def engines(self) -> dict[EngineId, AgentEngine]:
         return {ident: self.select(engine) for ident, engine in self._legacy().engines.items()}
 
+    def configured_default(self) -> EngineId | None:
+        return configured_default(self.settings, desktop=self._release)
+
     def default(self) -> EngineId:
-        return self._legacy().default()
+        return self.configured_default() or DEFAULT_ENGINE
 
     def last_view(self, engine: EngineId) -> AgentView | None:
         return None if self._release and engine == "claude_code" else self._legacy().last_view(engine)

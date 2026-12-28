@@ -1,3 +1,5 @@
+import { routeName } from '../../../frontend/src/api/bbAccountRoutes'
+export { routeName, accountProvider } from '../../../frontend/src/api/bbAccountRoutes'
 import type { BbProviderEngine, BbProviderModel, KbBbPickerPrefs } from '../types'
 
 export const engines = {
@@ -8,16 +10,6 @@ export const engines = {
 
 export function isEngine(name: string | undefined): name is BbProviderEngine {
   return name !== undefined && Object.hasOwn(engines, name)
-}
-
-// Matches knowledge/agents/model_prefs.py, including the saved choices of disabled providers.
-export function routeName(engine: BbProviderEngine, id: string) {
-  if (engine === 'hermes' && id.includes(':')) {
-    const parts = id.split(':')
-    return parts.slice(0, parts[0] === 'custom' && parts.length > 2 ? 2 : 1).join(':') || engine
-  }
-  if (engine === 'opencode' && id.includes('/')) {return id.split('/')[0] || engine}
-  return engine
 }
 
 // Hermes sends "Provider · Model" and OpenCode "Provider/Model". The picker names a provider once,
@@ -47,21 +39,4 @@ export function modelList(engine: BbProviderEngine, models: Array<BbProviderMode
     const active = prefs?.providers[key] !== false
     return { ...model, displayName: modelName(engine, model), provider, active, selected, visible: active && selected }
   })
-}
-
-// The account registry is shared, while individual engines name their model routes
-// differently. Keep routeName untouched for the existing saved preferences.
-const providerAliases = new Map<string,string>([
-  ['openai-codex','chatgpt'], ['github-copilot','copilot'], ['google','gemini'],
-  ['google-gemini','gemini'], ['nousresearch','nous'], ['lm-studio','lmstudio'],
-  ['lm_studio','lmstudio'], ['moonshotai','moonshot'], ['codex','openai'],
-  ['openai-api','openai'], ['kimi-coding','moonshot'], ['vercel','ai-gateway'],
-  ['nebius','nebius-token-factory'], ['fireworks-ai','fireworks'], ['novita-ai','novita'],
-])
-
-export function accountProvider(engine: BbProviderEngine, model: Pick<BbProviderModel, 'id' | 'routeProviderId'>) {
-  const route = model.routeProviderId
-  const name = route && route !== engine && route !== engines[engine].id ? route : routeName(engine,model.id)
-  if (engine === 'opencode' && name === 'opencode' && model.id.startsWith('opencode/')) {return 'opencode-zen'}
-  return providerAliases.get(name.toLowerCase()) ?? name
 }

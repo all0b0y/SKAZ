@@ -58,6 +58,7 @@ const ROUTES: ReadonlyArray<Route> = [
   // Documents folder (electron/backend.ts, knowledge/service.py `_inside_sandbox`).
   { method: 'GET', pattern: /^\/kb\/library$/ },
   { method: 'POST', pattern: /^\/kb\/library$/ },
+  { method: 'GET', pattern: /^\/kb\/library\/known$/ },
   { method: 'POST', pattern: /^\/kb\/library\/retry$/ },
   { method: 'GET', pattern: /^\/kb\/folders$/ },
   { method: 'GET', pattern: /^\/kb\/folders\/totals$/ },
@@ -169,6 +170,10 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'DELETE', pattern: /^\/kb\/accounts\/[A-Za-z0-9_-]{1,80}$/, noBody: true },
   { method: 'POST', pattern: /^\/kb\/accounts\/[A-Za-z0-9_-]{1,80}\/check$/, noBody: true },
   { method: 'PUT', pattern: /^\/kb\/agents\/(?:codex|hermes|opencode)\/accounts$/ },
+  { method: 'DELETE', pattern: /^\/kb\/agents\/(?:codex|hermes|opencode)\/accounts\/[A-Za-z0-9_-]{1,80}$/, noBody: true },
+  { method: 'DELETE', pattern: /^\/kb\/agents\/(?:codex|hermes|opencode)\/accounts\/[A-Za-z0-9_-]{1,80}\/assignment$/, noBody: true },
+  { method: 'PUT', pattern: /^\/kb\/accounts\/[A-Za-z0-9_-]{1,80}\/direct$/, noBody: true },
+  { method: 'DELETE', pattern: /^\/kb\/accounts\/[A-Za-z0-9_-]{1,80}\/direct$/, noBody: true },
   { method: 'PUT', pattern: /^\/kb\/agents\/default$/ },
   // 0.3.1 K2/K4: show / hide agents, providers and models in the picker; favourites.
   { method: 'PATCH', pattern: /^\/kb\/agents\/models$/ },
@@ -402,6 +407,7 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'DELETE', pattern: /^\/kb\/me\/(?:data|entries\/[a-z0-9-]{1,64})$/ },
   { method: 'PUT', pattern: /^\/kb\/me\/learning$/ },
   { method: 'POST', pattern: /^\/kb\/me\/retry$/ },
+  { method: 'POST', pattern: /^\/kb\/me\/recovery\/reset$/ },
   // Earlier chats: the search over them, and what SKAZ noted from them (facts, one night's undo).
   { method: 'GET', pattern: /^\/kb\/settings\/chat-history$/ },
   { method: 'PUT', pattern: /^\/kb\/settings\/chat-history$/ },
@@ -474,6 +480,13 @@ export function validateBridgeRequest(req: BridgeRequestShape): string | null {
   const allowed = ROUTES.find((r) => r.method === req.method && r.pattern.test(req.path));
   if (!allowed) { return `method/path not allowed: ${req.method} ${req.path}`; }
   if (allowed.noBody && req.body !== undefined) { return 'This request takes no body.'; }
+  if (req.path === '/kb/me/recovery/reset') {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || !('token' in body) || typeof body.token !== 'string'
+      || !/^[a-f0-9]{32}$/.test(body.token) || Object.keys(body).length !== 1) {
+      return 'Invalid Me recovery confirmation.';
+    }
+  }
   if (req.method === 'POST' && req.path.endsWith('/diagram')) {
     const body = req.body;
     if (!body || typeof body !== 'object' || !('choice' in body) || !body.choice || typeof body.choice !== 'object'

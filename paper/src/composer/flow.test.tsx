@@ -1,7 +1,8 @@
 import {act, cleanup, fireEvent, render, renderHook, screen, waitFor} from '@testing-library/react'
 import type {ReactNode} from 'react'
-import {afterEach, beforeEach, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import type {Draft} from '../chats/model'
+import type {AccountList} from '../settings/accounts'
 import type {BbChatMessage, BbChatRequest, BbChatResponse, BbChatSnapshot, ChatFileResult, SavedChatFile} from '../types'
 import {go, invalidate, send, toast} from '../core'
 import {draftStore, dropDraft} from './drafts'
@@ -19,13 +20,17 @@ const status = ['codex','acp-hermes-agent','acp-opencode'].map(id=>({id,enabled:
 const prefs = {default:'codex',last_choices:{},providers:{},models:{},provider_models:{},hidden_agents:[],favorites:[]}
 const model = {id:'m',displayName:'M',isDefault:true,reasoning:['low','high'],defaultReasoning:'high'}
 const reload = vi.fn()
+const checkAgents = vi.fn()
 let missingFolder = false
 type Catalog = {data?:Array<typeof model>,error?:Error,reload:typeof reload,loading?:boolean}
 let models:Catalog
+type Agents = {data?:typeof status,error?:Error,loading?:boolean}
+let statuses:Agents
 const apiChat = vi.fn<(request:BbChatRequest)=>Promise<BbChatResponse>>()
 const addFile = vi.fn<(file:File)=>Promise<ChatFileResult>>()
 const saveFile = vi.fn<(id:string)=>Promise<SavedChatFile>>()
-const accounts = {agents:{codex:[],opencode:[],hermes:[]},accounts:[],providers:[]}
+const emptyAccounts = {agents:{codex:[],opencode:[],hermes:[]},accounts:[],providers:[]}
+let accounts:AccountList = emptyAccounts
 const chat: BbChatSnapshot = {
   id:'test-flow',title:'Topic',engine:'codex',model:'m',effort:'high',state:'idle',messages:[],pinned:false,unread:false,
   waiting_for_user:false,cursor:0,updated_at:'2026-01-01T00:00:00.000Z',created_at:'2026-01-01T00:00:00.000Z',
@@ -42,7 +47,8 @@ vi.mock('../core', async () => ({
     }
     if (key?.startsWith('folders:chat-group:')) {return {data:[{id:'group-a',name:'Course A'}]}}
     if (key?.startsWith('folders:focus:')) {return {data:!missingFolder, reload}}
-    return {data:key==='agents:prefs' ? prefs : key==='agents:statuses' ? status : key==='settings:accounts' ? accounts :
+    if (key==='agents:statuses') {return {...statuses, reload:checkAgents}}
+    return {data:key==='agents:prefs' ? prefs : key==='settings:accounts' ? accounts :
       key==='settings:search' ? {focus:local} : key==='focus:test-flow' ? {...local} : undefined, reload}
   },
   get:vi.fn(async () => local),report:vi.fn(),toast:vi.fn(),openReader:vi.fn(),mark:vi.fn(),invalidate:vi.fn(),publishData:vi.fn(),
@@ -55,10 +61,12 @@ vi.mock('./Tools',()=>({
   Slash:()=> <span>Commands</span>,
 }))
 beforeEach(() => {
+  accounts = emptyAccounts
   missingFolder = false
   vi.stubGlobal('skazPaper',{warmup:async()=>undefined})
   vi.stubGlobal('ResizeObserver',class { observe(){} disconnect(){} })
   models = {data:[model],reload}
+  statuses = {data:status}
   Object.assign(local,{web_mode:'ask',mode:'library',web_revision:'1'})
   apiChat.mockResolvedValue({kind:'done'})
 })
@@ -92,6 +100,16 @@ it('CH-17 restores a failed delivery to the originating chat after switching and
   await act(async () => {submit()})
   expect(sendDraft.mock.calls[1]?.[0].requestId).toBe(id)
   expect(field().value).toBe('')
+})
+it.each(['BB_ACCOUNT_CHANGED', 'BB_ACCOUNT_UNAVAILABLE'])('refreshes stale accounts and preserves typed text on %s',async code=>{
+  accounts={...selection('one'),revision:'a'.repeat(32)}
+  const sendDraft=sender().mockRejectedValueOnce(Object.assign(new Error('Review the connection.'),{code,retain:false}))
+  open(sendDraft)
+  type('Review this')
+  await act(async()=>{submit()})
+  expect(sendDraft).toHaveBeenCalledOnce()
+  expect(field().value).toBe('Review this')
+  expect(invalidate).toHaveBeenCalledWith('settings:accounts')
 })
 it('CH-18 inserts Tools at a selection boundary and allows Undo without losing a mention', () => {
   const item = refItem('material','file','Note')
@@ -169,13 +187,13 @@ it('CH-20 asks before replacing the draft and attachments with text from another
   await act(async()=>{submit()})
   expect(sendDraft.mock.calls[0]?.[0].input.attachments).toEqual([])
 })
-it('CH-14 keeps the picker closed on a cold Enter and distinguishes loading from unsupported reasoning', async () => {
+it('CH-14 keeps the picker closed on a cold Enter, spins in Send and distinguishes loading from unsupported reasoning', async () => {
   models = {loading:true,reload}
   const sendDraft=sender()
   const view=open(sendDraft)
   type('Keep this')
   submit()
-  expect(view.container.querySelector('.cmp-alert .animal-loader')).toBeTruthy()
+  expect(view.container.querySelector('.cmp-go .animal-loader')).toBeTruthy()
   expect(screen.getByRole('button',{name:'Agent, model and reasoning'}).getAttribute('aria-expanded')).toBe('false')
   expect(field().value).toBe('Keep this')
   expect(sendDraft).not.toHaveBeenCalled()
@@ -188,6 +206,92 @@ it('CH-14 keeps the picker closed on a cold Enter and distinguishes loading from
   expect(view.container.querySelector('.animal-loader')).toBeNull()
   await act(async()=>{submit()})
   expect(sendDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({model:'m',reasoning:'high'}))
+})
+const cold = () => {statuses = {loading:true};models = {reload}}
+const again = (view:ReturnType<typeof open>, onSend:ReturnType<typeof sender>) =>
+  view.rerender(<Composer home={false} busy={false} chat={chat} onSend={onSend} onStop={vi.fn()}/>)
+describe('an agent that is still starting', () => {
+  it('shows the chosen agent without a warning or Retry and sends the early Enter once', async () => {
+    cold()
+    const sendDraft = sender()
+    const view = open(sendDraft)
+    type('Early question')
+    expect(screen.getByRole('button',{name:'Agent, model and reasoning'}).textContent).toMatch(/^m.*High/i)
+    expect(view.container.querySelector('.cmp-alert')).toBeNull()
+    expect(screen.queryByRole('button',{name:'Retry'})).toBeNull()
+    expect(screen.getByRole('button',{name:'Send'}).getAttribute('aria-disabled')).toBeNull()
+    submit()
+    submit()
+    expect(sendDraft).not.toHaveBeenCalled()
+    expect(field().value).toBe('Early question')
+    expect(screen.getByText('Sends as soon as Codex is ready.')).toBeTruthy()
+    expect(view.container.querySelector('.cmp-go .animal-loader')).toBeTruthy()
+    // Agents answer first, their models a moment later.
+    statuses = {data:status}
+    models = {loading:true,reload}
+    await act(async()=>{again(view,sendDraft)})
+    expect(sendDraft).not.toHaveBeenCalled()
+    models = {data:[model],reload}
+    await act(async()=>{again(view,sendDraft)})
+    expect(sendDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      model:'m',reasoning:'high',input:expect.objectContaining({text:'Early question'})}))
+    expect(toast).not.toHaveBeenCalled()
+    expect(view.container.querySelector('.cmp-go .animal-loader')).toBeNull()
+  })
+
+  it.each([
+    ['the text is changed', () => {type('Early question, still writing')}],
+    ['Send is pressed again', () => {click('Cancel sending')}],
+    ['the model menu is opened', () => {click('Agent, model and reasoning')}],
+  ])('keeps the message in the field when %s', async (_,change) => {
+    cold()
+    const sendDraft = sender()
+    const view = open(sendDraft)
+    type('Early question')
+    submit()
+    act(change)
+    expect(screen.queryByText(/Sends as soon/)).toBeNull()
+    statuses = {data:status}
+    models = {data:[model],reload}
+    await act(async()=>{again(view,sendDraft)})
+    expect(sendDraft).not.toHaveBeenCalled()
+    expect(field().value).toContain('Early question')
+  })
+
+  it('says why it did not start, keeps the message and tries again with Send', async () => {
+    cold()
+    const sendDraft = sender()
+    const view = open(sendDraft)
+    type('Early question')
+    submit()
+    statuses = {error:new Error('The agent service did not start.')}
+    await act(async()=>{again(view,sendDraft)})
+    expect(screen.getByText(/The agent service did not start\./)).toBeTruthy()
+    expect(screen.queryByRole('button',{name:'Retry'})).toBeNull()
+    expect(screen.getByRole('button',{name:'Agent, model and reasoning'}).getAttribute('aria-expanded')).toBe('false')
+    expect(field().value).toBe('Early question')
+    expect(checkAgents).not.toHaveBeenCalled()
+    checkAgents.mockImplementationOnce(()=>{statuses = {loading:true}})
+    await act(async()=>{submit()})
+    expect(checkAgents).toHaveBeenCalledOnce()
+    statuses = {data:status}
+    models = {data:[model],reload}
+    await act(async()=>{again(view,sendDraft)})
+    expect(sendDraft).toHaveBeenCalledOnce()
+  })
+
+  it('does not send to an agent that turned out to be signed out', async () => {
+    cold()
+    const sendDraft = sender()
+    const view = open(sendDraft)
+    type('Early question')
+    submit()
+    statuses = {data:status.map(row=>row.id==='codex' ? {...row,health:'unauthenticated'} : row)}
+    await act(async()=>{again(view,sendDraft)})
+    expect(sendDraft).not.toHaveBeenCalled()
+    expect(field().value).toBe('Early question')
+    expect(view.container.querySelector('.cmp-go .animal-loader')).toBeNull()
+  })
 })
 it('CH-14 blocks an unknown model, offers Retry and preserves the question and focus', async () => {
   models = {error:new Error('Catalog offline'),reload}
@@ -318,6 +422,33 @@ it('keeps an inline @mention when the same material is removed with its cross', 
   expect(sendDraft.mock.calls[0]?.[0].input.mentions.map(x=>x.id)).toEqual(['file'])
 })
 
+const selection = (id:string):AccountList => ({
+  agents:{codex:['one','two'],opencode:[],hermes:[]},active:{codex:{openai:id}},providers:[],
+  accounts:['one','two'].map(value=>({id:value,label:'Work',provider:'openai',kind:'key',state:'ok',
+    checked_at:null,base_url:null,key_last4:null,external_agent:null})),
+})
+it.each(['another account','a replacement key'])('keeps the draft when %s is selected during source review on the same model',async change=>{
+  accounts={...selection('one'),revision:'a'.repeat(32)}
+  let finish!: (reply:BbChatResponse)=>void
+  const sources = {kind:'sources' as const,sources:[{kind:'mention' as const,index:0,state:'included' as const}],requires_visual:false,can_text_only:true}
+  apiChat.mockResolvedValue(sources)
+  apiChat.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+  const sendDraft = sender()
+  draftStore(chat.id).edit({text:'See @Note',tokens:[{start:4,label:'@Note',item:refItem('material','n','Note')}],refs:[]})
+  const view=open(sendDraft)
+  await waitFor(()=>expect(apiChat).toHaveBeenCalledOnce())
+  submit()
+  accounts=change==='another account' ? {...selection('two'),revision:'a'.repeat(32)} : {...selection('one'),revision:'b'.repeat(32)}
+  view.rerender(<Composer home={false} busy={false} chat={chat} onSend={sendDraft} onStop={vi.fn()}/>)
+  await act(async()=>{finish(sources)})
+  expect(sendDraft).not.toHaveBeenCalled()
+  expect(field().value).toBe('See @Note')
+  await act(async()=>{submit()})
+  expect(sendDraft).toHaveBeenCalledOnce()
+  expect(apiChat).toHaveBeenCalledTimes(2)
+  expect(sendDraft.mock.calls[0]?.[0].accountRevision).toBe((change==='another account' ? 'a' : 'b').repeat(32))
+})
+
 it('shares an automatic check with Enter, never sending an edited draft or showing a duplicate list', async () => {
   let finish!: (reply:BbChatResponse)=>void
   apiChat.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
@@ -367,13 +498,16 @@ it.each([['Backspace',6],['Delete',0]] as const)('removes just the first of two 
   expect(sendDraft.mock.calls[0]?.[0].input.attachments).toEqual(['first'])
 })
 it('PR-01 keeps history private on request, restores local unsent data only by choice and never transfers a request ID', async () => {
-  apiChat.mockResolvedValueOnce({kind:'continuation',version:'v9',text:'Previous questions'})
+  apiChat.mockResolvedValueOnce({kind:'continuation',version:'v9',text:'Previous questions',files:[{id:'f',name:'Notes.txt'}]})
     .mockResolvedValueOnce({kind:'forked',chatId:'followup'})
   const sendDraft = sender()
   open(sendDraft)
   type('Local only')
   click('Agent, model and reasoning')
   await act(async()=>{click('OpenCode')})
+  expect(screen.getByText(/Earlier messages stay on your screen/)).toBeTruthy()
+  expect(screen.getByText(/The preview shows file names and IDs/)).toBeTruthy()
+  expect(screen.getByRole<HTMLInputElement>('checkbox',{name:'Notes.txt'}).checked).toBe(false)
   const summary = screen.getByText(/Review the exact text/).closest('summary.chat-disclosure')
   expect(summary?.querySelector('use')?.getAttribute('href')).toBe('#i-chevron-right')
   fireEvent.click(screen.getByText(/Review the exact text/))
@@ -483,6 +617,26 @@ it('does not send a message that was changed while its file was read', async () 
   await act(async()=>finish(ready))
   await screen.findByText(/PNG/)
   expect(sendDraft).not.toHaveBeenCalled()
+})
+
+it('cancels the waiting Enter when the account changes while reading a file', async () => {
+  let finish!:(result:ChatFileResult)=>void
+  addFile.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}))
+  apiChat.mockResolvedValue(oneFile)
+  accounts=selection('one')
+  const sendDraft = sender()
+  const view=open(sendDraft)
+  type('Draft')
+  await act(async()=>{void addFiles(draftStore(chat.id),[photo()])})
+  await act(async()=>{submit()})
+  expect(screen.getByText(/Sends as soon/)).toBeTruthy()
+  accounts=selection('two')
+  view.rerender(<Composer home={false} busy={false} chat={chat} onSend={sendDraft} onStop={vi.fn()}/>)
+  await act(async()=>finish(ready))
+  expect(sendDraft).not.toHaveBeenCalled()
+  expect(field().value).toBe('Draft')
+  await act(async()=>{submit()})
+  expect(sendDraft).toHaveBeenCalledOnce()
 })
 
 it('writes the reason on the file itself and sends after it is removed', async () => {

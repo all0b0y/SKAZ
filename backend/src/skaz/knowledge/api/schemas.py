@@ -31,6 +31,27 @@ class KbLibrary(BaseModel):
     library_id: str | None
     #: A full scan is rebuilding the index (app start, retry): lists and search may be a step behind.
     indexing: bool = False
+    #: What the user calls it: the folder they chose. SKAZ keeps its own ``SKAZ`` folder in it.
+    name: str | None = None
+
+
+class KbKnownLibrary(BaseModel):
+    library_id: str
+    root: str
+    #: The folder the user chose, and the folder that one is in.
+    name: str
+    place: str
+    current: bool
+    #: The library is in its folder now (its disk is connected, nobody moved or deleted it).
+    available: bool
+
+
+class KbKnownLibraries(BaseModel):
+    """Libraries opened on this computer, the open one first."""
+
+    libraries: list[KbKnownLibrary]
+    #: What SKAZ does now, in plain words. While there is any, another library is not opened.
+    working: list[str]
 
 
 class KbLibraryConnect(_Request):

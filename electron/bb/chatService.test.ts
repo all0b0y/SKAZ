@@ -26,7 +26,7 @@ function barrier() {
   return { wait, release: () => resolveBarrier?.() };
 }
 
-function setup(onRelease?: () => Promise<void>) {
+function setup(onRelease?: () => Promise<void>, beforePrompt?: (providerId: BbChatBinding['provider_id'], model?: string | null) => Promise<void>) {
   const trace: Array<string> = [];
   const receipts: Array<string> = [];
   const scenarios = { grantUnavailable: false, ackUnavailable: false, bindUnavailable: false, loseRelease: false, loseBeforeRelease: false };
@@ -105,7 +105,7 @@ function setup(onRelease?: () => Promise<void>) {
   };
   let activeSession = { client: { threads }, hostId: 'host', projectId: 'project', libraryId: 'lib', workspace: '/skaz-private' };
   const warn = vi.fn();
-  const service = createBbChatService({ bindings, outbox, warn, getSession: () => activeSession });
+  const service = createBbChatService({ bindings, outbox, warn, beforePrompt, getSession: () => activeSession });
   const switchLibrary = () => {
     activeSession = { ...activeSession, libraryId: 'other-lib', projectId: 'other-project' };
   };
@@ -115,6 +115,54 @@ function setup(onRelease?: () => Promise<void>) {
   const reconnect = () => { activeSession = { ...activeSession, client: { threads } }; };
   return { ...service, outbox, warn, reconnect, request, trace, receipts, scenarios, adoption, switchLibrary, threads, thread, bindings, setQueue, binding: () => binding };
 }
+
+it('rechecks account delivery before releasing a prepared draft and again at Send now',async()=>{
+  const check=vi.fn(async(_provider:string,_model?:string|null)=>{});
+  const {dispatch,request,threads,bindings,trace,binding}=setup(undefined,check);
+  const denied=new BbChatError('BB_ACCOUNT_UNAVAILABLE','Check the selected account.');
+  const model='openai-codex:fixture';
+  request.model=model;
+  const original=bindings.authorize;
+  bindings.authorize=async row=>{
+    await original(row);
+    check.mockRejectedValueOnce(denied);
+    bindings.authorize=original;
+  };
+  request.accountRevision='a'.repeat(32);
+  expect(await dispatch(request)).toMatchObject({kind:'error',code:denied.code});
+  expect(trace).not.toContain('release');
+  expect(check).toHaveBeenCalledWith('acp-hermes-agent',model,request.accountRevision);
+  const stored=binding();
+  if (!stored) {throw new Error('No binding');}
+  stored.model=model;
+  const sent=await dispatch(request);
+  if (sent.kind!=='sent') {throw new Error('No message');}
+  check.mockRejectedValueOnce(denied);
+  const send=vi.spyOn(threads.queuedMessages,'send');
+  expect(await dispatch({op:'queueSend',chatId:sent.chatId,queuedId:'row'})).toMatchObject({kind:'error',code:denied.code});
+  expect(check).toHaveBeenLastCalledWith('acp-hermes-agent',model);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each(['question','plan'])('checks the queued account before Send now for a %s',async(kind)=>{
+  const {dispatch,request,threads,bindings}=setup();
+  if (kind==='plan') {request.input.text=planMessage([{action:'Remove',step:2,text:'Optional task'}]);}
+  const sent=await dispatch(request);
+  if (sent.kind!=='sent') {throw new Error('No message');}
+  const blocked=new BbChatError('BB_ACCOUNT_CHANGED','Review the queued question.');
+  bindings.checkDispatch=vi.fn().mockRejectedValue(blocked);
+  bindings.recompose=async()=>kind==='plan' ? null : {input:request.input,context:{}};
+  bindings.compose=vi.fn().mockResolvedValue('new authorization');
+  const update=vi.spyOn(threads.queuedMessages,'update');
+  const send=vi.spyOn(threads.queuedMessages,'send');
+  const target={chatId:sent.chatId,queuedId:'row'};
+  expect(await dispatch({op:'queueSend',...target})).toMatchObject({kind:'error',code:blocked.code});
+  expect(bindings.compose).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  threads.queuedMessages.delete=vi.fn().mockResolvedValue({ok:true});
+  expect(await dispatch({op:'queueDelete',...target})).toMatchObject({kind:'done'});
+});
 
 describe('CH-38 idle receipt reconciliation', () => {
   const signal = new AbortController().signal;
@@ -1301,18 +1349,19 @@ it('L03 creates a single stable interruption before the first delta and keeps it
 });
 
 it('CH-11 CH-12 retries the outstanding local sync after BB succeeded, without replaying the native write', async () => {
-  const { dispatch, bindings, threads } = conversationFixture();
+  const { dispatch, bindings, threads, root } = conversationFixture();
+  root.model = 'local:previous';
   const update = vi.spyOn(threads,'update');
   const sync = vi.fn().mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
   bindings.syncChat = sync;
-  threads.defaultExecutionOptions = async () => ({ model: 'selected', reasoningLevel: 'high' });
+  threads.defaultExecutionOptions = async () => ({ model: 'local:selected', reasoningLevel: 'high' });
   expect(await dispatch({ op: 'rename', chatId: 'root', title: 'Branch of research' })).toMatchObject({ code: 'BB_SYNC_PENDING' });
-  expect(await dispatch({ op:'configure', chatId: 'root', model: 'selected', reasoning: 'high' })).toMatchObject({ code: 'BB_SYNC_PENDING' });
+  expect(await dispatch({ op:'configure', chatId: 'root', model: 'local:selected', reasoning: 'high' })).toMatchObject({ code: 'BB_SYNC_PENDING' });
   for (let i = 0; i < 2; i++) { await dispatch({ op: 'snapshot', chatId: 'root' }); }
   expect(update).toHaveBeenCalledTimes(2);
   expect(sync).toHaveBeenCalledTimes(4);
   expect(sync).toHaveBeenCalledWith('root', { title: 'Branch of research' });
-  expect(sync).toHaveBeenCalledWith('root', { configure: true, model: 'selected', effort: 'high', provider_id: 'acp-hermes-agent' });
+  expect(sync).toHaveBeenCalledWith('root', { configure: true, model: 'local:selected', effort: 'high', provider_id: 'acp-hermes-agent' });
 });
 
 it('restores a pending session without creating a thread or losing its saved settings', async () => {
@@ -1334,16 +1383,16 @@ it('restores a pending session without creating a thread or losing its saved set
 
 it.each(['running history', 'explicit choice', 'pending sync'])('CH-11 keeps a newer model selection for %s', async mode => {
   const { dispatch, thread, threads, root, bindings, request } = conversationFixture();
-  root.model = 'inherited';
+  root.model = 'local:inherited';
   root.effort = 'low';
   thread.status = mode === 'running history' ? 'idle' : 'pending';
   if (mode === 'pending sync') {
     bindings.syncChat = async () => { throw new Error('offline'); };
-    expect(await dispatch({ op: 'configure', chatId: root.chat_id, model: 'newer', reasoning: 'high' }))
+    expect(await dispatch({ op: 'configure', chatId: root.chat_id, model: 'local:newer', reasoning: 'high' }))
       .toMatchObject({ code: 'BB_SYNC_PENDING' });
   }
   const reserve = vi.spyOn(threads, 'send');
-  const explicit = mode === 'explicit choice' ? { model: 'newer', reasoning: 'high' } : undefined;
+  const explicit = mode === 'explicit choice' ? { model: 'local:newer', reasoning: 'high' } : undefined;
   expect(await dispatch({ ...request, chatId: root.chat_id, ...explicit })).toMatchObject({ delivery: 'queued' });
   expect(reserve).toHaveBeenCalledWith(expect.objectContaining({
     model: explicit?.model, reasoningLevel: explicit?.reasoning,
@@ -1515,6 +1564,27 @@ it('CH-07 stages only a reference while a turn is active and rechecks manual sen
   expect(JSON.stringify(updates.mock.calls.at(-1))).not.toContain('current profile');
   expect(threads.queuedMessages.send).toHaveBeenCalledTimes(1);
   expect(receipts).toEqual([request.requestId]);
+});
+
+it('CH-07 checks the packet after the final account wait at Send now', async () => {
+  let reviewing = false, withdrawn = false;
+  const {bindings,dispatch,request,threads,thread} = setup(undefined, async () => {
+    if (reviewing) {withdrawn = true;}
+  });
+  thread.status = 'active';
+  bindings.compose = async () => 'Source notes';
+  bindings.recompose = async () => ({ input: request.input, context: request.context });
+  bindings.releaseProfile = async () => 'Profile prepared before withdrawal';
+  bindings.checkDispatch = async (_binding, _id, body) => {
+    if (body && withdrawn) {throw new BbChatError('BB_ME_CHANGED', 'Memory changed.');}
+  };
+  threads.queuedMessages.send = vi.fn().mockResolvedValue({ delivery: 'sent' });
+  const first = await dispatch(request);
+  if (first.kind !== 'sent') {throw new Error('Missing chat');}
+  reviewing = true;
+  expect(await dispatch({op:'queueSend',chatId:first.chatId,queuedId:'row'}))
+    .toMatchObject({kind:'error',code:'BB_ME_CHANGED'});
+  expect(threads.queuedMessages.send).not.toHaveBeenCalled();
 });
 
 it('CH-07 uses the current profile at Send now and keeps the original SKAZ receipt', async () => {

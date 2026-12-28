@@ -1,0 +1,12 @@
+/* The startup screen lies over the sheet it turns into. */
+.pond-start {
+  position:absolute;
+  inset:0;
+  z-index:5;
+  overflow:hidden;
+  background-color:var(--kb-bg);
+  pointer-events:none;
+  animation:animal-appear 160ms ease-out backwards;
+}
+.pond-start[data-leaving] { opacity:0; transition:opacity 420ms ease; }
+.pond-start > [data-scene] { image-rendering:auto; }

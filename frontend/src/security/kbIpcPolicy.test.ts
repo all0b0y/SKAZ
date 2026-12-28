@@ -16,7 +16,7 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
   });
   it('allows exactly the library, folder, material and notification calls the shell makes', () => {
     const allowed: Array<[string, string]> = [
-      ['GET', '/kb/library'], ['POST', '/kb/library'], ['POST', '/kb/library/retry'],
+      ['GET', '/kb/library'], ['POST', '/kb/library'], ['POST', '/kb/library/retry'], ['GET', '/kb/library/known'],
       ['GET', '/kb/folders'], ['POST', '/kb/folders'],
       ['PATCH', '/kb/folders/fld_1'], ['DELETE', '/kb/folders/fld_1'],
       ['GET', '/kb/materials'], ['GET', '/kb/materials/mat_1'],
@@ -230,7 +230,7 @@ for (const route of contract) {
 
 /** A concrete request path for a route template: a sample value per path parameter. */
 const SAMPLE = new Map([['seg', '3'], ['engine', 'codex'], ['agent', 'hermes'], ['provider', 'soniox'],
-  ['name', 'index'], ['block_id', 'st-1'], ['version', '2'], ['page', '1'],
+  ['name', 'index'], ['block_id', 'st-1'], ['version', '2'], ['page', '1'], ['fact_id', '11'], ['night_id', '21'],
   ['collection', 'annotations'], ['figure_id', 'fig-2-3'], ['region', '0']]);
 
 it('only lets a reader request a diagram of a known figure or indexed region without a payload', () => {
@@ -256,8 +256,24 @@ it('allows only positive page numbers for paper images', () => {
 function instance(route: string) {
   const space = route.indexOf(' ');
   const path = route.slice(space + 1).replace('/kb/paper/tools/{item_id}', '/kb/paper/tools/ext-0123456789ab');
+  if (route === 'POST /kb/me/recovery/reset') {
+    return { method:'POST', path, body: {token:'2f'.repeat(16)} };
+  }
   return { method: route.slice(0, space), path: path.replaceAll(/\{([^}]+)\}/g, (_, name: string) => SAMPLE.get(name) ?? 'x1') };
 }
+
+it('only accepts the explicit Me recovery action with a single opaque confirmation', () => {
+  const path = '/kb/me/recovery/reset';
+  const token = 'ab'.repeat(16);
+  expect(validateBridgeRequest({method:'POST',path,body:{token}})).toBeNull();
+  for (const body of [undefined, {}, {token:''}, {token:42}, {token,expected_revision:0}, {token:'x'.repeat(65)}]) {
+    expect(validateBridgeRequest({method:'POST',path,body})).not.toBeNull();
+  }
+  for (const method of ['GET','PUT','PATCH','DELETE']) {
+    expect(validateBridgeRequest({method,path,body:{token}})).not.toBeNull();
+  }
+  expect(validateBridgeRequest({method:'POST',path:path+'/all',body:{token}})).not.toBeNull();
+});
 
 it('allows the renderer to list answer frames and pin one frame through their typed routes', () => {
   const routes = [
@@ -311,9 +327,11 @@ describe('Electron IPC policy — /kb rules match the real backend routes (I1)',
     }
   });
 
-  it('allows only the six account operations used by Paper, with bounded IDs and bodyless checks', () => {
+  it('allows only the account operations used by Paper, with bounded IDs and bodyless checks', () => {
     const accountRoutes = ['GET /kb/accounts', 'POST /kb/accounts', 'PATCH /kb/accounts/{id}',
-      'DELETE /kb/accounts/{id}', 'POST /kb/accounts/{id}/check', 'PUT /kb/agents/{agent}/accounts'];
+      'DELETE /kb/accounts/{id}', 'POST /kb/accounts/{id}/check', 'PUT /kb/agents/{agent}/accounts',
+      'DELETE /kb/agents/{agent}/accounts/{id}', 'PUT /kb/accounts/{id}/direct',
+      'DELETE /kb/agents/{agent}/accounts/{id}/assignment', 'DELETE /kb/accounts/{id}/direct'];
     const registered = contract.filter((route) => /^\w+ \/kb\/(?:accounts|agents\/[^/]+\/accounts)(?:\/|$)/.test(route));
     expect(new Set(registered)).toEqual(new Set(accountRoutes));
     for (const route of accountRoutes) {
@@ -325,12 +343,17 @@ describe('Electron IPC policy — /kb rules match the real backend routes (I1)',
       expect(validateBridgeRequest({ method: 'PUT', path: '/kb/agents/' + agent + '/accounts' })).toBeNull();
     }
     expect(validateBridgeRequest({ method: 'PATCH', path: '/kb/accounts/' + 'aB_-'.repeat(20) })).toBeNull();
-    for (const route of ['GET /kb/accounts', 'DELETE /kb/accounts/a', 'POST /kb/accounts/a/check']) {
+    for (const route of ['GET /kb/accounts', 'DELETE /kb/accounts/a', 'POST /kb/accounts/a/check',
+      'PUT /kb/accounts/a/direct', 'DELETE /kb/agents/hermes/accounts/a',
+      'DELETE /kb/agents/codex/accounts/a/assignment', 'DELETE /kb/accounts/a/direct']) {
       expect(validateBridgeRequest({ ...instance(route), body: {} })).not.toBeNull();
     }
     for (const route of ['GET /kb/accounts/a', 'PUT /kb/accounts', 'DELETE /kb/accounts',
+      'GET /kb/accounts/route/codex', 'GET /kb/accounts/route/opencode?provider=openai',
       'POST /kb/accounts/a', 'GET /kb/accounts/a/check', 'PATCH /kb/accounts/a/b',
       'POST /kb/accounts/a/check/extra', 'DELETE /kb/accounts/a.b', 'DELETE /kb/accounts/' + 'a'.repeat(81),
+      'DELETE /kb/agents/claude_code/accounts/a', 'POST /kb/accounts/a/direct', 'PUT /kb/accounts/a.b/direct',
+      'DELETE /kb/agents/hermes/accounts/a/assignment/extra', 'DELETE /kb/accounts/a.b/direct',
       'PUT /kb/agents/claude_code/accounts', 'POST /kb/agents/hermes/accounts']) {
       expect(validateBridgeRequest(instance(route)), route).not.toBeNull();
     }

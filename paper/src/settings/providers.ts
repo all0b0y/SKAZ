@@ -10,7 +10,7 @@ export const allAgents = ['codex', 'claude_code', 'hermes', 'opencode'] as const
 export type Agent = (typeof allAgents)[number];
 export const names = { codex: 'Codex', claude_code: 'Claude Code', hermes:'Hermes Agent', opencode:'OpenCode' };
 export const marks = { codex:'codex', claude_code:'claude-code', hermes:'hermes', opencode:'opencode' };
-export const methods = { codex:'Sign in with your ChatGPT account', claude_code:'Sign in with your Claude account',
+export const methods = { codex:'Use a ChatGPT subscription or an OpenAI API key', claude_code:'Sign in with your Claude account',
   hermes:'Uses its own providers', opencode:'Sign in to a provider through OpenCode' };
 export const unsupported = 'Claude Code is unavailable in this version of the desktop agent service.';
 
@@ -39,9 +39,10 @@ export function statusOf(statuses: Array<BbProviderStatus> | undefined, agent: A
 
 export function statusLabel(status?: BbProviderStatus) {
   if (!status) {return 'Unavailable';}
+  if (status.installedCli==='blocked') {return 'Installed program · Permission needed';}
   if (!status.enabled) {return 'Off';}
   return ({
-    ready:'Signed in', detected:'Detected', not_installed:'Not installed', not_detected:'Not detected', unauthenticated:'Not signed in',
+    ready:'Ready', detected:'Detected', not_installed:'Not installed', not_detected:'Not detected', unauthenticated:'Not signed in',
     expired:'Sign in again', unsupported_version:'Update needed', needs_restart:'Restart SKAZ', unknown:'Unavailable',
   })[status.health];
 }

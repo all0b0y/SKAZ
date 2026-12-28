@@ -16,15 +16,27 @@ declare global {
 interface Props {
   chat:BbChatSnapshot
   choice:Choice
+  destination?:string
+  accountId?:string
+  accountRevision?:string|null
   verified:boolean
   busy:boolean
   onStop?:()=>void
   close:()=>void
   lock:(busy:boolean)=>void
 }
-export function Continuation({chat, choice, verified, busy, onStop, close, lock}: Props) {
-  const [preview,result] = useState<{version:string,text:string}>()
-  const [error,fail] = useState('')
+const noFiles: Array<string> = []
+export function Continuation({chat, choice, destination, accountId, accountRevision, verified, busy, onStop, close, lock}: Props) {
+  const recipient = JSON.stringify([choice.engine, choice.model, destination, accountId, accountRevision])
+  const [picked,choose] = useState<{recipient:string; files:Array<string>}>()
+  if (picked && picked.recipient !== recipient) {choose(undefined)}
+  const sharedFiles = picked?.files ?? noFiles
+  const [current,result] = useState<{version:string;text:string;plainVersion?:string;
+    files?:Array<{id:string;name:string}>; selected:Array<string>; updated:string}>()
+  const [previewError,failPreview] = useState('')
+  const [changeError,fail] = useState('')
+  const error = previewError || changeError
+  const preview = !previewError && current?.selected === sharedFiles && current.updated === chat.updated_at ? current : undefined
   const [attempt,retry] = useState(0)
   const [working,wait] = useState(false)
   const live = useRef(true)
@@ -42,20 +54,20 @@ export function Continuation({chat, choice, verified, busy, onStop, close, lock}
     async function load() {
       await Promise.resolve()
       if (!active) {return}
-      result(undefined)
-      fail('')
-      const response = await api.bbChat?.({op:'previewContinuation',chatId:chat.id})
+      failPreview('')
+      const response = await api.bbChat?.({op:'previewContinuation',chatId:chat.id,...(sharedFiles.length && {sharedFiles})})
       if (!active) {return}
-      if (response?.kind === 'continuation') {result(response)}
-      else {fail(response?.kind === 'error' ? response.message : 'Unable to verify the current history.')}
+      if (response?.kind === 'continuation') {result({...response,selected:sharedFiles,updated:chat.updated_at})}
+      else {failPreview(response?.kind === 'error' ? response.message : 'Unable to verify the current history.')}
     }
-    void load().catch(() => {if (active) {fail('Could not load the history.')}})
+    void load().catch(() => {if (active) {failPreview('Could not load the history.')}})
     return () => {active = false}
-  }, [chat.id, chat.archived, chat.updated_at, blocked, attempt])
+  }, [chat.id, chat.archived, chat.updated_at, blocked, attempt, sharedFiles])
   const agent = engines[choice.engine]
   async function start(includeHistory:boolean) {
     if (working || !verified || !preview || chat.archived || blocked) {return}
-    const key = JSON.stringify([choice,preview.version,includeHistory])
+    const version = includeHistory ? preview.version : preview.plainVersion ?? preview.version
+    const key = JSON.stringify([choice,recipient,version,includeHistory,includeHistory && sharedFiles])
     const requestId = retained.current?.key === key ? retained.current.id : crypto.randomUUID()
     retained.current = {key,id:requestId}
     wait(true)
@@ -63,7 +75,12 @@ export function Continuation({chat, choice, verified, busy, onStop, close, lock}
     fail('')
     try {
       const response = await api.bbChat?.({op:'continueWith',chatId:chat.id,requestId,providerId:agent.id,model:choice.model,
-        reasoning:choice.effort,version:preview.version,includeHistory})
+        reasoning:choice.effort,version,includeHistory,...(includeHistory && sharedFiles.length && {sharedFiles}),
+        ...(accountRevision !== undefined && {accountRevision})})
+      if (response?.kind === 'error' && (response.code === 'BB_ACCOUNT_CHANGED' || response.code === 'BB_ACCOUNT_UNAVAILABLE')) {
+        choose(undefined)
+        invalidate('settings:accounts')
+      }
       if (response?.kind !== 'forked') {throw new Error(response?.kind === 'error' ? response.message : 'The agent did not change.')}
       await offerDrafts(chat.id,response.chatId)
       invalidate('chats')
@@ -86,18 +103,31 @@ export function Continuation({chat, choice, verified, busy, onStop, close, lock}
     close()
   }
   return <section className="pk-continue" aria-label="Change agent">
-    <strong>Continue with {agent.name}</strong>
+    <strong>Continue with {[agent.name,destination].filter(Boolean).join(' · ')}</strong>
     <p>{verified ? [choice.model,choice.effort].filter(Boolean).join(' · ') : 'Choose an available model first.'}</p>
     {blocked ? <p role="status">Wait for the answer or stop it first. Pending decisions stay here.
       {onStop && !chat.waiting_for_user && <button type="button" className="btn line sm" onClick={onStop}>Stop answer</button>}</p> :
-      <><p>The conversation stays visible. Only the history shown below will be shared with {agent.name} if you include it.
-        Up to 12 recent messages and 12,000 characters. Files, queued questions and permissions are excluded.
-        Memory settings still apply. You can restore a local draft separately.</p>
+      <><p>Earlier messages stay on your screen. With history, SKAZ adds the text below to your next message
+        (up to 12 messages and 12,000 characters). Without history, SKAZ skips that text and all file permissions.
+        Chat search can still find this conversation if enabled. Memory and library settings still apply.</p>
+      {!!current?.files?.length && <fieldset className="pk-continue__files" disabled={!preview && !error || working}>
+        <legend>Allow reading selected files with history</legend>
+        <p>The preview shows file names and IDs. {agent.name} can open selected files separately.
+          Earlier replies may still quote other files.</p>
+        {current.files.map(file => <label key={file.id}>
+          <input type="checkbox" checked={sharedFiles.includes(file.id)} onChange={event => {
+            fail('')
+            const files = event.currentTarget.checked ? [...sharedFiles,file.id] : sharedFiles.filter(id => id !== file.id)
+            choose({recipient, files})
+          }}/>{file.name}
+        </label>)}
+      </fieldset>}
       {preview ? <details>
         <summary className="chat-disclosure"><Icon name="chevron-right" size={14}/>
           <span>Review the exact text · {preview.text.length.toLocaleString()} characters</span></summary>
         <pre>{preview.text || 'No history available.'}</pre></details> : !error && <span role="status"><AnimalLoader size="inline"/> Checking history…</span>}</>}
-    {error && <p role="alert">{error} <button type="button" className="btn ghost sm" onClick={() => retry(attempt+1)}>Refresh</button></p>}
+    {error && <p role="alert">{error} <button type="button" className="btn ghost sm"
+      onClick={() => {fail('');result(undefined);choose(undefined);retry(attempt+1)}}>Refresh</button></p>}
     <div className="pk-continue__buttons">
       <button type="button" className="btn fill sm" disabled={!verified || !preview?.text || working || !!blocked}
         onClick={() => void start(true)}>Continue with history</button>

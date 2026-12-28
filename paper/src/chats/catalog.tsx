@@ -7,6 +7,7 @@ import { archiveConversation, chatTitle, copy, day, exportConversation } from '.
 import type { Entry } from './model'
 import { ChangeDialog } from './dialogs'
 import { OpenFolder } from '../shell/OpenFolder'
+import { libraryKey } from '../shared/library'
 
 const PAGE = 36
 /** Chats the panel shows before the whole history is asked for. */
@@ -141,6 +142,7 @@ function recent(rows: Array<Entry>, current?: Entry) {
 const openChat = (c: string) => go('chats', { c })
 const storageKey = 'paper.openChatIds'
 let tabs: Array<string> | undefined
+let tabsKey = storageKey
 const names = new Map<string, string>()
 let updateTabs: ((ids: Array<string>) => void) | undefined
 
@@ -154,14 +156,16 @@ export function replaceEditedTab(previous: string, next: string) {
   tabs = tabs.filter(key => key !== next).map(key => key === previous ? next : key)
   updateTabs?.(tabs)
   try {
-    if (localStorage.getItem(storageKey) !== null) {localStorage.setItem(storageKey, JSON.stringify(tabs))}
+    if (localStorage.getItem(tabsKey) !== null) {localStorage.setItem(tabsKey, JSON.stringify(tabs))}
   } catch { /* Keep this window’s tabs in memory. */ }
 }
 
 function initialTabs(restore: boolean) {
-  if (tabs) {return tabs}
+  // Each library has its own tabs: a chat of another one can't be read here.
+  const key = libraryKey(storageKey)
+  if (tabs && key === tabsKey) {return tabs}
   try {
-    const ids: unknown = restore ? JSON.parse(localStorage.getItem(storageKey) ?? '[]') : []
+    const ids: unknown = restore ? JSON.parse(localStorage.getItem(key) ?? '[]') : []
     if (Array.isArray(ids)) {return ids.filter((id): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id)).slice(-40)}
   } catch { /* Storage can be unavailable in private windows. */ }
   return []
@@ -209,11 +213,12 @@ function Tabs({ current, rows, bound }: { current?: Entry; rows: Array<Entry>; b
   }, [])
   useLayoutEffect(() => {
     tabs = opened
+    tabsKey = libraryKey(storageKey)
     updateTabs = setOpened
     for (const key of names.keys()) {if (!opened.includes(key)) {names.delete(key)}}
     try {
-      if (restore) {localStorage.setItem(storageKey, JSON.stringify(opened))}
-      else {localStorage.removeItem(storageKey)}
+      if (restore) {localStorage.setItem(tabsKey, JSON.stringify(opened))}
+      else {localStorage.removeItem(tabsKey)}
     } catch { /* Keep this window’s tabs in memory. */ }
     return () => {updateTabs = undefined}
   }, [opened, restore])

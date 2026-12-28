@@ -15,11 +15,13 @@ function open(url:string) {window.open(url,'_blank','noopener,noreferrer');}
 // One attempt per dialog. Late IPC replies cannot complete or cancel a later attempt.
 export function AccountSignIn({provider,agent,onSuccess,onClose}:Props) {
   const providerId=providerIdOf(agent);
+  const [approved,approve]=useState(false);
   const [attempt,retry]=useState(0);
   const [view,show]=useState<BbProviderSignInOutput>({status:'starting'});
   const success=useRef(onSuccess);
   useEffect(()=>{success.current=onSuccess;},[onSuccess]);
   useEffect(()=>{
+    if (!approved) {return;}
     let disposed=false;
     let sessionId:string|undefined;
     let timer:number|undefined;
@@ -67,9 +69,20 @@ export function AccountSignIn({provider,agent,onSuccess,onClose}:Props) {
     }
     void Promise.resolve().then(start).catch(fail);
     return ()=>{disposed=true;window.clearTimeout(timer);cancel();};
-  },[agent,attempt,provider,providerId]);
+  },[agent,approved,attempt,provider,providerId]);
   const title='Sign in to '+(isAccount(provider) ? labels[provider] : 'account')+' for '+agentLabels[agent];
   const failed=view.status==='expired' || view.status==='failed' || view.status==='disconnected';
+  if (!approved) {
+    const destination=provider==='chatgpt' ? 'OpenAI' : provider==='copilot' ? 'GitHub Copilot' : 'Nous';
+    return <Dialog title={title} hideTitle onClose={onClose}>
+      <b>{title}</b>
+      <p className="p54-note">When you use this connection, {agentLabels[agent]} sends your questions and relevant material text to {destination}. Signing in alone sends no materials.</p>
+      <div className="p54-actions">
+        <button type="button" className="btn fill" onClick={()=>approve(true)}>Continue to sign in</button>
+        <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+      </div>
+    </Dialog>;
+  }
   return <Dialog title={title} hideTitle onClose={onClose}>
     <b style={{fontSize:15.5}}>{title}</b>
     {view.status==='running' ? <>

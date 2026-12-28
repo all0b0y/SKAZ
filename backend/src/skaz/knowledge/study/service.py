@@ -1232,6 +1232,10 @@ class StudyService:
         key = ("check", attempt_id, item_id) if idea_id is None else ("recheck", attempt_id, item_id, idea_id)
         return key in self._judging
 
+    @property
+    def checking(self) -> bool:
+        return bool(self._tasks)
+
     def _spawn(self, work: Coroutine[Any, Any, None], name: str, key: tuple[str, ...]) -> None:
         def finished(task: asyncio.Task[None]) -> None:
             # The check stays live until its result has been stored, including the final disk write.

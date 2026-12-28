@@ -9,7 +9,7 @@ import { isPageHidden } from '../shared/visibility';
    the cursor leaves a fading trail of cells (Fancy Components «Pixel Trail»); hold the cursor still and a butterfly
    lands next to it. Settings → Appearance → Animals or «Animals» in the corner choose species, size and how many. */
 import { SPECIES, GLOW, SIZES, COUNTS } from './species.js';
-import { drawPond } from './pond.js';
+import { drawPond, shoreOf } from './pond.js';
 
 const TAU = Math.PI * 2;
 const CELL = 10, M = 128, FR = 8;   // r054: 12 → 10, the number of cells per animal stays
@@ -572,7 +572,7 @@ export function mount(hm, cfg, calm, signal) {
       const a = stage.getBoundingClientRect(), b = center.getBoundingClientRect();
       zone = { l: b.left - a.left - 30, t: b.top - a.top - 26, r: b.right - a.left + 30, b: b.bottom - a.top + 22 };
       for (const c of pool) {c.key = '';}
-      const level = Math.round(Math.max(h * 0.73, zone.b + 26) / CELL) * CELL;   // r057
+      const level = shoreOf(h, zone.b + 26, CELL);   // r057
       shore = cfg.pond && h - level >= 100 ? level : Infinity;
       water(performance.now(), true);
     };

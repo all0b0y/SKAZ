@@ -1,18 +1,24 @@
 import { useState } from 'react';
-import { Brand, Dialog, Icon } from '../core';
-import { AccountForm, PickProvider, ProviderMark, Who } from './AccountForm';
+import { Brand, Dialog, go, Icon } from '../core';
+import { AccountForm, PickProvider, ProviderMark, Subscriptions, Who } from './AccountForm';
 import { modelsFor } from './AccountModels';
 import type { Scope } from './AccountModels';
-import { AccountSignIn } from './AgentSetup';
-import { accountState, addAccount, agentLabels, agents, checkAccount, impact, removeAccount, signInAgain, toggleAccount, usedBy } from './accounts';
+import { Selection, SignInResult } from './AccountSelection';
+import { AccountSignIn, AgentSetup } from './AgentSetup';
+import {
+  accountState, activeAccount, addAccount, agentLabels, agents, checkAccount, detachSignIn, directUses, impact,
+  isDirect, mustSwitchFirst, removeAccount, routeProblem, selectAccount, selectDirect, signInAgain, signOut,
+  source, stopDirect, toggleAccount, usedBy,
+} from './accounts';
 import type { Account, AccountList, Agent, Provider } from './accounts';
 import { useJob } from './controls';
+import { statusOf } from './providers';
 import type { useModels } from './providers';
 
 type Catalog=ReturnType<typeof useModels>;
 type SignIn={provider:Provider;agent:Agent};
 type Props={
-  data:AccountList;catalog:Catalog;target?:string;open:(id?:string)=>void;models:(scope:Scope)=>void;
+  data:AccountList;catalog:Catalog;target?:string;requested?:Agent;open:(id?:string)=>void;models:(scope:Scope)=>void;
 };
 
 function checkedAt(account:Account,full=false) {
@@ -26,178 +32,246 @@ function checkedAt(account:Account,full=false) {
 }
 
 function summary(account:Account,count:number) {
-  if (account.external_agent) {return 'Added in '+agentLabels[account.external_agent];}
+  if (account.external_agent) {
+    const n=account.external_count;
+    return 'Added in '+agentLabels[account.external_agent]+(n ? ' · '+n+(n===1?' connection':' connections') : '');
+  }
+  if (account.provider==='openalex') {return 'Managed in Scientific catalogues';}
   if (account.state==='refused') {
-    return account.kind==='key'?'The key was refused. Nothing is sent to it.':
+    return account.kind==='key'?'The key was refused. Check or replace it before use.':
       account.kind==='signin'?'Sign in again.':'Could not connect to this address.';
   }
-  if (account.kind==='signin') {return 'Signed in in the browser';}
+  if (account.kind==='signin') {return account.state==='ok'?'Browser sign-in verified':'Sign-in not verified';}
   if (account.kind==='local') {return 'On this computer · '+count+(count===1?' model':' models');}
   const date=checkedAt(account);
-  const state=account.state==='ok'?'works'+(date?', checked '+date:''):'not checked';
-  return (account.key_last4?'Key ends in '+account.key_last4:'Key')+' · '+state;
+  const state=account.state==='ok'?'works'+(date?', checked '+date:''):'not verified';
+  return (account.key_last4?'Key ends in '+account.key_last4:'API key')+' · '+state;
 }
 
-function matches(catalog:Catalog,scope:Scope) {
-  return modelsFor(catalog,scope).flatMap(p=>p.models);
+function manageScience() {go('settings',{tab:'search',row:'openalex-key'});}
+
+function issues(data:AccountList,agent:Agent) {
+  const failures=Object.entries(data.route_problems?.[agent] ?? {});
+  if (!failures.length) {
+    const message=data.problems?.[agent];
+    return message ? <p key={agent} role="alert">{agentLabels[agent]} · {message}</p> : null;
+  }
+  return failures.map(([slot,message])=>{
+    const account=activeAccount(data,agent,slot);
+    const label=account?.label ?? data.providers.find(p=>p.id===slot)?.label ?? slot;
+    return <p key={agent+'/'+slot} role="alert">{agentLabels[agent]} · {label} · {message}</p>;
+  });
 }
 
-function Detail({account,data,catalog,provider,models,close,replace,check,toggle,remove,busy}:{
+function unavailable(data:AccountList,account:Account) {
+  if (isDirect(data,account) && data.direct?.[account.provider]!==account.id) {return 'Unavailable for '+directUses.get(account.provider);}
+  const pending=usedBy(data,account.id).filter(agent=>activeAccount(data,agent,account.provider)?.id===account.id &&
+    routeProblem(data,agent,account.provider));
+  return pending.length ? 'Not applied in '+new Intl.ListFormat('en').format(pending.map(agent=>agentLabels[agent])) : '';
+}
+
+function Detail({account,data,catalog,provider,models,close,replace,check,toggle,remove,busy,choose,logout,detach}:{
   account:Account;data:AccountList;catalog:Catalog;provider?:Provider;models:Props['models'];
   close:()=>void;replace:()=>void;check:()=>void;toggle:(agent:Agent)=>void;remove:()=>void;busy:boolean;
+  choose:(agent:Agent)=>void;logout:(agent:Agent)=>void;detach:(agent:Agent)=>void;
 }) {
   const users=usedBy(data,account.id);
-  const scope={account,agents:users};
-  const list=matches(catalog,scope);
+  const locked=users.filter(agent=>mustSwitchFirst(data,agent,account));
+  const scope={account,agents:users.filter(agent=>activeAccount(data,agent,account.provider)?.id===account.id &&
+    !routeProblem(data,agent,account.provider) && accountState(account,agent)==='ok')};
+  const list=modelsFor(catalog,scope).flatMap(p=>p.models);
   const external=account.external_agent;
-  const key=account.kind==='key';
   const signin=account.kind==='signin';
-  const retry=signInAgain(data,account);
-  return <Dialog title={account.label} hideTitle onClose={close}>
-    <div style={{display:'flex',alignItems:'center',gap:12}}>
-      <span style={{width:22}}><ProviderMark id={account.provider}/></span>
-      <b style={{fontSize:15.5,flex:1}}>{account.label}</b>
-      <button type="button" className="ib sm" aria-label="Close" onClick={close}><Icon name="x"/></button>
+  return <Dialog title={account.label} hideTitle onClose={()=>{if (!busy) {close();}}}>
+    <div className="p54-actions">
+      <ProviderMark id={account.provider}/>
+      <b style={{flex:1,overflowWrap:'anywhere'}}>{account.label}</b>
+      <button type="button" className="ib sm" aria-label="Close" disabled={busy} onClick={close}><Icon name="x"/></button>
     </div>
-    <dl className="b54-gl" style={{margin:'14px 0 18px'}}>
-      <dt>{key?'Key':signin?'Sign-in':'Address'}</dt>
-      <dd>{external ? 'Added in '+agentLabels[external] : key ? (account.key_last4?'ends in '+account.key_last4:'Key') :
-        signin ? 'Signed in in the browser' : account.base_url}
-        {!signin && provider && <button type="button" className="b54-more" style={{margin:'0 0 0 8px'}}
-          onClick={replace}>{external?'Add an account':'Replace'}</button>}
-      </dd>
-      {!external && <><dt>Last check</dt><dd>{checkedAt(account,true)}
-        <button type="button" className="b54-more" style={{margin:'0 0 0 8px'}} disabled={busy} onClick={check}>Check now</button>
-      </dd></>}
-      <dt>Models</dt><dd>{list.length} available, {list.filter(m=>m.visible).length} shown
-        {list.length>0 && <button type="button" className="b54-more" style={{margin:'0 0 0 8px'}}
-          onClick={()=>{close();models(scope);}}>Choose</button>}
-      </dd>
-    </dl>
-    {(retry || account.state==='refused') && <p role="alert">{retry || summary(account,list.length)}</p>}
-    <b style={{display:'block',marginBottom:8,fontSize:13}}>Used by</b>
-    {provider && !signin && !external ?
-      <Who provider={provider} selected={users} onToggle={toggle} busy={busy}/> :
-      <p>{users.map(a=>agentLabels[a]).join(', ')}</p>}
-    <div style={{marginTop:18,paddingTop:14,borderTop:'1px solid var(--kb-line)'}}>
-      <button type="button" className="btn danger sm" disabled={busy} onClick={remove}>
-        {external ? 'Remove from '+agentLabels[external] : 'Remove account'}</button>
-      <p style={{marginTop:8,color:'var(--kb-muted)',fontSize:13}}>{external ?
-        agentLabels[external]+' on this computer forgets this '+(key?'key':'sign-in')+', also outside SKAZ.' :
-        impact(data,account)}</p>
-    </div>
+    {external ? <p className="p54-note">Manage {account.external_count || 'these'} {account.external_count===1?'connection':'connections'} in {agentLabels[external]}. SKAZ cannot edit them.</p>
+      : account.provider==='openalex' ? <button type="button" className="btn line sm" onClick={manageScience}>Manage OpenAlex</button>
+      : <>
+        <dl className="b54-gl" style={{margin:'14px 0 18px'}}>
+          <dt>{account.kind==='key'?'Key':signin?'Sign-in':'Address'}</dt>
+          <dd>{account.base_url || source(account)}
+            {!signin && provider && <button type="button" className="b54-more" style={{margin:'0 0 0 8px'}}
+              disabled={busy} onClick={replace}>Replace</button>}
+          </dd>
+          <dt>Last check</dt><dd>{checkedAt(account,true)}
+            <button type="button" className="b54-more" style={{margin:'0 0 0 8px'}} disabled={busy} onClick={check}>Check now</button>
+          </dd>
+          <dt>Models</dt><dd>{list.length} available, {list.filter(m=>m.visible).length} shown
+            {list.length>0 && <button type="button" className="b54-more" style={{margin:'0 0 0 8px'}}
+              disabled={busy} onClick={()=>{close();models(scope);}}>Choose</button>}
+          </dd>
+        </dl>
+        {account.state==='refused' && <p role="alert">{summary(account,list.length)}</p>}
+        <b>{signin?'Signed in separately':'Assigned to'}</b>
+        {signin && <p className="p54-note">Stop using a sign-in to disconnect it in SKAZ. Signing out also ends the session in that agent’s SKAZ profile.</p>}
+        {provider && !signin && <Who provider={provider} selected={users} onToggle={toggle} busy={busy} locked={locked}/>}
+        {users.map(agent=><div key={agent}>
+          <Selection account={account} agent={agent} data={data} busy={busy} choose={()=>choose(agent)}/>
+          {signin && <div className="p54-actions">
+            <button type="button" className="btn line sm" disabled={busy || locked.includes(agent)}
+              onClick={()=>detach(agent)}>Stop using in {agentLabels[agent]}</button>
+            <button type="button" className="btn danger sm" disabled={busy || locked.includes(agent)}
+              onClick={()=>logout(agent)}>Sign out of {agentLabels[agent]}</button>
+          </div>}
+        </div>)}
+        {locked.length>0 && <p className="p54-note">Before disconnecting, select another account for this provider or unassign the other one in {new Intl.ListFormat('en').format(locked.map(a=>agentLabels[a]))}.</p>}
+        {!signin && <>
+          <p className="p54-note">{impact(data,account)}</p>
+          <button type="button" className="btn danger sm" disabled={busy || !!locked.length} onClick={remove}>Remove account</button>
+        </>}
+      </>}
   </Dialog>;
 }
 
-function Cell({account,agent,provider,on,busy,toggle,signin,add}:{
-  account:Account;agent:Agent;provider?:Provider;on:boolean;busy:boolean;
-  toggle:()=>void;signin:()=>void;add:()=>void;
+function Cell({account,agent,provider,data,busy,toggle,signin,choose}:{
+  account:Account;agent:Agent;provider?:Provider;data:AccountList;busy:boolean;
+  toggle:()=>void;signin:()=>void;choose:()=>void;
 }) {
   const name=agentLabels[agent];
   const label=account.label+' in '+name;
-  if (on && (account.external_agent || (account.kind==='signin' && accountState(account,agent)!=='refused'))) {
-    return <span className="p54-ck" role="img" aria-label={label} data-used=""><Icon name="check"/></span>;
-  }
-  if (!provider?.agents.includes(agent)) {return <span style={{fontSize:12.5,color:'var(--kb-muted)'}}>can’t</span>;}
-  if (account.kind==='signin') {
-    return <button type="button" className="btn ghost sm" disabled={busy} aria-label={'Sign in to '+account.label+' for '+name}
-      onClick={signin}>Sign in</button>;
-  }
-  if (account.external_agent) {
-    return <button type="button" className="btn ghost sm" disabled={busy} onClick={add}>Add key</button>;
-  }
-  return <button type="button" className="p54-ck" role="checkbox" aria-checked={on} aria-label={label}
-    disabled={busy} onClick={toggle}><Icon name="check"/></button>;
+  if (account.external_agent) {return account.external_agent===agent ? 'External' : '—';}
+  if (!provider?.agents.includes(agent)) {return '—';}
+  const on=data.agents[agent].includes(account.id);
+  const browser=account.kind==='signin';
+  const state=accountState(account,agent);
+  const selected=activeAccount(data,agent,account.provider)?.id===account.id;
+  const problem=selected && routeProblem(data,agent,account.provider);
+  return <div className="p54-cell">
+    {browser ? on && state==='ok' ?
+      <span className="p54-ck" role="img" aria-label={label} data-used=""><Icon name="check"/></span> :
+      <button type="button" className="btn ghost sm" disabled={busy} aria-label={'Sign in to '+account.label+' for '+name}
+        onClick={signin}>Sign in</button> :
+      <button type="button" className="p54-ck" role="checkbox" aria-checked={on} aria-label={label}
+        disabled={busy || mustSwitchFirst(data,agent,account)} onClick={toggle}><Icon name="check"/></button>}
+    {on && (state!=='ok' ?
+      <small>{selected?'Requested · ':''}{state==='unchecked'?'Not verified':'Refused'}</small> :
+      problem ? <small>Not applied</small> :
+      selected ? <small>Selected</small> :
+      <button type="button" className="btn line sm" disabled={busy} onClick={choose}
+        aria-label={'Use '+account.label+' for '+name}>Select</button>)}
+  </div>;
 }
 
-export function Accounts({data,catalog,target,open,models}:Props) {
+function Direct({account,data,busy,choose,stop}:{account:Account;data:AccountList;busy:boolean;choose:()=>void;stop:()=>void}) {
+  const usage=directUses.get(account.provider);
+  if (!usage || account.kind!=='key' || account.external_agent) {return '—';}
+  const selected=isDirect(data,account);
+  const available=data.direct?.[account.provider]===account.id && account.state!=='refused';
+  const status=!available ? 'Selected · unavailable' : account.state==='unchecked' ? 'Selected · not verified' : 'Selected';
+  if (account.provider==='openalex') {
+    return <div className="p54-cell"><small>{usage}</small>{selected && <small>{status}</small>}</div>;
+  }
+  return <div className="p54-cell">
+    <small>{usage}</small>
+    {selected ? <>
+      <small>{status}</small>
+      <button type="button" className="btn ghost sm" disabled={busy} onClick={stop}
+        aria-label={'Stop using '+account.label+' for '+usage}>Disconnect</button>
+    </> :
+      account.state==='ok' ? <button type="button" className="btn line sm" disabled={busy} onClick={choose}
+        aria-label={'Use '+account.label+' for '+usage}>Select</button> : <small>Unavailable</small>}
+  </div>;
+}
+
+export function Accounts({data,catalog,target,requested,open,models}:Props) {
   const {busy,run}=useJob();
   const [form,edit]=useState<{provider:Provider;account?:Account;initial?:Agent}>();
   const [login,signin]=useState<SignIn>();
-  const [success,done]=useState<SignIn>();
+  const signInStatus=login && statusOf(catalog.statuses.data,login.agent);
+  const prepare=signInStatus && (!signInStatus.enabled || signInStatus.canInstall || signInStatus.health==='needs_restart');
+  const [success,done]=useState<SignIn & {snapshot:AccountList}>();
   const [choice,choose]=useState<Provider>();
   const providers=new Map(data.providers.map(p=>[p.id,p]));
+  const available=requested ? data.providers.filter(p=>p.agents.includes(requested)) : data.providers;
   const current=data.accounts.find(a=>a.id===target);
   const provider=current && providers.get(current.provider);
   function close() {open();edit(undefined);choose(undefined);signin(undefined);done(undefined);}
-  function replace(account:Account,option:Provider,initial?:Agent) {
-    open();edit({provider:option,account:account.external_agent?undefined:account,initial});
-  }
   function pick(p:Provider) {
     open();
-    if (p.kind!=='signin') {edit({provider:p});}
+    if (p.kind!=='signin') {edit({provider:p,initial:requested});}
+    else if (requested) {signin({provider:p,agent:requested});}
     else if (p.agents.length===1 && p.agents[0]) {signin({provider:p,agent:p.agents[0]});}
     else {choose(p);}
   }
   function signedIn(entry:SignIn) {
     signin(undefined);
     run(async()=>{
-      await addAccount({provider:entry.provider.id,kind:'signin',agents:[entry.agent]});
-      done(entry);
+      const snapshot=await addAccount({provider:entry.provider.id,kind:'signin',agents:[entry.agent]});
+      done({...entry,snapshot});
     });
   }
-  const available=success?.provider.agents.filter(agent=>agent!==success.agent &&
-    !data.accounts.some(a=>a.provider===success.provider.id && data.agents[agent].includes(a.id)))??[];
-  const next=available[0];
   return <>
-    {agents.flatMap(agent=>data.problems?.[agent] ? [<p key={agent} role="alert">{agentLabels[agent]}: {data.problems[agent]}</p>] : [])}
+    <Subscriptions providers={available} choose={pick} busy={busy}/>
+    {!!data.previous_shared?.length && <p role="status" className="p54-note">
+      SKAZ now keeps separate profiles for {new Intl.ListFormat('en').format(data.previous_shared.map(agent=>agentLabels[agent]))}. Nothing was deleted. Sign in again here to reconnect.
+    </p>}
+    {agents.map(agent=>issues(data,agent))}
     {data.accounts.map(account=>{
       const option=providers.get(account.provider);
       const retry=signInAgain(data,account);
+      const warning=account.state==='ok' ? unavailable(data,account) : '';
       const bad=account.state==='refused' || !!retry;
-      const count=account.kind==='local' ? matches(catalog,{account,agents:usedBy(data,account.id)}).length : 0;
+      const count=account.kind==='local' ? modelsFor(catalog,{account,agents:usedBy(data,account.id)}).flatMap(p=>p.models).length : 0;
+      const science=account.provider==='openalex';
       return <div key={account.id} className="p54-r">
         <ProviderMark id={account.provider}/>
-        <button type="button" style={{textAlign:'left'}} onClick={()=>open(account.id)}><b>{account.label}</b>
-          <small className={bad?'bad':''}>{retry || summary(account,count)}</small></button>
+        <button type="button" style={{textAlign:'left'}} onClick={()=>science?manageScience():open(account.id)}><b>{account.label}</b>
+          <small className={bad || warning?'bad':''}>{retry || warning || summary(account,count)}</small></button>
         <div className="a">
-          {!account.external_agent && (bad && account.kind==='key' && option ?
-            <button type="button" className="btn sm" onClick={()=>replace(account,option)}>Replace key</button> :
-            <button type="button" className="btn ghost sm" disabled={busy} onClick={()=>run(()=>checkAccount(account.id))}>Check</button>)}
-          <button type="button" className="ib sm" aria-label={'More for '+account.label} onClick={()=>open(account.id)}>
-            <Icon name="ellipsis"/></button>
+          {science ? <button type="button" className="btn line sm" onClick={manageScience}>Manage OpenAlex</button> :
+            <>
+              {!account.external_agent && (bad && account.kind==='key' && option ?
+                <button type="button" className="btn sm" disabled={busy} onClick={()=>edit({account,provider:option})}>Replace key</button> :
+                <button type="button" className="btn ghost sm" disabled={busy} onClick={()=>run(()=>checkAccount(account.id))}>Check</button>)}
+              <button type="button" className="ib sm" aria-label={'More for '+account.label} onClick={()=>open(account.id)}>
+                <Icon name="ellipsis"/></button>
+            </>}
         </div>
       </div>;
     })}
     <div style={{padding:'14px 0 0',borderTop:'1px solid var(--kb-line)'}} data-row="account-add">
-      <button type="button" className="btn" onClick={()=>open('add')}><Icon name="plus"/>Add an account</button>
+      <button type="button" className="btn" disabled={busy} onClick={()=>open('add')}>Add an account</button>
     </div>
-    <h2 data-row="account-matrix">Who uses what</h2><p>A key works for every agent you tick. A sign-in is separate for each agent.</p>
+    <h2 data-row="account-matrix">Who uses what</h2>
+    <p>Tick to assign a connection. Select one per provider for new requests. API keys may incur charges. Direct SKAZ features have their own selection.</p>
     <div className="p54-m"><table><thead><tr><th>Account</th>
-      {agents.map(agent=><th key={agent}><Brand name={agent}/>{agentLabels[agent]}</th>)}
+      {agents.map(agent=><th key={agent}><Brand name={agent}/>{agentLabels[agent]}</th>)}<th>SKAZ directly</th>
     </tr></thead><tbody>{data.accounts.map(account=>{
       const option=providers.get(account.provider);
       return <tr key={account.id}>
-        <td>{account.label}<small>{account.kind==='signin'?'sign-in':account.kind}{account.state==='refused'?' refused':''}</small></td>
-        {agents.map(agent=><td key={agent}><Cell account={account} provider={option} agent={agent} busy={busy}
-          on={data.agents[agent].includes(account.id)} toggle={()=>run(()=>toggleAccount(data,agent,account.id))}
+        <td>{account.label}<small>{account.kind==='signin'?'Browser sign-in':account.kind==='key'?'API key':'Local'}{account.key_last4?' · '+account.key_last4:''}</small></td>
+        {agents.map(agent=><td key={agent}><Cell account={account} provider={option} agent={agent} data={data} busy={busy}
+          toggle={()=>run(()=>toggleAccount(data,agent,account.id))}
           signin={()=>option && signin({provider:option,agent})}
-          add={()=>option && replace(account,option,agent)}/></td>)}
+          choose={()=>run(()=>selectAccount(data,agent,account))}/></td>)}
+        <td><Direct account={account} data={data} busy={busy} choose={()=>run(()=>selectDirect(account.id))}
+          stop={()=>run(()=>stopDirect(account.id))}/></td>
       </tr>;
     })}</tbody></table></div>
-    {target==='add' && <PickProvider providers={data.providers.filter(p=>p.agents.length>0)} choose={pick} onClose={close}/>}
+    {target==='add' && <PickProvider providers={available} choose={pick} onClose={close}/>}
     {current && <Detail account={current} provider={provider} data={data} catalog={catalog} models={models} busy={busy} close={close}
-      replace={()=>provider && replace(current,provider)} check={()=>run(()=>checkAccount(current.id))}
+      replace={()=>{if (provider) {open();edit({account:current,provider});}}} check={()=>run(()=>checkAccount(current.id))}
       toggle={agent=>run(()=>toggleAccount(data,agent,current.id))}
+      choose={agent=>run(()=>selectAccount(data,agent,current))}
+      logout={agent=>run(async()=>{await signOut(agent,current.id);close();})}
+      detach={agent=>run(async()=>{await detachSignIn(agent,current.id);close();})}
       remove={()=>run(async()=>{await removeAccount(current.id);close();})}/>}
-    {form && <AccountForm {...form} onClose={close}/>}
+    {form && <AccountForm {...form} data={data} onClose={close}/>}
     {choice && <Dialog title={'Sign in to '+choice.label} onClose={close}>
+      <p className="p54-note">Choose one agent for this subscription. Other agents keep their own sign-ins.</p>
       {choice.agents.map(agent=><button type="button" key={agent} className="mi" onClick={()=>{
         choose(undefined);signin({provider:choice,agent});
       }}><Brand name={agent}/><span className="t">Sign in for {agentLabels[agent]}</span></button>)}
     </Dialog>}
-    {login && <AccountSignIn provider={login.provider.id} agent={login.agent} onClose={close} onSuccess={()=>signedIn(login)}/>}
-    {success && <Dialog title={'Signed in to '+success.provider.label} hideTitle onClose={close}>
-      <b style={{fontSize:15.5}}>Signed in to {success.provider.label}</b>
-      <p style={{margin:'6px 0 14px',color:'var(--kb-muted-strong)',fontSize:14}}>
-        {agentLabels[success.agent]} uses it now. {available.length>0 &&
-          new Intl.ListFormat('en').format(available.map(agent=>agentLabels[agent]))+' can have a '+success.provider.label+' sign-in too, each asks once.'}
-      </p>
-      <div style={{display:'flex',gap:8}}>
-        <button type="button" className="btn fill" onClick={close}>Done</button>
-        {next && <button type="button" className="btn" onClick={()=>{done(undefined);signin({provider:success.provider,agent:next});}}>
-          Sign in for {agentLabels[next]}</button>}
-      </div>
-    </Dialog>}
+    {login && (prepare ? <Dialog title={'Set up '+agentLabels[login.agent]} onClose={close} hideTitle>
+      <AgentSetup engine={login.agent}/>
+      <button type="button" className="btn ghost sm" onClick={close}>Close</button>
+    </Dialog> : <AccountSignIn provider={login.provider.id} agent={login.agent} onClose={close} onSuccess={()=>signedIn(login)}/>)}
+    {success && <SignInResult snapshot={success.snapshot} provider={success.provider.id} label={success.provider.label}
+      agent={success.agent} close={close}/>}
   </>;
 }

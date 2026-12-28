@@ -1,13 +1,22 @@
 # ruff: noqa: B007, B905, C416, C420, E402, E501, F811, F841, RUF059, RUF100, UP012
 """Targeted API checks for size, titles, stale context and repeated local work."""
 from time import perf_counter
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from httpx import AsyncClient
 
+from skaz.knowledge.agents.engine import ToolSpec
 from skaz.knowledge.chats.answer_language import KEY as ANSWER_LANGUAGE
 from skaz.knowledge.markdown.page import Block, PageDocument, PageMeta
 from skaz.knowledge.markdown.source import FragmentInput
 from skaz.knowledge.mcp import bb_research
+from skaz.knowledge.permissions.source_scope import SourceScope
+from skaz.knowledge.research.collect import Evidence, collect
+from skaz.knowledge.research.intent import ResearchPlan
+from skaz.knowledge.service import KnowledgeService
 from tests.knowledge.chat_support import seed_library
 from tests.knowledge.test_bb_chat_mcp import CONTROL, MAIN, _binding, _control, _mcp, _tuple, client  # noqa: F401
 from tests.knowledge.test_chat_memory import _remember
@@ -16,13 +25,13 @@ from tests.knowledge.test_explore_agents import env, main_agent, specialist, top
 from .test_context_context import activate, complete, packed, packet, profile, tools
 
 
-def reads_all_text(query):
+def reads_all_text(query: str) -> bool:
     """Any query that takes the words of the fragments, whatever its columns are."""
     head, found, _ = " ".join(query.lower().split()).partition(" from fragments")
     return bool(found) and head.startswith(("select", "with")) and "text" in head
 
 
-async def test_open_context_stays_under_the_measured_remaining_window(client, kb_app):
+async def test_open_context_stays_under_the_measured_remaining_window(client: AsyncClient, kb_app: FastAPI) -> None:
     kb = kb_app.state.runtime.kb
     lib = seed_library(kb)
     fields = _tuple()
@@ -48,7 +57,9 @@ async def test_open_context_stays_under_the_measured_remaining_window(client, kb
     assert open_only.status_code == 409 or chars <= free
 
 
-async def test_changed_open_page_is_rechecked_when_releasing_held_context(client, kb_app):
+async def test_changed_open_page_is_rechecked_when_releasing_held_context(
+    client: AsyncClient, kb_app: FastAPI,
+) -> None:
     kb = kb_app.state.runtime.kb
     lib = seed_library(kb)
     fields = _tuple()
@@ -65,14 +76,15 @@ async def test_changed_open_page_is_rechecked_when_releasing_held_context(client
     assert "Updated test title" in status.json()["text"], "выпущенное сообщение осталось со старой страницей"
 
 
-async def test_me_and_memory_do_not_send_the_same_fact_twice(client, kb_app):
+async def test_me_and_memory_do_not_send_the_same_fact_twice(client: AsyncClient, kb_app: FastAPI) -> None:
     kb = kb_app.state.runtime.kb
     old = _tuple("old-chat", "old-thread")
     await _binding(client, old, {"kind": "all"})
     grant = await activate(client, old)
     fact = "My telescope is called Arcturus."
-    await packet(client, old, "old", fact)
-    await complete(client, old, grant, "old", await profile(client, old, "old"), "Understood.")
+    prepared = await packet(client, old, "old", fact)
+    await complete(client, old, grant, "old", await profile(client, old, "old"), "Understood.",
+                   question=fact, prepared=prepared)
     await _remember(kb, old["chat_id"], fact, about="Naming the telescope")
     me = (await client.get("/kb/me", headers=MAIN)).json()
     entry = await client.post("/kb/me/entries", headers=MAIN, json={
@@ -87,7 +99,9 @@ async def test_me_and_memory_do_not_send_the_same_fact_twice(client, kb_app):
     assert fact not in note["text"]
 
 
-async def test_revision_checks_do_not_reread_all_fragment_text_at_each_stage(client, kb_app):
+async def test_revision_checks_do_not_reread_all_fragment_text_at_each_stage(
+    client: AsyncClient, kb_app: FastAPI,
+) -> None:
     kb = kb_app.state.runtime.kb
     fields = _tuple()
     await _binding(client, fields, {"kind": "all"})
@@ -96,18 +110,20 @@ async def test_revision_checks_do_not_reread_all_fragment_text_at_each_stage(cli
     fragments = [f"Section {i:03d}. " + "An indexed bilingual row. Строка локального опыта. " * 10 for i in range(160)]
     item = kb.create_material(folder.id, "Audit document", "text",
                               [FragmentInput(text) for text in fragments]).manifest.id
-    queries = []
+    queries: list[str] = []
     with kb.db.read() as conn:
         conn.set_trace_callback(queries.append)
     try:
         start = perf_counter()
-        body = {"text": "Summarize the attachment", "attachments": [item]}
+        question = "Summarize the attachment"
+        body = {"text": question, "attachments": [item]}
         preview = await _control(client, "preview", {"chat_id": fields["chat_id"], "input": body})
         assert preview.is_success, preview.json()
-        sent = await packet(client, fields, "document", **{"question": body["text"], "attachments": [item],
-                            "sources_revision": preview.json()["revision"]})
+        sent = await packet(client, fields, "document", question, attachments=[item],
+                            sources_revision=preview.json()["revision"])
         assert "Section 000" in sent["text"]
-        await complete(client, fields, grant, "document", await profile(client, fields, "document"), "Done.")
+        await complete(client, fields, grant, "document", await profile(client, fields, "document"), "Done.",
+                       question=question, prepared=sent)
         ms = (perf_counter() - start) * 1000
     finally:
         with kb.db.read() as conn:
@@ -116,16 +132,18 @@ async def test_revision_checks_do_not_reread_all_fragment_text_at_each_stage(cli
     assert reads <= 2
 
 
-async def test_mcp_list_uses_stable_schema_descriptions(client, kb_app, monkeypatch):
+async def test_mcp_list_uses_stable_schema_descriptions(
+    client: AsyncClient, kb_app: FastAPI, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from skaz.knowledge.agents.tools import SkazTool
 
     fields = _tuple()
     await _binding(client, fields, {"kind": "all"})
     grant = await activate(client, fields)
     original = SkazTool.spec
-    results = []
+    results: list[str] = []
 
-    def count_schema(tool):
+    def count_schema(tool: SkazTool) -> ToolSpec:
         results.append(tool.name)
         return original(tool)
 
@@ -136,7 +154,7 @@ async def test_mcp_list_uses_stable_schema_descriptions(client, kb_app, monkeypa
     assert len(results) <= len(rounds[0])
 
 
-async def test_bb_character_context_counts_answer_block_catalog(client, kb_app):
+async def test_bb_character_context_counts_answer_block_catalog(client: AsyncClient, kb_app: FastAPI) -> None:
     fields = _tuple()
     await _binding(client, fields, {"kind": "all"})
     grant = await activate(client, fields)
@@ -161,7 +179,9 @@ async def test_bb_character_context_counts_answer_block_catalog(client, kb_app):
     "Посмотри только первый абзац. Полностью ли он отражает заголовок?",
     "Look only at the first paragraph. Does it state the entire goal?",
 ])
-async def test_references_to_fullness_do_not_require_the_entire_attachment(client, kb_app, question):
+async def test_references_to_fullness_do_not_require_the_entire_attachment(
+    client: AsyncClient, kb_app: FastAPI, question: str,
+) -> None:
     kb = kb_app.state.runtime.kb
     folder = kb.create_folder("Synthetic long materials")
     item = kb.create_material(folder.id, "Statement of goals", "text", [
@@ -178,7 +198,7 @@ async def test_references_to_fullness_do_not_require_the_entire_attachment(clien
     assert sent.is_success, sent.json()
 
 
-async def test_explore_hidden_tool_hints_match_tools(env, topic):
+async def test_explore_hidden_tool_hints_match_tools(env: SimpleNamespace, topic: dict[str, Any]) -> None:
     with env.runtime.kb.db.write() as conn:
         conn.execute("INSERT INTO external_tools(id,kind,url,details) VALUES(?,?,?,?)", (
             "example-app", "mcp", "https://example.invalid/device", packed({"tools": [{"name": "lookup_test_fixture"}]})))
@@ -194,7 +214,7 @@ async def test_explore_hidden_tool_hints_match_tools(env, topic):
     assert seen == [(False, False), (False, False)]
 
 
-async def test_explore_reply_rule_respects_explicit_answer_language(env, topic):
+async def test_explore_reply_rule_respects_explicit_answer_language(env: SimpleNamespace, topic: dict[str, Any]) -> None:
     env.runtime.kb.settings.set(ANSWER_LANGUAGE, "en")
     replies = []
     for talk in (await main_agent(env), await specialist(env, topic["id"])):
@@ -205,7 +225,9 @@ async def test_explore_reply_rule_respects_explicit_answer_language(env, topic):
     assert all("in its language" not in reply for reply in replies)
 
 
-async def test_same_automatic_research_excerpt_is_reused_across_identical_questions(client, kb_app, monkeypatch):
+async def test_same_automatic_research_excerpt_is_reused_across_identical_questions(
+    client: AsyncClient, kb_app: FastAPI, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     kb = kb_app.state.runtime.kb
     folder = kb.create_folder("Test materials")
     marker = "Thermal equilibrium was achieved at twenty degrees during the controlled test."
@@ -213,12 +235,12 @@ async def test_same_automatic_research_excerpt_is_reused_across_identical_questi
     fields = _tuple()
     await _binding(client, fields, {"kind": "all"})
     grant = await activate(client, fields)
-    times = []
-    original = bb_research.collect
+    times: list[float] = []
 
-    def measure(*args, **kwargs):
+    def measure(kb: KnowledgeService, task: ResearchPlan, scope: SourceScope | None, *,
+                selected: tuple[str, ...] = ()) -> Evidence:
         start = perf_counter()
-        found = original(*args, **kwargs)
+        found = collect(kb, task, scope, selected=selected)
         times.append(round((perf_counter() - start) * 1000, 2))
         return found
 
@@ -226,7 +248,8 @@ async def test_same_automatic_research_excerpt_is_reused_across_identical_questi
     question = "What does my library say about thermal equilibrium?"
     first = await packet(client, fields, "old-search", question)
     assert marker in first["text"]
-    await complete(client, fields, grant, "old-search", await profile(client, fields, "old-search"), "The first result.")
+    await complete(client, fields, grant, "old-search", await profile(client, fields, "old-search"), "The first result.",
+                   question=question, prepared=first)
     second = await packet(client, fields, "next-search", question)
     assert marker not in second["text"], "тот же отрывок отправлен второй раз"
     assert second.get("evidence") == first.get("evidence"), "окно потеряло источники повторного вопроса"

@@ -34,6 +34,21 @@ describe('the private BB backend channel', () => {
     expect(getHandle).toHaveBeenCalledOnce();
   });
 
+  it('limits account preflight to a single agent and optional provider on the private GET channel',async()=>{
+    const getHandle=vi.fn();
+    const client=createBbBackend({getHandle});
+    const route='/kb/accounts/route/';
+    for (const segment of ['other','codex/','codex?provider=','hermes?provider=x&extra=x',
+      'opencode?provider=x/y','codex?provider=x\n','hermes?provider='+ 'a'.repeat(81)]) {
+      await expect(client.request('GET',route+segment)).rejects.toThrow('Invalid SKAZ internal request');
+    }
+    await expect(client.request('POST',route+'opencode',{})).rejects.toThrow('Invalid SKAZ internal request');
+    expect(getHandle).not.toHaveBeenCalled();
+    for (const segment of ['codex?provider=openai','hermes','opencode?provider=opencode-zen']) {
+      await expect(client.request('GET',route+segment)).rejects.toThrow('SKAZ backend is unavailable');
+    }
+  });
+
   it('only admits tool grants by POST for exactly one chat ID', async () => {
     const getHandle = vi.fn();
     const client = createBbBackend({getHandle});

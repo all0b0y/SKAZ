@@ -25,7 +25,7 @@ conversation, and fails with ``session_lost`` when the session can't be continue
 """
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
@@ -163,6 +163,19 @@ class AgentTurn:
     session: SessionPlan | None = None
     #: V4: server-authorized visual payloads bound to this turn's engine and model.
     visuals: tuple[AuthorizedVisualPayload, ...] = ()
+    #: Set after the update queue. Recheck once the adapter is ready to send the actual prompt.
+    account_current: Callable[[], Awaitable[bool]] | None = field(default=None, compare=False, repr=False)
+
+    async def account_failure(self) -> Failed | None:
+        if self.account_current is None:
+            return None
+        try:
+            if await self.account_current():
+                return None
+            message = "The account changed while the agent was starting. Please try again."
+        except Exception:
+            message = "Could not verify the account. Check it in Settings → Agents and accounts."
+        return Failed(self.run_id, "auth", message, unsent=True, permanent=True)
 
 
 @dataclass(frozen=True)

@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
+
+import httpx
+from fastapi import FastAPI
 
 from tests.knowledge.test_bb_chat_mcp import (  # noqa: F401
     CONTROL,
@@ -18,13 +22,15 @@ from tests.knowledge.test_bb_chat_mcp import (  # noqa: F401
 from tests.knowledge.test_bb_product_controls import _activate
 
 
-def result(response):
+def result(response: httpx.Response) -> dict[str, Any]:
     body = response.json()["result"]
     text = body["content"][0]["text"]
-    return {"error": text} if body.get("isError") else json.loads(text)
+    data = {"error": text} if body.get("isError") else json.loads(text)
+    assert isinstance(data, dict)
+    return data
 
 
-async def say(http, fields, label: str, request: str, text: str) -> None:
+async def say(http: httpx.AsyncClient, fields: dict[str, str], label: str, request: str, text: str) -> None:
     prepared = await _control(http, "compose", {**fields, "request_id": request, "input": {"text": text}})
     assert prepared.status_code == 200, prepared.text
     activation = await _control(http, "activate", {**fields, "request_id": "request-" + label,
@@ -32,7 +38,8 @@ async def say(http, fields, label: str, request: str, text: str) -> None:
     assert activation.status_code == 200, activation.text
 
 
-async def save(http, fields, token, product, words: str, scope="all_chats"):
+async def save(http: httpx.AsyncClient, fields: dict[str, str], token: str, product: str,
+               words: str, scope: str = "all_chats") -> tuple[bool, dict[str, Any], str | None]:
     """(карточка была?, ответ агенту, id записи)"""
     before = {r["id"] for r in (await http.get(product, headers=MAIN)).json()["interactions"]}
     task = asyncio.create_task(_mcp(http, token, fields["thread_id"], "tools/call", {
@@ -51,7 +58,7 @@ async def save(http, fields, token, product, words: str, scope="all_chats"):
     return False, result(await task), None
 
 
-async def test_m1_a_duplicate_is_refused_before_asking(client):  # noqa: F811
+async def test_m1_a_duplicate_is_refused_before_asking(client: httpx.AsyncClient) -> None:
     fields, token, product = await _activate(client, "dup")
     await say(client, fields, "dup", "dup-one", "Always use short answers.")
     asked, out, _ = await save(client, fields, token, product, "Always use short answers.")
@@ -61,7 +68,7 @@ async def test_m1_a_duplicate_is_refused_before_asking(client):  # noqa: F811
     assert not asked, f"человека спросили «Save in Me?», он нажал Allow, а агенту пришло {out} без причины"
 
 
-async def test_m3_forgotten_entry_is_not_shown_as_pending(client, kb_app):  # noqa: F811
+async def test_m3_forgotten_entry_is_not_shown_as_pending(client: httpx.AsyncClient, kb_app: FastAPI) -> None:
     graph = kb_app.state.runtime.kb_me_graph
     fields, token, product = await _activate(client, "forget")
     await say(client, fields, "forget", "forget-one", "Always use short answers.")
@@ -74,7 +81,9 @@ async def test_m3_forgotten_entry_is_not_shown_as_pending(client, kb_app):  # no
     assert row["effect"] != "pending", f"запись стёрта в Me, а чат показывает status={row['status']} effect={row['effect']}"
 
 
-async def _bound(client, kb_app, label="save"):
+async def _bound(client: httpx.AsyncClient, kb_app: FastAPI, label: str = "save") -> tuple[
+    Any, dict[str, str], tuple[Any, Any], tuple[str, str]
+]:
     runtime = kb_app.state.runtime
     a = runtime.kb.create_folder("Folder A " + label)
     b = runtime.kb.create_folder("Folder B " + label)
@@ -85,13 +94,13 @@ async def _bound(client, kb_app, label="save"):
     return runtime, fields, (a, b), (one, two)
 
 
-def body(fields, question: str, answer_id: str, answer: str, **more):
+def body(fields: dict[str, str], question: str, answer_id: str, answer: str, **more: str) -> dict[str, Any]:
     return {**fields, "message_id": answer_id, **more, "messages": [
         {"message_id": "user:" + answer_id, "role": "user", "text": question},
         {"message_id": answer_id, "role": "assistant", "reply_to": "user:" + answer_id, "text": answer}]}
 
 
-async def test_s1_appending_to_a_page_updates_its_folders(client, kb_app):  # noqa: F811
+async def test_s1_appending_to_a_page_updates_its_folders(client: httpx.AsyncClient, kb_app: FastAPI) -> None:
     runtime, fields, (a, b), (one, two) = await _bound(client, kb_app)
     first = await _control(client, "save-answer", body(
         fields, "What is entropy?", "answer:1",
@@ -107,3 +116,14 @@ async def test_s1_appending_to_a_page_updates_its_folders(client, kb_app):  # no
     from skaz.knowledge.markdown.page import parse_page
     meta = parse_page(path.read_text("utf-8")).meta
     assert b.id in meta.folders, f"источники {meta.sources}, папки {meta.folders} (нет папки второго источника)"
+
+
+async def test_qualifier_after_selected_words_blocks_the_proposal(
+    client: httpx.AsyncClient, kb_app: FastAPI,
+) -> None:
+    fields, token, product = await _activate(client, "duration")
+    await say(client, fields, "duration", "duration-once", "Write in English, but only for this reply.")
+    asked, out, _ = await save(client, fields, token, product, "Write in English")
+    assert not asked and "error" in out
+    assert not (await client.get(product, headers=MAIN)).json()["interactions"]
+    assert not kb_app.state.runtime.kb_me_graph.open().entries

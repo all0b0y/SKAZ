@@ -64,6 +64,9 @@ function reeds(ctx, { cell, cols, top, t, size }) {
   }
 }
 
+/** Where the water begins. The home sheet and the startup screen share it, so that one can turn into the other. */
+export const shoreOf = (h, clear, cell) => Math.round(Math.max(h * 0.73, clear) / cell) * cell;
+
 export function drawPond(ctx, { w, h, shore, cell: size, t, night, tint, veil }) {
   const cell = (i, j, alpha) => { ctx.globalAlpha = alpha; ctx.fillRect(i * size + 1, j * size + 1, size - 2, size - 2); };
   const view = { cell, size, t, veil, cols: Math.ceil(w / size), rows: Math.ceil((h - shore) / size), top: shore / size };

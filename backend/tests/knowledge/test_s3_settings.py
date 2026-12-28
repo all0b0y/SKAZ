@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -20,6 +22,7 @@ from skaz.config import AppConfig
 from skaz.knowledge.agents.engine import EngineStatus
 from skaz.knowledge.agents.fake import FakeEngine
 from skaz.knowledge.agents.hub import build_agents_hub
+from skaz.knowledge.science.openalex import KNOWN_WORK
 from skaz.local_models import DownloadProgress
 from skaz.secrets import MemorySecretStore
 from tests.conftest import TOKEN, FakeHttp
@@ -141,9 +144,10 @@ async def test_keys_are_stored_in_the_secret_store_checked_and_never_returned(
             for provider in ("openrouter", "soniox", "openai")
         ]
     }
+    cloud.json_route("GET", "openrouter.ai/api/v1/key", {"data": {}})
     saved = await api.put("/kb/settings/keys/openrouter", json={"key": f"  {SECRET}  "})
     assert saved.status_code == 200, saved.text
-    assert saved.json() == {"id": "openrouter", "configured": True, "checked_at": None, "valid": None}
+    assert saved.json()["valid"] is True and saved.json()["checked_at"] and saved.json()["configured"]
     assert secrets.get("openrouter") == SECRET
     assert SECRET not in (await api.get("/kb/settings/keys")).text
     assert (await api.get("/settings")).json()["provider_has_api_key"]["openrouter"] is True
@@ -165,9 +169,9 @@ async def test_keys_are_stored_in_the_secret_store_checked_and_never_returned(
         and problem({s["id"]: s for s in fixed.json()["sections"]}, "accounts", "key-openrouter") is None
     )
 
-    # A new key is never shown as checked; the provider being down is not "invalid".
+    # A replacement must pass first. Subsequent downtime is not a rejection.
     await api.put("/kb/settings/keys/openrouter", json={"key": "sk-or-another-fixture"})
-    assert (await api.get("/kb/settings/keys")).json()["providers"][0]["valid"] is None
+    assert (await api.get("/kb/settings/keys")).json()["providers"][0]["valid"] is True
     cloud.json_route("GET", "openrouter.ai/api/v1/key", {}, status=503)
     down = await api.post("/kb/settings/keys/openrouter/check")
     assert (
@@ -180,6 +184,142 @@ async def test_keys_are_stored_in_the_secret_store_checked_and_never_returned(
     missing = await api.post("/kb/settings/keys/openrouter/check")
     assert missing.status_code == 409
     assert (await api.put("/kb/settings/keys/anthropic", json={"key": "x"})).status_code == 422
+
+
+async def test_quick_form_tracks_the_chosen_direct_id_and_rejects_bad_replacements(
+    api: httpx.AsyncClient, cloud: FakeHttp, secrets: MemorySecretStore,
+) -> None:
+    endpoint = "openrouter.ai/api/v1/key"
+    cloud.json_route("GET", endpoint, {"data": {}})
+    base = "/kb/settings/keys/openrouter"
+    assert (await api.put(base, json={"key": SECRET})).status_code == 200
+    created = await api.post("/kb/accounts", json={
+        "kind": "key", "provider": "openrouter", "agents": [], "key": "second-test-key",
+    })
+    first, second = created.json()["accounts"]
+    other = "/kb/accounts/" + second["id"]
+    assert (await api.put(other + "/direct")).status_code == 200
+    assert secrets.get("openrouter") == "second-test-key"
+    cloud.json_route("GET", endpoint, {}, status=401)
+    rejected = await api.put(base, json={"key": "bad-test-key"})
+    assert rejected.status_code == 422
+    assert secrets.get("openrouter") == "second-test-key"
+    assert secrets.get("account:" + first["id"]) == SECRET
+    assert (await api.get("/kb/settings/keys")).json()["providers"][0]["valid"] is True
+    assert (await api.post(base + "/check")).json()["valid"] is False
+    assert secrets.get("openrouter") is None
+    assert (await api.delete(other)).status_code == 200
+    assert (await api.get("/kb/settings/keys")).json()["providers"][0] == {
+        "id": "openrouter", "configured": False, "checked_at": None, "valid": None,
+    }
+    assert secrets.get("openrouter") is None
+
+
+async def test_unavailable_key_cannot_be_reported_as_a_refusal(
+    api: httpx.AsyncClient, cloud: FakeHttp, secrets: MemorySecretStore,
+) -> None:
+    cloud.json_route("GET", "openrouter.ai/api/v1/key", {"data": {}})
+    path = "/kb/settings/keys/openrouter"
+    assert (await api.put(path, json={"key": SECRET})).status_code == 200
+    [account] = (await api.get("/kb/accounts")).json()["accounts"]
+    name = "account:" + account["id"]
+    secrets.delete(name)
+    assert (await api.post(path + "/check")).status_code == 502
+    status = (await api.get("/kb/settings/keys")).json()["providers"][0]
+    assert status["configured"] is False and status["valid"] is None
+    assert (await api.get("/kb/accounts")).json()["accounts"] == [account]
+    assert problem(await health(api), "accounts", "key-openrouter-unreadable")
+    secrets.set(name, SECRET)
+    assert (await api.get("/kb/settings/keys")).json()["providers"][0]["valid"] is True
+
+
+async def test_openalex_check_is_bound_to_the_saved_key_and_cleared_on_delete(
+    app: Any, api: httpx.AsyncClient, cloud: FakeHttp, secrets: MemorySecretStore,
+) -> None:
+    runtime = app.state.runtime
+    runtime.kb.connect(None)
+    path = "/kb/settings/science"
+    assert (await api.put(path, json={"enabled": True, "consent": "topics_dois_ids"})).status_code == 200
+    known = "api.openalex.org/works/" + KNOWN_WORK
+    cloud.json_route("GET", known, {}, status=503)
+    key_path = path + "/openalex-key"
+    pending = await api.put(key_path, json={"key": SECRET})
+    assert pending.status_code == 200 and pending.json()["openalex_key_works"] is None
+    [row] = (await api.get("/kb/accounts")).json()["accounts"]
+    assert row["state"] == "unchecked" and row["checked_at"] is None
+    cloud.json_route("GET", known, {"id": KNOWN_WORK})
+    assert (await api.put(key_path, json={"key": SECRET})).json()["openalex_key_works"] is True
+    for code, expected in ((503, 502), (401, 422), (403, 422)):
+        cloud.json_route("GET", known, {}, status=code)
+        assert (await api.put(key_path, json={"key": "bad-candidate"})).status_code == expected
+        assert secrets.get("openalex") == SECRET
+        assert (await api.get(path)).json()["openalex_key_works"] is True
+    cloud.json_route("GET", "api.openalex.org/works?", {}, status=401)
+    for sent in (True, False):
+        response = await api.post("/kb/science/search", json={"payload": {"topics": ["models"]}})
+        assert response.status_code == 502
+        assert ("authorization" in cloud.requests[-1].headers) is sent
+    view = (await api.get("/kb/accounts")).json()
+    assert view["accounts"][0]["state"] == "refused" and "openalex" not in view["direct"]
+    assert (await api.get(path)).json()["openalex_key_works"] is False
+    assert (await api.delete("/kb/accounts/" + row["id"])).status_code == 200
+    cleared = (await api.get(path)).json()
+    assert not cleared["openalex_key_configured"] and cleared["openalex_key_works"] is None
+
+
+async def test_openalex_late_refusal_does_not_invalidate_a_new_key(
+    app: Any, api: httpx.AsyncClient, secrets: MemorySecretStore, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = app.state.runtime
+    runtime.kb.connect(None)
+    path = "/kb/settings/science"
+    await api.put(path, json={"enabled": True, "consent": "topics_dois_ids"})
+    key_path = path + "/openalex-key"
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/works/" + KNOWN_WORK:
+            return httpx.Response(200, json={"id": KNOWN_WORK})
+        assert request.headers["authorization"] == f"Bearer {SECRET}"
+        assert (await api.put(key_path, json={"key": "new-verified-key"})).status_code == 200
+        return httpx.Response(401)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as network:
+        monkeypatch.setattr(runtime.kb_science.transport, "http", network)
+        assert (await api.put(key_path, json={"key": SECRET})).status_code == 200
+        failed = await api.post("/kb/science/search", json={"payload": {"topics": ["models"]}})
+        assert failed.status_code == 502
+        assert (await api.get(path)).json()["openalex_key_works"] is True
+        assert secrets.get("openalex") == "new-verified-key"
+
+
+async def test_direct_speech_switch_and_deletion_stop_only_the_affected_stream(
+    app: Any, api: httpx.AsyncClient, cloud: FakeHttp, secrets: MemorySecretStore,
+) -> None:
+    runtime = app.state.runtime
+    cloud.json_route("GET", "api.soniox.com/v1/files", {})
+    for key in ("worker-one", "worker-two"):
+        created = await api.post("/kb/accounts", json={"kind": "key", "provider": "soniox", "key": key})
+        assert created.status_code == 200
+    first, second = (await api.get("/kb/accounts")).json()["accounts"]
+    assert secrets.get("soniox") == "worker-one"
+    speech, other = AsyncMock(), AsyncMock()
+    runtime.native_streams.update({
+        "one": SimpleNamespace(api_key_provider="soniox", disable_provider=speech),
+        "two": SimpleNamespace(api_key_provider="openai", disable_provider=other),
+    })
+    try:
+        assert (await api.put("/kb/accounts/" + second["id"] + "/direct")).status_code == 200
+        speech.assert_awaited_once()
+        assert secrets.get("soniox") == "worker-two"
+        speech.reset_mock()
+        assert (await api.delete("/kb/accounts/" + first["id"])).status_code == 200
+        speech.assert_not_awaited()
+        assert (await api.delete("/kb/accounts/" + second["id"])).status_code == 200
+        speech.assert_awaited_once()
+        assert secrets.get("soniox") is None
+        other.assert_not_awaited()
+    finally:
+        runtime.native_streams.clear()
 
 
 async def test_speech_settings_read_and_write_the_existing_settings(
@@ -279,9 +419,10 @@ async def test_speech_problems_offer_explicit_fixes_only(
 
 
 async def test_sending_audio_to_soniox_is_allowed_and_revoked_only_by_the_user(
-    api: httpx.AsyncClient,
+    api: httpx.AsyncClient, cloud: FakeHttp,
 ) -> None:
     """Review B2 #6: the consent lives in the existing settings (``cloud_consent``), never implied."""
+    cloud.json_route("GET", "api.soniox.com/v1/files", {"files": []})
     assert (await api.put("/kb/settings/keys/soniox", json={"key": "soniox-test-key"})).status_code == 200
     consent = problem(await health(api), "speech", "speech-soniox-consent")
     assert consent is not None and consent["severity"] == "error"
@@ -382,7 +523,7 @@ async def test_about_has_version_build_and_licenses(
     assert about["version"] == "0.3.0" and about["build"] == "2026-10-15 abc1234"
     names = {item["name"]: item["license"] for item in about["licenses"]}
     assert names["yt-dlp"] == "Unlicense" and names["FFmpeg"].startswith("LGPL")
-    assert names["Qwen3.5 4B (Q4_K_M)"] == "Apache-2.0" and all(
+    assert names["T-Decision-1 2B"] == names["T-Decision-1 4B"] == "Apache-2.0" and all(
         item["url"].startswith("https://") for item in about["licenses"]
     )
     monkeypatch.delenv("SKAZ_BUILD")

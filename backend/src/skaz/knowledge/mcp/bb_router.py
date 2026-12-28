@@ -29,7 +29,7 @@ from .bb_compose import Preview, compose, preview
 from .bb_deletions import deletion_action, pending_deletions
 from .bb_explore import explore_scope
 from .bb_files import chat_file_ids, file_store, forget_files, save_to_library, thumbnail
-from .bb_history import CHAT_HISTORY, fill_history, keep_answer, open_chats, turn_memory
+from .bb_history import CHAT_HISTORY, Personalization, fill_history, keep_answer, open_chats
 from .bb_models import (
     AllSources,
     BbActivate,
@@ -60,7 +60,16 @@ from .bb_research import prepare
 from .bb_runtime import BbChatMcp, _wall_time_ms
 from .bb_setup_mode import is_setup
 from .bb_tool_grants import ToolAction, tool_grants
-from .bb_turns import TurnInputs, check_dispatch, complete_turn, remember_input, reply_check, turn_inputs
+from .bb_turns import (
+    BbSourceWithdrawn,
+    TurnInputs,
+    check_dispatch,
+    complete_turn,
+    remember_input,
+    render_release,
+    reply_check,
+    turn_inputs,
+)
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -249,27 +258,21 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
             ids = ", ".join(study.evidence.read)
             parts.append(Addition(extra, f"Local sources: {ids}." if ids else "", name="research"))
     deferred = request.holds_profile
-    me, epoch = (await _control(app.kb_bb_me.profile, request.chat_id, request.input)
-                 if app.kb_bb_me is not None and not request.plan_change else (None, None))
-    memory = "" if request.plan_change or setup else await _control(
-        turn_memory, runtime.bindings, app.kb_memory, request, me, delivery.memory_line)
+    personal = Personalization()
     topics = "" if explore is None or request.plan_change else await _control(
         app.kb_explore_turns.block, request, delivery)
     if topics:
         topic_id = getattr(explore, "topic_id", None)
         hint = f"Explore topic {topic_id}." if topic_id else "Read the current topics in Explore."
         parts.append(Addition(topics, hint, name="topics"))
-    if memory:
-        parts.append(Addition(memory, name="memory"))
-    if not deferred:
-        parts.append(Addition(me or "", name="profile"))
+    if request.plan_change:
         parts.append(Addition(reply_check(explore or AllSources(kind="all"))))
     if (not setup and request.available_tokens is not None
             and request.input.pinned_bytes() > request.available_tokens):
         raise HTTPException(status_code=409, detail="BB_CONTEXT_LIMIT")
     room = max(0, request.context_room(question or request.input.text) - cost(notes))
     usable = room
-    if deferred:
+    if not request.plan_change:
         # Reserve addresses for both the initial excerpt and its possible replacement.
         free = max(0, room - sum(cost(part.short) for part in parts))
         reserve = sum(cost(unavailable(key)) for key in composed.opened)
@@ -285,16 +288,25 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
             if part.name == "research":
                 source_chars.clear()
                 evidence = None
-            if part.name == "profile":
-                me = None
         if part.kind != "skills":
             source_chars[part.kind] += len(shown)
     text = "\n\n".join(piece for piece in (notes, *fitted) if piece)
+    if not text and deferred and not request.plan_change:
+        # BB drops empty text blocks. Only deferred turns need an initial slot.
+        # Direct turns authenticate the complete release, including the reply check.
+        text = "<context/>"
+        room = max(0, room - cost(text))
     # Electron requires a non-empty release. Leave just the shortest reply hint on overflow.
-    release_bytes = max(cost(check_hint(0)) if deferred else 0, room - sum(map(cost, fitted)))
-    await _control(remember_input, runtime.bindings, request, me, epoch,
+    release_bytes = max(cost(check_hint(0)), room - sum(map(cost, fitted)))
+    if not deferred and not request.plan_change:
+        released, personal = await _control(
+            render_release, runtime.bindings, request, request.input, app.kb_bb_me, delivery,
+            explore or AllSources(kind="all"), release_bytes,
+        )
+        text = "\n\n".join(filter(None, (text, released)))
+    await _control(remember_input, runtime.bindings, request, text, personal, question=question,
                    expected_revision=composed.revision,
-                   opened=composed.opened, release_bytes=release_bytes)
+                   opened=composed.opened, release_bytes=release_bytes, study_version=composed.study_version)
     if not request.plan_change:
         _clear_chat_refs(app_request, request.chat_id, keep_request_id=request.request_id)
     if request.request_id:
@@ -324,8 +336,14 @@ async def cancel_queued(request: BbCheckDispatch, runtime: BbRuntime) -> Respons
 @router.post("/check-dispatch")
 async def verify_dispatch(request: BbRelease, runtime: BbRuntime, app_request: Request) -> Response:
     if request.release_profile:
-        text = await _control(runtime.release_profile, request, request.request_id,
-                              app_request.app.state.runtime.kb_bb_me)
+        try:
+            text = await kb_call(runtime.release_profile, request, request.request_id,
+                                 app_request.app.state.runtime.kb_bb_me)
+        except BbSourceWithdrawn as error:
+            return JSONResponse({"detail": error.code, "text": error.notice}, status_code=409,
+                                headers={"Cache-Control": "no-store"})
+        except BbBindingConflict as error:
+            raise HTTPException(status_code=409, detail=error.code) from error
         return JSONResponse({"text": text}, headers={"Cache-Control": "no-store"})
     await _control(check_dispatch, runtime.bindings, request, request.profile_hash)
     return Response(status_code=204)

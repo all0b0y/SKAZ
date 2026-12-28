@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 from ..errors import NotFound
 from ..memory.service import AGENT_KEY, ChatMemory
 from ..memory.store import IN_LIBRARY, Fact, current_facts
+from ..memory.switch import memory_access
 from ..study.agent import StudyAgent, choose, chosen
 from .deps import kb_call
 from .schemas_study import KbStudyAgent
@@ -104,9 +105,12 @@ def _nights(connection: sqlite3.Connection, library: str) -> list[KbMemoryNight]
 
 
 def _view(memory: ChatMemory) -> KbMemory:
-    library, enabled, waiting = memory.library(), memory.enabled(), memory.waiting()
+    library = memory.library()
     own = chosen(memory.kb.settings, AGENT_KEY)
-    with memory.kb.db.read() as connection:
+    with (memory_access(memory.kb, protect=True, required=True) as access,
+          memory.kb.db.read() as connection):
+        # The user may manage disabled data, but never a partly erased generation.
+        enabled, waiting = access.enabled(connection), memory.waiting()
         facts = current_facts(connection, library, memory.today())[:FACTS] if library else []
         return KbMemory(
             enabled=enabled, facts=[_fact(connection, fact) for fact in facts],

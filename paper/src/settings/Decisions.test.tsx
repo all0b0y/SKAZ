@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { get, invalidate, send } from '../core';
@@ -39,7 +39,9 @@ beforeEach(() => {
   state = structuredClone(base);
   works = true;
   invalidate('decisions');
+  invalidate('settings:keys');
   vi.mocked(get).mockImplementation(async path => path === '/kb/decisions' ? structuredClone(state) :
+    path === '/kb/settings/keys' ? {providers:[{id:'openrouter', configured:state.openrouter_key, valid:state.openrouter_key}]} :
     {models: [{id:'typesafe/jev-1.13', name:'Jev 1.13', price:0.042, context:32_000}, {id:'nvidia/free', name:'Nemotron', price:0, context:32_000}]});
   vi.mocked(send).mockImplementation(async (method, path, body, query) => {
     if (path === '/kb/decisions/test') {
@@ -57,17 +59,28 @@ beforeEach(() => {
 });
 const sent = () => vi.mocked(send).mock.calls.map(([method, path, body, query]) => [method, path, ...[body, query].filter(Boolean)]);
 const show = () => render(<Decisions groups={groups} choices={choices} fallback={fallback}/>);
-const pick = async (name: string) => fireEvent.click(await screen.findByRole('radio', {name}));
+async function pick(name: string) {
+  const button = await screen.findByRole('radio', {name});
+  await act(async () => { fireEvent.click(button); });
+}
+
+it('does not send a test to a placeholder agent when the old default needs replacing', async () => {
+  render(<Decisions groups={groups} choices={choices} fallback={undefined}/>);
+  const agent = await screen.findByRole('radio', {name:'Agent'});
+  expect(agent.hasAttribute('disabled')).toBe(true);
+  fireEvent.click(agent);
+  expect(send).not.toHaveBeenCalled();
+});
 
 it('starts a subscription with the wiki model, checks it at once and says when it can’t answer', async () => {
   works = false;
   show();
-  await pick('Subscription');
+  await pick('Agent');
   expect(await screen.findByText('Codex is not signed in.')).toBeTruthy();
   expect(sent()).toEqual([['PUT', '/kb/decisions/provider', {provider: 'subscription', agent: fallback}], ['POST', '/kb/decisions/test']]);
   works = true;
   fireEvent.click(await screen.findByLabelText('Decision model'));
-  fireEvent.click(screen.getByText('Codex · Default'));
+  await act(async () => { fireEvent.click(screen.getByText('Codex · Default')); });
   expect(await screen.findByText('Works · 0.3 s')).toBeTruthy();
   expect(sent()[2]).toEqual(['PUT', '/kb/decisions/provider', {provider: 'subscription', agent: choices.get(choiceKey('codex'))}]);
 });

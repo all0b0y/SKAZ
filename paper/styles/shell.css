@@ -169,6 +169,11 @@
 .sb-vault small { color: var(--kb-muted); font-size: 12.5px; }
 .sb-vault > .i { color: var(--kb-muted); --is: 16px; }
 .pop.sb-menu { width: calc(var(--side-w) - 24px); min-width: 0; }
+.sb-libs { max-height: min(40vh, 300px); overflow-y: auto; }
+.sb-libs .mi .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-path { overflow-wrap: anywhere; }
+.sb-work { display: grid; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.sb-work li { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
 
 /* ---------------------------------------------------------------- the card folded: icons, labels slide out after a rest */
 .kb-sb__mini > .kb-lights { margin-bottom: 16px; }

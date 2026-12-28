@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { archiveConversation, deleteArchivedConversation, readConversation } from '../chats/model';
 import { get, invalidate, report, send, toast, useData } from '../core';
 import type { KbAsidePaper, KbCanvasBlock, KbExploreCall, KbExploreOverview, KbFinding, KbFunnelRun, KbTopic, KbTopicChat, KbTopicNext, KbTopicNote, KbTopicPage, KbTopicPapers, KbTopicSort, KbTopicSorting, KbTopicUpdate } from '../types';
+import { libraryKey, openLibrary, subscribeLibrary } from '../shared/library';
 import { topicsOf } from './data';
 
 export const topicPath = (id: string) => '/kb/explore/topics/' + encodeURIComponent(id);
@@ -132,13 +133,22 @@ export function useTopicChat(topicId: string) {
 
 // Which conversation the agent's window shows. Only an opaque id is kept, so the talk is there after a restart.
 const storageKey = 'paper.exploreChat';
-let current = (() => {
+function remembered() {
   try {
-    const saved = localStorage.getItem(storageKey);
+    const saved = localStorage.getItem(libraryKey(storageKey));
     return saved && /^[\w-]{1,128}$/.test(saved) ? saved : undefined;
   } catch { return undefined; }
-})();
+}
+let current = remembered();
+let currentKey = libraryKey(storageKey);
 const listeners = new Set<() => void>();
+subscribeLibrary(() => {
+  // Each library has its own conversation. While none is open, the last one stays.
+  if (!openLibrary() || currentKey === libraryKey(storageKey)) {return;}
+  currentKey = libraryKey(storageKey);
+  current = remembered();
+  listeners.forEach(tell => tell());
+});
 export const mainChat = {
   get: () => current,
   set(id: string | undefined) {
@@ -146,7 +156,7 @@ export const mainChat = {
     current = id;
     listeners.forEach(tell => tell());
     try {
-      if (id) {localStorage.setItem(storageKey, id);} else {localStorage.removeItem(storageKey);}
+      if (id) {localStorage.setItem(currentKey, id);} else {localStorage.removeItem(currentKey);}
     } catch { /* Kept for this window. */ }
   },
   subscribe(tell: () => void) { listeners.add(tell); return () => { listeners.delete(tell); }; },

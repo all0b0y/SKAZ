@@ -10,6 +10,7 @@ from ..api.schemas_search import KbChatSearchRulesUpdate
 from ..store.database import MAX_DB_INT
 
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]+$", max_length=128)]
+FileId = Annotated[str, Field(pattern=r"^file-[0-9a-f]{32}$")]
 ProviderId = Literal["codex", "acp-hermes-agent", "acp-opencode"]
 Revision = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
@@ -85,6 +86,7 @@ class BbBind(BbThread):
     continuation: bool = False
     continuation_version: str | None = Field(default=None, max_length=256)
     include_history: bool = False
+    shared_files: list[FileId] = Field(default_factory=list, max_length=50)
 
 
 class BbActivate(BbThread):
@@ -119,6 +121,7 @@ class BbBinding(BbThread):
     continuation: bool = False
     continuation_version: str | None = None
     include_history: bool = False
+    shared_files: list[FileId] = Field(default_factory=list, max_length=50)
     discuss_finding: KbDiscussFinding | None = None
     recording_material_id: str | None = None
 

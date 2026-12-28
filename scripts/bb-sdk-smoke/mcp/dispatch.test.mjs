@@ -7,6 +7,12 @@ import { join } from 'node:path';
 import test from 'node:test';
 import plugin from '../../../integrations/bb-plugin-skaz/server.mjs';
 
+function packetHash(receipt, question, release, prefix = '') {
+  const visible = createHash('sha256').update(question).digest('hex');
+  const prepared = createHash('sha256').update(prefix).digest('hex');
+  return createHash('sha256').update(JSON.stringify([receipt.toLowerCase(), visible, prepared, release])).digest('hex');
+}
+
 await test('BB dispatch selects the actual receipt; the extra credential never reaches the model', async (t) => {
   const dataDir = fs.mkdtempSync(join(tmpdir(), 'skaz-dispatch-'));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
@@ -67,8 +73,13 @@ await test('BB dispatch selects the actual receipt; the extra credential never r
   ] } });
   assert.equal(stale.action, 'reject');
   const [, staleOptions] = http.mock.calls.at(-1).arguments;
-  assert.equal(staleOptions.headers['X-SKAZ-Profile-Hash'], createHash('sha256').update(me).digest('hex'));
+  assert.equal(staleOptions.headers['X-SKAZ-Profile-Hash'], packetHash(request, me, 'Header\n' + me + '\nTrailer'));
   assert.ok(!JSON.stringify(staleOptions).includes('Private synthetic text.'));
+  http.mock.mockImplementation(async () => ({ status: 409, json: async () => ({detail:'BB_ACCOUNT_CHANGED'}) }));
+  const switched = await invoke(section);
+  assert.equal(switched.action, 'reject');
+  assert.match(switched.message, /account/i);
+  assert.ok(!switched.message.includes('BB_ACCOUNT_CHANGED'));
   const exposed = servers({ ...context, provider: { id: 'codex' } });
   assert.deepEqual(exposed[0].headers, { Authorization: `Bearer ${grant}` });
   assert.ok(!JSON.stringify(exposed).includes(dispatchKey));
@@ -97,7 +108,9 @@ await test('BB dispatch selects the actual receipt; the extra credential never r
     const rules = '<reply_check>rules</reply_check>';
     const row = { id: 'queue-id', threadId: 'thread', content: [visible, receipt, marker],
       editable: true, sendAt: null, updatedAt: 1, waitingOn: {kind: 'plugin', pluginId: 'skaz'} };
-    let recheck, releases = 0, profile = me;
+    const fact = '<skaz_memory_turn>\nЯблоко\r\nЕсть перекус.\n</skaz_memory_turn>';
+    let recheck, releases = 0, profile = me, memory = fact, legacy = false, prefix = '';
+    const release = () => [memory, profile, rules].filter(Boolean).join('\n\n');
     const sdk = { threads: { queuedMessages: {
       list: async () => [row],
       async update(options) {
@@ -118,10 +131,12 @@ await test('BB dispatch selects the actual receipt; the extra credential never r
       assert.equal(headers['X-SKAZ-Dispatch-Key'], dispatchKey);
       if (url.endsWith('/profile/' + request)) {
         releases++;
-        return { status: 200, json: async () => ({text: [profile, rules].filter(Boolean).join('\n\n')}) };
+        if (legacy) { return {status: 409, json: async () => ({detail:'BB_RECOMPOSE_REQUIRED'})}; }
+        return { status: 200, json: async () => ({text: release()}) };
       }
       assert.ok(url.endsWith('/dispatch/' + request));
-      const verified = headers['X-SKAZ-Profile-Hash'] === createHash('sha256').update(profile).digest('hex');
+      if (legacy) { return {status: 409, json: async () => ({detail:'BB_RECOMPOSE_REQUIRED'})}; }
+      const verified = headers['X-SKAZ-Profile-Hash'] === packetHash(request, visible.text, release(), prefix);
       return {status: verified ? 204 : 409, json: async () => ({ detail: 'BB_ME_CHANGED' })};
     });
     const submit = (status = 'idle') => dispatch({ ...context, thread:{...context.thread, status},
@@ -141,26 +156,45 @@ await test('BB dispatch selects the actual receipt; the extra credential never r
     assert.equal(releases, 0);
     await refresh();
     assert.ok(row.content.at(-1).text.includes(me));
+    assert.ok(row.content.at(-1).text.includes(fact));
+    assert.equal((await submit()).action, 'proceed');
+    memory = '';
+    await refresh();
+    assert.ok(!JSON.stringify(row.content).includes('Яблоко'));
+    assert.ok(row.content.at(-1).text.includes(me));
+    assert.equal((await submit()).action, 'proceed');
     profile = '';
     await refresh();
     assert.ok(!JSON.stringify(row.content).includes('Private synthetic'));
     assert.equal((await submit()).action, 'proceed');
-    assert.equal(releases, 2);
-    row.content = [visible, receipt, {...marker,text: 'Sources\n\n' + me + '\n\n' + rules}];
+    assert.equal(releases, 3);
+    // A stale context can hold SQLite in the body or in the same slot as Me.
+    // The server cannot verify either legacy layout. Preserve the question for recompose.
+    legacy = true;
+    for (const old of [
+      [{...marker, text: 'Sources\n\n' + fact + '\n\n' + me + '\n\n' + rules}],
+      [{...marker, text: 'Sources\n\n' + fact}, marker],
+    ]) {
+      row.content = [visible, receipt, ...old];
+      const before = row.updatedAt;
+      assert.equal((await submit()).action, 'reject');
+      assert.equal(row.updatedAt, before);
+      assert.equal(row.content[0].text, 'Question');
+    }
+    legacy = false;
+    // Quoted delimiters in visible user input must not be interpreted as memory.
+    visible.text = 'Quote: ' + fact;
+    prefix = 'Sources';
+    row.content = [visible, receipt, {...marker, text: prefix}, marker];
     await refresh();
-    assert.ok(!JSON.stringify(row.content).includes('Private synthetic'));
-    assert.equal(row.content[0].text, 'Question');
-    assert.ok(row.content.at(-1).text.startsWith('Sources'));
-    assert.equal(row.content.at(-1).text.split(rules).length, 2);
+    assert.equal(row.content[0].text, visible.text);
+    assert.equal(row.content[2].text, 'Sources');
+    assert.equal(row.content.at(-1).text, rules);
     assert.equal((await submit()).action, 'proceed');
-    // An older sealed BB row can still be waiting behind a different answer after restart.
-    row.content = [visible, receipt, {...marker,text: 'Sources\n\n' + me + '\n\n' + rules}];
-    await refresh('active');
-    assert.ok(!JSON.stringify(row.content).includes('Private synthetic'));
-    assert.equal(row.content.at(-1).text, marker.text);
-    await refresh();
-    assert.ok(row.content.some(part => part.text === 'Sources'));
-    assert.equal((await submit()).action, 'proceed');
+    const original = row.content[2].text;
+    row.content[2].text += fact;
+    assert.notEqual((await submit()).action, 'proceed');
+    row.content[2].text = original;
 
     // An explicit Send now or edit wins the race between the hook's wait and the SDK lookup.
     row.content = [visible, receipt, marker];

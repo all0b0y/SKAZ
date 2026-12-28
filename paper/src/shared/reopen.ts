@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
+import { libraryKey } from './library';
 import { get } from './network';
 import { go, useRoute } from './state';
 
@@ -15,7 +16,7 @@ export function useReopen(libraryId: string | null | undefined, enabled: boolean
     try {
       if (!enabled) {
         localStorage.removeItem(key);
-        localStorage.removeItem('paper.openChatIds');
+        localStorage.removeItem(libraryKey('paper.openChatIds'));
         return;
       }
       const prefix = libraryId + ':';

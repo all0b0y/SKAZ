@@ -88,7 +88,8 @@ function ledger(provider: BbChatProvider = 'acp-hermes-agent') {
   return { threads, events, calls, append, drain, thread };
 }
 
-function serviceFor(book: ReturnType<typeof ledger>, bindingsPatch: Partial<BbChatBindings>, reuseLog?: ReturnType<typeof openBbChatOutbox>) {
+function serviceFor(book: ReturnType<typeof ledger>, bindingsPatch: Partial<BbChatBindings>, reuseLog?: ReturnType<typeof openBbChatOutbox>,
+  beforePrompt?: () => Promise<void>) {
   const binding: BbChatBinding = {
     chat_id: chatId, thread_id: threadId, project_id: 'project', host_id: 'host', provider_id: fake<BbChatProvider>(book.thread.providerId),
     scope: { kind: 'all' }, scope_revision: '1', archived_at_ms: null, title: 'Context', model: null, library_id: 'lib',
@@ -102,7 +103,7 @@ function serviceFor(book: ReturnType<typeof ledger>, bindingsPatch: Partial<BbCh
     ...bindingsPatch,
   });
   const session = { client: { threads: book.threads }, hostId: 'host', projectId: 'project', libraryId: 'lib', workspace: '/synthetic' };
-  return createBbChatService({ bindings, outbox: log, getSession: () => session });
+  return createBbChatService({ bindings, outbox: log, getSession: () => session, beforePrompt });
 }
 
 function textOf(part: ChatSdkPrompt): string {
@@ -191,6 +192,23 @@ it('keeps the manual compact request across a restart while the current answer i
   await after.settled(chatId);
   const commands = book.events.filter(event => event.type === asked && event.data.input?.[0]?.text === '/compress').length;
   expect(commands).toBe(1);
+});
+
+it('keeps a deferred prompt pending during an account change', async () => {
+  const book = ledger();
+  const gate = vi.fn(async (): Promise<void> => {throw new Error('account changes pending');});
+  const service = serviceFor(book, {}, undefined, gate);
+  book.thread.status = 'active';
+  book.append(asked, {input: [{type:'text',text:'Question'}]});
+  expect(await service.dispatch({op:'compact',chatId})).toMatchObject({delivery:'queued'});
+  book.thread.status = 'idle';
+  book.append(completed, {status:'completed'});
+  await service.settled(chatId);
+  expect(gate).toHaveBeenCalledOnce();
+  expect(book.calls).not.toContain('thread/send');
+  gate.mockResolvedValueOnce(undefined);
+  await service.settled(chatId);
+  expect(book.calls).toContain('thread/send');
 });
 
 it('reads the same latest request once before idle manual compression', async () => {

@@ -159,7 +159,7 @@ class UpdateGate:
 
 
 def guard(engine: Any, gate: UpdateGate, *,
-          refuse_route: Callable[[AgentTurn], Awaitable[str | None]] | None = None) -> None:
+          prepare_turn: Callable[[AgentTurn], Awaitable[AgentTurn | Failed]] | None = None) -> None:
     """Route every run of ``engine`` through ``gate`` (the instance's ``run`` / ``interrupt``).
 
     A run waiting for an update ends with "Stopped." when it is interrupted meanwhile (or before its
@@ -205,17 +205,17 @@ def guard(engine: Any, gate: UpdateGate, *,
 
         events: AsyncIterator[AgentEvent] | None = None
         try:
-            reason = await refuse_route(turn) if refuse_route is not None else None
+            prepared = await prepare_turn(turn) if prepare_turn is not None else turn
             unlist(turn, stop)
             if stop.is_set():
                 release()
                 yield Failed(turn.run_id, "cancelled", STOPPED, unsent=True)
                 return
-            if reason is not None:
+            if isinstance(prepared, Failed):
                 release()
-                yield Failed(turn.run_id, "other", reason, unsent=True, permanent=True)
+                yield prepared
                 return
-            events = run(turn)  # only now: a run that never got in left nothing in the engine
+            events = run(prepared)  # only now: a run that never got in left nothing in the engine
             async for event in events:
                 if isinstance(event, Completed | Failed):
                     release()  # the run is over even if its reader never closes the stream

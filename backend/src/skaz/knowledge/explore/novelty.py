@@ -19,7 +19,7 @@ from itertools import zip_longest
 from typing import Any, cast, get_args
 
 from ...native_io import disk_call
-from ..agents.background_registry import BackgroundLookup
+from ..agents.background_registry import BackgroundLookup, job_default
 from ..agents.engine import AgentTurn, Failed, TurnMessage, collect
 from ..agents.last_choice import LastChoice
 from ..agents.prompting import untrusted_block
@@ -408,7 +408,7 @@ class AgentNoveltyChecker:
             found.append(list(merged)[:CLAIMS_PER_WORK])
         registry = self._registry()
         try:
-            engine_id = await disk_call(registry.default)
+            engine_id = await disk_call(job_default, registry)
             settings = getattr(registry, "settings", None)
             choice = await disk_call(LastChoice(settings).get, engine_id) if settings is not None else None
             engine = await registry.require_known(engine_id)

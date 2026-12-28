@@ -164,6 +164,7 @@ html[data-pi=ink] .pi--m { background: var(--kb-muted-strong, var(--kb-muted)); 
 /* ME Graph */
 .s51-meg.is-off { opacity: .55; }
 .s51-me { padding: 0; }
+.s51-me__l, .s51-me__in { overflow-wrap: anywhere; min-width: 0; }
 .s51-me__l { display: block; width: 100%; padding: 12px 18px; text-align: left; }
 .s51-me__l b { display: block; font-size: 14px; font-weight: 560; }
 .s51-me__l small { display: block; margin-top: 2px; color: var(--kb-muted); font-size: 12.5px; }
@@ -174,9 +175,10 @@ html[data-pi=ink] .pi--m { background: var(--kb-muted-strong, var(--kb-muted)); 
 .s51-me__ed, .s51-me-add textarea { width: 100%; padding: 8px 10px; font: inherit; font-size: 14px; color: var(--kb-text); background: var(--kb-pane); border: 1px solid var(--kb-line); border-radius: 10px; resize: vertical; }
 .s51-me__ed:focus-visible, .s51-me-add textarea:focus-visible { outline: none; border-color: var(--kb-accent); box-shadow: 0 0 0 3px var(--kb-accent-soft); }
 .s51-me__h { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.s51-me__h li { display: grid; grid-template-columns: 70px 1fr; gap: 10px; }
-.s51-me__h time { color: var(--kb-muted); font-size: 12px; }
-.s51-me-add { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: start; margin-bottom: 10px; }
+.s51-me__h li { display: grid; grid-template-columns: minmax(0, 7em) minmax(0, 1fr); gap: 10px; }
+.s51-me__h time { display: block; color: var(--kb-muted); font-size: 12px; }
+.s51-me-add { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 10px; }
+.s51-me-add p, .s51-me-add .s51-me__a { margin: 0; }
 .s51-me-add[hidden] { display: none; }
 
 /* ---------------------------------------------------------------- onboarding: the two keys */

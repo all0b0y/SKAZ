@@ -1,6 +1,6 @@
 /**
- * Geometry of the SKAZ tree mark, shared by the app icon generator
- * (`scripts/make-icon.mts`).
+ * Geometry of the SKAZ tree, drawn by the startup screen (`LoadingTree.tsx`). It was the app icon until
+ * 28 December 2026; the icon's own drawing is now in `pondGeometry.ts`.
  *
  * Coordinates live on a 1024-unit square canvas. The crown and trunk are one
  * solid silhouette; the roots are grid-snapped squares that shrink and thin
@@ -228,3 +228,36 @@ function buildSap() {
 
 export const ROOT_CELLS: ReadonlyArray<RootCell> = buildRoots();
 export const SAP: { readonly trunk: ReadonlyArray<SapCell>; readonly branches: ReadonlyArray<SapCell>; readonly tips: ReadonlyArray<SapCell> } = buildSap();
+
+export type FolderColour = 'blue' | 'purple' | 'olive';
+export const FOLDER_COLOURS: ReadonlyArray<FolderColour> = ['blue', 'purple', 'olive'];
+
+/** Grove crowns: the main crown scaled ×0.72 about (512, 400), shifted ±190 px sideways and 40 px down. */
+export const GROVE = { scale: 0.72, offset: 190, drop: 40, pivot: [512, 400] as const } as const;
+
+type Circle = readonly [number, number, number];
+
+/** One grove crown: the main crown's circles moved to the left (-1) or right (+1). */
+export function groveCrown(side: -1 | 1): Array<Circle> {
+  const [px, py] = GROVE.pivot;
+  return CROWN_CIRCLES.map(([cx, cy, r]) => [
+    round(px + side * GROVE.offset + GROVE.scale * (cx - px)),
+    round(py + GROVE.drop + GROVE.scale * (cy - py)),
+    round(GROVE.scale * r),
+  ] as const);
+}
+
+/** The grove: blue crown on the left, purple on the right. */
+export const GROVE_CROWNS: ReadonlyArray<{ readonly colour: FolderColour; readonly circles: ReadonlyArray<Circle> }> = [
+  { colour: 'blue', circles: groveCrown(-1) },
+  { colour: 'purple', circles: groveCrown(1) },
+];
+
+/** Root pixels take the folder colours in turn (blue, purple, olive, blue, …), as in the mockup. */
+export function rootColour(index: number): FolderColour {
+  return FOLDER_COLOURS[index % FOLDER_COLOURS.length] ?? 'blue';
+}
+
+function round(value: number): number {
+  return Math.round(value * 100) / 100;
+}

@@ -73,3 +73,20 @@ it('requires account metadata for the chosen provider before reporting a termina
   expect(signedIn('codex','chatgpt','Logged in using ChatGPT')).toBe(true);
   expect(signedIn('codex','chatgpt','Not logged in')).toBe(false);
 });
+
+it('never confirms ambiguous or incomplete CLI sign-in output', () => {
+  expect(signedIn('codex','chatgpt','Logged in using ChatGPT\nNot logged in')).toBe(false);
+  expect(signedIn('codex','chatgpt','\n  Logged in using ChatGPT  \n')).toBe(true);
+  const oauth = {type:'credential',method:'oauth'};
+  for (const connections of [[oauth,oauth],[oauth,null],[oauth,{type:'credential',method:'unknown'}]]) {
+    expect(signedIn('acp-opencode','chatgpt',JSON.stringify([{id:'openai',connections}]))).toBe(false);
+  }
+  expect(signedIn('acp-opencode','chatgpt',JSON.stringify([{id:'openai',connections:[
+    {type:'credential',method:'api'},oauth,
+  ]}]))).toBe(true);
+  const one = 'nous (1 credential):\n  #1  test   oauth id=one priority=1';
+  for (const output of [one+'\n'+one,one.replace('1 credential','2 credentials'),
+    one.replace('1 credential','2 credentials')+'\n  #2  test   oauth id=two priority=2',one+' auth failed']) {
+    expect(signedIn('acp-hermes-agent','nous',output)).toBe(false);
+  }
+});

@@ -1,12 +1,16 @@
-import { useCallback, useRef, useState } from 'react';
-import { Brand, go, Icon, invalidate, report, toast } from '../core';
+import { useCallback, useState } from 'react';
+import { Brand, Dialog, go, Icon, invalidate, toast } from '../core';
 import { AnimalLoader } from '../shared/AnimalLoader';
 import { AGENT_STEPS } from './paperObjects';
 import type { BbProviderStatus } from '../types';
-import { Failure, Row, State, useJob, useProgress } from './controls';
+import { Failure, Row, State, useJob } from './controls';
+import { useAgentInstall } from './useAgentInstall';
 import { marks, methods, names, providerIdOf, requestProvider, statusLabel, statusOf, useStatuses } from './providers';
 import type { Engine } from './providers';
-import { addAccount } from './accounts';
+import { addAccount, useAccounts } from './accounts';
+import type { AccountList, Provider } from './accounts';
+import { AccountForm, PickProvider } from './AccountForm';
+import { SignInResult } from './AccountSelection';
 import { AccountSignIn } from './DeviceSignIn';
 export { AccountSignIn } from './DeviceSignIn';
 
@@ -18,7 +22,7 @@ const updateInstructions = {
 
 type Task = 'install'|'update'|'signin'|'enable'|'manage';
 export function taskFor(status?: BbProviderStatus): Task {
-  if (status && !status.enabled) {return 'enable';}
+  if (status && (!status.enabled || status.installedCli==='blocked')) {return 'enable';}
   if (status?.canInstall) {return 'install';}
   if (status?.canUpdate) {return 'update';}
   if (status?.canSignIn) {return 'signin';}
@@ -26,45 +30,85 @@ export function taskFor(status?: BbProviderStatus): Task {
 }
 export const actionLabels = { enable:'Enable', install:'Install', update:'Update', signin:'Sign in', manage:'Manage' };
 
-export function AgentSetup({engine,back}: {engine: Engine; back?: () => void}) {
+// Before the first library exists, the settings route cannot be displayed.
+function SetupAccount({engine,close,signIn}:{
+  engine:Engine;close:()=>void;signIn:(provider:Provider)=>void;
+}) {
+  const accounts=useAccounts();
+  const [choice,pick]=useState<Provider>();
+  if (!accounts.data) {
+    return <Dialog title="Add an account" onClose={close}>
+      {accounts.loading && <AnimalLoader size="panel" label="Checking accounts…"/>}
+      <Failure {...accounts}/>
+      <button type="button" className="btn ghost sm" onClick={close}>Cancel</button>
+    </Dialog>;
+  }
+  const provider=choice ?? (engine==='codex' && accounts.data.providers.find(item=>item.id==='openai'));
+  if (!provider) {
+    return <PickProvider providers={accounts.data.providers.filter(p=>p.agents.includes(engine))}
+      choose={pick} onClose={close}/>;
+  }
+  if (provider.kind==='signin') {
+    return <AccountSignIn provider={provider.id} agent={engine} onClose={close} onSuccess={()=>signIn(provider)}/>;
+  }
+  return <AccountForm provider={provider} data={accounts.data} initial={engine} onClose={close}/>;
+}
+
+type SetupProps = {engine: Engine; back?: () => void; onboarding?:boolean};
+export function AgentSetup(props:SetupProps) {
+  return <Setup key={props.engine} {...props}/>;
+}
+
+function Setup({engine,back,onboarding}: SetupProps) {
   const statuses = useStatuses();
   const status = statusOf(statuses.data,engine);
   const task = taskFor(status);
+  const installed = status?.installedCli;
   const providerId = providerIdOf(engine);
   const { busy, run } = useJob();
-  const [running, setRunning] = useState<'signin'|'install'|'update'>();
-  const [result, setResult] = useState('');
-  const checking = useRef(false);
+  const [signing, setSigning] = useState(false);
+  const [success,done]=useState<{snapshot:AccountList;provider:string;label:string}>();
+  const [key,addKey]=useState(false);
   const name = names[engine];
-  const kind = running ?? task;
-  const title = kind === 'signin' ? 'Sign in to ' + name : actionLabels[kind] + ' ' + name;
+  const refresh = useCallback(() => {
+    invalidate('settings:accounts');
+    invalidate('agents:statuses');
+    invalidate('agents:models:' + providerId);
+  }, [providerId]);
+  const needsSetup=!!(status?.canInstall || status?.canUpdate || status?.health==='needs_restart');
+  const install=useAgentInstall(providerId,needsSetup,refresh);
+  const kind = signing ? 'signin' : install.running ? install.kind : task;
+  const title = kind === 'signin' ? 'Sign in to ' + name : install.restart || (installed==='blocked' && !install.running) ?
+    'Set up '+name : actionLabels[kind] + ' ' + name;
   const steps = kind === 'signin' ? AGENT_STEPS.signin({site: engine === 'codex' ? 'chatgpt.com':undefined})
-    : kind === 'enable' ? ['Enable','Check it runs'] : kind === 'update' ? AGENT_STEPS.update({name},{next:''}) : AGENT_STEPS.install();
-  const active = result ? steps.length : running ? 1 : 0;
-  const refresh = useCallback(() => { invalidate('agents:statuses'); invalidate('agents:models:' + providerId); }, [providerId]);
-  useProgress(running === 'install' || running === 'update', () => {
-    if (checking.current) {return;}
-    checking.current = true;
-    void requestProvider({action:'installStatus',providerId}).then(reply => {
-      if (reply.action !== 'installStatus' || reply.install.status === 'running') {return;}
-      setRunning(undefined);
-      refresh();
-      if (reply.install.status === 'failed') {throw new Error('Installation failed.');}
-      setResult(reply.install.status === 'restart_required' ? 'Restart SKAZ' : 'Installed');
-    }).catch((error: unknown) => { setRunning(undefined); report(error); }).finally(() => { checking.current = false; });
-  });
-  function start() {
+    : kind === 'enable' && !installed ? ['Enable','Check it runs'] : [];
+  const checkAgain = needsSetup && install.unknown;
+  const showAction = !install.progress && !install.restart && (!install.completed || (kind!=='install' && installed!=='blocked'));
+  const offerCopy = showAction && !checkAgain && status?.canInstall && (installed==='blocked' || kind==='install');
+  const primaryLabel = kind === 'enable' && installed==='blocked' ? 'Use installed '+name :
+    kind === 'signin' ? (engine === 'codex' ? 'Sign in with ChatGPT' : 'Add an account') :
+    kind === 'install' ? 'Install for SKAZ' : kind === 'update' ? 'Update now' : kind === 'manage' ? 'Refresh' : actionLabels[kind];
+  function start(action:Task|'disable'=task) {
     run(async () => {
-      if (task === 'enable') {
-        await requestProvider({action:'setEnabled',providerId,enabled:true});
+      if (action === 'enable' || action === 'disable') {
+        const enabled = action === 'enable';
+        await requestProvider({action:'setEnabled',providerId,enabled,...(enabled && installed==='blocked' && {installedCli:true})});
         refresh();
-      } else if (task === 'install' || task === 'update') {
-        const response = await requestProvider({action:'install',providerId,kind:task});
-        if (response.action === 'install') {setRunning(task);}
-      } else if (task === 'signin') {
-        if (engine === 'codex') {setRunning(task);}
-        else {go('settings', {tab:'ai', account:'add'});}
+      } else if (action === 'install' || action === 'update') {
+        await install.start(action);
+      } else if (action === 'signin') {
+        if (engine === 'codex' || onboarding) {setSigning(true);}
+        else {go('settings', {tab:'ai', account:'add', agent:engine});}
       } else {refresh();}
+    });
+  }
+  function signedIn({id,label}:Pick<Provider,'id'|'label'>) {
+    setSigning(false);
+    run(async()=>{
+      try {
+        const snapshot=await addAccount({provider:id,kind:'signin',agents:[engine]});
+        done({snapshot,provider:id,label});
+      } catch {toast('The agent finished signing in, but SKAZ couldn’t confirm the account.','error');}
     });
   }
   return <div className="a50" data-id={engine} data-kind={kind}>
@@ -73,37 +117,48 @@ export function AgentSetup({engine,back}: {engine: Engine; back?: () => void}) {
       <div><b>{title}</b><small>{kind === 'signin' ? methods[engine] : status?.version}</small></div></div>
     <Failure {...statuses}/>
     <div className="set-list a50__rows">
+      {installed && showAction && <Row label={'Installed '+name} hint="SKAZ can run the program on this computer with a separate sign-in. Permission applies only to this SKAZ profile.">
+        {installed==='allowed' && <button type="button" className="btn line sm" disabled={busy || signing}
+          onClick={()=>start('disable')}>Stop using installed {name}</button>}
+      </Row>}
+      {offerCopy && <Row label="Install for SKAZ"
+        hint="Downloads a separate copy just for this SKAZ profile. This can take several minutes."/>}
       {kind === 'signin' && <Row label="Where you sign in" hint={engine === 'codex' ?
         'Continue through Codex. When you ask, Codex sends your questions and relevant material text to OpenAI.' :
         'Continue in the agent’s sign-in prompt. Your chosen provider receives questions and relevant material text when you ask.'}/>}
-      {kind === 'manage' ? <Row label={name}><State tone={status?.health === 'ready' ? 'ok':undefined}>{statusLabel(status)}</State></Row>
-        : <Row label="Chats" hint="Other agents keep working meanwhile."/>}
-      {kind !== 'manage' && <div className="set-row a50__run">
-        <ol className="a50__steps">{steps.map((s,n) => <li key={s} data-s={n < active ? 'done' : running && n === active ? 'now':''}><i aria-hidden="true"/><span>{s}</span></li>)}</ol>
-        <div className="a50__bar" role="progressbar" aria-label={title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(100 * active / steps.length)}>
-          <i style={{transform:'scaleX(' + active / steps.length + ')'}}/></div>
+      {install.progress && !signing ? <div className="set-row a50__install" role="status" aria-live="polite">
+        <AnimalLoader size="inline"/><div className="set-row__l"><b>{install.progress}</b>
+          {install.running && <small>This can take several minutes. You can close this panel and keep using SKAZ.</small>}</div>
+      </div> : install.restart ? <Row label="Restart SKAZ" hint={'Quit and reopen SKAZ so it can find '+name+'.'}/> :
+        kind === 'manage' ? <Row label={name}><State tone={status?.health === 'ready' ? 'ok':undefined}>{statusLabel(status)}</State></Row>
+        : !offerCopy && !checkAgain && <Row label="Chats" hint="Other agents keep working meanwhile."/>}
+      {!!steps.length && showAction && <div className="set-row a50__run">
+        <ol className="a50__steps">{steps.map((s,n) => <li key={s} data-s={signing && n===0 ? 'done' : signing && n===1 ? 'now':''}><i aria-hidden="true"/><span>{s}</span></li>)}</ol>
       </div>}
     </div>
-    {running === 'signin' ? <AccountSignIn agent={engine} provider="chatgpt" onClose={()=>setRunning(undefined)}
-      onSuccess={()=>{
-        setRunning(undefined);
-        run(async()=>{
-          try {
-            await addAccount({provider:'chatgpt',kind:'signin',agents:[engine]});
-            setResult('Signed in to ChatGPT');
-          } catch {toast('Signed in, but SKAZ couldn’t save the account.','error');}
-          refresh();
-        });
-      }}/> :
+    {needsSetup && install.error && <p role="alert" className="s51-sub">{install.error}</p>}
+    {success && <SignInResult {...success} agent={engine} close={()=>done(undefined)}/>}
+    {key || signing ? engine==='codex' && !key ?
+      <AccountSignIn agent={engine} provider="chatgpt" onClose={()=>setSigning(false)}
+        onSuccess={()=>signedIn({id:'chatgpt',label:'ChatGPT'})}/> :
+      <SetupAccount engine={engine} close={()=>{setSigning(false);addKey(false);}} signIn={signedIn}/> :
       <div className="a50__acts">
         {status?.health === 'unsupported_version' && <a className="btn ghost sm" href={updateInstructions[engine]}
           target="_blank" rel="noreferrer">Update instructions<Icon name="arrow-up-right"/></a>}
-        {result && <span className="a50__ok"><Icon name="circle-check"/>{result}</span>}
-        {!result && <button type="button" className="btn fill sm" disabled={busy || !!running || statuses.loading || !status} onClick={start}>
-          {(busy || running) && <AnimalLoader size="icon"/>}
-          {kind === 'signin' ? (engine === 'codex' ? 'Open sign-in page' : 'Add an account') : kind === 'update' ? 'Update now' : kind === 'manage' ? 'Refresh' : actionLabels[kind]}
-        </button>}
-        {back && <button type="button" className="btn ghost sm" onClick={back}>{result ? 'Back to agents':'Not now'}</button>}
+        {install.completed && <span className="a50__ok" role="status"><Icon name="circle-check"/>Installed</span>}
+        {checkAgain ? <button type="button" className="btn line sm" disabled={busy}
+          onClick={()=>run(install.check)}>Check installation</button> :
+        showAction && <>
+          {kind==='signin' && engine==='codex' && <button type="button" className="btn line sm" disabled={busy}
+            onClick={()=>addKey(true)}>Add OpenAI API key</button>}
+          <button type="button" className="btn fill sm" disabled={busy || statuses.loading || !status} onClick={()=>start()}>
+            {busy && <AnimalLoader size="icon"/>}
+            {primaryLabel}
+          </button>
+          {installed==='blocked' && offerCopy && <button type="button" className="btn line sm" disabled={busy || statuses.loading}
+            onClick={()=>start('install')}>Install for SKAZ</button>}
+        </>}
+        {back && <button type="button" className="btn ghost sm" onClick={back}>{install.restart || install.completed || install.running ? 'Back to agents':'Not now'}</button>}
       </div>}
   </div>;
 }

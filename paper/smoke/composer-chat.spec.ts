@@ -23,12 +23,15 @@ test('only the typed question is submitted in the selected mode', async ({page,a
   const question = 'What did I highlight in my notes?'
   const field = page.locator('textarea.cmp__field')
   await field.fill(question)
+  await expect(page.locator('.pk-btn')).toHaveAttribute('data-tip', /ChatGPT · subscription/)
+  await expect(page.getByRole('button',{name:'Send',exact:true})).toBeEnabled()
   expect(await sent(app)).toHaveLength(0)
   await field.press('Enter')
   await expect(page.locator('.turn .msg--user').first()).toContainText(question)
   // The message is on screen before the engine has it.
   await expect.poll(async () => (await sent(app)).length).toBe(1)
-  expect((await sent(app))[0]).toMatchObject({providerId:'codex',searchRules:{mode:'materials'},input:{text:question}})
+  expect((await sent(app))[0]).toMatchObject({providerId:'codex',accountRevision:expect.stringMatching(/^[a-f0-9]{32}$/),
+    searchRules:{mode:'materials'},input:{text:question}})
 })
 
 test('agent, model and reasoning choices, and a different agent in a bound chat only after a decision', async ({page,app}) => {
@@ -58,12 +61,19 @@ test('agent, model and reasoning choices, and a different agent in a bound chat 
   // Another agent opens a choice about the history. Nothing changes until it is made.
   await picker.locator('[data-act=pk-agent][data-id=hermes]').click()
   const change = picker.getByRole('region',{name:'Change agent'})
-  await expect(change).toContainText('Continue with Hermes')
+  await expect(change).toContainText('Continue with Hermes Agent · Ollama')
   await change.getByText('Review the exact text').click()
   await expect(change.locator('pre')).toHaveText('History of Reading notes')
-  for (const name of ['Continue with history','Continue without history','Start separate chat']) {
+  const choices = ['Continue with history','Continue without history','Start separate chat']
+  for (const name of choices) {
     await expect(change.getByRole('button',{name})).toBeEnabled()
   }
+  await picker.getByText('Paper Second',{exact:true}).click()
+  await expect(change).toContainText('Continue with Hermes Agent · OpenRouter')
+  await expect(picker.getByRole('alert')).toContainText('Select an account for this provider')
+  for (const name of choices) {await expect(change.getByRole('button',{name})).toBeDisabled()}
+  await picker.getByText('Paper Demo',{exact:true}).click()
+  for (const name of choices) {await expect(change.getByRole('button',{name})).toBeEnabled()}
   await change.getByRole('button',{name:'Cancel'}).click()
   await expect(picker).toHaveCount(0)
   await button.click()

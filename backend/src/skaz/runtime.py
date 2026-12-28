@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 from contextlib import suppress
+from datetime import timedelta
 from typing import Any, cast
 
 import httpx
@@ -42,7 +43,6 @@ from .knowledge.mcp.bb_wiki_fix import BbWikiFixes
 from .knowledge.me.access import SECRETS_DIR, bind_graph, legacy_retired
 from .knowledge.me.adapters import study_observer
 from .knowledge.me.graph import GraphUnavailable, MeGraphStore
-from .knowledge.me.observations import FAMILIES
 from .knowledge.me.tools import attach as attach_me_tools
 from .knowledge.me.tools import graph_search_tool
 from .knowledge.me.tools import graph_tool as me_graph_tool
@@ -99,7 +99,6 @@ class Runtime:
         adopt_legacy_database(config)
         self.config = config
         self.activity_log = ActivityLog(config.activity_log_capacity)
-        new_profile = not config.db_path.exists()
         self.db = Database(config.db_path)
         #: The Codex app-server sign-in/connection the knowledge agents run on (areas A1/A2).
         self.codex_connection = CodexConnection(config.data_dir / "codex" / "account")
@@ -111,13 +110,13 @@ class Runtime:
             documents_sandbox=config.documents_sandbox,
         )
         self.kb_me_graph = None if config.use_legacy_me else MeGraphStore(
-            config.data_dir / SECRETS_DIR, new_profile=new_profile, admitted=frozenset(FAMILIES),
-            source_committed=ChatRepository(self.kb.db).source_change_committed,
+            config.data_dir / SECRETS_DIR, admitted=frozenset(), unknown_reply_lifetime=timedelta(days=30),
+            source_committed=ChatRepository(self.kb.db).source_change_committed, database=self.kb.db,
         )
         self.kb_me_migration: asyncio.Task[bool] | None = None
         if self.kb_me_graph is not None:
             bind_graph(self.kb, self.kb_me_graph)
-            if new_profile and not self.kb_me_graph.needs_migration():
+            if not self.kb_me_graph.needs_migration():
                 with suppress(GraphUnavailable):
                     self.kb_me_graph.open()
         #: Ingest (W1); its detector/decisions/engines are connected by ``wire_knowledge`` below.
@@ -142,6 +141,9 @@ class Runtime:
         #: Agent engines (Codex, Claude Code, Hermes): statuses, installs, sign-in; nothing runs until asked.
         self.kb_agents = build_agents_hub(config.data_dir, settings=self.kb.settings,
                                           codex=self.codex_connection, codex_engine=self.kb_codex,
+                                          route_problem=lambda engine, model: self.accounts.route_problem(
+                                              engine, model),
+                                          route_revision=lambda: self.accounts.route_revision(),
                                           desktop_browser=(config.browser_bridge.available
                                                            if config.browser_bridge is not None else None),
                                           mcp=McpGrants(self.kb_mcp))
@@ -162,7 +164,7 @@ class Runtime:
         #: Seams between the knowledge areas (detector, decisions, engines, auto-ingest).
         self.kb_auto_ingest = wire_knowledge(
             self.kb, self.kb_ingest, self.kb_sources, self.kb_decisions.layer,
-            self.kb_background_agents.engines, self.kb_background_agents.default,
+            self.kb_background_agents.engines, self.kb_background_agents.configured_default,
             decisions_ready=self.kb_decisions.ready,
         )
         #: The wiki after ingest (W2): corrections, discrepancies, edits, deletion, connections, graph.
@@ -228,6 +230,13 @@ class Runtime:
                                     study=self.kb_study, web=self.kb_web,
                                     sources=lambda: self.kb_sources)
         self.kb_bb_mcp.product_ended = self.kb_chats.product_ended
+        if self.kb_bb_me is not None:
+            def invalidate_bb_memory() -> None:
+                if self.kb_bb_me is not None:
+                    self.kb_bb_me.reader.invalidate()
+                self.kb_bb_mcp.bindings.deliveries.invalidate_memory()
+
+            self.kb_chats.invalidate_bb_memory = invalidate_bb_memory
         self.kb_chats.background_engine = self.kb_background_agents.select
         if self.kb_me_graph is None and not legacy_retired(self.kb):
             attach_me_tools(self.kb_chats)
@@ -313,7 +322,7 @@ class Runtime:
         #: Dictation from the composer (area S3): recognised with the chosen service, never stored.
         self.kb_dictation = Dictation(self)
         #: New settings (area S3): key checks and the problem list over the existing stores.
-        self.kb_keys = KeyChecks(self.kb.settings, self.api_key, self.http)
+        self.kb_keys = KeyChecks(self.kb.settings, self.api_key, self.http, self.accounts)
         self.kb_settings_health = SettingsHealth(self, self.kb_keys)
         #: OpenAlex map, areas, read marks and factual signals (0.4.0 B4).
         from .knowledge.areas.service import ExploreAreasService
@@ -390,6 +399,9 @@ class Runtime:
             sources=self.kb_sources,
             ingest=self.kb_ingest,
         )
+        from .knowledge.library.work import wire_library_work
+
+        wire_library_work(self)
 
     def _wire_explore_topics(self) -> None:
         """Topics of Explore and what their two agents may do in a chat."""

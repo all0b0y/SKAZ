@@ -156,7 +156,7 @@ while True:
             state["options"] = json.loads(json.dumps(SCENARIO["set_model"]["configOptions"]))
             for option in state["options"]:
                 if option["id"] == "model":
-                    option["currentValue"] = params["value"]
+                    option["currentValue"] = SCENARIO.get("applied_model", params["value"])
             send({"jsonrpc": "2.0", "id": ident, "result": {"configOptions": state["options"]}})
             continue
         effort = next((o for o in state["options"] if o["id"] == "effort"), None)

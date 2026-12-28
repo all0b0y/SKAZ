@@ -9,8 +9,8 @@ from contextlib import suppress
 
 from pydantic import BaseModel, Field
 
+from ..account_routes import account_revision
 from ..agents.prompting import untrusted_block
-from ..api.chats import to_input
 from ..api.schemas_chats import KbMessageInput, KbOpenContext
 from ..chats.context import BB_REPLY_CHECK, ContextBuilder
 from ..chats.explore_prompt import explore_reply_check
@@ -24,10 +24,12 @@ from ..me import MeError
 from ..me.access import graph_store
 from ..me.adapters import accept_chat
 from ..me.experience import delivered
-from ..memory.switch import memory_enabled
+from ..memory.switch import MemoryAccess, memory_access
 from ..study.bb_choice import confirm_choice, pending_choice
 from .bb_bindings import BbBindingConflict, BbChatBindings, ResolvedBinding
+from .bb_delivery import Delivery
 from .bb_files import file_store
+from .bb_history import Personalization, delivered_window, receipt_question, turn_memory
 from .bb_me import BbMeEdits
 from .bb_models import (
     BbCheckDispatch,
@@ -40,11 +42,17 @@ from .bb_models import (
     BindingScope,
 )
 from .bb_setup_mode import is_setup
-from .bb_sources import explicit_ids, source_revision, source_stamps
+from .bb_sources import explicit_ids, source_revision, source_stamps, study_stamp
 
-# Earlier receipts always contain a SHA-256 value. An unrendered turn must not pass as an empty one.
-_DEFERRED = "deferred"
 _CANCELLED = "cancelled"
+
+
+class BbSourceWithdrawn(BbBindingConflict):
+    """Preserve the source address for local review, never the earlier excerpt."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__("BB_SOURCES_CHANGED")
+        self.notice = unavailable(key)
 
 
 class TurnFile(BaseModel):
@@ -65,17 +73,89 @@ def _digest(profile: str | None) -> str:
     return hashlib.sha256((profile or "").encode()).hexdigest()
 
 
-def remember_input(bindings: BbChatBindings, turn: BbCompose, profile: str | None,
-                   epoch: str | None, *, expected_revision: str | None = None,
-                   opened: dict[str, str] | None = None, release_bytes: int | None = None) -> None:
-    if not turn.request_id or turn.plan_change:
+def _tuple_hash(*parts: str) -> str:
+    return _digest(json.dumps(parts, separators=(",", ":"), ensure_ascii=False))
+
+
+class _Packet(BaseModel):
+    """Only digests. The body of a deferred draft always predates personalisation."""
+
+    original: str
+    visible: str
+    prepared: str
+    account_revision: str | None = None
+    study_version: str = ""
+    version: str = ""
+    payload: str = ""
+    opened: str = ""
+
+    def wire(self, receipt: str, text: str) -> str:
+        # The prepared context and the release are distinct transport blocks. Hash both,
+        # including empty context, without interpreting anything in the user's text.
+        return _tuple_hash(receipt.lower(), self.visible, self.prepared, text)
+
+    def serialize(self) -> str:
+        return "v3:" + self.model_dump_json()
+
+    @classmethod
+    def read(cls, row: sqlite3.Row) -> _Packet:
+        raw = row["profile_hash"]
+        if not raw.startswith("v3:"):
+            # An earlier client may already have exposed SQLite facts in the prefix.
+            # It must recompose from turn-inputs, not replace just the final slot.
+            raise BbBindingConflict("BB_RECOMPOSE_REQUIRED")
+        try:
+            packet = cls.model_validate_json(raw[3:])
+        except ValueError as exc:
+            raise BbBindingConflict("BB_RECOMPOSE_REQUIRED") from exc
+        if packet.original != _tuple_hash(row["user_input"], row["open_context"]):
+            raise BbBindingConflict("BB_RECOMPOSE_REQUIRED")
+        return packet
+
+
+def _opened_version(stamps: dict[str, str]) -> str:
+    return _digest(json.dumps(stamps, sort_keys=True))
+
+
+def remember_input(bindings: BbChatBindings, turn: BbCompose, text: str,
+                   personal: Personalization, *, question: str | None = None,
+                   expected_revision: str | None = None,
+                   opened: dict[str, str] | None = None, release_bytes: int | None = None,
+                   study_version: str = "") -> None:
+    if not turn.request_id:
+        return
+    if turn.plan_change:
+        # Plan edits never carry a personal block and are not questions in chat history.
+        # Bind even a retry to its first account, without retaining the plan text.
+        with bindings.kb.db.write() as connection:
+            bindings.resolve(connection, turn)
+            connection.execute(
+                "INSERT INTO bb_plan_receipts (chat_id, request_id, account_revision) "
+                "VALUES (?, ?, ?) ON CONFLICT(chat_id, request_id) DO NOTHING",
+                (turn.chat_id, turn.request_id, account_revision(bindings.kb.data_dir)),
+            )
         return
     submitted = BbSavedInput.model_validate(turn.input.model_dump()).model_dump_json(
         exclude={name for name in ("reader_anchor", "sources_revision") if getattr(turn.input, name) is None},
     )
     context = turn.input.context.model_dump_json()
-    with bindings.kb.db.write() as connection:
+    visible = question or turn.input.text
+    packet = _Packet(original=_tuple_hash(submitted, context),
+                     study_version=study_version,
+                     prepared=_digest(text if turn.holds_profile else ""),
+                     account_revision=account_revision(bindings.kb.data_dir),
+                     visible=_digest(visible if visible.strip() else "Review the attached material."))
+    kb = bindings.kb
+    with memory_access(kb, protect=not turn.holds_profile) as access, kb.db.write() as connection:
         bound = bindings.resolve(connection, turn)
+        if study_version != study_stamp(connection, turn.input):
+            raise BbBindingConflict("BB_SOURCES_CHANGED")
+        if not turn.holds_profile:
+            if personal.version != access.dispatch_version(connection):
+                raise BbBindingConflict("BB_ME_CHANGED")
+            packet.version = personal.version
+            packet.payload = packet.wire(turn.request_id, text)
+            packet.opened = _opened_version(opened or {})
         revision = bound.grant_revision
         if expected_revision is not None and revision != expected_revision:
             raise BbBindingConflict("BB_SCOPE_CHANGED")
@@ -101,8 +181,8 @@ def remember_input(bindings: BbChatBindings, turn: BbCompose, profile: str | Non
             "WHERE profile_hash != ? AND (dispatched_at IS NULL OR (user_input = excluded.user_input "
             "AND open_context = excluded.open_context AND answer_id IS NULL))",
             (turn.chat_id, turn.request_id, submitted, context,
-             _DEFERRED if turn.defer_profile else _digest(profile), revision,
-             material_timestamp(), epoch, bound.snapshot_key(connection),
+             packet.serialize(), revision,
+             material_timestamp(), personal.epoch, bound.snapshot_key(connection),
              json.dumps(stamps) if stamps else None, json.dumps(opened or {}), release_bytes, _CANCELLED),
         )
         if not saved.rowcount:
@@ -113,6 +193,11 @@ def cancel_input(bindings: BbChatBindings, request: BbCheckDispatch) -> bool:
     """Keep a content-free receipt. Deleting it would let a late dispatch appear to be a legacy turn."""
     with bindings.kb.db.write() as connection:
         bindings.resolve(connection, request, allow_archived=True)
+        if connection.execute(
+            "UPDATE bb_plan_receipts SET cancelled = 1 WHERE chat_id = ? AND request_id = ?",
+            (request.chat_id, request.request_id),
+        ).rowcount:
+            return True
         return bool(connection.execute(
             "UPDATE bb_chat_turn_inputs SET profile_hash = ?, user_input = '{}', open_context = '{}', "
             "me_epoch = NULL, learning_epoch = NULL, pending_study = NULL, confirmed_study = NULL, "
@@ -226,37 +311,62 @@ def turn_inputs(bindings: BbChatBindings, request: BbTurnInputs) -> TurnInputs:
 
 
 def guard_dispatch(connection: sqlite3.Connection, bindings: BbChatBindings, chat_id: str, receipt: str,
-                   bound: ResolvedBinding, *, start: bool, payload_hash: str | None = None) -> None:
+                   bound: ResolvedBinding, access: MemoryAccess, *, start: bool,
+                   payload_hash: str | None = None, acknowledged: bool = False) -> None:
     """Both automatic queue dispatch and Send now must compare the actual profile to the current one."""
     row = connection.execute(
         "SELECT * FROM bb_chat_turn_inputs WHERE chat_id = ? AND request_id = ?",
         (chat_id, receipt),
     ).fetchone()
     if row is None:
+        plan = connection.execute(
+            "SELECT account_revision, cancelled FROM bb_plan_receipts WHERE chat_id = ? AND request_id = ?",
+            (chat_id, receipt),
+        ).fetchone()
+        if plan is not None:
+            if plan["cancelled"]:
+                raise BbBindingConflict("BB_RECEIPT_CANCELLED")
+            if plan["account_revision"] != account_revision(bindings.kb.data_dir):
+                raise BbBindingConflict("BB_ACCOUNT_CHANGED")
+            if payload_hash not in (None, _digest(None)):
+                raise BbBindingConflict("BB_ME_CHANGED")
+            return
         # An older client may send a receipt without a saved question. A legacy queue with an
         # embedded personal block cannot establish a fresh authorization.
+        if payload_hash is not None and account_revision(bindings.kb.data_dir) is not None:
+            raise BbBindingConflict("BB_ACCOUNT_CHANGED")
         if not start or payload_hash not in (None, _digest(None)):
             raise BbBindingConflict("BB_ME_CHANGED")
         return
     problem = _publication_problem(connection, row, bound, bindings)
     if problem:
         raise BbBindingConflict(problem)
-    if row["profile_hash"] == _DEFERRED:
+    packet = _Packet.read(row)
+    if row["dispatched_at"] is None and packet.account_revision != account_revision(bindings.kb.data_dir):
+        raise BbBindingConflict("BB_ACCOUNT_CHANGED")
+    if row["answer_id"] is not None:
+        raise BbBindingConflict("BB_RECEIPT_ALREADY_USED")
+    if not packet.payload:
         if start or payload_hash is not None:
             raise BbBindingConflict("BB_ME_CHANGED")
         return
-    me_epoch = learn = None
-    graph = graph_store(bindings.kb)
-    if graph is not None:
-        with suppress(MeError):
-            state = graph.open()
-            me_epoch = state.controls.epoch if state.controls.enabled else None
-            learn = state.controls.learning_epoch("chat")
-    # Graph revocations rotate the epoch. Unrelated learning may add new observations while
-    # another message is queued. It must not invalidate the existing, still-authorized receipt.
-    stale = row["profile_hash"] != _digest(None) and (not me_epoch or row["me_epoch"] != me_epoch)
-    if stale or payload_hash not in (None, row["profile_hash"]):
+    # Only the trusted post-send acknowledgement from Electron has no payload. The
+    # plugin's pre-send callback must always prove which queue item it will send.
+    if start and not acknowledged and payload_hash is None:
         raise BbBindingConflict("BB_ME_CHANGED")
+    if packet.version != access.dispatch_version(connection) or payload_hash not in (None, packet.payload):
+        raise BbBindingConflict("BB_ME_CHANGED")
+    if packet.study_version != study_stamp(connection, _saved_input(row)):
+        raise BbBindingConflict("BB_SOURCES_CHANGED")
+    if packet.opened:
+        opened = set(json.loads(row["open_stamps"] or "{}"))
+        current = source_stamps(connection, bindings.kb, opened)
+        if packet.opened != _opened_version(current):
+            raise BbBindingConflict("BB_SOURCES_CHANGED")
+    me_epoch = learn = None
+    if access.state is not None and access.state.controls.enabled and not is_setup(_saved_input(row)):
+        me_epoch = access.state.controls.epoch
+        learn = access.state.controls.learning_epoch("chat")
     if start and row["dispatched_at"] is None:
         now = material_timestamp()
         confirmed = confirm_choice(connection, row, now)
@@ -268,15 +378,16 @@ def guard_dispatch(connection: sqlite3.Connection, bindings: BbChatBindings, cha
         text = _saved_input(row).text
         note = from_agent(connection, chat_id, text)
         record_question(connection, chat_id, row["request_id"], now, "" if note else text,
-                        remember=not note and memory_enabled(bindings.kb))
+                        remember=not note and access.enabled(connection))
 
 
 def check_dispatch(bindings: BbChatBindings, request: BbCheckDispatch,
                    payload_hash: str | None = None) -> None:
-    with bindings.kb.db.read() as connection:
+    kb = bindings.kb
+    with memory_access(kb, protect=True) as access, kb.db.read() as connection:
         bound = bindings.resolve(connection, request)
         guard_dispatch(connection, bindings, request.chat_id, request.request_id,
-                       bound, start=False, payload_hash=payload_hash)
+                       bound, access, start=False, payload_hash=payload_hash)
 
 
 def _saved_input(row: sqlite3.Row) -> BbSourceInput:
@@ -317,53 +428,83 @@ def _replacements(bindings: BbChatBindings, connection: sqlite3.Connection, row:
         body = builder.opened(key, page=page) if key in current else None
         if body:
             notice = f"This replaces the previous open {label} {key}."
-            # The client hashes only real profile envelopes in this message.
+            # Do not let source text impersonate a profile envelope.
             body = body.replace("<skaz_me_turn>", "‹skaz_me_turn›")
             changes.append(Addition(notice + "\n" + untrusted_block("updated " + label, body),
                                     f"Open {label} {key} changed. Read it again."))
         else:
-            notice = unavailable(key)
-            changes.append(Addition(notice, notice))
+            # The original excerpt is still in the prepared prefix. An instruction asking
+            # a provider to disregard it cannot revoke access to its bytes.
+            raise BbSourceWithdrawn(key)
     return changes
+
+
+def render_release(bindings: BbChatBindings, thread: BbThread, given: BbSourceInput,
+                   me: BbMeEdits | None, delivery: Delivery, scope: BindingScope, room: int | None,
+                   *, parts: tuple[Addition, ...] = (),
+                   bound: ResolvedBinding | None = None) -> tuple[str, Personalization]:
+    """Both send paths reserve source corrections and a reply check before fitting whole rules."""
+    free = None if room is None else room - sum(cost(part.short) for part in parts)
+    check = check_hint(free)
+    if free is not None and free < cost(check):
+        raise BbBindingConflict("BB_CONTEXT_LIMIT")
+    replacement = fit(parts, None if room is None else room - cost(check))
+    left = None if room is None else room - sum(map(cost, replacement)) - cost(check)
+    personal = turn_memory(bindings, thread, given, me, delivery.memory_line, bound=bound,
+                           available_bytes=None if left is None else max(0, left - 2))
+    # Give explicit rules priority while preserving the established transport order.
+    profile, memory, hint = fit((Addition(personal.profile), Addition(personal.memory),
+                                 Addition(reply_check(scope), check)),
+                                None if left is None else left + cost(check))
+    if not memory:
+        delivery.omit("memory")
+    return "\n\n".join(filter(None, (*replacement, memory, profile, hint))), personal
 
 
 def materialize_profile(bindings: BbChatBindings, thread: BbThread, receipt: str,
                         me: BbMeEdits | None) -> str:
     """Read only the verified receipt's original input and the current profile, never an old prompt."""
-    with bindings.kb.db.write() as connection:
+    kb = bindings.kb
+    with kb.db.read() as connection:
         bound = bindings.resolve(connection, thread)
         row = connection.execute(
             "SELECT * FROM bb_chat_turn_inputs WHERE chat_id = ? AND request_id = ?",
             (thread.chat_id, receipt),
         ).fetchone()
-        if row is None or row["answer_id"] is not None:
+        if row is None or row["answer_id"] is not None or row["dispatched_at"] is not None:
             raise BbBindingConflict("BB_RECEIPT_ALREADY_USED")
-        if row["profile_hash"] == _CANCELLED:
-            raise BbBindingConflict("BB_RECEIPT_CANCELLED")
+        problem = _publication_problem(connection, row, bound, bindings)
+        if problem:
+            raise BbBindingConflict(problem)
         effective = bound.at_grant(connection, row)
         if effective is None:
             raise BbBindingConflict("BB_SCOPE_CHANGED")
+        packet = _Packet.read(row)
+        if packet.account_revision != account_revision(kb.data_dir):
+            raise BbBindingConflict("BB_ACCOUNT_CHANGED")
         saved = _saved_input(row)
-        profile, epoch = me.profile(thread.chat_id, saved) if me else (None, None)
+        opened = set(json.loads(row["open_stamps"] or "{}"))
+        packet.opened = _opened_version(source_stamps(connection, kb, opened))
         parts = _replacements(bindings, connection, row, effective, saved)
-        room = row["release_bytes"]
-        free = None if room is None else room - sum(cost(part.short) for part in parts)
-        parts.append(Addition(profile or ""))
-        parts.append(Addition(reply_check(bound.binding.scope), check_hint(free)))
-        shown = fit(parts, room)
-        profile = shown[-2] or None
-        connection.execute(
-            "UPDATE bb_chat_turn_inputs SET profile_hash = ?, me_epoch = ? WHERE id = ?",
-            (_digest(profile), epoch, row["id"]),
+    delivery = bindings.deliveries.release(thread.chat_id, thread.thread_id, receipt)
+    text, personal = render_release(bindings, thread, saved, me, delivery, bound.binding.scope,
+                                    row["release_bytes"], parts=tuple(parts), bound=effective)
+    packet.payload = packet.wire(receipt, text)
+    packet.version = personal.version
+    # Acquire in the same order as source deletion and commit only if the exact draft
+    # survived selection. A cancelled/replaced receipt cannot be revived by a late ranker.
+    with memory_access(kb, protect=True) as access, kb.db.transaction() as connection:
+        bound = bindings.resolve(connection, thread)
+        updated = connection.execute(
+            "UPDATE bb_chat_turn_inputs SET profile_hash = ?, me_epoch = ? "
+            "WHERE id = ? AND profile_hash = ? AND dispatched_at IS NULL AND answer_id IS NULL",
+            (packet.serialize(), personal.epoch, row["id"], row["profile_hash"]),
         )
-        guard_dispatch(connection, bindings, thread.chat_id, receipt, bound, start=False)
-        return "\n\n".join(part for part in shown if part)
-
-
-def _question(row: sqlite3.Row) -> Message:
-    given = _saved_input(row)
-    return Message(row["request_id"], row["chat_id"], row["id"] * 2, "user", "done",
-                   row["dispatched_at"], input=to_input(given))
+        if not updated.rowcount:
+            raise BbBindingConflict("BB_RECEIPT_ALREADY_USED")
+        guard_dispatch(connection, bindings, thread.chat_id, receipt, bound, access, start=False)
+    bindings.deliveries.stage(thread.chat_id, receipt, delivery)
+    return text
 
 
 def complete_turn(bindings: BbChatBindings, request: BbComplete) -> None:
@@ -386,11 +527,9 @@ def complete_turn(bindings: BbChatBindings, request: BbComplete) -> None:
             (request.chat_id, request.answer_id),
         ).fetchone():
             raise BbBindingConflict("BB_RECEIPT_ALREADY_USED")
-        history = connection.execute(
-            "SELECT * FROM bb_chat_turn_inputs WHERE chat_id = ? AND completed_at IS NOT NULL "
-            "AND learning_epoch = ? AND dispatched_at < ? ORDER BY completed_at DESC LIMIT 8",
-            (request.chat_id, row["learning_epoch"], row["dispatched_at"]),
-        ).fetchall()
+        prior = (delivered_window(connection, bound, request.chat_id, row["dispatched_at"],
+                                  limit=BbMeEdits.history_limit, epoch=row["learning_epoch"])
+                 if row["learning_epoch"] else [])
         stamp = material_timestamp()
         pending = pending_choice(KbMessageInput.model_validate_json(row["user_input"]), request.text)
         connection.execute("UPDATE bb_chat_turn_inputs SET answer_id = ?, completed_at = ?, "
@@ -402,13 +541,7 @@ def complete_turn(bindings: BbChatBindings, request: BbComplete) -> None:
     with suppress(MeError):
         if graph.open().controls.learning_epoch("chat") != epoch:
             return
-        prior: list[Message] = []
-        for old in reversed(history):
-            question = _question(old)
-            prior.append(question)
-            prior.append(Message(old["answer_id"], request.chat_id, question.seq + 1, "assistant", "done",
-                                 old["completed_at"], (TextPart(""),), reply_to=question.id))
-        question = _question(row)
+        question = receipt_question(row)
         accept_chat(graph, question, prior, epoch)
         answer = Message(request.answer_id, request.chat_id, question.seq + 1, "assistant", "done",
                          stamp, (TextPart(request.text),), reply_to=question.id)

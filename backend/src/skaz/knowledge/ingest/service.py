@@ -25,7 +25,7 @@ from ..agents.update_gate import holding
 from ..decisions.protocol import DecisionLayer
 from ..errors import KnowledgeError, NotFound
 from ..logsafe import error_note
-from ..service import KnowledgeService
+from ..service import HOLD_S, KnowledgeService
 from .budget import BUDGET_REACHED, BudgetReached, paused_follow_ups
 from .execution import ProcessingProfile, current_execution, execution_scope, stored_scope
 from .jobs import (
@@ -375,6 +375,9 @@ class IngestService:
             except Exception as failure:
                 logger.error("wiki job %s could not resume: %s", record.id, error_note(failure))
 
+    def library_switched(self) -> None:
+        self._queue_changed()
+
     def _queue_changed(self) -> None:
         if self._loop is not None and not self._closing:
             self._loop.call_soon_threadsafe(self._kick)
@@ -440,6 +443,9 @@ class IngestService:
 
     async def _start_queued(self) -> None:
         while not self._closing:
+            if self.kb.held:  # the user waits to open another library: what waits here stays with this one
+                asyncio.get_running_loop().call_later(HOLD_S, self._kick)
+                return
             slots = await disk_call(self.slots)
             if self._closing or slots <= 0:
                 return

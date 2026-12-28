@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -7,10 +8,11 @@ import pytest
 
 from skaz.knowledge.chats.model import Message, MessageInput, Selection, TextPart
 from skaz.knowledge.me import MeConflict
-from skaz.knowledge.me.adapters import accept_chat
+from skaz.knowledge.me.adapters import accept_chat, is_branching, study_observer
 from skaz.knowledge.me.graph import MeGraphStore
 from skaz.knowledge.me.observations import Offer, TrustedEvent, pattern_id
 from skaz.knowledge.me.policy import TurnContext, resolve
+from skaz.knowledge.study.activity import StudyAction, StudyActivity
 
 NOW = datetime(2026, 1, 1, 10, tzinfo=UTC)
 
@@ -103,6 +105,64 @@ def test_source_switches_have_independent_pending_epochs(tmp_path: Path) -> None
     assert graph.observe(observation(
         0, state.controls.study_epoch, kind="choice", choice="allow_attempt",
     )) == "accepted"
+
+
+@pytest.mark.parametrize("issue", ["preselected", "unavailable", "duplicate", "same-position"])
+def test_study_needs_two_distinct_voluntary_options(tmp_path: Path, issue: str) -> None:
+    graph = MeGraphStore(tmp_path, clock=NOW.isoformat)
+    epoch = graph.set_controls(0, study=True).controls.study_epoch
+    opening = observation(1, epoch)
+    left, right = opening.offered_set
+    offered = {
+        "preselected": (left.model_copy(update={"default": True}), right),
+        "unavailable": (left, right.model_copy(update={"available": False})),
+        "duplicate": (left, right, left),
+        "same-position": (left, right.model_copy(update={"position": left.position})),
+    }[issue]
+    assert graph.observe(opening.model_copy(update={"offered_set": offered})) == "accepted"
+    assert not graph.open().ledger.episodes[opening.episode_id].eligible
+    assert graph.observe(observation(1, epoch, kind="choice", choice="allow_attempt")) == "ignored"
+    assert not graph.open().ledger.patterns
+
+
+def test_study_first_voluntary_choice_or_close_is_final(tmp_path: Path) -> None:
+    graph = MeGraphStore(tmp_path, clock=NOW.isoformat)
+    epoch = graph.set_controls(0, study=True).controls.study_epoch
+    for i, selected in enumerate(("allow_attempt", "show_walkthrough", None)):
+        event = observation(i, epoch, kind="choice" if selected else "close", choice=selected)
+        assert graph.observe(event) == "ignored"
+        assert graph.observe(observation(i, epoch)) == "accepted"
+        assert graph.observe(event.model_copy(update={"scope": "other"})) == "ignored"
+        assert graph.observe(event) == "accepted"
+        graph = MeGraphStore(tmp_path, clock=NOW.isoformat)
+        assert graph.observe(event) == "duplicate"
+        later = observation(i, epoch, kind="choice", choice="allow_attempt").model_copy(
+            update={"event_id": f"late{i}", "sequence": 2},
+        )
+        assert graph.observe(later) == "ignored"
+    [pattern] = graph.open().ledger.patterns.values()
+    assert (pattern.positive, pattern.negative, pattern.unknown, pattern.sessions) == (1, 1, 1, 2)
+
+
+async def test_actions_do_not_imply_a_study_choice_or_break_study(tmp_path: Path) -> None:
+    graph = MeGraphStore(tmp_path, clock=NOW.isoformat)
+    graph.set_controls(0, study=True)
+    observe = await study_observer(graph)()
+    assert observe is not None
+    kinds: tuple[StudyAction, ...] = ("attempt", "skip", "repeat")
+    for i, kind in enumerate(kinds * 2):
+        event = StudyActivity("deck", "test", "session", str(i), NOW.isoformat(), kind)
+        await observe(event)
+        await observe(event)
+    ledger = graph.open().ledger
+    assert len(ledger.episodes) == 6 and not ledger.patterns
+    assert not any(item.eligible for item in ledger.episodes.values())
+    await observe(StudyActivity("deck", "test", "session", "broken", "bad-date", "repeat"))
+    assert graph.open().ledger == ledger
+    disabled = graph.set_controls(graph.open().revision, study=False)
+    graph.set_controls(disabled.revision, study=True)
+    await observe(StudyActivity("deck", "test", "session", "late", NOW.isoformat(), "attempt"))
+    assert graph.open().ledger == ledger
 
 
 @pytest.mark.parametrize("with_answer", [False, True])
@@ -208,7 +268,8 @@ def test_separate_chats_support_one_action_only_in_branching_discussions(tmp_pat
 def test_retention_choice_for_pre_upgrade_chat_pattern(tmp_path: Path, disabled: bool) -> None:
     from skaz.knowledge.me.observations import SHARED_CHAT
 
-    graph = MeGraphStore(tmp_path, new_profile=True)
+    graph = MeGraphStore(tmp_path)
+    graph.set_controls(0, chat=True)
     epoch = graph.open().controls.chat_epoch
     event = TrustedEvent(
         producer="chat", family="chat_return", session_id="old", scope="old", epoch=epoch,
@@ -232,3 +293,196 @@ def test_retention_choice_for_pre_upgrade_chat_pattern(tmp_path: Path, disabled:
     else:
         [shared] = after.patterns.values()
         assert (shared.scope, shared.positive, shared.sessions) == (SHARED_CHAT, 1, 1)
+
+
+def _answer(seq: int) -> Message:
+    return Message(f"answer-{seq}", "chat", seq, "assistant", "done", NOW.isoformat(),
+                   parts=(TextPart(""),))
+
+
+def _jump(seq: int, anchor: int) -> Message:
+    picked = Selection(f"answer-{anchor}", "part", "block", None, ())
+    return Message(f"question-{seq}", "chat", seq, "user", "done", NOW.isoformat(),
+                   input=MessageInput("Explore further.", selection=picked))
+
+
+@pytest.mark.parametrize(("anchors", "expected"), [
+    ((1, 2, 1), [False, True, True]),
+    ((2, 2), [False, False]),
+])
+def test_transitions_include_pivots_that_opened_a_choice(
+    tmp_path: Path, anchors: tuple[int, ...], expected: list[bool],
+) -> None:
+    graph = MeGraphStore(tmp_path, clock=NOW.isoformat)
+    epoch = graph.set_controls(0, chat=True).controls.chat_epoch
+    prior = [_answer(i) for i in (1, 2, 3)]
+    read, recorded = [], []
+    for index, anchor in enumerate(anchors):
+        question = _jump(4 + 2 * index, anchor)
+        read.append(is_branching(question, prior))
+        accept_chat(graph, question, prior, epoch)
+        ledger = graph.open().ledger
+        recorded.append(ledger.episodes[question.id].eligible)
+        graph = MeGraphStore(tmp_path, clock=NOW.isoformat)
+        accept_chat(graph, question, prior, epoch)
+        assert graph.open().ledger == ledger
+        prior.extend((question, _answer(question.seq + 1)))
+    assert read == recorded == expected
+    if any(expected):
+        graph.revoke_sources({"answer-2"})
+        assert not graph.open().ledger.patterns
+        accept_chat(graph, prior[-2], prior[:-2], epoch)
+        assert not graph.open().ledger.patterns
+
+
+def test_chat_pivot_is_local_to_ordered_delivered_window_and_learning_epoch(tmp_path: Path) -> None:
+    graph = MeGraphStore(tmp_path, clock=NOW.isoformat)
+    epoch = graph.set_controls(0, chat=True).controls.chat_epoch
+    prior = [_answer(i) for i in (1, 2, 3)]
+    pivot = _jump(4, 1)
+    accept_chat(graph, pivot, prior, epoch)
+    other = _jump(6, 2)
+    assert not is_branching(other, [*prior, replace(pivot, chat_id="foreign"), _answer(5)])
+    assert not is_branching(other, [*prior, replace(pivot, state="cancelled"), _answer(5)])
+    assert not is_branching(other, [*prior, pivot, replace(_answer(5), state="interrupted")])
+    assert not is_branching(other, [*prior, pivot, replace(_answer(5), reply_to="unrelated")])
+    assert not is_branching(other, [*prior, replace(pivot, seq=9), _answer(5)])
+    prior.extend((pivot, _answer(5)))
+    assert is_branching(other, prior[::-1])
+    assert not is_branching(_jump(20, 2), [*prior, *(_answer(i) for i in range(6, 15))])
+    off = graph.set_controls(graph.open().revision, chat=False)
+    fresh = graph.set_controls(off.revision, chat=True).controls.chat_epoch
+    accept_chat(graph, other, prior, fresh)
+    assert not graph.open().ledger.patterns
+
+
+@pytest.mark.parametrize(("reply", "outcome", "intervening"), [
+    ("Вернёмся к исходной цели.", True, False),
+    ("Continue this branch.", False, False),
+    ("Может быть", None, False),
+    ("Continue this branch.", None, True),
+])
+def test_only_unprompted_choice_is_known_and_depends_on_both_pivots(
+    tmp_path: Path, reply: str, outcome: bool | None, intervening: bool,
+) -> None:
+    graph = MeGraphStore(tmp_path, clock=NOW.isoformat)
+    epoch = graph.set_controls(0, chat=True).controls.chat_epoch
+    prior = [_answer(i) for i in (1, 2, 3)]
+    first = replace(_jump(4, 1), source_version="first-version")
+    second = _jump(6, 2)
+    accept_chat(graph, first, prior, epoch)
+    prior.extend((first, _answer(5)))
+    accept_chat(graph, second, prior, epoch)
+    prior.append(second)
+    if intervening:
+        prior.append(replace(_answer(7), parts=()))
+    final = replace(_jump(8, 2), input=MessageInput(reply))
+    accept_chat(graph, final, prior, epoch)
+    observed = graph.open().ledger.episodes[second.id]
+    assert observed.outcome == outcome
+    assert first.me_source in observed.sources
+    assert observed.recap == ("unknown" if intervening else "absent")
+    assert reply not in observed.model_dump_json()
+    graph.revoke_sources({first.me_source})
+    assert not MeGraphStore(tmp_path).open().ledger.patterns
+
+
+@pytest.mark.parametrize("n", [0, 1, 7, 8])
+def test_forecast_uses_only_preceding_known_evidence(n: int) -> None:
+    from skaz.knowledge.me.observations import Ledger, forecast, reduce_event
+
+    labels = (True, True, False, True, True, False, False, False)[:n]
+    ledger = Ledger()
+    for i, label in enumerate(labels):
+        opening = observation(i, "epoch")
+        selected = "allow_attempt" if label else "show_walkthrough"
+        choice = observation(i, "epoch", kind="choice", choice=selected)
+        for event in (opening, choice):
+            result, ledger = reduce_event(ledger, event, NOW, 2 * i + event.sequence)
+            assert result == "accepted"
+    pending = observation(n, "epoch")
+    _, ledger = reduce_event(ledger, pending, NOW, 2 * n)
+    before = ledger.episodes[pending.episode_id].forecast
+    assert before is not None
+    long = (sum(labels) + 1) / (len(labels) + 2)
+    recent = (sum(labels[-7:]) + 1) / (len(labels[-7:]) + 2)
+    edge = (sum(labels) + 8 * long) / (len(labels) + 8)
+    assert (before.long, before.recent, before.base, before.graph) == pytest.approx((
+        long, recent, (recent + long) / 2, (recent + edge) / 2,
+    ))
+    other = forecast(list(ledger.episodes.values()), "other")
+    assert other.graph == other.base
+    late = observation(n, "epoch", kind="choice", choice="show_walkthrough")
+    _, ledger = reduce_event(ledger, late, NOW, 2 * n + 1)
+    assert ledger.episodes[pending.episode_id].forecast == before
+    with pytest.raises(MeConflict) as error:
+        reduce_event(ledger, late.model_copy(update={"selected": "allow_attempt"}), NOW, 2 * n + 2)
+    assert error.value.code == "event_conflict"
+
+
+@pytest.mark.parametrize(("n", "sessions", "score", "allowed"), [
+    (4, 3, .8, False), (5, 2, .8, False), (5, 3, .699, False),
+    (5, 3, .7, True), (5, 3, .701, True),
+])
+def test_thresholds_do_not_grant_permission(n: int, sessions: int, score: float, allowed: bool) -> None:
+    from skaz.knowledge.me.graph import GraphControls, GraphState
+    from skaz.knowledge.me.observations import Forecast, Hypothesis, Ledger
+    from skaz.knowledge.me.policy import applies
+
+    key = pattern_id("study_revision", "unit", "revision")
+    pattern = Hypothesis(
+        id=key, family="study_revision", scope="unit", context_key="revision", revision=1, positive=n,
+        negative=0, unknown=20, sessions=sessions,
+        forecast=Forecast(long=.75, recent=.75, base=.75, graph=score),
+        supports=tuple(f"observation_{i}" for i in range(n)), counters=(),
+    )
+    state = GraphState(revision=1, controls=GraphControls(study=True), ledger=Ledger(patterns={key: pattern}))
+    assert not applies(state, pattern, frozenset())
+    assert applies(state, pattern, frozenset({"study_revision"})) is allowed
+    assert not applies(state.model_copy(update={"controls": GraphControls()}),
+                       pattern, frozenset({"study_revision"}))
+    stopped = state.model_copy(update={"ledger": state.ledger.model_copy(update={"suppressed": {key}})})
+    assert not applies(stopped, pattern, frozenset({"study_revision"}))
+
+
+@pytest.mark.parametrize("offset", [None, -1, 1])
+def test_retained_counts_without_order_cannot_predict_the_past(offset: int | None) -> None:
+    from skaz.knowledge.me.observations import SHARED_CHAT, Ledger, RetainedChat, reduce_event
+
+    retained = RetainedChat(positive=6, negative=2, sessions=4,
+                            latest_outcome=NOW + timedelta(hours=offset) if offset is not None else None)
+    opening = TrustedEvent(
+        producer="chat", family="chat_return", session_id="now", scope=SHARED_CHAT, epoch="fresh",
+        episode_id="choice", source_ref="source", event_id="event", context_key="branching",
+        occurred_at=NOW, sequence=0, kind="opportunity", actor="system",
+        offered_set=(Offer(action="return_to_goal"), Offer(action="continue_branch")),
+    )
+    result, ledger = reduce_event(Ledger(retained_chat=retained), opening, NOW, 1)
+    assert result == "accepted"
+    before = ledger.episodes["choice"].forecast
+    assert before is not None
+    if offset == -1:
+        assert before.long == pytest.approx(7 / 10)
+        assert before.recent == pytest.approx((7 * .75 + 1) / 9)
+    else:
+        assert before.base == before.graph == .5
+
+
+def test_six_bb_placeholders_are_unknown_and_recap_is_recorded(tmp_path: Path) -> None:
+    graph = MeGraphStore(tmp_path, clock=NOW.isoformat)
+    epoch = graph.set_controls(0, chat=True).controls.chat_epoch
+    for i in range(7):
+        def message(original: Message, index: int = i) -> Message:
+            return replace(original, chat_id=f"c{index}", source_version=f"{original.id}-s{index}")
+
+        prior = [message(_answer(seq)) for seq in (1, 2, 3)]
+        for step in (message(_jump(4, 1)), message(_jump(6, 2))):
+            accept_chat(graph, step, prior, epoch)
+            prior.extend((step, message(_answer(step.seq + 1))))
+        final = replace(message(_jump(8, 1)), input=MessageInput("Continue this branch."))
+        accept_chat(graph, final, prior, epoch, recap="shown" if i == 6 else None)
+    ledger = graph.open().ledger
+    [pattern] = ledger.patterns.values()
+    assert (pattern.positive, pattern.negative, pattern.unknown) == (0, 0, 7)
+    assert sum(item.recap == "unknown" for item in ledger.episodes.values()) == 6
+    assert sum(item.recap == "shown" for item in ledger.episodes.values()) == 1

@@ -5,23 +5,34 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import re
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from ...native_io import disk_call, drain_on_cancel
 from ..agents.tools import SkazTool, ToolContext, ToolInputError
 from ..api.chats import to_input
-from ..api.schemas_chats import KbMessageInput, KbSend
-from ..chats.model import MessageInput
+from ..api.schemas_chats import KbMessageInput, KbOpenContext, KbSend
+from ..chats.model import Message, MessageInput
 from ..errors import storage_failure
 from ..extensions.intent import setup_tool, tool_settings_intent
 from ..me import MeError, MeNotFound
-from ..me.experience import own_input, ranked
+from ..me.adapters import CHAT_WINDOW
 from ..me.graph import Area, GraphEdit, GraphState, MeGraphStore
-from ..me.policy import NotOwnWords, TurnContext, own_span, resolve, saved_text, task_for
+from ..me.observations import Admission
+from ..me.policy import (
+    NotOwnWords,
+    Projection,
+    ProjectionReader,
+    TurnContext,
+    destination,
+    own_span,
+    resolve,
+    saved_text,
+    search_replies,
+    task_for,
+)
 from ..me.prompt import EDIT_TOOL
 from ..me.tools import (
     ME_OFF,
@@ -31,6 +42,7 @@ from ..me.tools import (
     SaveToMeArgs,
     SearchExperienceArgs,
 )
+from ..me.turn import StudyLookup, format_directive, turn_context
 from ..permissions.broker import PermissionBroker
 from ..permissions.store import PermissionRecord, RunRef
 from .bb_setup_mode import is_setup
@@ -58,29 +70,19 @@ class _Proposal:
     scope: str
 
 
-def _destination(text: str) -> str:
-    # The model can suggest a scope but it cannot supply the user's intent.
-    if re.search(r"\b(?:не|нет|кроме|без|либо|или|никогда|no|not|never|except|or|without)\b"
-                 r"|n['’]t\b|[?«»“”\"]", text, re.I):
-        return "choose"
-    local = re.search(r"\b(?:this (?:chat|conversation|thread)|этом (?:чате|диалоге)|этой беседе)\b",
-                      text, re.I)
-    shared = re.search(r"\b(?:all (?:chats|conversations)|every chat|во всех (?:чатах|беседах|диалогах))\b",
-                       text, re.I)
-    if bool(local) == bool(shared):
-        return "choose"
-    return "this_chat" if local else "all_chats"
-
-
 def turn_profile(state: GraphState, chat_id: str, given: MessageInput) -> str:
     """Apply the same named procedures and aggregate chat evidence as the local chat policy."""
-    clean = own_input(given) and not given.selection
-    text = given.text if clean else ""
-    context = TurnContext(chat_id, text, task_for(text), False, experience_allowed=clean)
-    return resolve(state, context).block
+    return resolve(state, turn_context(state, chat_id, given)).block
 
 
 class BbMeEdits:
+    history_limit = CHAT_WINDOW
+
+    @staticmethod
+    def inline_profile(projection: Projection) -> str:
+        """BB transports its permitted format and the turn data as a single block."""
+        return "\n\n".join(filter(None, (projection.block, format_directive(projection))))
+
     def __init__(self, graph: MeGraphStore, broker: PermissionBroker,
                  runs: Callable[[str], RunRef | None]) -> None:
         self.graph = graph
@@ -88,16 +90,19 @@ class BbMeEdits:
         self.runs = runs
         self._lock = threading.Lock()
         self._previews: dict[str, _Proposal] = {}
+        self.reader = ProjectionReader()
 
-    def _turn(self, ref: RunRef) -> _Turn:
+    def _turn(self, ref: RunRef, *, search: bool = False) -> _Turn:
         with self.broker.store.db.read() as connection:
             row = connection.execute(
-                "SELECT i.request_id, i.user_input, i.me_epoch FROM bb_chat_activations a "
+                "SELECT i.request_id, i.user_input, i.me_epoch, i.open_context FROM bb_chat_activations a "
                 "JOIN bb_chat_turn_inputs i ON i.chat_id = a.chat_id AND i.request_id = a.read_message_id "
                 "WHERE a.id = ? AND a.chat_id = ? AND a.revoked = 0 AND i.answer_id IS NULL",
                 (ref.run_id, ref.chat_id),
             ).fetchone()
         if not row:
+            raise ToolInputError(NOT_AVAILABLE)
+        if search and any(KbOpenContext.model_validate_json(row["open_context"]).model_dump().values()):
             raise ToolInputError(NOT_AVAILABLE)
         given = KbMessageInput.model_validate_json(row["user_input"])
         setting = tool_settings_intent(given.text)
@@ -121,6 +126,18 @@ class BbMeEdits:
         source = hashlib.sha256(f"{ref.chat_id}|{row['request_id'].lower()}".encode()).hexdigest()
         return _Turn("bb-note-" + source, given.text, row["me_epoch"], row["request_id"])
 
+    def render(self, state: GraphState, chat_id: str, given: KbSend, *,
+               prior: Sequence[Message] = (),
+               admitted: frozenset[Admission] | None = None,
+               study: StudyLookup | None = None, available_bytes: int | None = None) -> Projection:
+        author = to_input(given)
+        # An unsent selection supplies the turn context only. Observation requires complete_turn.
+        current = (Message("", chat_id, prior[-1].seq + 1, "user", "done", "", input=author)
+                   if prior and author.selection is not None else None)
+        ctx = turn_context(state, chat_id, author, study=study, available_bytes=available_bytes,
+                           question=current, prior=prior)
+        return self.reader.read(state, ctx, self.graph.admitted if admitted is None else admitted)
+
     def profile(self, chat_id: str, given: KbSend) -> tuple[str | None, str | None]:
         """A single snapshot supplies both the text and its revocation epoch."""
         if is_setup(given):
@@ -129,7 +146,7 @@ class BbMeEdits:
             state = self.graph.open()
         except MeError:
             return None, None
-        return turn_profile(state, chat_id, to_input(given)) or None, state.controls.epoch
+        return self.render(state, chat_id, given).block or None, state.controls.epoch
 
     def _proposal(self, record: PermissionRecord) -> _Proposal | None:
         source = record.preview.get(PREVIEW_KIND)
@@ -164,7 +181,7 @@ class BbMeEdits:
             start, end = own_span(turn.text, args.text)
         except NotOwnWords as error:
             raise ToolInputError(str(error)) from error
-        proposal = _Proposal(turn.text[start:end], args.kind, _destination(turn.text))
+        proposal = _Proposal(turn.text[start:end], args.kind, destination(turn.text, start, end))
         try:
             state = self.graph.open()
         except MeError as error:
@@ -248,15 +265,32 @@ class BbMeEdits:
             raise ToolInputError(NOT_AVAILABLE)
 
         def lookup() -> list[str]:
+            source = self._turn(ref, search=True)
+            admitted = self.graph.admitted
             try:
                 state = self.graph.open()
+                if not state.controls.learning_epoch("chat") or state.controls.epoch != source.epoch:
+                    raise ToolInputError(ME_OFF)
+                turn = TurnContext(ref.chat_id, source.text, task_for(source.text), False)
+                observations = search_replies(state, args.query, turn, admitted)
+                # A grant may remain live for several messages. Verify the original dispatch
+                # as well as the graph after expensive ranking, without taking BB's lock inside it.
+                if not ref.same_run(self.runs(ref.run_id)) or self._turn(ref, search=True) != source:
+                    raise ToolInputError(NOT_AVAILABLE)
+                current = self.graph.open()
+                if (current.generation != state.generation or current.revision != state.revision
+                        or current.controls != state.controls or self.graph.admitted != admitted):
+                    raise ToolInputError(ME_OFF)
+                return observations
             except MeError as error:
                 raise ToolInputError(ME_OFF) from error
-            if not state.controls.learning_epoch("chat"):
-                raise ToolInputError(ME_OFF)
-            return ranked(state.replies, args.query)
 
-        return {"observations": await disk_call(lookup)}
+        try:
+            observations = await disk_call(lookup)
+        except ToolInputError:
+            self.reader.invalidate()
+            raise
+        return {"observations": observations}
 
     def search_tool(self) -> SkazTool:
         return SkazTool(

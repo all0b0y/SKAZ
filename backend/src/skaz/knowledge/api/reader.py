@@ -9,6 +9,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from ..agents import redraw_choice
 from ..keyed_locks import KeyedLocks
+from ..service import KnowledgeService
 from ..sources import figures, pages, reader, regions
 from .deps import KbDep, kb_call
 from .sources import get_sources
@@ -99,6 +100,10 @@ async def redraw_region(
     body: DiagramRequest,
 ) -> figures.KbFigureDiagram:
     return await _start(request, material_id, figure_id, region, body)
+
+
+def redrawing(kb: KnowledgeService) -> bool:
+    return any(key[0] == id(kb) for key in _RUNNING)
 
 
 async def _start(

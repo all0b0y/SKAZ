@@ -17,6 +17,7 @@ from typing import Any
 from ...native_io import disk_call
 from ..agents.background_registry import BackgroundLookup
 from ..agents.engine import AgentTurn, Failed, TurnMessage, background_effort, collect
+from ..agents.runtime_mode import bb_desktop_mode
 from ..chats.store import ChatRepository
 from ..errors import KnowledgeError
 from ..service import KnowledgeService
@@ -80,7 +81,7 @@ def make_judge(kb: KnowledgeService, registry: Callable[[], BackgroundLookup]) -
 
 def offered(registry: BackgroundLookup, engine: str, model: str | None,
             effort: str | None) -> tuple[str | None, str | None]:
-    """A remembered model or effort the agent no longer lists falls back to the agent's default.
+    """On desktop the default model can use a different account. Require a new choice if missing.
 
     Only the last listing already at hand is read: an agent that lists nothing (SKAZ's own OpenCode
     in BB mode, where BB's picker offered the choice) keeps it.
@@ -90,6 +91,8 @@ def offered(registry: BackgroundLookup, engine: str, model: str | None,
         return model, effort
     option = next((option for option in view.models if option.id == model), None)
     if option is None:
+        if bb_desktop_mode():
+            raise KnowledgeError("The selected model is no longer available. Choose another model.")
         return None, None
     return model, effort if effort is None or effort in option.efforts else None
 

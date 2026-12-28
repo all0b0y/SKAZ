@@ -955,6 +955,8 @@ class WikiService:
 
     async def tick(self) -> JobRecord | None:
         """Start background "Find connections" when the user allowed it, SKAZ is idle and the wiki changed."""
+        if self.kb.held:
+            return None
         if not (await disk_call(self.ingest.settings)).background_connections:  # a database read
             return None
         if self.ingest.busy or self.busy:  # ingest.busy: also a finished build about to start follow-ups

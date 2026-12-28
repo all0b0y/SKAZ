@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -18,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from .errors import LibraryConflict, LibraryUnavailable, NotFound
+from .errors import LibraryBusy, LibraryConflict, LibraryUnavailable, NotFound, storage_failure
 from .index import indexer
 from .index.scanner import ManifestVerification, ScannedMaterial, ScanStopped, read_page, scan_library
 from .index.search import SearchResults, search
@@ -29,7 +30,9 @@ from .library.library import Library, MaterialFiles
 from .markdown.page import PageDocument, PageFormatError
 from .markdown.source import Fragment, FragmentInput, MaterialKind, MaterialStatus, Origin
 from .notifications.actions import NotificationActions
+from .store import known_libraries
 from .store.database import KNOWLEDGE_DB_NAME, KnowledgeDatabase
+from .store.library_shelf import LibraryShelf
 from .store.records import FolderRecord, FragmentRecord, MaterialRecord, NotificationRecord, PageRecord
 from .store.repositories import (
     FolderRepository,
@@ -46,8 +49,11 @@ logger = logging.getLogger(__name__)
 LibraryState = Literal["not_configured", "ready", "unavailable"]
 NOT_CONNECTED = "No library is connected yet."
 CLOSING = "SKAZ is closing."
+OPENING = "SKAZ is opening this library."
 #: ``close()`` waits this long for a library write in progress before closing the database.
 CLOSE_WAIT_S = 1.5
+#: New work is held back this long after the user last asked whether another library can be opened.
+HOLD_S = 6.0
 SANDBOX_REASON = "Development libraries must stay inside their profile Documents folder."
 DATA_DIR_REASON = "SKAZ keeps its own data here. Choose another folder for the library."
 #: A scan that had to leave out unreadable entries (iCloud still syncing them) runs again this often.
@@ -156,6 +162,7 @@ class KnowledgeService:
         self.documents_sandbox = documents_sandbox
         self.db = KnowledgeDatabase(data_dir / KNOWLEDGE_DB_NAME)
         self.library_state = LibraryStateRepository(self.db)
+        self.shelf = LibraryShelf(self.db, data_dir / "libraries")
         self.settings = SettingsRepository(self.db)
         self.folder_repo = FolderRepository(self.db)
         self.material_repo = MaterialRepository(self.db)
@@ -165,6 +172,14 @@ class KnowledgeService:
         self.notification_actions = NotificationActions()
         #: Called after every full library scan (W2 rebuilds the corrections index and graph edges).
         self.after_scan: list[Callable[[], None]] = []
+        #: What runs now, in plain words, from every service that works on its own ("Recording “Lecture 3”"):
+        #: while anything does, another library is not opened.
+        self.work: list[Callable[[], Sequence[str]]] = []
+        #: Called when another library has been opened: services drop what they remember of the last one.
+        self.switched: list[Callable[[], None]] = []
+        #: Between two libraries: queued jobs wait until the new one can be read.
+        self.switching = False
+        self._held_until = 0.0
         #: N4-7: libraries whose move of decks and tests failed in this run: tried again at the next
         #: start, not on every background rescan. ``wiki_index_stale``: ``Wiki/index.md`` still lists them.
         self._study_move_failed: set[str] = set()
@@ -278,20 +293,64 @@ class KnowledgeService:
         if self._overlaps_data_dir(root):
             raise LibraryConflict(DATA_DIR_REASON)
         with self._state_lock:
-            library = Library.create(root) if read_marker(root) is None else Library.open(root, None)
-            previous = self._stored
-            self.library_state.set(str(root), library.library_id)
-            with self._view_lock:
-                self._stored = (str(root), library.library_id)
-            if previous is not None and previous[1] != library.library_id:
-                # Another library: nothing of the previous one is served under its name, even
-                # when the new one can't be read yet (its scan fails) — QA E15.
+            marker, previous = read_marker(root), self._stored
+            another = previous is not None and (marker is None or marker.library_id != previous[1])
+            if another and (working := self.working()):
+                raise LibraryBusy(f"SKAZ is still working: {'; '.join(working)}. "
+                                  "Wait until it is done, then open the other library.")
+            library = Library.create(root) if marker is None else Library.open(root, None)
+            if previous is None or not another:
+                with self.db.transaction() as connection:
+                    self.library_state.set(str(root), library.library_id)
+                    known_libraries.opened(connection, library.library_id, str(root))
                 with self._view_lock:
-                    self._library, self._reason = None, NOT_CONNECTED
-                indexer.clear_index(self.db)
-                self._note_unreadable(())
-            self._open_and_scan(root, library.library_id)
+                    self._stored = (str(root), library.library_id)
+                self._open_and_scan(root, library.library_id)
+                return self.view()
+            self.switching = True
+            try:
+                self._leave(previous[1], root, library.library_id)
+                self._open_and_scan(root, library.library_id)
+            finally:
+                self.switching, self._held_until = False, 0.0
+        for listener in list(self.switched):
+            listener()
         return self.view()
+
+    def _leave(self, leaving: str, root: Path, library_id: str) -> None:
+        """Another library: nothing of the previous one is served under its name, even when the new one
+        can't be read yet (its scan fails) — QA E15. If it can't be done, the previous one stays open."""
+        with self._view_lock:
+            before = self._library, self._reason, self._indexing
+            self._library, self._reason, self._indexing = None, OPENING, True
+        try:
+            self.shelf.switch(leaving, library_id, str(root))
+        except BaseException as error:
+            with self._view_lock:
+                self._library, self._reason, self._indexing = before
+            if isinstance(error, sqlite3.Error):
+                raise LibraryUnavailable(storage_failure(error)) from error
+            raise
+        with self._view_lock:
+            self._stored = (str(root), library_id)
+        self._note_unreadable(())
+        self.notification_repo.notify_changed()
+
+    def hold(self) -> None:
+        """The user waits to open another library: what runs is finished, nothing queued is started. Asked
+        again every few seconds; once nobody asks, the queue goes on by itself."""
+        self._held_until = self.clock() + HOLD_S
+
+    @property
+    def held(self) -> bool:
+        return self.switching or self.clock() < self._held_until
+
+    def working(self) -> list[str]:
+        return [line for source in self.work for line in source()]
+
+    def libraries(self) -> list[known_libraries.KnownLibrary]:
+        """Those opened here, the open one first."""
+        return known_libraries.listed(self.db)
 
     def _overlaps_data_dir(self, root: Path) -> bool:
         """The library can't live in SKAZ's own data folder, nor hold it (QA E5)."""
@@ -308,8 +367,8 @@ class KnowledgeService:
     def _open_and_scan(self, root: Path, library_id: str, *,
                        verify_manifests: ManifestVerification = False) -> None:
         with self._state_lock:
-            if self._closed:
-                return
+            if self._closed or self._stored != (str(root), library_id):
+                return  # another library was opened while this scan waited for its turn
             self._set_indexing(True)
             try:
                 self._scan(root, library_id, verify_manifests=verify_manifests)

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Build the SKAZ app icon (decision 38, «Роща + цветные корни») from the shared tree
- * geometry. The document itself — palette, grove, layers — is described by
- * frontend/src/brand/appIcon.ts; this script writes it and renders it.
+ * Build the SKAZ app icon («Кто-то в пруду») from the shared pond geometry. The document itself —
+ * palette, character, butterfly, water — is described by frontend/src/brand/appIcon.ts; this script
+ * writes it and renders it.
  *
  *   build/icon.icon  Icon Composer document; macOS 26 renders its Default, Dark,
  *                    Clear and Tinted appearances (electron-builder compiles it).

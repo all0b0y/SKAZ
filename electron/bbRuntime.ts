@@ -1,7 +1,6 @@
 import { signalLauncher } from './bb/developmentQuit';
 import { invalidateSkazMcpGrants } from './bb/grants';
-import { codexHostHome, prepareAccountTools, stopOpenCodeService } from './bbAccountEnv';
-import { prepareSharedAgents } from './bbSharedLogins';
+import { agentAccounts, prepareAccountTools, stopOpenCodeService } from './bbAccountEnv';
 import { agentSearchPath } from './shellPath';
 import { execFile, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -51,8 +50,6 @@ interface BbRuntimeOptions {
   runtimeRoot: string;
   developmentRoot?: string;
   env?: NodeJS.ProcessEnv;
-  /** The user's home folder: use the sign-ins of their own Hermes and OpenCode. Unset in test profiles. */
-  shareLoginsOf?: string;
   prepareGrants?: (dataDir: string, signal: AbortSignal) => Promise<void>;
 }
 
@@ -79,7 +76,7 @@ interface Attempt {
   handle?: BbRuntimeHandle;
   ownsGrantDirectory?: boolean;
   preparingGrants?: Promise<void>;
-  codexHome?: string;
+  accounts?: Awaited<ReturnType<typeof agentAccounts>>;
 }
 
 function reservePort() {
@@ -319,18 +316,11 @@ export class BbRuntime {
 
   getHandle(): BbRuntimeHandle | undefined { return this.attempt?.handle; }
 
-  async hasCodexHomeChanged(): Promise<boolean> {
+  async hasAccountsChanged(): Promise<boolean> {
     const attempt = this.attempt;
-    if (!attempt?.handle || attempt.codexHome === undefined) { return false; }
-    const current = await codexHostHome(path.dirname(this.options.dataDir));
-    return current !== attempt.codexHome;
-  }
-
-  async refreshCodexHomeIfChanged(): Promise<boolean> {
-    if (!await this.hasCodexHomeChanged()) { return false; }
-    await this.stop();
-    await this.start();
-    return true;
+    if (!attempt?.accounts) { return false; }
+    const current = await agentAccounts(path.dirname(this.options.dataDir));
+    return current.codexHome !== attempt.accounts.codexHome || current.revision !== attempt.accounts.revision;
   }
 
   onDevelopmentExit(): void { signalLauncher(this.attempt?.child); }
@@ -387,11 +377,9 @@ export class BbRuntime {
     const userPath = (this.options.env ? (env.PATH ?? env.Path) : await agentSearchPath())
       || (win32 ? (process.env.PATH ?? process.env.Path ?? '') : SYSTEM_PATH);
     signal.throwIfAborted();
-    if (this.options.shareLoginsOf) { await prepareSharedAgents(profile, userPath, this.options.shareLoginsOf); }
     const tools = [bbProviderToolsPath(profile), userPath].join(path.delimiter);
     const wrappers = await prepareAccountTools(profile, tools);
-    const codexHome = await codexHostHome(profile);
-    attempt.codexHome = codexHome;
+    attempt.accounts = await agentAccounts(profile);
     signal.throwIfAborted();
     // A private install can finish after startup. Only its account wrapper may expose it.
     const searchPath = [wrappers, userPath].join(path.delimiter);
@@ -403,7 +391,7 @@ export class BbRuntime {
       '--no-in-app-updates', '--bundled'], {
       detached: !win32, ...(win32 && { windowsHide: true }), cwd: dataDir,
       stdio: guard ? ['ignore', 'ignore', 'ignore', 'pipe'] : 'ignore',
-      env: { ...env, PATH: searchPath, CODEX_HOME: codexHome,
+      env: { ...env, PATH: searchPath, CODEX_HOME: attempt.accounts.codexHome,
         ELECTRON_RUN_AS_NODE: '1', BB_DATA_DIR: dataDir, BB_TELEMETRY: 'false' },
     });
     attempt.child = child;

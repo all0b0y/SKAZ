@@ -45,6 +45,16 @@ class Delivery:
             if key == name or key.startswith(name + "/"):
                 del self.changes[key]
 
+    def invalidate_memory(self) -> None:
+        self.omit("memory")
+        _forget_memory(self.known)
+
+
+def _forget_memory(sent: dict[str, str]) -> None:
+    for name in tuple(sent):
+        if name.startswith("memory/"):
+            del sent[name]
+
 
 @dataclass
 class _History:
@@ -89,6 +99,18 @@ class Deliveries:
                 return Delivery(previous.known, previous.refresh)
             return Delivery(history.sent.copy(), history.count % AGAIN_AFTER == 0)
 
+    def release(self, chat: str, thread: str, message: str) -> Delivery:
+        """Start a fresh memory decision, keeping only the non-memory parts fitted during compose."""
+        with self._lock:
+            draft = self._pending.get((chat, message.lower()))
+            history = self._chats.get(chat)
+            if history is None or history.thread != thread:
+                return Delivery()
+            result = Delivery(history.sent.copy(), history.count % AGAIN_AFTER == 0,
+                              draft.changes.copy() if draft else {})
+            result.omit("memory")
+            return result
+
     def stage(self, chat: str, message: str, delivery: Delivery) -> None:
         with self._lock:
             key = chat, message.lower()
@@ -120,6 +142,16 @@ class Deliveries:
                 self._pending.pop((chat, message.lower()), None)
             else:
                 self._clear(chat)
+
+    def invalidate_memory(self) -> None:
+        """Never infer that a new permission epoch has already received these facts."""
+        with self._lock:
+            for history in self._chats.values():
+                _forget_memory(history.sent)
+                if history.before:
+                    history.before.invalidate_memory()
+            for delivery in self._pending.values():
+                delivery.invalidate_memory()
 
     def _clear(self, chat: str) -> None:
         self._chats.pop(chat, None)

@@ -25,10 +25,12 @@ class KbAccountCreate(KbAccountPatch):
     provider: AccountId
     kind: AccountKind
     agents: list[AccountAgent] = Field(default_factory=list, max_length=3)
+    direct: bool | None = None
 
 
 class KbAgentAccounts(_Request):
     account_ids: list[AccountId]
+    select_id: AccountId | None = None
 
 
 class KbAccount(BaseModel):
@@ -43,6 +45,7 @@ class KbAccount(BaseModel):
     agent_states: dict[AccountAgent, Literal["ok", "refused", "unchecked"]] = Field(default_factory=dict)
     checked_at: str | None
     external_agent: AccountAgent | None = None
+    external_count: int | None = None
 
 
 class KbAccountProvider(BaseModel):
@@ -52,9 +55,22 @@ class KbAccountProvider(BaseModel):
     agents: list[AccountAgent]
 
 
+class AccountReadiness(BaseModel):
+    ready: bool
+    revision: str | None
+    problem: str | None
+
+
 class KbAccounts(BaseModel):
     accounts: list[KbAccount]
     providers: list[KbAccountProvider]
     agents: dict[AccountAgent, list[str]]
+    active: dict[AccountAgent, dict[str, str]] = Field(default_factory=dict)
+    applied: dict[AccountAgent, dict[str, str]] = Field(default_factory=dict)
+    revision: str | None = None
+    route_problems: dict[AccountAgent, dict[str, str]] = Field(default_factory=dict)
+    direct: dict[str, str] = Field(default_factory=dict)
+    direct_selected: dict[str, str] = Field(default_factory=dict)
+    previous_shared: list[AccountAgent] = Field(default_factory=list)
     #: What an agent could not do with the saved accounts (no secrets): shown to the user.
     problems: dict[AccountAgent, str] = Field(default_factory=dict)

@@ -8,7 +8,7 @@ import { updateHint } from './catalog';
 import { actionLabels, AgentSetup, taskFor } from './AgentSetup';
 import { Failure, Row, Switch, useJob } from './controls';
 import { statusLabel, statusOf, useModels } from './providers';
-import { agentLabels, agents, assigned, useAccounts } from './accounts';
+import { accountState, agentLabels, agents, assigned, source, useAccounts } from './accounts';
 import type { AccountList, Agent } from './accounts';
 import { AccountModels } from './AccountModels';
 import type { Scope } from './AccountModels';
@@ -30,10 +30,12 @@ function AgentRows({catalog,initial,data,models}: {
     {agents.map(agent=>{
       const name=agentLabels[agent];
       const status=statusOf(catalog.statuses.data,agent);
-      const uses=data ? assigned(data,agent).map(a=>a.label) : [];
+      const uses=data ? assigned(data,agent).map(a=>source(a)+
+        (accountState(a,agent)==='ok' ? '' : accountState(a,agent)==='refused' ? ' (refused)' : ' (not verified)')) : [];
       const task=taskFor(status);
       const ready=status?.enabled && status.health==='ready';
-      const text=task==='update'?'Update ready':ready?'Ready'+(uses.length?' · uses '+uses.join(', then '):''):
+      const text=data?.problems?.[agent] ? 'Check account settings' : task==='update'?'Update ready':ready?
+        (uses.length ? uses.join(' · ') : 'Agent available') :
         catalog.statuses.loading && !status ? 'Checking…' : statusLabel(status);
       return <Fragment key={agent}>
         <div className="p54-r" data-row={AROW[agent]}>
@@ -41,7 +43,9 @@ function AgentRows({catalog,initial,data,models}: {
           <div className="a">
             {task==='manage' ?
               <button type="button" className="btn ghost sm" onClick={()=>models({agent})}>Models</button> :
-              <button type="button" className="btn sm" aria-expanded={expanded===agent} onClick={()=>toggle(agent)}>{actionLabels[task]}</button>}
+              <button type="button" className="btn sm" aria-expanded={expanded===agent} onClick={()=>toggle(agent)}>
+                {status?.installedCli==='blocked' ? 'Set up '+name : actionLabels[task]}
+              </button>}
             <button type="button" className="ib sm" aria-label={'More for '+name} aria-expanded={expanded===agent}
               onClick={()=>toggle(agent)}><Icon name="ellipsis"/></button>
           </div>
@@ -65,15 +69,17 @@ function SettingsBody({account,row,agent}:{account?:string;row?:string;agent?:st
     agent:isEngine(agent)?agent:undefined,provider:row==='pv-ollama'?'ollama':undefined,
   } : undefined);
   const [target,open]=useState(account);
+  const [requested,request]=useState(account==='add' && isEngine(agent)?agent:undefined);
   return <div className="p54 set-g" data-row={modelLink?row:undefined}>
-    <h2>Accounts</h2><p>Sign in or paste a key once. Any agent you allow can use it.</p>
+    <h2>Accounts</h2><p>Each agent signs in separately. You choose which agents receive copies of your API keys.</p>
     <Failure {...accounts}/>
     {!scope && ((!accounts.data && accounts.loading) || (!catalog.statuses.data && catalog.statuses.loading)) &&
       <AnimalLoader size="panel" label="Checking accounts and agents…"/>}
-    {accounts.data && <Accounts data={accounts.data} catalog={catalog} target={target} open={open} models={models}/>}
+    {accounts.data && <Accounts data={accounts.data} catalog={catalog} target={target} requested={requested}
+      open={id=>{request(undefined);open(id);}} models={models}/>}
     <AgentRows initial={modelLink?undefined:agent} data={accounts.data} catalog={catalog} models={models}/>
     {scope && <AccountModels catalog={catalog} scope={scope} onClose={()=>models(undefined)}
-      add={()=>{models(undefined);open('add');}}/>}
+      add={()=>{request(scope.agent);models(undefined);open('add');}}/>}
   </div>;
 }
 

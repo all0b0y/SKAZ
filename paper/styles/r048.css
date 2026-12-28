@@ -140,7 +140,7 @@
 .fg[aria-pressed=true] .fg__n::before { content: 'Answers from here, '; }
 
 /* ---------------------------------------------------------------- 4 · creatures: ASCII animals on a faint grid (full sheet) */
-.h8-zoo { --grid: color-mix(in oklab, var(--kb-text) 5%, transparent);
+:is(.h8-zoo, .pond-start) { --grid: color-mix(in oklab, var(--kb-text) 5%, transparent);
   background-image: linear-gradient(to right, var(--grid) 1px, transparent 1px), linear-gradient(var(--grid) 1px, transparent 1px); background-size: 10px 10px; }
 .h8-one { position: absolute; left: 0; top: 0; pointer-events: none; }
 :is(.h8-fx, .h8-pond) { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

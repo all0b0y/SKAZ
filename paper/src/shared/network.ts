@@ -96,10 +96,11 @@ function evict(key: string, entry: Entry) {
   entry.generation++;
   cache.delete(key);
 }
-// A chat ID (and its decision feed cursor) is local to a library.
+// Drop the old library’s personal settings, chat IDs and decision feed cursors before a new read.
 window.addEventListener('paper:library-changed', () => {
   for (const [key, entry] of cache) {
-    if (!key.startsWith('chats:product:') && !key.startsWith('earlier-decisions:') && !key.startsWith('chats:interactions:')) {continue;}
+    if (!key.startsWith('chats:product:') && !key.startsWith('earlier-decisions:') && !key.startsWith('chats:interactions:')
+      && key !== 'settings:me' && key !== 'settings:memory' && key !== 'settings:chat-history') {continue;}
     if (!entry.listeners.size) {evict(key, entry); continue;}
     notify(entry, pending);
     refresh(entry);

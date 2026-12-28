@@ -157,6 +157,7 @@ class KbModelChanges(_Request):
 
 class KbBbPickerPrefs(BaseModel):
     default: KbEngineId
+    requires_agent_choice: bool = False
     hidden_agents: list[str]
     providers: dict[str, bool]
     models: dict[str, bool]

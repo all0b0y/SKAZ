@@ -97,3 +97,16 @@ def resolve_library_root(base: Path) -> Path:
     if not primary.exists() or read_marker(primary) is not None or not visible_entries(primary):
         return primary
     return base / FALLBACK_NAME
+
+
+def library_place(root: Path, documents: Path) -> tuple[str, str]:
+    """What the user calls the library, and the folder it is in.
+
+    ``SKAZ`` is our own folder inside the one the user chose, so two libraries would have one name.
+    In Documents nobody chose anything: there it stays SKAZ.
+    """
+    chosen = root.parent
+    if root.name not in (DEFAULT_NAME, FALLBACK_NAME) or not chosen.name or chosen in (
+            documents, documents.resolve()):
+        return root.name, chosen.name
+    return chosen.name, chosen.parent.name

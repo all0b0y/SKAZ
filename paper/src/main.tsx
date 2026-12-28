@@ -2,7 +2,8 @@ import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, use
 import type { PropsWithChildren } from 'react';
 import {createPortal} from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { setOpenLibrary } from './shared/library';
+import { setOpenLibrary, useLibrarySwitch, useOpenLibrary } from './shared/library';
+import { openAnother } from './shell/switching';
 import type { BackendStatus, KbLibrary, KbNotificationFeed } from './types';
 import {
   api, addMaterial, Aside, closeIntake, closeReader, get, go, Icon, invalidate, mark,
@@ -10,6 +11,7 @@ import {
 } from './core';
 import {slot} from './shared/dom';
 import {AnimalLoader, LoaderAppearance, LoadingOverlay} from './shared/AnimalLoader';
+import {PondStart} from './shared/PondStart';
 import { Recorder } from './recording/Recorder';
 import { mountFrame } from './shell/frame';
 import { Sidebar } from './shell/Sidebar';
@@ -37,8 +39,8 @@ const IntakeTools = lazy(async () => {
 const Reader = lazy(() => import('./wiki/Reader'));
 const Palette = lazy(() => import('./search/Palette'));
 const Setup = lazy(() => import('./settings/Onboarding'));
-function Loading({boot=false}:{boot?:boolean}) {
-  return <AnimalLoader size="page" aria-label="Loading SKAZ" eager={boot}/>;
+function Loading() {
+  return <AnimalLoader size="page" aria-label="Loading SKAZ"/>;
 }
 
 class Boundary extends Component<PropsWithChildren,{failed:boolean}> {
@@ -66,8 +68,9 @@ function Overlays({target}: {target: ReturnType<typeof useReader>}) {
 function Recovery({library,retry}:{library:KbLibrary;retry:()=>void}) {
   async function reconnect(change:boolean) {
     const path = change ? await api.chooseStorageRoot?.() : null;
-    if (change && !path) {return;}
-    await send('POST',change?'/kb/library':'/kb/library/retry',change ? {path}:undefined);
+    if (path) {await openAnother(path);}
+    if (change) {return;}
+    await send('POST','/kb/library/retry');
     invalidate('');
     retry();
   }
@@ -174,8 +177,14 @@ function App() {
     return () => { ignore=true; unsubscribe(); full?.(); session(); offHidden(); document.removeEventListener('visibilitychange',visibility); };
   },[]);
   const {data:library,error,reload,loading} = useData(status.phase==='ready'?'library':null, () => get<KbLibrary>('/kb/library'));
-  const ready = status.phase==='ready' && library?.state==='ready';
-  const libraryId = ready ? library.library_id ?? null : null;
+  // Every screen closes while another library is opened, so nothing of the last one is left under its name.
+  const moving = !!useLibrarySwitch()?.opening;
+  const readable = status.phase==='ready' && library?.state==='ready' && !moving;
+  const libraryId = readable ? library.library_id ?? null : null;
+  // The first screen already asks what the window remembers of this very library.
+  const ready = useOpenLibrary()===libraryId && readable;
+  // SKAZ is reading the library's files for the first time in this run.
+  const reading = status.phase==='ready' && library?.state==='unavailable' && !!library.indexing;
   useLayoutEffect(() => {
     setOpenLibrary(libraryId);
     return () => setOpenLibrary(null);
@@ -213,8 +222,8 @@ function App() {
   }, [libraryId]);
   const indexing = useRef(false);
   useEffect(() => {
-    if (!ready || loading || error) {return;}
-    if (library.indexing) {
+    if (!(ready || reading) || loading || error) {return;}
+    if (library?.indexing) {
       indexing.current = true;
       const timer = setTimeout(reload, 750);
       return () => clearTimeout(timer);
@@ -225,7 +234,7 @@ function App() {
         invalidate(prefix);
       }
     }
-  }, [ready, library, loading, error, reload]);
+  }, [ready, reading, library, loading, error, reload]);
   const closeSearch = useCallback(() => showSearch(false), []);
   const openSearch = useCallback(() => showSearch(true), []);
   useEffect(() => {
@@ -246,6 +255,9 @@ function App() {
   },[ready,search,toggleSide]);
 
   const failure = status.phase==='error'||status.phase==='stopped';
+  // Until the library is open, is missing or has failed, there is nothing to show but the start of SKAZ.
+  const opening = moving || (!ready && !failure && !error && (reading ||
+    (library?.state!=='unavailable' && library?.state!=='not_configured')));
   const problems = useProblems(ready);
   const {data:feed} = useData(ready?'notifications:feed':null, () => get<KbNotificationFeed>('/kb/paper/notifications',{limit:1}));
   useLayoutEffect(() => {
@@ -256,13 +268,14 @@ function App() {
   return <LoaderAppearance.Provider value={look}>
     <Sidebar ready={ready} open={side} unread={(feed?.unread ?? 0) + (problems.fresh ? 1 : 0)} toggle={toggleSide} find={openSearch}/>
     {createPortal(<Recorder ready={ready}/>, recorder)}
-    {ready ? <Current/> : failure || error ?
+    {ready ? <Current/> : opening ? null : failure || error ?
           <div className="empty" role="alert">
             <h3>SKAZ couldn’t open your library</h3><p>{status.detail ?? error?.message}</p>
             <button type="button" className="btn fill" onClick={()=> failure ? void api.restartBackend?.().catch(report) : reload()}>Try again</button>
           </div> : library?.state==='unavailable' ? <Recovery library={library} retry={reload}/>
-          : library?.state==='not_configured' ? <Suspense fallback={<Loading boot/>}><Setup onDone={reload}/></Suspense>
-          : <Loading boot/>}
+          : library?.state==='not_configured' ? <Suspense fallback={<Loading/>}><Setup onDone={reload}/></Suspense>
+          : null}
+    <PondStart waiting={opening} look={look}/>
     {ready && createPortal(<Boundary><Overlays target={target}/></Boundary>,frame)}
     {ready && search && <Suspense fallback={<LoadingOverlay/>}><Palette onClose={closeSearch}/></Suspense>}
     {createPortal(<Toast/>,frame)}

@@ -102,6 +102,8 @@ export function Memory() {
   return <div className={data.enabled ? undefined : 's51-meg is-off'}>
     <section className="set-g">
       <div className="s51-pv__h"><h3 className="set-grp">From your chats</h3><span className="t-meta">{state}</span></div>
+      <p className="s51-sub">These notes come from chats. Forget here removes only this copy. A matching entry in
+        What you told me stays until you forget it there. Search earlier chats can still find the original messages.</p>
       {data.enabled && data.problem && <p className="s51-sub" role="status">Reading is paused: {data.problem} SKAZ tries again {next ? 'at ' + next : 'within an hour'}.</p>}
       {facts.length ? <div className="set-list">
         {facts.slice(0, all ? undefined : SHOWN).map(fact => <Remembered key={fact.id} fact={fact}

@@ -1,11 +1,11 @@
 // @vitest-environment node
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { BbChatScope, BbChatSend } from '../../../frontend/src/api/bbChat';
 import type { BbChatBinding, BbChatBindings } from '../chatBindings';
 import { openBbChatOutbox } from '../chatOutbox';
-import { createBbChatService } from '../chatService';
+import { BbChatError, createBbChatService } from '../chatService';
 import type { BbChatSdk, ChatSdkPrompt, ChatSdkQueueItem, ChatSdkThread } from '../chatSdk';
 
 let closeLedger: (() => void) | undefined;
@@ -210,6 +210,39 @@ it.each([
   expect(f.threads.spawn).toHaveBeenCalledTimes(2);
 });
 
+it('при возврате к OpenCode показывает последний выбор этого чата даже без передачи истории', async () => {
+  const f = conversationFixture();
+  f.thread.status = 'idle';
+  f.thread.providerId = f.root.provider_id = 'acp-opencode';
+  f.root.model = 'opencode/old-kimi';
+  f.root.effort = 'low';
+  const first = await move(f, 'codex');
+  const second = await move(f, 'acp-opencode', true, first.child.chat_id);
+  second.child.model = 'openai/gpt-6.2-sol';
+  const final = await move(f, 'codex', false, second.child.chat_id);
+  const view = await f.dispatch({op:'snapshot',chatId:final.child.chat_id});
+  if (view.kind !== 'snapshot') { throw new Error(JSON.stringify(view)); }
+  expect(view.chat.chainChoices).toEqual({
+    opencode:{model:'openai/gpt-6.2-sol',effort:'high'},codex:{model:'new-model',effort:'high'},
+  });
+  const approved = await preview(f, final.child.chat_id);
+  expect(approved.text).toBe('');
+  expect(approved).not.toHaveProperty('chainChoices');
+});
+
+it('оставляет пустой выбор агента в цепочке и не ищет его в несвязанных чатах', async () => {
+  const f = conversationFixture();
+  f.root.model = '  ';
+  f.root.effort = 'high';
+  f.all.set('other', {...f.root,chat_id:'other',provider_id:'acp-opencode',model:'other-model'});
+  const { child } = await move(f, 'codex');
+  const view = await f.dispatch({op:'snapshot',chatId:child.chat_id});
+  if (view.kind !== 'snapshot') { throw new Error(JSON.stringify(view)); }
+  expect(view.chat.chainChoices).toEqual({
+    hermes:{model:null,effort:null},codex:{model:'new-model',effort:'high'},
+  });
+});
+
 it('отказывает при активном ходе, ожидающем решении, непустой очереди и изменившемся тексте', async () => {
   const f = conversationFixture();
   const approved = await preview(f);
@@ -383,8 +416,9 @@ it('повторяет тот же подтверждённый переход �
   }
 });
 
-it('сохраняет явный сброс модели и reasoning в текущем треде и не создаёт новый', async () => {
+it('сохраняет явный сброс модели и reasoning Codex в текущем треде и не создаёт новый', async () => {
   const f = conversationFixture();
+  f.root.provider_id = f.thread.providerId = 'codex';
   f.root.model = 'selected-model';
   f.root.effort = 'high';
   const save = vi.fn(async (_id: string, change: {model?:string|null;effort?:string|null}) => {
@@ -414,4 +448,129 @@ it('передаёт картинку, которую человек явно з
     expect.objectContaining({input:expect.objectContaining({attachments:['new-image']})}));
   expect(release.mock.calls[0]?.[0].input).toContainEqual({type:'localImage',path:'/unused/audit-image.png',visibility:'agent-only'});
   expect(JSON.stringify(release.mock.calls)).not.toContain(f.reply.text);
+});
+
+it.each([
+  ['acp-hermes-agent','openrouter:one','ollama:two'],
+  ['acp-hermes-agent','custom:host:one','custom:local:two'],
+  ['acp-opencode','openrouter/one','ollama/two'],
+] as const)('меняет поставщика %s с %s на %s только через отдельный поток', async (agent, before, after) => {
+  const f = conversationFixture();
+  f.root.provider_id = agent;
+  f.thread.providerId = agent;
+  f.root.model = before;
+  f.thread.status = 'idle';
+  expect(await f.dispatch({op:'configure', chatId:'root', model:after})).toMatchObject({code:'BB_PROVIDER_FIXED'});
+  expect(await f.dispatch({op:'configure', chatId:'root', model:null})).toMatchObject({code:'BB_PROVIDER_FIXED'});
+  expect(await f.dispatch({...f.request,chatId:'root',providerId:agent,model:after})).toMatchObject({code:'BB_PROVIDER_FIXED'});
+  const approved = await preview(f);
+  const request = {op:'continueWith' as const, chatId:'root',providerId:f.root.provider_id,model:after,
+    includeHistory:true,requestId:randomUUID(),version:approved.version};
+  const result = await f.dispatch(request);
+  expect(result).toMatchObject({kind:'forked'});
+  if (result.kind === 'forked') {
+    expect(f.all.get(result.chatId)).toMatchObject({model:after,parent_chat_id:'root',shared_files:[]});
+  }
+});
+
+it.each([
+  ['catalog/one','catalog/two','openrouter','ollama',true],
+  ['first','second',undefined,undefined,true],
+  ['first','second','openrouter','openrouter',false],
+] as const)('сверяет получателей %s и %s по каталогу (%s и %s)',async (before,after,source,destination,review) => {
+  const f = conversationFixture();
+  f.root.provider_id = f.thread.providerId = 'acp-opencode';
+  f.root.model = before;
+  const session = {client:{threads:f.threads},libraryId:'lib',projectId:'project',hostId:'host',workspace:'/unused'};
+  const service = createBbChatService({bindings:f.bindings,outbox:f.outbox,getSession:()=>session,
+    getRouteProviderId:(_provider,model)=>model===before ? source : destination});
+  const update = vi.spyOn(f.threads,'update');
+  const outcome = await service.dispatch({op:'configure',chatId:'root',model:after});
+  expect(outcome).toMatchObject(review ? {code:'BB_PROVIDER_FIXED'} : {kind:'done'});
+  expect(update).toHaveBeenCalledTimes(review ? 0 : 1);
+});
+
+it('не публикует продолжение, если запись привязана к другому получателю', async () => {
+  const f = conversationFixture();
+  const bind = f.bindings.bind;
+  f.bindings.bind = async input => bind({...input,model:'elsewhere/model'});
+  const approved = await preview(f);
+  const update = vi.spyOn(f.threads, 'update');
+  expect(await f.dispatch({op:'continueWith',chatId:'root',providerId:'acp-opencode',model:'local/model',
+    includeHistory:true,requestId:randomUUID(),version:approved.version})).toMatchObject({code:'BB_CHAT_MISMATCH'});
+  expect(update).not.toHaveBeenCalled();
+});
+
+it('проверяет версию аккаунта перед выдачей доступа к истории и файлам', async () => {
+  const f = conversationFixture();
+  const session = {client:{threads:f.threads},libraryId:'lib',projectId:'project',hostId:'host',workspace:'/unused'};
+  const beforePrompt = vi.fn().mockRejectedValue(new BbChatError('BB_ACCOUNT_CHANGED','Review the account.'));
+  const service = createBbChatService({bindings:f.bindings, outbox:f.outbox, getSession:()=>session, beforePrompt});
+  const approved = await preview(f);
+  const revision = 'a'.repeat(32);
+  const bind = vi.spyOn(f.bindings,'bind');
+  expect(await service.dispatch({op:'continueWith',chatId:'root',providerId:'acp-opencode',model:'openrouter/model',
+    includeHistory:true,accountRevision:revision,requestId:randomUUID(),version:approved.version}))
+    .toMatchObject({code:'BB_ACCOUNT_CHANGED'});
+  expect(beforePrompt).toHaveBeenCalledWith('acp-opencode','openrouter/model',revision);
+  expect(bind).not.toHaveBeenCalled();
+  expect(f.root.continuation_leaf_id).toBeUndefined();
+});
+
+it('включает в первое сообщение только подтверждённые вложения и ограничивает повторную передачу', async () => {
+  const f = conversationFixture();
+  f.thread.status = 'idle';
+  const file = {id:'file-' + 'd'.repeat(32),name:'Shared.pdf'};
+  const other = {id:'file-' + 'b'.repeat(32),name:'Private.pdf'};
+  const input = {text:'Read this',attachments:[file.id,other.id],mentions:[],quotes:[]};
+  f.bindings.inputs = async () => ({inputs:{receipt1:input},files:{receipt1:[file,other]}});
+  const initial = await preview(f);
+  expect(initial.files).toEqual([file,other]);
+  expect(initial.text).not.toContain(file.name);
+  const picked = await f.dispatch({op:'previewContinuation',chatId:'root',sharedFiles:[file.id]});
+  if (picked.kind !== 'continuation') {throw new Error(picked.kind);}
+  expect(picked.plainVersion).toBe(initial.version);
+  expect(picked.text).toContain(file.name);
+  expect(picked.text).not.toContain(other.name);
+  const request = {op:'continueWith' as const,chatId:'root',providerId:'codex' as const,
+    includeHistory:true,requestId:randomUUID(),version:picked.version};
+  expect(await f.dispatch({...request,sharedFiles:[other.id]})).toMatchObject({code:'BB_PREVIEW_CHANGED'});
+  const child = await f.dispatch({...request,sharedFiles:[file.id]});
+  if (child.kind !== 'forked') {throw new Error(child.kind);}
+  expect((await preview(f, child.chatId)).files).toEqual([file]);
+  const release = vi.spyOn(f.threads.queuedMessages,'update');
+  expect(await f.dispatch({...f.request,chatId:child.chatId,providerId:'codex'})).toMatchObject({kind:'sent'});
+  const sent = JSON.stringify(release.mock.calls);
+  expect(sent).toContain(file.name);
+  expect(sent).not.toContain(other.name);
+  expect(sent).not.toContain(other.id);
+});
+
+it.each([false,true])('возобновляет старое согласие только для показанного текста (изменён=%s)', async changed => {
+  const f = conversationFixture();
+  f.thread.status='idle';
+  const file = {id:'file-' + 'c'.repeat(32),name:'Old.pdf'};
+  const input = {text:'Prior question',attachments:[file.id],mentions:[],quotes:[]};
+  f.bindings.inputs = async () => ({inputs:{receipt1:input},files:{receipt1:[file]}});
+  const page = await f.dispatch({op:'snapshot',chatId:'root'});
+  if (page.kind !== 'snapshot') {throw new Error(page.kind);}
+  const ids = page.chat.messages.map(item=>item.id);
+  const original = 'User: Prior question\nFile '+file.id+' · Old.pdf\n\nAssistant: visible answer';
+  const legacy = createHash('sha256').update(JSON.stringify(['lib','root',f.root.thread_id,'one',ids,original])).digest('hex');
+  const {child} = await move(f);
+  child.continuation_version = legacy;
+  if (changed) {f.reply.text='A different answer';}
+  const release = vi.spyOn(f.threads.queuedMessages,'update');
+  const outcome = await f.dispatch({...f.request,chatId:child.chat_id,providerId:'codex'});
+  if (changed) {
+    expect(outcome).toMatchObject({code:'BB_PREVIEW_CHANGED'});
+    expect(release).not.toHaveBeenCalled();
+    return;
+  }
+  expect(outcome).toMatchObject({kind:'sent'});
+  const sent = JSON.stringify(release.mock.calls);
+  expect(sent).toContain('Prior question');
+  expect(sent).toContain('visible answer');
+  expect(sent).not.toContain(file.name);
+  expect(sent).not.toContain(file.id);
 });

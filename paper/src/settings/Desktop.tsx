@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimalsOptions } from '../composer/Animals';
-import { api, desktop, Dialog, get, Icon, invalidate, send, setLook, toast, useData, useLook } from '../core';
+import { api, desktop, Dialog, get, Icon, send, setLook, toast, useData, useLook } from '../core';
 import type { KbAbout, KbExportTarget, KbJob, KbLibrary, KbPrivacy, UpdateState } from '../types';
 import { refreshOnCompletion } from './jobs';
 import { cssVars, Failure, FolderPath, Seg, Sheet, State, Switch, useJob } from './controls';
 
-import { rows } from './catalog';
+import { openAnother } from '../shell/switching';
 import { openVault } from './vault';
 import { halftone } from './halftone';
-import { BASES, ACCENTS, PRIVACY } from './paperObjects';
+import { BASES, ACCENTS } from './paperObjects';
 import WorkLog from './WorkLog';
 
 function Appearance() {
@@ -73,12 +73,7 @@ function Storage() {
     const path = await api.chooseStorageRoot?.();
     if (!path) {return;}
     setDialog({ title: 'Change library folder?', detail: 'Open or create the library in ' + path + '. Files in your existing library stay where they are.',
-      action: 'Change', apply: async () => {
-        const result = await send<KbLibrary>('POST','/kb/library',{path});
-        invalidate('');
-        if (result.state !== 'ready') {throw new Error(result.reason || 'The selected library is unavailable.');}
-        toast('Opened ' + result.root, 'ok');
-      }});
+      action: 'Change', apply: async () => { void openAnother(path); }});
   }
   async function obsidian() {
     if (!await openVault()) {setDialog({ title:'Restart Obsidian?', detail:'Obsidian needs to close so SKAZ can add your library as a vault. Save any changes before continuing.',
@@ -114,35 +109,18 @@ function Storage() {
   </>;
 }
 
-// Keep the Paper table compact, with live destinations and the complete disclosure on hover.
+// Keep one row per task. Two tasks can send different data through the very same agent.
 function privacyRows({flows}: KbPrivacy) {
-  const groups = new Map<string,KbPrivacy['flows']>();
-  for (const flow of flows) {
-    const id = /^This (Mac|computer)/i.test(flow.where) ? 'p-local'
-      : /^Soniox/.test(flow.where) ? 'p-soniox' : /^OpenRouter/.test(flow.where) ? 'p-openrouter'
-      : /^(Codex|Claude Code|Hermes Agent|OpenCode) ·/.test(flow.where) ? 'p-agent'
-      : /^The website/.test(flow.where) ? 'p-web' : flow.where;
-    if (id.startsWith('OpenAI (cloud') && !flow.enabled) {continue;}
-    const matches = groups.get(id) ?? [];
-    matches.push(flow);
-    groups.set(id, matches);
-  }
-  return [...groups].map(([id,entries]) => {
-    const first = entries[0];
-    if (!first) { throw new Error('Empty privacy group.'); }
-    const enabled = entries.filter(f => f.enabled);
-    const detail = entries.map(f => (f.enabled ? '' : 'Off · ') + f.where + ' — ' + f.what + ' · ' + f.when).join('\n');
-    const label = rows.find(row => row.id === id)?.label || (id === 'p-web' ? 'Websites' : first.where);
-    const hint = !enabled.length ? 'Off' : id === 'p-agent'
-      ? [...new Set(enabled.map(f => f.where.split(' · ')[0]))].join(', ') : '';
-    const data = id === 'p-agent' ? ['Messages, chat history and passages from your library', PRIVACY['p-agent'][1] + ', add to the wiki' + (entries.some(f => f.enabled && f.when.startsWith('Ten minutes')) ? ', or finish a chat' : ''), PRIVACY['p-agent'][2]]
-      : id === 'p-openrouter' ? ['Short excerpts for wiki decisions',...PRIVACY['p-openrouter'].slice(1)]
-      : id === 'p-local' ? PRIVACY['p-local']
-      : id === 'p-web' ? [first.what,'When you add a link','Per the website']
-      : [first.what,first.when,PRIVACY['p-openrouter'][2]];
-    const order = ['p-soniox', 'p-agent', 'p-openrouter', 'p-web', 'p-local'].indexOf(id);
-    return { id, label, hint, detail, data, order };
-  }).sort((a,b) => a.order - b.order);
+  return flows.flatMap(flow => {
+    const {where, what, when, enabled} = flow;
+    if (!enabled && where.startsWith('OpenAI (cloud')) {return [];}
+    const local = /^This (Mac|computer)/i.test(where);
+    const id = local ? 'p-local' : where.startsWith('Soniox') ? 'p-soniox'
+      : where.startsWith('OpenRouter') ? 'p-openrouter' : where.startsWith('The website') ? 'p-web' : 'p-agent';
+    const kept = !enabled ? 'Off' : local ? 'On this computer'
+      : id === 'p-web' ? 'Per the website' : 'Per the provider';
+    return [{id, where, what, when, kept}];
+  });
 }
 
 function Privacy() {
@@ -154,11 +132,10 @@ function Privacy() {
       <div className="tbl-wrap set-flow"><table className="tbl" style={{width:'100%',tableLayout:'fixed',overflowWrap:'anywhere'}}>
         <colgroup><col style={{width:'28.5%'}}/><col style={{width:'31%'}}/><col style={{width:'23%'}}/><col/></colgroup>
         <thead><tr><th>Goes to</th><th>What</th><th>When</th><th>Kept</th></tr></thead>
-        <tbody>{privacy.data && privacyRows(privacy.data).map(({id, label, hint, detail, data}) =>
-          <tr key={id} data-row={id} title={detail}>
-            <td><span className="set-dest" style={{whiteSpace:'normal'}} data-local={id === 'p-local'}><i/><b>{label}</b></span>
-              {hint && <small className="t-meta">{hint}</small>}</td>
-            <td>{data[0]}</td><td className="t-meta">{data[1]}</td><td className="t-meta">{data[2]}</td>
+        <tbody>{privacy.data && privacyRows(privacy.data).map(({id, where, what, when, kept}) =>
+          <tr key={JSON.stringify([where,what,when])} data-row={id}>
+            <td><span className="set-dest" style={{whiteSpace:'normal'}} data-local={id === 'p-local'}><i/><b>{where}</b></span></td>
+            <td>{what}</td><td className="t-meta">{when}</td><td className="t-meta">{kept}</td>
           </tr>)}
         </tbody>
       </table></div>

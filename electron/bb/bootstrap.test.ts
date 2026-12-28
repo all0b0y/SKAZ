@@ -46,7 +46,8 @@ describe('bb library workspace', () => {
 });
 
 
-async function lifecycle(options: { idleStopMs?: number; lazyStart?: boolean; onScreen?: () => boolean } = {}) {
+async function lifecycle(options: { idleStopMs?: number; lazyStart?: boolean; onScreen?: () => boolean;
+  readLibrary?: () => Promise<{ state: string; root?: string; library_id?: string } | undefined> } = {}) {
   const { documents, data, library } = await fixture();
   const plugin = path.join(path.dirname(data), 'plugin');
   await mkdir(plugin);
@@ -228,4 +229,42 @@ it('CH-27 retries a previous launcher in shutdown and releases readiness deadlin
   expect(activity.takeResumed()).toBe(true);
   await bootstrap.stop();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('holds a first read through a failed start until the agent runtime is connected', async () => {
+  clock();
+  const { bootstrap, startRuntime } = await lifecycle();
+  startRuntime.mockRejectedValueOnce(new Error('A launcher is already running for the private bb profile'));
+  bootstrap.start();
+  const context = bootstrap.whenConnected(30_000);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(bootstrap.getProviderContext()).toBeUndefined();
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(500);
+    expect(bootstrap.getProviderContext()).toBeDefined();
+  });
+  expect(await context).toMatchObject({ hostId: 'host', projectId: 'project' });
+  // One failed start and one retry, not a new process on every poll.
+  expect(startRuntime).toHaveBeenCalledTimes(2);
+  await bootstrap.stop();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('serves agents before a library is chosen and gives up after the budget', async () => {
+  clock();
+  const { bootstrap } = await lifecycle({ readLibrary: async () => ({ state: 'not_connected' }) });
+  bootstrap.start();
+  expect(await bootstrap.whenConnected(30_000)).toMatchObject({ hostId: 'host', projectId: undefined });
+  await bootstrap.stop();
+
+  const broken = await lifecycle();
+  broken.startRuntime.mockRejectedValue(new Error('No launcher'));
+  broken.bootstrap.start();
+  let settled = false;
+  const reply = broken.bootstrap.whenConnected(30_000).finally(() => { settled = true; });
+  await vi.advanceTimersByTimeAsync(29_000);
+  expect(settled).toBe(false);
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(await reply).toBeUndefined();
+  await broken.bootstrap.stop();
 });

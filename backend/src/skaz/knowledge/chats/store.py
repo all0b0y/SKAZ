@@ -9,7 +9,7 @@ from dataclasses import replace
 from typing import Any, cast
 
 from ..agents.engine import EngineId
-from ..errors import NotFound
+from ..errors import LibraryConflict, NotFound
 from ..ids import utc_now_ms
 from ..index.search import fts_query
 from ..logsafe import error_note
@@ -69,7 +69,7 @@ def _message(row: sqlite3.Row) -> Message:
         failure=Failure.from_json(json.loads(row["failure"])) if row["failure"] else None,
         input=MessageInput.from_json(json.loads(row["input"])) if row["input"] else None,
         reply_to=row["reply_to"], saved_page_id=row["saved_page_id"],
-        work_duration_ms=row["work_duration_ms"],
+        work_duration_ms=row["work_duration_ms"], source_version=row["source_version"],
     )
 
 
@@ -300,20 +300,26 @@ class ChatRepository:
         return added
 
     def rewrite_from(self, question: Message, answer: Message,
-                     chat_update: Mapping[str, Any], receipt: str | None = None) -> tuple[list[str], Message]:
+                     chat_update: Mapping[str, Any], receipt: str | None = None, *,
+                     expected_versions: tuple[tuple[str, str], ...]) -> tuple[list[str], Message]:
         """An edited question (2026-10-21): every later message goes, its new input is stored and its
         new answer follows it — one transaction. Returns the removed ids and the answer as stored."""
         with self.db.write() as connection:
-            removed = [row[0] for row in connection.execute(
-                "SELECT id FROM chat_messages WHERE chat_id = ? AND seq > ? ORDER BY seq",
-                (question.chat_id, question.seq)).fetchall()]
+            # The revocation covers exactly the editions captured before authorizing the edit.
+            actual = tuple((row[0], row[1] or row[0]) for row in connection.execute(
+                "SELECT id, source_version FROM chat_messages WHERE chat_id = ? AND seq >= ? ORDER BY seq",
+                (question.chat_id, question.seq)))
+            if actual != expected_versions or not actual or actual[0][0] != question.id:
+                raise LibraryConflict("The conversation changed. Review the latest messages before editing.")
+            removed = [key for key, _ in actual[1:]]
             connection.execute("DELETE FROM chat_messages WHERE chat_id = ? AND seq > ?",
                                (question.chat_id, question.seq))
             connection.executemany("DELETE FROM chat_fts WHERE message_id = ?", [(id_,) for id_ in removed])
             connection.execute(
-                "UPDATE chat_messages SET parts = ?, input = ? WHERE id = ?",
+                "UPDATE chat_messages SET parts = ?, input = ?, source_version = ? WHERE id = ?",
                 (_dump([part_to_json(part) for part in question.parts]),
-                 _dump(question.input.to_json()) if question.input else None, question.id),
+                 _dump(question.input.to_json()) if question.input else None,
+                 question.source_version, question.id),
             )
             self._index_message(connection, question)
             stored = replace(answer, seq=question.seq + 1)

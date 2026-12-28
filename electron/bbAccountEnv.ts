@@ -1,28 +1,42 @@
 import { execFile } from 'node:child_process';
-import { constants } from 'node:fs';
-import { access, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { record } from './bb/capabilityValues';
-import { hasErrorCode } from './bbRuntimePolicy';
-import { openCodeEnv, prepareOpenCodeService } from './bbOpenCodeService';
-import { HERMES_COMPRESSION, sharedAgents } from './bbSharedLogins';
+import { installedCli, locateProgram, prepareAgentDirectory, rememberProgram } from './bb/installedCli';
+import { hasErrorCode, privateBbText } from './bbRuntimePolicy';
+import { openCodeEnv, prepareOpenCodeProfile, prepareOpenCodeService } from './bbOpenCodeService';
 export { stopOpenCodeService } from './bbOpenCodeService';
 
 type Agent = 'codex' | 'acp-hermes-agent' | 'acp-opencode';
 const agents = { codex:'codex', hermes:'acp-hermes-agent', opencode:'acp-opencode' } as const;
+const HERMES_COMPRESSION = { threshold: 0.8 };
 
 // Match the backend's per-profile CLI adapters. No credentials belong in this environment.
 export function providerLoginEnv(profile:string, id:Agent): NodeJS.ProcessEnv {
   const data = join(profile,'data');
   switch (id) {
-    case 'codex': return { CODEX_HOME:join(data,'codex','account','profile') };
+    case 'codex': return {
+      HOME:join(data,'codex','account','home'),
+      CODEX_HOME:join(data,'codex','account','profile'),
+    };
     case 'acp-hermes-agent': return {
-      HERMES_HOME:sharedAgents(profile).hermes?.path ?? join(data,'agents','hermes-home'),
+      HERMES_HOME:join(data,'agents','hermes-home'),
       HERMES_MANAGED_DIR:join(data,'agents','hermes-policy'),
     };
     case 'acp-opencode': return openCodeEnv(profile);
   }
+}
+
+// Login runs the CLI directly. Recheck all directories even if an earlier
+// runtime already prepared its wrappers for the same profile.
+export async function prepareLoginEnv(profile:string, id:Agent): Promise<NodeJS.ProcessEnv> {
+  if (id === 'acp-opencode') {return prepareOpenCodeProfile(profile);}
+  const env=providerLoginEnv(profile,id);
+  for (const dir of Object.values(env)) {
+    if (dir) {await prepareAgentDirectory(profile,dir);}
+  }
+  return env;
 }
 
 const quote = (value:string) => "'" + value.replaceAll("'", String.raw`'\''`) + "'";
@@ -43,18 +57,30 @@ const cmdQuote = (value:string) => `"${value.replaceAll('"', String.raw`\"`)}"`;
 
 // BB checks auth.json in its own process before spawning the CLI. Its health check
 // must see the same SKAZ account as a new command, even without a shell profile.
-export async function codexHostHome(profile:string):Promise<string> {
+export async function agentAccounts(profile:string):Promise<{codexHome:string; revision:string}> {
   const home = providerLoginEnv(profile,'codex').CODEX_HOME;
   if (!home) {throw new Error('Missing Codex profile.');}
-  const key = join(dirname(home),'key-profile');
+  await prepareAgentDirectory(profile,home);
+  // A delivery or renewed sign-in can change a running agent without moving its home.
+  // Never open an auth file to detect a change. Older profiles have no marker yet.
+  const agentsDir = join(profile,'data','agents');
+  let revision = '';
   try {
-    if ((await lstat(key)).isDirectory() && (await lstat(join(key,'auth.json'))).isFile()) {return key;}
+    if (!(await lstat(agentsDir)).isDirectory()) {throw new Error('Invalid agent profile.');}
+    revision = privateBbText(join(agentsDir,'accounts-revision'))?.trim() ?? '';
   } catch (error) {
     if (!hasErrorCode(error,'ENOENT')) {throw error;}
   }
-  await mkdir(home,{recursive:true, mode:0o700});
-  if (!(await lstat(home)).isDirectory()) {throw new Error('Invalid Codex profile.');}
-  return home;
+  const key = join(dirname(home),'key-profile');
+  try {
+    if ((await lstat(key)).isDirectory()) {
+      const info = await lstat(join(key,'auth.json'), {bigint:true});
+      if (info.isFile()) {return {codexHome:key, revision:revision + '/' + info.ino + '/' + info.mtimeNs};}
+    }
+  } catch (error) {
+    if (!hasErrorCode(error,'ENOENT')) {throw error;}
+  }
+  return {codexHome:home, revision};
 }
 
 // BB can discover Hermes before the backend has written its full managed policy.
@@ -69,12 +95,17 @@ async function prepareHermesPolicy(directory:string):Promise<boolean> {
     await writeFile(file,JSON.stringify(policy),{mode:0o600,flag:'wx'});
   } catch (error) {
     if (!hasErrorCode(error,'EEXIST') || !(await lstat(file)).isFile()) {return false;}
-    // SKAZ writes JSON (a subset of YAML). Preserve the selected model and its fallbacks.
+    // SKAZ writes JSON (a subset of YAML). Keep the chosen model but retire old
+    // automatic failover settings that could send a prompt to a different provider.
     const saved = record(JSON.parse(await readFile(file,'utf8')));
     const agent = record(saved?.agent);
-    if (saved && !saved.compression) {
+    const fallbacks = saved?.fallback_providers ?? [];
+    const fallback = (saved?.fallback_model ?? null) !== null || !Array.isArray(fallbacks) || fallbacks.length>0;
+    if (saved && (fallback || !saved.compression)) {
       const next = file + '.' + randomUUID() + '.tmp';
-      await writeFile(next,JSON.stringify({...saved,compression:HERMES_COMPRESSION}),{mode:0o600,flag:'wx'});
+      const policy = {...saved,compression:saved.compression ?? HERMES_COMPRESSION,
+        ...(fallback && {fallback_model:null,fallback_providers:[]})};
+      await writeFile(next,JSON.stringify(policy),{mode:0o600,flag:'wx'});
       await rename(next,file);
     }
     const disabled = agent?.disabled_toolsets;
@@ -91,9 +122,10 @@ const OPENCODE_DENIED = {websearch:'deny', webfetch:'deny', codesearch:'deny', b
 
 // Codex had a plan in every session until 0.145. Version 0.146 made it a setting, and later
 // versions turned it off. An older Codex refuses to start with a setting it does not know.
-async function planSetting(binary:string):Promise<string> {
+async function planSetting(binary:string, profile:string):Promise<string> {
+  const env: NodeJS.ProcessEnv = {PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,...providerLoginEnv(profile,'codex')};
   const text = await new Promise<string>(done => {
-    execFile(binary,['--version'],{timeout:5000,encoding:'utf8'},(error,stdout) => done(error ? '' : stdout));
+    execFile(binary,['--version'],{timeout:5000,encoding:'utf8',env,cwd:env.HOME},(error,stdout) => done(error ? '' : stdout));
   });
   const [,major=0,minor=0] = (/\b(\d+)\.(\d+)\.\d+/u.exec(text) ?? []).map(Number);
   return major > 0 || minor >= 146 ? " -c 'tools.update_plan.enabled=true'" : '';
@@ -113,12 +145,12 @@ async function script(profile:string, id:Agent, binary:string) {
       '      export CODEX_HOME=' + key, '    fi ;;', 'esac',
       // BB launches app-server, possibly with its own -c overrides. The last one wins.
       'if [ "$1" = app-server ]; then set -- "$@" -c \'web_search="disabled"\''
-        + NO_SHELL.map(value => " -c '" + value + "'").join('') + await planSetting(binary) + '; fi');
+        + NO_SHELL.map(value => " -c '" + value + "'").join('') + await planSetting(binary,profile) + '; fi');
   }
   if (id === 'acp-opencode') {
     // Apply after accounts.json so refreshing provider keys never removes these limits.
     const permission = OPENCODE_DENIED;
-    lines.push('export OPENCODE_DISABLE_PROJECT_CONFIG=1',
+    lines.push('unset OPENCODE_DB','export OPENCODE_DISABLE_PROJECT_CONFIG=1',
       'export OPENCODE_CONFIG_CONTENT=' + quote(JSON.stringify({permission})));
   }
   if (env.HERMES_MANAGED_DIR) {
@@ -141,7 +173,7 @@ async function winScript(profile:string, id:Agent, binary:string, ready:boolean)
     lines.push(
       'if /i not "%~1"=="login" if /i not "%~1"=="logout" if exist "' + join(key, 'auth.json') + '" ' + cmdSet('CODEX_HOME', key),
     );
-    const plan = (await planSetting(binary)).replaceAll("'", '').trim();
+    const plan = (await planSetting(binary,profile)).replaceAll("'", '').trim();
     lines.push(
       `if "%~1"=="app-server" (`,
       `  ${cmdQuote(binary)} %* -c web_search="disabled" ${NO_SHELL.map(value => '-c ' + value).join(' ')}${plan ? ' ' + plan : ''}`,
@@ -152,6 +184,7 @@ async function winScript(profile:string, id:Agent, binary:string, ready:boolean)
   if (id === 'acp-opencode') {
     const permission = OPENCODE_DENIED;
     lines.push(
+      cmdSet('OPENCODE_DB', ''),
       cmdSet('OPENCODE_DISABLE_PROJECT_CONFIG', '1'),
       cmdSet('OPENCODE_CONFIG_CONTENT', JSON.stringify({ permission })),
     );
@@ -165,44 +198,27 @@ async function winScript(profile:string, id:Agent, binary:string, ready:boolean)
   return lines.join('\r\n');
 }
 
-async function findTool(searchPath:string, name:string, wrappers:string) {
-  const win32 = process.platform === 'win32';
-  const candidates = win32
-    ? (name === 'opencode' ? ['opencode.exe', 'opencode.cmd', 'opencode-cli.exe', 'opencode'] : [`${name}.exe`, `${name}.cmd`, name])
-    : [name];
-  for (const dir of searchPath.split(delimiter)) {
-    if (!isAbsolute(dir) || (win32 ? dir.toLowerCase() === wrappers.toLowerCase() : dir === wrappers)) {continue;}
-    for (const candidate of candidates) {
-      const file = join(dir,candidate);
-      try {
-        if (!win32) { await access(file,constants.X_OK); }
-        if ((await stat(file)).isFile()) {return file;}
-      } catch {continue;}
-    }
-  }
-  return undefined;
-}
-
 // The bundled host launches providers by name. Give each its own HOME without changing
 // the host's HOME or mixing a browser login with another provider's account files.
 export async function prepareAccountTools(profile:string, searchPath:string, only?:Agent): Promise<string> {
   const win32 = process.platform === 'win32';
   const wrappers = join(profile,'bb-provider-tools','accounts');
-  await mkdir(wrappers,{recursive:true,mode:0o700});
+  await prepareAgentDirectory(profile,wrappers);
   const info = await lstat(wrappers);
   if (!info.isDirectory() || (!win32 && (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0))) {
     throw new Error('The agent launcher directory is not private.');
   }
-  const shared = sharedAgents(profile);
-  const own = {'acp-hermes-agent':shared.hermes, 'acp-opencode':shared.opencode, codex:undefined};
   for (const [name,id] of Object.entries(agents)) {
     if (only && only !== id) {continue;}
     const target = join(wrappers, win32 ? `${name}.cmd` : name);
-    // With the user's data, run the user's own version of the program.
-    const binary = own[id] ? await findTool(dirname(own[id].binary),name,wrappers) : await findTool(searchPath,name,wrappers);
+    const binary = await locateProgram(profile,id,join(profile,'bb-provider-tools','bin'),searchPath.split(delimiter));
+    rememberProgram(profile,id,binary);
     if (!binary) {await rm(target,{force:true}); continue;}
-    let ready = true;
-    if (id === 'acp-opencode') {
+    // Keep a disabled wrapper first on PATH, so BB cannot fall back to the
+    // original program or probe its version until this profile authorizes it.
+    let ready = installedCli(profile,id) !== 'blocked';
+    if (ready && id !== 'acp-opencode') {await prepareLoginEnv(profile,id);}
+    if (ready && id === 'acp-opencode') {
       try { await prepareOpenCodeService(profile, binary); }
       catch {
         // Leave other agents usable without falling through to a global OpenCode.

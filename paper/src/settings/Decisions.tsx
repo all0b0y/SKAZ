@@ -33,7 +33,7 @@ function CloudModels({value, disabled, choose}: {value: KbDecisions; disabled: b
 
 /** Who answers the wiki's short questions, with which model, and whether that model answers. */
 export function Decisions({groups, choices, fallback}: {
-  groups: Array<Group>; choices: Map<string, ModelPick>; fallback: ModelPick;
+  groups: Array<Group>; choices: Map<string, ModelPick>; fallback: ModelPick | undefined;
 }) {
   const options = useDecisions();
   const value = options.data;
@@ -64,7 +64,10 @@ export function Decisions({groups, choices, fallback}: {
   function choose(provider: Provider) {
     if (!value) {return;}
     if (provider === 'openrouter_jev' || (provider === 'local' && !onDisk(value))) {setDialog(provider);}
-    else if (provider === 'subscription') {save({provider, agent: value.agent ?? fallback});}
+    else if (provider === 'subscription') {
+      const agent = value.agent ?? fallback;
+      if (agent) {save({provider, agent});}
+    }
     else {save({provider});}
   }
 
@@ -74,7 +77,7 @@ export function Decisions({groups, choices, fallback}: {
   const ready = value.provider === 'local' ? onDisk(value) : value.provider !== 'off';
   return <><Failure {...options}/>
     <Seg label="Wiki decisions" value={value.provider} disabled={off} onChange={choose}
-      items={[['local','This computer'],['openrouter_jev','OpenRouter'],['subscription','Subscription'],['off','Wiki model']] as const}/>
+      items={[['local','This computer'],['openrouter_jev','OpenRouter'],['subscription','Agent', agent || fallback ? undefined : 'Choose a default agent or wiki model first.'],['off','Wiki model']] as const}/>
     {value.provider === 'local' && <><LocalModels value={value} disabled={off} choose={chooseLocal}/>{!onDisk(value) && <DecisionDownload/>}</>}
     {value.provider === 'openrouter_jev' && <CloudModels value={value} disabled={off} choose={cloud_model => save({provider: 'openrouter_jev', cloud_model})}/>}
     {value.provider === 'subscription' && <Dropdown label="Decision model" groups={groups} disabled={off}

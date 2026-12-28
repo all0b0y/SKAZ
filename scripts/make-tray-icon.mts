@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 /**
- * Build the tray icons (decision 3f′) from the shared tree geometry and write them into electron/trayIcons.ts.
+ * Build the tray icons from the mark of the app icon and write them into electron/trayIcons.ts.
  * They live in the main bundle as base64, so they need no packaging rule and can't go missing from the app.
  *
  *   macOS            18 pt + @2x template: black with alpha, the system colours it for the menu bar.
- *   Windows, Linux   16 px + @2x: the light tree on the dark plate, readable on dark and light bars alike.
+ *   Windows, Linux   16 px + @2x: the light character on the night plate, readable on dark and light bars alike.
+ *
+ * The butterfly is left out: at this size it would be a smudge. The face and the water are redrawn on a grid of
+ * whole points, so their edges stay sharp at 1x.
  *
  * Usage: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/make-tray-icon.mts [--previews <dir>]
  * Plain Node and no other tools, so it also runs on Windows.
@@ -13,66 +16,46 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { APP_ICON_PALETTE } from '../frontend/src/brand/appIcon.ts';
-import { CROWN_CIRCLES, GROUND, TRUNK_PATH } from '../frontend/src/brand/treeGeometry.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const OUT = path.join(REPO_ROOT, 'electron', 'trayIcons.ts');
 
-type Point = readonly [number, number];
 type Rgb = readonly [number, number, number];
 
-/** The trunk path as a polygon: only the M, L, Q and Z the brand path uses. */
-function flatten(d: string): Array<Point> {
-  const out: Array<Point> = [];
-  const tokens = d.match(/[MLQZ]|-?\d+(?:\.\d+)?/g) ?? [];
-  let i = 0;
-  const point = (): Point => [Number(tokens[i++]), Number(tokens[i++])];
-  while (i < tokens.length) {
-    const command = tokens[i++];
-    if (command === 'M' || command === 'L') { out.push(point()); }
-    else if (command === 'Q') {
-      const p0 = out.at(-1);
-      if (!p0) { throw new Error('Expected a starting point before Q'); }
-      const c = point();
-      const p1 = point();
-      for (let t = 1; t <= 12; t += 1) {
-        const u = t / 12;
-        out.push([
-          (1 - u) ** 2 * p0[0] + 2 * (1 - u) * u * c[0] + u ** 2 * p1[0],
-          (1 - u) ** 2 * p0[1] + 2 * (1 - u) * u * c[1] + u ** 2 * p1[1],
-        ]);
-      }
-    } else if (command !== 'Z') { throw new Error(`unexpected path command ${command}`); }
-  }
-  return out;
+type Span = readonly [from: number, to: number];
+
+/** The mark in points: a head half out of the water, two eyes, and dashes of water under it. */
+interface Mark {
+  readonly head: { readonly x: number; readonly y: number; readonly r: number; readonly bottom: number };
+  readonly eyes: { readonly dx: number; readonly y: number; readonly r: number };
+  /** Long dashes, not single cells: a row of squares right under a head with two eyes reads as teeth. */
+  readonly water: { readonly height: number; readonly rows: ReadonlyArray<{ readonly y: number; readonly dashes: ReadonlyArray<Span> }> };
 }
 
-const TRUNK = flatten(TRUNK_PATH);
+const TEMPLATE_MARK: Mark = {
+  head: { x: 9, y: 9, r: 7.5, bottom: 11 },
+  eyes: { dx: 3, y: 7, r: 1.2 },
+  water: { height: 2, rows: [{ y: 12, dashes: [[0, 3], [4, 14], [15, 18]] }, { y: 15, dashes: [[3, 8], [10, 15]] }] },
+};
+const PLATE_MARK: Mark = {
+  head: { x: 8, y: 7.5, r: 5, bottom: 9 },
+  eyes: { dx: 2, y: 6, r: 1.1 },
+  water: { height: 1, rows: [{ y: 10, dashes: [[2, 4], [5, 11], [12, 14]] }, { y: 12, dashes: [[4, 7], [9, 12]] }] },
+};
 
-function inPolygon(x: number, y: number, polygon: ReadonlyArray<Point>): boolean {
-  let inside = false;
-  let previous = polygon.at(-1);
-  if (!previous) { return false; }
-  for (const current of polygon) {
-    const [ax, ay] = current;
-    const [bx, by] = previous;
-    if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) { inside = !inside; }
-    previous = current;
-  }
-  return inside;
+/** The mark's test in the pixels of a canvas `scale` times larger than its points. */
+function markAt({ head, eyes, water }: Mark, scale: number) {
+  return (px: number, py: number): boolean => {
+    const x = px / scale;
+    const y = py / scale;
+    if (y < head.bottom) {
+      const dx = Math.abs(x - head.x);
+      return dx ** 2 + (y - head.y) ** 2 <= head.r ** 2 && (dx - eyes.dx) ** 2 + (y - eyes.y) ** 2 > eyes.r ** 2;
+    }
+    return water.rows.some((row) => y >= row.y && y < row.y + water.height && row.dashes.some(([from, to]) => x >= from && x < to));
+  };
 }
 
-function inTree(x: number, y: number): boolean {
-  return CROWN_CIRCLES.some(([cx, cy, r]) => (x - cx) ** 2 + (y - cy) ** 2 <= r ** 2) || inPolygon(x, y, TRUNK);
-}
-
-// The tree's own box in brand coordinates: the widest and highest circles, down to the ground.
-const LEFT = Math.min(...CROWN_CIRCLES.map(([cx, , r]) => cx - r));
-const RIGHT = Math.max(...CROWN_CIRCLES.map(([cx, , r]) => cx + r));
-const TOP = Math.min(...CROWN_CIRCLES.map(([, cy, r]) => cy - r));
-const SPAN = Math.max(RIGHT - LEFT, GROUND - TOP);
-const CX = (LEFT + RIGHT) / 2;
-const CY = (TOP + GROUND) / 2;
 const SAMPLES = 8;
 
 /** Covered share (0..1) of a pixel by a test given in pixel coordinates. */
@@ -84,12 +67,6 @@ function coverage(px: number, py: number, inside: (x: number, y: number) => bool
     }
   }
   return hits / SAMPLES ** 2;
-}
-
-/** The tree test in the pixels of a `size` canvas, the tree `fill` of the canvas across. */
-function treeAt(size: number, fill: number) {
-  const scale = SPAN / (size * fill);
-  return (x: number, y: number) => inTree(CX + (x - size / 2) * scale, CY + (y - size / 2) * scale);
 }
 
 function crc32(data: Buffer): number {
@@ -128,8 +105,8 @@ function png(size: number, pixel: (x: number, y: number) => readonly [number, nu
 }
 
 function template(size: number): Buffer {
-  const tree = treeAt(size, 0.88);
-  return png(size, (x, y) => [0, 0, 0, Math.round(coverage(x, y, tree) * 255)]);
+  const mark = markAt(TEMPLATE_MARK, size / 18);
+  return png(size, (x, y) => [0, 0, 0, Math.round(coverage(x, y, mark) * 255)]);
 }
 
 function rgb(hex: string): Rgb {
@@ -137,18 +114,18 @@ function rgb(hex: string): Rgb {
 }
 
 function plate(size: number): Buffer {
-  const { plate: [, ground], tree: treeColour } = APP_ICON_PALETTE.dark;
+  const { plate: [, ground], head } = APP_ICON_PALETTE.dark;
   const back = rgb(ground);
-  const front = rgb(treeColour);
+  const front = rgb(head);
   const radius = size * 0.22;
-  const tree = treeAt(size, 0.76);
+  const mark = markAt(PLATE_MARK, size / 16);
   const inPlate = (x: number, y: number) => {
     const dx = Math.max(radius - x, x - (size - radius), 0);
     const dy = Math.max(radius - y, y - (size - radius), 0);
     return dx ** 2 + dy ** 2 <= radius ** 2;
   };
   return png(size, (x, y) => {
-    const t = coverage(x, y, tree);
+    const t = coverage(x, y, mark);
     const mix = (a: number, b: number) => Math.round(a + (b - a) * t);
     return [mix(back[0], front[0]), mix(back[1], front[1]), mix(back[2], front[2]), Math.round(coverage(x, y, inPlate) * 255)];
   });
@@ -156,7 +133,7 @@ function plate(size: number): Buffer {
 
 const images = { template: template(18), template2x: template(36), plate: plate(16), plate2x: plate(32) };
 
-const source = `// Generated by scripts/make-tray-icon.mts from the brand tree geometry. Do not edit by hand.
+const source = `// Generated by scripts/make-tray-icon.mts from the mark of the app icon. Do not edit by hand.
 
 export interface TrayIconSet {
   /** macOS colours a template image itself for the menu bar's appearance. */

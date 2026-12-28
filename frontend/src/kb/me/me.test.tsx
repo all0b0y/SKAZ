@@ -11,12 +11,13 @@ import { createFakeBridge } from '../test/fakeBridge';
 
 const ok = (data: unknown) => ({ ok: true as const, status: 200, data });
 
-const openMe = async (user: ReturnType<typeof userEvent.setup>, title: 'Me' | 'ME Graph' = 'Me') => {
+const openMe = async (user: ReturnType<typeof userEvent.setup>) => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
   const dialog = await screen.findByRole('region', { name: 'Settings' });
-  await user.click(await within(dialog).findByRole('button', { name: title }));
-  await within(dialog).findByRole('heading', { name: title, level: 3 });
+  expect(within(dialog).queryByRole('button', { name: 'Me' })).not.toBeInTheDocument();
+  await user.click(await within(dialog).findByRole('button', { name: 'ME Graph' }));
+  await within(dialog).findByRole('heading', { name: 'ME Graph', level: 1 });
   return dialog;
 };
 const skill = (dialog: HTMLElement, title: string) => within(within(dialog).getByRole('region', { name: 'Skills of Me' })).getByRole('group', { name: title });
@@ -43,7 +44,7 @@ it('renders graph entries inline in Settings Me and returns focus after Escape',
     return originalRequest(req);
   });
   renderKb({ world: chatWorld(), bridge: { request: other.bridge.request } });
-  const dialog = await openMe(user, 'ME Graph');
+  const dialog = await openMe(user);
   expect(await within(dialog).findByRole('heading', { name: 'What you told me' })).toBeVisible();
   const trigger = await within(dialog).findByRole('button', { name: 'Why this?' });
   await user.click(trigger);
@@ -85,7 +86,7 @@ it('[feature:settings.me] opens an entry from its text, saves a correction, read
     return original(req);
   });
   renderKb({ world: chatWorld(), bridge: { request: fixture.bridge.request } });
-  const sheet = within(await openMe(user, 'ME Graph'));
+  const sheet = within(await openMe(user));
   await user.click(await sheet.findByText('Answer briefly.'));
   expect(sheet.getByText('You added this entry in Me.')).toBeVisible();
   await user.click(sheet.getByRole('button', { name: 'Edit' }));

@@ -3,7 +3,7 @@ import { openLibrary } from '../shared/library'
 import { AnimalLoader } from '../shared/AnimalLoader'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject, TextareaHTMLAttributes } from 'react';
-import { get, go, Icon, mark, openReader, report, toast, useData, useLook, useRoute } from '../core'
+import { get, go, Icon, invalidate, mark, openReader, report, toast, useData, useLook, useRoute } from '../core'
 import type { BbAnswerResult, BbChatSnapshot, KbFolder, KbMessageInput, KbPageRef, KbStudyPart, KbTextSelection } from '../types'
 import type { Material, Page } from '../materials/catalog'
 import { Animals } from './Animals'
@@ -12,6 +12,7 @@ import { Attach } from './Attach'
 import { FocusPanel, useFocus } from './Focus';
 import type { Mode } from './Focus';
 import { Mentions, Mirror } from './Mentions'
+import { agentLabels } from '../settings/accounts'
 import { Auth, ChoiceLabel, Picker, usePicker } from './Picker'
 import { Plan, usePlan } from './Plan'
 import { selectionPrompt } from './selection'
@@ -273,14 +274,15 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
     !plan.message && !parts.items.length && !draft.pin && !parts.input.selection &&
     !!parts.input.text && !parts.input.text.startsWith('/') && !/\b(?:https?:\/\/|www\.)/iu.test(parts.input.text) &&
     parts.input.text.length <= 4000 && Array.from(parts.input.text).length <= 2000 ? question : undefined
+  const { accountRevision } = picker
   const preview = useSourcePreview(hasSources && !parts.limit && contextReady ? {
     op:'previewSources',chatId:chat?.id,input:parts.input,context:openNow(parts.study),
     providerId:picker.providerId,model:picker.model,reasoning:picker.effort,
     ...(!chat && {scope:{kind:'all'},searchRules:focus.rules}),
-  } : undefined, hasSources ? JSON.stringify([openLibrary(),chat && focus.rules]) : '')
+  } : undefined, hasSources ? JSON.stringify([openLibrary(),chat && focus.rules,picker.accountId,accountRevision]) : '')
   // Even after the pending draft replaces the field, a slow disk write must
   // not let a previously checked recipient, Focus or plan slip through.
-  const destination = JSON.stringify([chat?.id, contextReady, picker.providerId, picker.model, picker.effort,
+  const destination = JSON.stringify([chat?.id, contextReady, picker.providerId, picker.accountId, accountRevision, picker.model, picker.effort,
     focus.rules, beside?.context, about?.key, plan.message])
   const activeDestination = useRef(destination)
   useLayoutEffect(() => {activeDestination.current = destination}, [destination])
@@ -292,9 +294,15 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
   const extra = preview.data?.pictures_over_limit
   const [attempt, retryNotice] = useState(0)
   const reading = draft.refs.some(loadingFile)
-  // Enter while a file is still being read sends the same draft as soon as it is ready.
-  const [afterFiles,waitForFiles] = useState<string>()
-  if (afterFiles !== undefined && afterFiles !== draft.text) {waitForFiles(undefined)}
+  // The agent service starts after the window. Until it answers, the choice is known but not checked.
+  const starting = picker.loading && !picker.error && !picker.models.error
+  const settling = starting || reading || (!focus.error && (!focus.ready || focus.loading))
+  // Enter before the files are read or the agent is ready sends the same draft as soon as they are.
+  // It may only go where it was aimed. A part that had not loaded by then is still open.
+  const aim = [JSON.stringify([chat?.id, beside?.context, about?.key, plan.message]), picker.prefs && picker.engine,
+    picker.model, picker.effort, picker.accountId, accountRevision, focus.ready && !focus.loading && JSON.stringify(focus.rules)]
+  const [held,hold] = useState<{text:string; aim:typeof aim}>()
+  if (held && (held.text !== draft.text || held.aim.some((part,i) => part && part !== aim[i]))) {hold(undefined)}
   function removeAttachment(index:number) {
     setDraft(old => {
       const refs = old.refs.filter((_,i) => i !== index)
@@ -313,6 +321,8 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
   }
   const toggle = (name:Panel, el:HTMLElement) => {
     palette.current = undefined
+    // Whoever opens the menu is about to choose. Do not send to the previous agent meanwhile.
+    if (name === 'picker' && !reading) {hold(undefined)}
     point(null)
     setSlash(undefined)
     if (open?.name === name) {close();return}
@@ -408,8 +418,9 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
   }, [chat?.id,p,setDraft])
   const takeFocus = beside?.focus
   useEffect(() => {if (takeFocus) {field.current?.focus({preventScroll:true})}},[takeFocus])
-  const send = async (value: Content = draft, quick = false, selection?: KbTextSelection) => {
+  const send = async (value: Content = draft, quick = false, selection?: KbTextSelection, resumed = false) => {
     palette.current = undefined
+    if (resumed) {hold(undefined)}
     const startedAt = Date.now()
     if (inflight.current || store.read().pending || example) {return}
     if (!quick) {retryNotice(n => n+1)}
@@ -418,8 +429,8 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
     if (command && (command.command === '/compact' ? !beside?.without?.includes('/compact') : command.command !== FIND && offered(command.command))) {run(command.command);return}
     const words = value.text.trim()
     if (!quick && finder && (words === FIND || words.startsWith(FIND + ' '))) {void findPapers(words.slice(FIND.length));return}
-    if (!quick && value.refs.some(loadingFile)) {waitForFiles(value.text);return}
-    waitForFiles(undefined)
+    if (!quick && value.refs.some(loadingFile)) {hold({text:value.text,aim});return}
+    hold(undefined)
     const broken = quick ? undefined : value.refs.find(failedFile)
     if (broken) {return toast('«' + broken.title + '» was not read. Remove it or attach it again.')}
     const includePlan = !quick && !!plan.message
@@ -428,11 +439,21 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
     const message = !!input.text || !!input.attachments.length
     if (!message && !includePlan) {field.current?.focus();return}
     if (picker.saving || focus.saving) {return toast('Saving your choices. Please try again in a moment.')}
+    if (starting) {
+      if (quick) {return toast('Checking the model. Try again once it’s ready.', 'info')}
+      hold({text:value.text,aim})
+      return
+    }
+    if (picker.error && !quick) {
+      // The reason is above the field. Another Send checks the agents again and goes out by itself.
+      if (!resumed) {
+        picker.retry()
+        hold({text:value.text,aim})
+      }
+      return
+    }
     if (!focus.ready) {focus.reload();return toast(focus.error?.message ?? 'Loading this chat’s focus…')}
     if (focus.error || focus.loading) {focus.reload();return toast('Check your focus before sending.')}
-    if (picker.loading && !picker.error && !picker.models.error) {
-      return toast('Checking the model. Your message is still here. Try again once it’s ready.', 'info')
-    }
     if (!contextReady) {
       const button = cmp.current?.querySelector<HTMLButtonElement>('.pk-btn')
       if (button) {panel({name:'picker',anchor:button})}
@@ -482,7 +503,8 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
         }
       }
       if (includePlan && !combined) {
-        await onSend({...request,...(libraryId && {libraryId}),input:emptyInput(plan.message),context:{},mode:busy && !compacting ? 'steer' : 'auto',startedAt})
+        await onSend({...request,...(libraryId && {libraryId}),...(accountRevision !== undefined && {accountRevision}),
+          input:emptyInput(plan.message),context:{},mode:busy && !compacting ? 'steer' : 'auto',startedAt})
         plan.accepted()
       }
       if (message) {
@@ -504,7 +526,7 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
         }
         // Both the card and the composer must use the same payload for the same receipt.
         const payload = lateText ? textMessage(lateText) : request
-        await onSend({...payload,...(libraryId && {libraryId}),requestId:id,startedAt})
+        await onSend({...payload,...(libraryId && {libraryId}),...(accountRevision !== undefined && {accountRevision}),requestId:id,startedAt})
         if (combined) {plan.accepted()}
         if (advance) {store.finish(sent,true)}
         else if (quick) {setDraft(old => old.pin === value.pin ? {...old,pin:undefined} : old)}
@@ -513,6 +535,9 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
       const rejected = error && typeof error === 'object' && 'retain' in error && !error.retain
       if (advance) {store.finish(sent,false,!rejected)}
       else if (quick && !selection) {store.offer(rejected ? value : sent)}
+      if (error instanceof Error && 'code' in error && (error.code === 'BB_ACCOUNT_CHANGED' || error.code === 'BB_ACCOUNT_UNAVAILABLE')) {
+        invalidate('settings:accounts')
+      }
       if (hasSources) {void preview.check()}
       if (error instanceof Error && 'cancelled' in error && error.cancelled === true) {
         toast(document.documentElement.lang.startsWith('ru') ? 'Отправка отменена' : 'Send cancelled')
@@ -536,8 +561,9 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
     if (picker.enabled && !picker.blocked) {void paletteSend.current()}
   }, [p.ask, home, chat, draft, focus.error, focus.ready, picker.error, picker.ready, picker.enabled, picker.blocked, picker.models.error, picker.models.loading])
   useEffect(() => {
-    if (afterFiles !== undefined && !reading) {void paletteSend.current()}
-  }, [afterFiles, reading])
+    if (held === undefined || settling) {return}
+    void paletteSend.current(undefined,false,undefined,true)
+  }, [held, settling])
   const ask = (pin: Marked, action: NonNullable<Marked['ask']>) => {
     if (action === 'where') {
       if (pin.cite) {openReader(pin.cite.kind,pin.cite.id,pin.cite.seg)}
@@ -714,7 +740,8 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
       {draft.pin && <Pinbar pin={draft.pin} clear={clear} ask={ask}/>}
     </>}
     {!home && auth}
-    {afterFiles !== undefined && <p role="status" className="cmp-alert">Sends as soon as the files are read.</p>}
+    {held !== undefined && <p role="status" className="cmp-alert">Sends as soon as {reading ? 'the files are read' : agentLabels[picker.engine] + ' is ready'}.</p>}
+    {!!picker.error && hasText && !held && !picker.loading && <p role="status" className="cmp-alert">{picker.error.message} Your message is still here. Send it to try again.</p>}
     <Notice text={warning}/>
     <Notice key={attempt} text={sourceIssue}/>
     {typeof extra === 'number' && Number.isSafeInteger(extra) && extra > 0 &&
@@ -723,9 +750,8 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
       <label className="cmp-alert"><input type="checkbox" checked={!!draft.textOnly}
         onChange={e => setDraft({...draft,textOnly:e.currentTarget.checked})}/> Text only · no pictures or frames</label>}
     <Notice text={focus.folderWarning ?? ''}/>
-    {open?.name !== 'picker' && hasText && picker.loading && <div className="cmp-alert" role="status"><AnimalLoader size="icon"/> Checking the model…</div>}
     {open?.name !== 'picker' && picker.enabled && !picker.loading && !picker.saving && picker.verified === false &&
-      <div className="cmp-alert" role="status">{picker.models.error?.message ?? (picker.refused ?
+      <div className="cmp-alert" role="status">{picker.models.error?.message ?? picker.accountProblem ?? (picker.refused ?
         'Check the selected account.' : 'Choose a model before sending.')}
         <button type="button" className="btn ghost sm" onClick={() => openPanel('picker')}>Choose model</button>
         {picker.models.error && <button type="button" className="btn ghost sm" onClick={picker.models.reload}>Retry</button>}
@@ -787,8 +813,10 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
         {!home && latest('bar')}
         <button type="button" className="pk-btn" data-act="picker" aria-expanded={open?.name === 'picker'} aria-haspopup="dialog" aria-label="Agent, model and reasoning" data-tip={picker.via} onClick={e => toggle('picker',e.currentTarget)}>
           <ChoiceLabel picker={picker}/></button>
-        <button type="button" className="cmp-go" data-act="send" aria-label={GO[state][1]} aria-disabled={state === 'idle' || barred || (state !== 'running' && !contextReady) || undefined}
-          onClick={() => { if (state === 'running') {onStop();} else if (!barred) {void send()} }}><Icon name={GO[state][0]}/></button>
+        {held ? <button type="button" className="cmp-go" data-act="send" data-held="" aria-label="Cancel sending" data-tip="Cancel sending"
+          onClick={() => hold(undefined)}><AnimalLoader size="icon"/></button> :
+        <button type="button" className="cmp-go" data-act="send" aria-label={GO[state][1]} aria-disabled={state === 'idle' || barred || (state !== 'running' && !contextReady && !starting && !picker.error) || undefined}
+          onClick={() => { if (state === 'running') {onStop();} else if (!barred) {void send()} }}><Icon name={GO[state][0]}/></button>}
       </div>
       {!home && latest('pill')}
       {open?.name === 'picker' && <Picker picker={picker} anchor={open.anchor} close={close} busy={busy} onStop={onStop}/>}

@@ -1,11 +1,4 @@
-"""API keys of the new settings: presence, a cheap validity check, never the key itself.
-
-Keys live in the app's existing secret store (``runtime.secrets``) and are
-written through the legacy settings update (which also stops cloud streams
-whose key was removed). A check is one cheap authenticated request that sends
-no user data; its result is remembered with a fingerprint of the key, so a
-changed key is never shown as checked.
-"""
+"""Display and verify the selected SKAZ accounts. Unmanaged environment keys use legacy checks."""
 from __future__ import annotations
 
 import hashlib
@@ -17,6 +10,9 @@ from typing import Any, Literal, get_args
 
 import httpx
 
+from ...native_io import disk_call
+from ..account_models import KbAccount
+from ..account_service import AccountError, AccountService
 from ..errors import KnowledgeError
 from ..store.repositories import SettingsRepository
 
@@ -65,7 +61,8 @@ def fingerprint(key: str, salt: bytes) -> str:
 
 class KeyChecks:
     def __init__(self, settings: SettingsRepository, api_key: Callable[[str], str | None],
-                 http: httpx.AsyncClient) -> None:
+                 http: httpx.AsyncClient, accounts: AccountService | None = None) -> None:
+        self._accounts = accounts
         self._settings = settings
         self._api_key = api_key
         self._http = http
@@ -84,7 +81,21 @@ class KeyChecks:
             self._fingerprints[key] = fingerprint(key, self._salt())
         return self._fingerprints[key]
 
+    def _selected(self, provider: KeyProvider) -> KbAccount | None:
+        if self._accounts is None:
+            return None
+        book = self._accounts.store.read()
+        return book.accounts.get(book.direct.get(provider) or "")
+
     def status(self, provider: KeyProvider) -> KeyStatus:
+        row = self._selected(provider)
+        if row is not None:
+            if self._accounts is None or not self._accounts.store.vault.get("account:" + row.id):
+                # Health reports a locked/missing vault separately from a provider refusal.
+                raise OSError("The selected account key could not be read.")
+            if row.state == "refused":
+                return KeyStatus(provider, True, row.checked_at, False)
+            return KeyStatus(provider, True, row.checked_at, True if row.state == "ok" else None)
         key = self._api_key(provider)
         if not key:
             return KeyStatus(provider, False, None, None)
@@ -94,12 +105,28 @@ class KeyChecks:
         return KeyStatus(provider, True, None, None)
 
     def statuses(self) -> list[KeyStatus]:
-        return [self.status(provider) for provider in KEY_PROVIDERS]
+        results = []
+        for provider in KEY_PROVIDERS:
+            try:
+                results.append(self.status(provider))
+            except OSError:
+                results.append(KeyStatus(provider, False, None, None))
+        return results
 
     def forget(self, provider: KeyProvider) -> None:
         self._settings.set(_STORE_KEY + provider, None)
 
     async def check(self, provider: KeyProvider) -> KeyStatus:
+        row = await disk_call(self._selected, provider)
+        if row is not None and self._accounts is not None:
+            try:
+                result = await self._accounts.apply("check", row.id)
+            except (AccountError, OSError):
+                raise KeyCheckFailed(f"Could not check {LABELS[provider]}. Try again.") from None
+            checked = next(r for r in result.accounts if r.id == row.id)
+            if checked.state == "unchecked" or checked.checked_at == row.checked_at:
+                raise KeyCheckFailed(f"{LABELS[provider]} didn't answer the check now. Try again later.")
+            return await disk_call(self.status, provider)
         key = self._api_key(provider)
         if not key:
             raise NoKey(f"No {LABELS[provider]} key is stored.")

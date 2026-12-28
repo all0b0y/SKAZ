@@ -10,6 +10,7 @@ from ..asr_providers import validate_selection
 from ..capabilities import IncompatibleProfile, validate_profile
 from ..catalog import ProviderCatalogs
 from ..gateways import ProviderNotConfigured
+from ..knowledge.account_service import AccountError
 from ..native_io import disk_call, drain_on_cancel
 from ..schemas import Settings, SettingsUpdate
 from ..secrets import MemorySecretStore
@@ -33,7 +34,14 @@ async def update_settings(payload: SettingsUpdate, runtime: RuntimeDep) -> Setti
         return await _update_settings(payload, runtime)
 
 
-async def _update_settings(payload: SettingsUpdate, runtime: RuntimeDep) -> Settings:
+async def store_verified_key(payload: SettingsUpdate, runtime: RuntimeDep) -> None:
+    async with runtime.native_settings_lock:
+        await _update_settings(payload, runtime, verify_keys=True)
+
+
+async def _update_settings(
+    payload: SettingsUpdate, runtime: RuntimeDep, *, verify_keys: bool = False,
+) -> Settings:
     current = await disk_call(runtime.settings_store.load)
     merged = apply_update(current, payload)
     # Keys are provider-scoped: a credential is written for a provider regardless of
@@ -70,9 +78,11 @@ async def _update_settings(payload: SettingsUpdate, runtime: RuntimeDep) -> Sett
             # Soniox is deleted, a later provider/DB failure must still revoke it.
             for provider, value in key_updates.items():
                 try:
-                    await runtime.accounts.legacy_key(provider, value)
+                    await runtime.accounts.legacy_key(provider, value, verify=verify_keys)
                     if not value:
                         removed.add(provider)
+                except AccountError as error:
+                    raise HTTPException(error.status, str(error)) from None
                 except Exception:
                     raise HTTPException(
                         status_code=503, detail="Could not update the provider key in secure storage."

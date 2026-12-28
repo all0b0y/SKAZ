@@ -17,6 +17,7 @@ import { earlierCursor, readBbChatPage, readTurnOutcomes } from './chatPages';
 import { conversationChain, historicalId, shareableMessageText } from './chatContinuation';
 import { hasBbChatSdk } from './chatSdk';
 import { BbChatError, createBbChatService } from './chatService';
+import type { BbChatServiceOptions } from './chatService';
 import { splitCompactions } from './chatCompaction';
 import { projectChatRows } from './chatTimeline';
 import { applyChatReceipts, readChatReceipts } from './chatReceipts';
@@ -28,6 +29,8 @@ import type { SkazMcpGrant } from './grants';
 
 interface ProductChatOptions {
   observe?: ObserveChat;
+  getRouteProviderId?: BbChatServiceOptions['getRouteProviderId'];
+  beforePrompt?: BbChatServiceOptions['beforePrompt'];
   warn?: (message: string) => void;
   bootstrap: { getSession(): BbSession | undefined; onSessionChanged?(listener: () => void): () => void };
   backend: BbBackend;
@@ -92,6 +95,24 @@ export function createProductBbChatService(options: ProductChatOptions) {
   };
   const stopping = new AbortController();
   const preparing = new Set<Promise<void>>();
+  async function verifyDispatch<T>(body: unknown) {
+    try { return await backend.request<T>('POST', `${BASE}/check-dispatch`, body); }
+    catch (error) {
+      if (error instanceof BbBackendError && error.code === 'BB_ACCOUNT_CHANGED') {
+        throw new BbChatError(error.code, 'The account changed. Check the selected connection, remove this message from the queue and send it again.');
+      }
+      if (error instanceof BbBackendError && error.code === 'BB_SCOPE_CHANGED') {
+        throw new BbChatError(error.code, 'Access to this chat changed. Review your sources before sending again.');
+      }
+      if (error instanceof BbBackendError && error.code === 'BB_SOURCES_CHANGED') {
+        throw new BbChatError(error.code, 'A source changed or was removed. Review the question before sending again.');
+      }
+      if (error instanceof BbBackendError && (error.code === 'BB_ME_CHANGED' || error.code === 'BB_RECOMPOSE_REQUIRED')) {
+        throw new BbChatError(error.code, 'Your memory settings changed. Review this question and send it again.');
+      }
+      throw error;
+    }
+  }
   const dispatchActivation = (
     binding: BbChatBinding, requestId: string, signal: AbortSignal, messageId?: string, replaceActive?: boolean,
   ) => backend.request<ChatActivation>(
@@ -359,24 +380,19 @@ export function createProductBbChatService(options: ProductChatOptions) {
       return input ? { input, context: saved.contexts?.[requestId] ?? {} } : null;
     },
     async releaseProfile(binding, requestId) {
-      const released = await backend.request<{text: string}>('POST', `${BASE}/check-dispatch`,
-        { ...tuple(binding), request_id: requestId, release_profile: true });
+      const released = await verifyDispatch<{text: string}>({ ...tuple(binding), request_id: requestId, release_profile: true });
       if (!released?.text) { throw new BbChatError('BB_ME_CHANGED', 'Review your memory settings before sending.'); }
       return released.text;
     },
-    async checkDispatch(binding, requestId, profile) {
-      const blocks = profile?.match(/<skaz_me_turn>\n[\s\S]*?<\/skaz_me_turn>/gu) ?? [];
-      try { await backend.request('POST', `${BASE}/check-dispatch`, { ...tuple(binding), request_id: requestId,
-        ...(profile !== undefined && {profile_hash: createHash('sha256').update(blocks.join('\n')).digest('hex')}) }); }
-      catch (error) {
-        if (error instanceof BbBackendError && error.code === 'BB_SCOPE_CHANGED') {
-          throw new BbChatError(error.code, 'Access to this chat changed. Review your sources before sending again.');
-        }
-        if (error instanceof BbBackendError && error.code === 'BB_ME_CHANGED') {
-          throw new BbChatError(error.code, 'Your memory settings changed. Review this question and send it again.');
-        }
-        throw error;
+    async checkDispatch(binding, requestId, profile, question, prepared) {
+      if (profile !== undefined && question === undefined) {
+        throw new BbChatError('BB_ME_CHANGED', 'Review this question before sending.');
       }
+      const visible = createHash('sha256').update(question ?? '').digest('hex');
+      const prefix = createHash('sha256').update(prepared ?? '').digest('hex');
+      const packet = JSON.stringify([requestId.toLowerCase(), visible, prefix, profile]);
+      await verifyDispatch({ ...tuple(binding), request_id: requestId,
+        ...(profile !== undefined && {profile_hash: createHash('sha256').update(packet).digest('hex')}) });
     },
     async completed(binding, requestId, answerId, text) {
       const key = JSON.stringify([binding.library_id, binding.thread_id, requestId, answerId]);
@@ -531,7 +547,8 @@ export function createProductBbChatService(options: ProductChatOptions) {
       }
     },
   };
-  const service = createBbChatService({ bindings, outbox: ledger, warn: options.warn, observe:options.observe, getSession() {
+  const service = createBbChatService({ bindings, outbox: ledger, warn: options.warn, observe:options.observe,
+    beforePrompt: options.beforePrompt, getRouteProviderId:options.getRouteProviderId, getSession() {
     const session = bootstrap.getSession();
     if (!session) { return undefined; }
     if (!hasBbChatSdk(session.client)) { throw new BbChatError('BB_SDK_UNAVAILABLE', 'The chat engine is unavailable.'); }

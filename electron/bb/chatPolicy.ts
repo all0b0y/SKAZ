@@ -9,9 +9,9 @@ const id = (value: unknown): value is string => typeof value === 'string' && var
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 interface InputRecord {
-  libraryId?: unknown; native?: unknown;
+  libraryId?: unknown; accountRevision?: unknown; native?: unknown;
   reader_anchor?: unknown; sources_revision?: unknown;
-  startedAt?: unknown; includeHistory?: unknown; version?: unknown;
+  startedAt?: unknown; includeHistory?: unknown; sharedFiles?: unknown; version?: unknown;
   limit?: unknown; offset?: unknown; pageId?: unknown;
   segmentId?: unknown; anchorId?: unknown; anchorSeq?: unknown; as_global?: unknown; attachments?: unknown; before?: unknown;
   block_id?: unknown; chatId?: unknown; confirmed?: unknown; context?: unknown; every?: unknown; excluded?:
@@ -28,9 +28,15 @@ const record = (value: unknown): value is InputRecord => typeof value === 'objec
 const fields = (value: InputRecord, keys: Array<string>) => Object.keys(value).every((key) => keys.includes(key));
 const absent = (value: unknown) => value === null || value === undefined;
 const optionalId = (value: unknown) => absent(value) || id(value);
+const accountRevision = (value: unknown) => absent(value) || (typeof value === 'string' && /^[a-f0-9]{32}$/u.test(value));
 const optionalText = (value: unknown, max: number) => absent(value) || text(value, max);
 const array = (value: unknown, predicate: (item: unknown) => boolean, max = 32) =>
   Array.isArray(value) && value.length <= max && value.every(predicate);
+
+function sharedFiles(files: unknown) {
+  return files === undefined || (Array.isArray(files) && files.length <= 50 && new Set(files).size === files.length
+    && files.every(file => typeof file === 'string' && /^file-[0-9a-f]{32}$/u.test(file)));
+}
 
 function scope(value: unknown): boolean {
   if (!record(value)) { return false; }
@@ -103,7 +109,8 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
   if (value.op === 'send' || value.op === 'previewSources') {
     const sending = value.op === 'send';
     return fields(value, ['op', 'chatId', 'input', 'context', 'providerId', 'model', 'reasoning', 'scope', 'mode', 'searchRules',
-      ...(sending ? ['requestId', 'startedAt', 'libraryId'] : [])])
+      ...(sending ? ['requestId', 'startedAt', 'libraryId', 'accountRevision'] : [])])
+      && accountRevision(value.accountRevision)
       && (value.libraryId === undefined || id(value.libraryId))
       && (value.chatId === undefined || id(value.chatId))
       && (!sending || (typeof value.requestId === 'string' && requestId.test(value.requestId)))
@@ -138,9 +145,11 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
       && (value.pageId === undefined || (typeof value.pageId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/u.test(value.pageId)));
     case 'export': return fields(value, ['op', 'chatId', 'format']) &&
       (value.format === 'markdown' || value.format === 'text' || value.format === 'quotes');
-    case 'previewContinuation': return fields(value, ['op', 'chatId']);
+    case 'previewContinuation': return fields(value, ['op', 'chatId', 'sharedFiles']) && sharedFiles(value.sharedFiles);
     case 'continueWith':
-      return fields(value, ['op', 'chatId', 'requestId', 'providerId', 'model', 'reasoning', 'version', 'includeHistory'])
+      return fields(value, ['op', 'chatId', 'requestId', 'providerId', 'model', 'reasoning', 'version', 'includeHistory', 'sharedFiles', 'accountRevision'])
+        && accountRevision(value.accountRevision)
+        && sharedFiles(value.sharedFiles) && (value.includeHistory === true || value.sharedFiles === undefined)
         && typeof value.requestId === 'string' && requestId.test(value.requestId)
         && typeof value.providerId === 'string' && supportedProviders.has(value.providerId)
         && optionalText(value.model, MAX_MODEL_ID) && optionalText(value.reasoning, MAX_REASONING)

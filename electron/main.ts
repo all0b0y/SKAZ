@@ -111,7 +111,6 @@ const bb = new BbRuntime({
   developmentRoot: isDev ? REPO_ROOT : undefined,
   executable: process.execPath,
   runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, 'bb-runtime') : path.join(REPO_ROOT, '.runtime', 'bb'),
-  shareLoginsOf: smokePath ? undefined : app.getPath('home'),
   prepareGrants: (dataDir, signal) => bbFeatures?.prepareRuntimeGrants(dataDir, signal,
     () => manager.getStatus().phase === 'ready' ? (manager.getHandle() ?? undefined) : undefined) ?? Promise.resolve(),
 });
@@ -169,13 +168,7 @@ const bbBootstrap = new BbBootstrap({
   onStatus: status => {
     if (status.phase==='ready') {mainWindow?.webContents.send(CHANNELS.paperSession);}
   },
-  startRuntime: async () => {
-    const handle = await bb.start();
-    // Hermes can have moved to the user's own installation just now. Reading the accounts gives it
-    // the keys saved in SKAZ.
-    void bbBackend.request('GET', '/kb/accounts').catch(() => undefined);
-    return handle;
-  },
+  startRuntime: () => bb.start(),
   currentRuntime: () => bb.getHandle(),
   readLibrary: async (signal) => manager.getHandle() ? bbBackend.request('GET', '/kb/library', undefined, signal) : undefined,
   documentsPath: app.getPath('documents'),
@@ -520,12 +513,7 @@ function startDesktop(): void {
         mainWindow.webContents.send(CHANNELS.bbChanged, chatId, text && {...text,receivedAt:Date.now()}, changes);
       }
     },
-    onAccountsChanged: async () => {
-      if (await bb.hasCodexHomeChanged()) {
-        // The account operation itself counts as busy until this callback returns.
-        void bbBootstrap.restartRuntime().catch(() => manager.getLog().write('WARNING', 'bb', 'Could not restart the agent runtime.'));
-      }
-    },
+    accountsChanged: () => bb.hasAccountsChanged(),
     expectedId: () => mainWindow?.webContents.id ?? null,
   });
   ipcMain.on(CHANNELS.quitPrepared, (event, id: unknown, saved: unknown) => {

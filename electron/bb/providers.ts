@@ -1,4 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { dirname } from 'node:path';
+import { allowSystemProgram, installedCli, systemProgram } from './installedCli';
 import { createAgentLogins } from './agentLogins';
 import { prepareAccountTools } from '../bbAccountEnv';
 import { bbProviderToolsPath } from '../bbRuntime';
@@ -12,7 +14,7 @@ import { CODEX_VERSION, installPrivateCodex, installPrivateOpenCode, OPEN_CODE_V
 
 const MODELS_TTL_MS = 10 * 60_000;
 
-const privateInstallers: Record<BbProviderId, (directory: string, signal: AbortSignal) => Promise<void>> = {
+const privateInstallers: Record<BbProviderId, typeof installPrivateHermes> = {
   codex: installPrivateCodex,
   'acp-opencode': installPrivateOpenCode,
   'acp-hermes-agent': installPrivateHermes,
@@ -111,16 +113,17 @@ export function createBbProviders(options: {
   onForget?: () => Promise<void> | void;
 }) {
   const logins = createAgentLogins(options.profileDirectory);
-  const signingIn = new Set<Promise<void>>();
+  const signingIn = new Map<Promise<void>, BbProviderId>();
   const signIns = createSignIns(task => {
     const work = signInProcess(task, options.profileDirectory, options.terminalCwd).catch(() => task.finish(false))
       .finally(() => { signingIn.delete(work); forgetModels(task.id); if (task.id !== 'codex') { logins.forget(task.id); } });
-    signingIn.add(work);
+    signingIn.set(work,task.id);
   });
   const shutdown = new AbortController();
   const opening = new Map<BbProviderId,symbol>();
+  const changing = new Set<BbProviderId>();
   const privateInstalls = new Map<BbProviderId, Promise<void>>();
-  const privateStates = new Map<BbProviderId, BbProviderInstallState['status']>();
+  const privateStates = new Map<BbProviderId, BbProviderInstallState>();
   // A generation owns both in-flight requests and their results. Dropping it
   // also isolates late replies from a previous account on the very same SDK.
   type Catalog = {
@@ -180,51 +183,104 @@ export function createBbProviders(options: {
 
   async function startPrivateInstall(context: BbProviderContext, id: BbProviderId): Promise<BbProviderInstallState> {
     const previous = privateStates.get(id);
-    if (privateInstalls.has(id) || previous === 'restart_required') { return { status: previous ?? 'running' }; }
+    if (previous?.status === 'running' || previous?.status === 'restart_required') { return previous; }
     const [row] = await resolveStatus(context, logins, id);
-    if (privateInstalls.has(id)) { return { status: privateStates.get(id) ?? 'running' }; }
-    if (!row?.status.canInstall) { throw new Error('A private provider installation is unavailable.'); }
-    privateStates.set(id, 'running');
+    const latest = privateStates.get(id);
+    if (latest && latest !== previous) { return latest; }
+    if (!row?.status.canInstall && !(installedCli(options.profileDirectory,id)==='blocked' && supportsPrivateProviderInstall())) {
+      throw new Error('A private provider installation is unavailable.');
+    }
+    const hermes = id === 'acp-hermes-agent';
+    privateStates.set(id, hermes ? {status:'running',stage:'prepare'} : {status:'running'});
     const { signal } = shutdown;
     const job = (async () => {
       let published = false;
       try {
-        await privateInstallers[id](options.profileDirectory, signal);
+        await privateInstallers[id](options.profileDirectory, signal, stage => {
+          privateStates.set(id, {status:'running',stage});
+        });
         published = true;
+        if (hermes) {privateStates.set(id, {status:'running',stage:'detect'});}
         await prepareAccountTools(options.profileDirectory, bbProviderToolsPath(options.profileDirectory), id);
         for (let attempt = 0; attempt < 3; attempt += 1) {
           const [current] = await resolveStatus(context, logins, id);
           if (current && detectedInstallation(current.status)) {
-            privateStates.set(id, 'completed');
+            privateStates.set(id, {status:'completed'});
             return;
           }
           await delay(1000, undefined, { signal });
         }
         // The pinned BB release caches absent installed-only providers for five
         // minutes. A fresh runtime will check the actual binary immediately.
-        privateStates.set(id, 'restart_required');
-      } catch {
-        privateStates.set(id, published ? 'restart_required' : 'failed');
+        privateStates.set(id, {status:'restart_required'});
+      } catch (error) {
+        // Do not expose a command, path or diagnostic text to the renderer.
+        const timeout = hermes && error && typeof error === 'object' && 'timeoutSeconds' in error
+          && (error.timeoutSeconds === 30 || error.timeoutSeconds === 600) ? error.timeoutSeconds : undefined;
+        privateStates.set(id, published ? {status:'restart_required'} : {
+          ...privateStates.get(id), status:'failed', ...(timeout && {timeoutSeconds:timeout}),
+        });
       } finally {
         forgetModels(id);
         privateInstalls.delete(id);
       }
     })();
     privateInstalls.set(id, job);
-    return { status: 'running' };
+    return privateStates.get(id) ?? {status:'running'};
   }
 
   async function providerStatuses(context: BbProviderContext, id?: BbProviderId) {
     const rows = await resolveStatus(context, logins, id);
     return rows.map(({ status }) => {
-      if (privateStates.get(status.id) === 'restart_required') {
-        if (detectedInstallation(status)) { privateStates.set(status.id, 'completed'); }
+      const permission = installedCli(options.profileDirectory,status.id);
+      if (permission === 'blocked') {
+        return { ...status, installedCli:permission, health:'detected' as const, enabled:false, version:null,
+          canInstall:supportsPrivateProviderInstall(), canSignIn:false };
+      }
+      if (privateStates.get(status.id)?.status === 'restart_required') {
+        if (detectedInstallation(status)) { privateStates.set(status.id, {status:'completed'}); }
         else if (status.health === 'not_detected' || status.health === 'not_installed') {
           return { ...status, health: 'needs_restart' as const, canInstall: false };
         }
       }
-      return status;
+      return permission ? {...status, installedCli:permission} : status;
     });
+  }
+
+  function busy(id?:BbProviderId) {
+    return id ? changing.has(id) || privateInstalls.has(id) || opening.has(id) || signIns.busy(id) || [...signingIn.values()].includes(id)
+      : changing.size>0 || privateInstalls.size>0 || opening.size>0 || signIns.busy() || signingIn.size>0;
+  }
+
+  async function setEnabled(context: BbProviderContext, providerId: BbProviderId, enabled: boolean, consent: boolean) {
+    if (busy(providerId)) {
+      throw new Error('An agent change is pending.');
+    }
+    const profile = options.profileDirectory;
+    const file = systemProgram(profile, providerId);
+    const previous = installedCli(profile,providerId);
+    if ((enabled && previous === 'blocked' && !consent) || (consent && !file)) {
+      throw new Error('Confirm the installed program first.');
+    }
+    changing.add(providerId);
+    try {
+      if (file && enabled !== (previous === 'allowed')) {
+        await allowSystemProgram(profile,providerId,enabled);
+        await prepareAccountTools(profile,dirname(file),providerId);
+        if (systemProgram(profile,providerId) !== file) {throw new Error('The installed program changed.');}
+      }
+      await context.client.providers.setEnabled({providerId,enabled});
+    } catch (error) {
+      if (file && enabled && previous === 'blocked') {
+        await allowSystemProgram(profile,providerId,false);
+        await prepareAccountTools(profile,dirname(file),providerId);
+      }
+      throw error;
+    } finally {
+      changing.delete(providerId);
+      forgetModels(providerId);
+      if (providerId !== 'codex') {logins.forget(providerId);}
+    }
   }
 
   async function dispatch(payload: unknown): Promise<BbProviderResult> {
@@ -243,6 +299,9 @@ export function createBbProviders(options: {
     if (payload.action === 'signInOutput') {
       return { ok: true, action: 'signInOutput', signIn: signIns.read(payload.providerId, payload.sessionId) };
     }
+    if (payload.action === 'installStatus') {
+      return { ok:true, action:'installStatus', install: privateStates.get(payload.providerId) ?? {status:'idle'} };
+    }
     const context = options.getContext();
     if (!context) { return { ok: false, error: 'The private agent service is starting. Try again.' }; }
     const { client } = context;
@@ -252,13 +311,16 @@ export function createBbProviders(options: {
       owner = { ...context };
     }
     try {
+      if ('providerId' in payload && providerId && (action==='models' || action==='startSignIn' || action==='openSignInTerminal')
+          && (changing.has(providerId) || installedCli(options.profileDirectory,providerId)==='blocked')) {
+        return {ok:false,error:'Enable this installed program for the current SKAZ profile first.'};
+      }
       switch (action) {
         case 'statuses': {
           return { ok: true, action, providers: await providerStatuses(context, providerId) };
         }
         case 'setEnabled': {
-          await client.providers.setEnabled({ providerId, enabled: payload.enabled });
-          forgetModels(providerId);
+          await setEnabled(context,providerId,payload.enabled,payload.installedCli === true);
           return { ok: true, action, providers: await providerStatuses(context, providerId) };
         }
         case 'models': return await listModels(context, providerId, payload.selectedModel);
@@ -266,7 +328,6 @@ export function createBbProviders(options: {
           if (payload.kind !== 'install') { return { ok: false, error: 'Use the provider’s official instructions to update.' }; }
           return { ok: true, action, install: await startPrivateInstall(context, providerId) };
         }
-        case 'installStatus': return { ok: true, action, install: { status: privateStates.get(providerId) ?? 'idle' } };
         case 'startSignIn': case 'openSignInTerminal': {
           if (providerId === 'codex' && !payload.consent) {
             return { ok: false, error: 'Confirm how Codex uses questions and material text.' };
@@ -277,6 +338,9 @@ export function createBbProviders(options: {
           let row: BbProviderStatus | undefined;
           try {
             [row] = await providerStatuses(context, providerId);
+            if (opening.get(providerId) !== ticket) {
+              return {ok:false,error:'This sign-in was replaced by a newer attempt.'};
+            }
           } finally {
             if (opening.get(providerId) === ticket) { opening.delete(providerId); }
           }
@@ -297,12 +361,17 @@ export function createBbProviders(options: {
 
   return {
     dispatch,
-    busy: () => signIns.busy() || privateInstalls.size > 0 || opening.size > 0,
+    route(providerId:BbProviderId,model?:string|null) {
+      if (!model || owner?.client !== options.getContext()?.client) { return undefined; }
+      const catalog = catalogs.get(providerId);
+      return (catalog?.common?.rows.find(row=>row.id===model) ?? catalog?.choices.get(model)?.row)?.routeProviderId;
+    },
+    busy,
     async close() {
       shutdown.abort();
       signIns.close();
       forgetModels();
-      await Promise.allSettled([...privateInstalls.values(), ...signingIn]);
+      await Promise.allSettled([...privateInstalls.values(), ...signingIn.keys()]);
     },
   };
 }

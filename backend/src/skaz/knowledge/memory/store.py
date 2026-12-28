@@ -193,11 +193,15 @@ def forget(connection: sqlite3.Connection, fact_id: int) -> bool:
     return bool(facts)
 
 
-def forget_all(connection: sqlite3.Connection) -> None:
+def forget_all(connection: sqlite3.Connection, *, boundary: list[int] | None = None) -> None:
     """The memory starts again from the next question: chats that wait to be read are not read either."""
     for table in ("memory_nights", "memory_facts", "memory_episodes"):
         connection.execute(f"DELETE FROM {table}")
-    connection.execute("INSERT OR IGNORE INTO memory_read(exchange_id) SELECT id FROM chat_exchanges")
+    if boundary is None:
+        connection.execute("INSERT OR IGNORE INTO memory_read(exchange_id) SELECT id FROM chat_exchanges")
+    else:
+        connection.executemany("INSERT OR IGNORE INTO memory_read(exchange_id) VALUES (?)",
+                               ((key,) for key in boundary))
 
 
 def drop_erased(connection: sqlite3.Connection, before: str) -> None:

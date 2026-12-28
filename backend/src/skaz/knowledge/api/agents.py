@@ -16,8 +16,8 @@ from ..agents.hub import AgentsHub
 from ..agents.last_choice import LastChoice
 from ..agents.model_prefs import Change, ModelPrefs, PrefsError
 from ..agents.opencode import MIN_OPENCODE_VERSION
-from ..agents.registry import NO_SIGN_OUT, AgentView, EngineUnavailable
-from ..agents.runtime_mode import BB_ENGINES
+from ..agents.registry import DEFAULT_ENGINE, NO_SIGN_OUT, AgentView, EngineUnavailable, configured_default
+from ..agents.runtime_mode import BB_ENGINES, bb_desktop_mode
 from ..agents.web import TOOL_WEB, web_support
 from ..agents.web_runner import known_searcher
 from ..errors import KnowledgeError
@@ -165,9 +165,9 @@ async def bb_picker_prefs(hub: HubDep) -> KbBbPickerPrefs:
     def read() -> KbBbPickerPrefs:
         prefs = ModelPrefs(hub.registry.settings)
         data = prefs.raw()
-        default = hub.registry.default()
+        default = configured_default(hub.registry.settings, desktop=True)
         return KbBbPickerPrefs(
-            default=default if default in BB_ENGINES else "codex",
+            default=default or DEFAULT_ENGINE, requires_agent_choice=default is None,
             hidden_agents=data["hidden_agents"], providers=data["providers"], models=data["models"],
             provider_models=data["provider_models"],
             favorites=[KbFavoriteModel(engine=cast(EngineId, engine), model=model)
@@ -224,6 +224,8 @@ async def list_agents(hub: HubDep) -> KbAgents:
 
 @router.put("/default")
 async def set_default_agent(body: KbAgentDefault, hub: HubDep) -> KbAgents:
+    if bb_desktop_mode() and body.engine not in BB_ENGINES:
+        raise HTTPException(422, "Choose one of the supported BB agents.")
     await disk_call(hub.registry.set_default, body.engine)
     # The default agent is always in the picker (0.3.1 K2).
     await disk_call(ModelPrefs(hub.registry.settings).apply, [Change("agent", body.engine, value=True)],

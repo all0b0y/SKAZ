@@ -38,6 +38,8 @@ _REBUILT = (
     "materials",
     "folders",
 )
+#: Every table rebuilt from library files, the areas' derived ones included.
+INDEX_TABLES = (*_REBUILT, "edges", "graph_names", "graph_refs", "graph_dirty", "corrections")
 
 
 def known_paths(db: KnowledgeDatabase) -> KnownPaths:
@@ -142,14 +144,13 @@ def _merge_scan(conn: sqlite3.Connection, result: ScanResult, stop: StopCheck | 
 
 
 def clear_index(db: KnowledgeDatabase) -> None:
-    """Empty every table rebuilt from library files, the areas' derived ones included.
+    """Empty ``INDEX_TABLES``.
 
     For a switch to another library: the previous library's rows must not be served as if they
     were the new one's while the new one can't be read (QA E15).
     """
     with db.write() as connection:
-        for table in (*_REBUILT, "wiki_history", "publication_local_review",
-                      "edges", "graph_names", "graph_refs", "graph_dirty", "corrections"):
+        for table in INDEX_TABLES:
             connection.execute(f"DELETE FROM {table}")
 
 

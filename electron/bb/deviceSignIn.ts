@@ -36,22 +36,50 @@ function browserLogin(account: BbSignInAccount, method: unknown) {
 
 export function signedIn(id: BbProviderId, account: BbSignInAccount, raw: string) {
   const text = stripVTControlCharacters(raw);
-  if (id === 'codex') {return /^Logged in using ChatGPT\s*$/imu.test(text);}
+  if (id === 'codex') {return account==='chatgpt' && text.trim().toLowerCase()==='logged in using chatgpt';}
   if (id === 'acp-hermes-agent') {
     const expected = account === 'nous' ? 'nous' : 'openai-codex';
     let match = false;
+    let expectedCount: number | undefined;
+    let seen = 0;
+    let logins = 0;
     for (const line of text.split(/\r?\n/u)) {
-      if (/^\S/u.test(line)) {match = line.startsWith(expected+' (');}
-      if (match && /^ {2}#\d+ .+ oauth +id=\S+ priority=-?\d+/u.test(line) && !line.includes('auth failed')) {return true;}
+      if (/^\S/u.test(line)) {
+        const header = /^(\S+) \((\d+) credentials?\):\s*$/u.exec(line);
+        match = header?.[1] === expected;
+        if (match) {
+          if (expectedCount !== undefined) {return false;}
+          expectedCount = Number(header?.[2]);
+        }
+      }
+      if (!match || !line.startsWith('  #')) {continue;}
+      const row = /^ {2}#\d+ {2}.*? +([a-z_]+) +id=\S+ priority=-?\d+/u.exec(line);
+      if (!row) {return false;}
+      seen++;
+      if (row[1] === 'oauth') {
+        if (line.includes('auth failed')) {return false;}
+        logins++;
+      }
     }
-    return false;
+    return seen === expectedCount && logins === 1;
   }
   try {
     const rows: unknown = JSON.parse(text);
-    return Array.isArray(rows) && rows.some((row:unknown) => !!row && typeof row === 'object'
-      && 'id' in row && row.id === target(account) && 'connections' in row && Array.isArray(row.connections)
-      && row.connections.some((connection:unknown) => !!connection && typeof connection === 'object'
-        && 'type' in connection && connection.type === 'credential' && browserLogin(account, 'method' in connection ? connection.method : undefined)));
+    if (!Array.isArray(rows)) {return false;}
+    let logins = 0;
+    for (const row of rows as Array<unknown>) {
+      if (!row || typeof row !== 'object' || !('id' in row) || typeof row.id !== 'string') {return false;}
+      if (row.id !== target(account)) {continue;}
+      if (!('connections' in row) || !Array.isArray(row.connections)) {return false;}
+      for (const item of row.connections as Array<unknown>) {
+        if (!item || typeof item !== 'object' || !('type' in item) || typeof item.type !== 'string') {return false;}
+        if (item.type !== 'credential') {continue;}
+        const method = 'method' in item ? item.method : undefined;
+        if (browserLogin(account, method)) {logins++;}
+        else if (method !== 'key' && method !== 'api_key' && method !== 'api') {return false;}
+      }
+    }
+    return logins === 1;
   } catch {return false;}
 }
 
@@ -113,6 +141,7 @@ export function createSignIns(launch:(task:SignInTask)=>void) {
     if (['finished','expired','failed'].includes(entry.state.status)) {cancel(id,sessionId);}
     return entry.state;
   }
-  const busy = () => [...active.values()].some(entry => ['starting','running','terminal'].includes(entry.state.status));
+  const busy = (id?: BbProviderId) => [...active].some(([provider,entry]) =>
+    (!id || id===provider) && ['starting','running','terminal'].includes(entry.state.status));
   return {start, read, cancel, busy, close:()=>{for (const [id,entry] of active) {cancel(id,entry.sessionId);}}};
 }

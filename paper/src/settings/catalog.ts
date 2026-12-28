@@ -31,7 +31,7 @@ function R(id: string, section: Tab, group: string, label: string, hint = '', ke
 export const updateHint = 'SKAZ saves this preference. The current agent service does not support daily checks.';
 
 export const rows = [
-  R('agent-codex', 'ai', 'Agents', 'Codex', 'OpenAI’s agent · ChatGPT subscription', 'openai chatgpt login sign in'),
+  R('agent-codex', 'ai', 'Agents', 'Codex', 'OpenAI · ChatGPT subscription or API key', 'openai chatgpt login sign in'),
   R('agent-hermes', 'ai', 'Agents', 'Hermes', 'Nous Research · subscriptions and keys', 'nous provider subscription api key openrouter update'),
   R('agent-opencode', 'ai', 'Agents', 'OpenCode', 'Open source · subscriptions and keys', 'opencode provider subscription api key copilot zen'),
   R('agent-updates', 'ai', 'Agents', 'Check for agent updates automatically', updateHint, 'update upgrade new version'),
@@ -45,7 +45,7 @@ export const rows = [
   R('pv-find', 'ai', 'Models', 'Find a model', 'Search every provider’s models, hidden ones too', 'model search find'),
   R('pv-ollama', 'ai', 'On this computer and your own', 'Ollama', 'Models that run on this computer; nothing leaves it', 'local ollama offline lm studio'),
   R('pv-icons', 'look', 'Look', 'Model icons', 'In colour, in the accent colour, or plain', 'icons logos provider model colour accent'),
-  R('default-agent', 'models', 'Chats', 'Default agent', 'For new chats; any chat can change it', 'codex claude hermes engine'),
+  R('default-agent', 'models', 'Chats', 'Default agent', 'For new chats, Explore and tasks that use the default', 'codex hermes opencode engine'),
   R('chat-model', 'models', 'Chats', 'Chat model', 'Change it in the message field; each agent keeps its last choice', 'model effort reasoning'),
   R('picker-models', 'models', 'Chats', 'Models in the picker', 'Hide providers and models in Agents and accounts; the message field lists the rest', 'models visible hidden favorites'),
   R('wiki-model', 'models', 'Wiki', 'Wiki model', 'Notes, concepts, connections · new jobs only', 'model effort summary pages notes'),
@@ -84,7 +84,7 @@ export const rows = [
   R('obsidian', 'storage', 'Library', 'Open in Obsidian', 'The library folder opens as an Obsidian vault; SKAZ adds it to Obsidian’s vaults the first time.', 'vault markdown'),
   R('export', 'storage', 'Library', 'Export', 'The whole wiki and materials as plain .md, sources as footnotes', 'markdown backup copy'),
   R('p-soniox', 'privacy', 'Where data goes', 'Soniox', '', 'privacy data cloud'),
-  R('p-agent', 'privacy', 'Where data goes', 'Your agent', 'Codex, Claude Code or Hermes Agent', 'privacy data cloud'),
+  R('p-agent', 'privacy', 'Where data goes', 'Your agent', 'Codex, Hermes Agent or OpenCode', 'privacy data cloud'),
   R('p-openrouter', 'privacy', 'Where data goes', 'OpenRouter', '', 'privacy data cloud'),
   R('p-local', 'privacy', 'Where data goes', 'On this computer', '', 'privacy local'),
   R('p-sessions', 'privacy', 'Chats', 'Agent conversations', 'Each agent keeps a copy of a chat’s conversation in SKAZ’s folder while the chat exists; deleting the chat deletes it.', 'session history delete'),

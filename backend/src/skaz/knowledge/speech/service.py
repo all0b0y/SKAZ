@@ -233,6 +233,29 @@ class SpeechService:
             return
         await disk_call(self.kb.set_material_status, material_id, status)
 
+    # -- another library ------------------------------------------------------
+
+    def work(self) -> list[str]:
+        """What keeps this library open, in plain words."""
+        lines = []
+        for session_id in sorted(self.legacy.live_sessions()):
+            carrier = self.carriers.by_session(session_id)
+            record = self.kb.material_repo.get(carrier.material_id) if carrier is not None else None
+            lines.append(f"Recording “{record.title}”" if record is not None else "Recording")
+        if count := self.legacy.imports_running():
+            lines.append("Importing a file" if count == 1 else f"Importing {count} files")
+        if not lines and self._tasks:
+            lines.append("Saving recognized speech")
+        return lines
+
+    def library_switched(self) -> None:
+        """Recordings of the library that is open now, settled as at the start of the app."""
+        with self._map_lock:
+            self._by_session = None
+        if self._loop is not None and not self._loop.is_closed():
+            with contextlib.suppress(RuntimeError):
+                self._loop.call_soon_threadsafe(lambda: self._spawn(self._reconcile_all()))
+
     # -- hooks called by the legacy code (cheap, never raise) ----------------
 
     def _on_event_saved(self, session_id: str) -> None:

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { get, invalidate, RequestError, send } from '../core';
 import type { KbScienceSettings } from '../types';
@@ -25,7 +25,7 @@ afterEach(() => { cleanup(); vi.resetAllMocks(); });
 const type = async (key: string) => {
   const input = await screen.findByLabelText<HTMLInputElement>('OpenAlex key');
   fireEvent.input(input, {target:{value:key}});
-  fireEvent.click(screen.getByText('Check'));
+  await act(async()=>{fireEvent.click(screen.getByText('Check'));});
   return input;
 };
 
@@ -44,7 +44,27 @@ it('saves a key that works and takes it away again', async () => {
   expect(await screen.findByText('Works')).toBeTruthy();
   expect(send).toHaveBeenLastCalledWith('PUT', '/kb/settings/science/openalex-key', {key:known});
   expect(screen.queryByText('Get a free key')).toBeNull();
-  fireEvent.click(screen.getByText('Remove'));
+  await act(async()=>{fireEvent.click(screen.getByText('Remove'));});
   await waitFor(() => expect(screen.getByLabelText('OpenAlex key')).toBeTruthy());
   expect(send).toHaveBeenLastCalledWith('PUT', '/kb/settings/science/openalex-key', {key:''});
+});
+
+it('distinguishes an offline save from a successful check',async()=>{
+  state={...state,openalex_key_configured:true,openalex_key_works:null};
+  render(<CatalogueKey/>);
+  expect(await screen.findByText('Saved · not verified')).toBeTruthy();
+  expect(screen.queryByText('Works')).toBeNull();
+});
+
+it('preserves the confirmed key when OpenAlex cannot verify a replacement',async()=>{
+  state={...state,openalex_key_configured:true,openalex_key_works:true};
+  vi.mocked(send).mockRejectedValueOnce(new RequestError('unavailable',502));
+  render(<CatalogueKey/>);
+  fireEvent.click(await screen.findByText('Change'));
+  const input=await type('candidate');
+  expect((await screen.findByRole('alert')).textContent).toContain('Your previous key is unchanged.');
+  expect(input.value).toBe('');
+  fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+  expect(screen.getByText('Works')).toBeTruthy();
+  expect(send).toHaveBeenCalledTimes(1);
 });

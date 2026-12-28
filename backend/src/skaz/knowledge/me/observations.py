@@ -2,16 +2,26 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_serializer,
+)
 
 from . import MAX_VERSIONS, MeConflict
 
 Surface = Literal["study", "chat"]
 Family = Literal["study_revision", "chat_return"]
+Admission = Family | Literal["reply_format"]
 Action = Literal["allow_attempt", "show_walkthrough", "return_to_goal", "continue_branch"]
+Recap = Literal["unknown", "absent", "shown"]
 Signal = Literal["opportunity", "choice", "close", "branch", "attempt", "skip", "repeat"]
 Receipt = Literal["accepted", "duplicate", "ignored"]
 Opaque = Annotated[str, Field(pattern=r"^[A-Za-z0-9_:-]{1,180}$")]
@@ -53,6 +63,9 @@ class TrustedEvent(_Evidence):
     selected: Action | None = None
     # Source-confirmed evidence that the forecast target was observed without a preceding recap.
     uncued: bool = False
+    # Omit new fields from older receipt hashes unless supplied by the source.
+    dependencies: tuple[Opaque, ...] = Field(default=(), exclude_if=lambda value: not value)
+    recap: Recap | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Forecast(_Evidence):
@@ -81,6 +94,7 @@ class Episode(_Evidence):
     eligible: bool = False
     outcome: bool | None = None
     observed_at: AwareDatetime | None = None
+    recap: Recap | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RetainedChat(_Evidence):
@@ -113,12 +127,16 @@ class Hypothesis(_Evidence):
 
 class Ledger(_Evidence):
     retained_chat: RetainedChat | None = None
-    episodes: dict[str, Episode] = Field(default_factory=dict)
-    receipts: dict[str, str] = Field(default_factory=dict)
-    patterns: dict[str, Hypothesis] = Field(default_factory=dict)
-    history: dict[str, tuple[Hypothesis, ...]] = Field(default_factory=dict)
+    episodes: Mapping[str, Episode] = Field(default_factory=dict)
+    receipts: Mapping[str, str] = Field(default_factory=dict)
+    patterns: Mapping[str, Hypothesis] = Field(default_factory=dict)
+    history: Mapping[str, tuple[Hypothesis, ...]] = Field(default_factory=dict)
     suppressed: frozenset[str] = frozenset()
     forgotten: frozenset[str] = frozenset()
+
+    @field_serializer("episodes", "receipts", "patterns", "history", mode="wrap")
+    def _mapping(self, value: Mapping[str, object], handler: SerializerFunctionWrapHandler) -> object:
+        return handler(value if isinstance(value, dict) else dict(value))
 
 
 def forecast(episodes: list[Episode], context: str, retained: RetainedChat | None = None) -> Forecast:
@@ -230,19 +248,27 @@ def reduce_event(ledger: Ledger, event: TrustedEvent, recorded_at: AwareDatetime
     if previous is None:
         if event.kind in ("choice", "close"):
             return "ignored", ledger
-        offered = {item.action for item in event.offered_set if item.available}
-        eligible = event.kind == "opportunity" and offered == {positive, negative} and event.actor == "system"
+        options = event.offered_set
+        positions = [item.position for item in options if item.position is not None]
+        eligible = (
+            event.kind == "opportunity" and event.actor == "system" and event.selected is None
+            and len(options) == 2 and {item.action for item in options} == {positive, negative}
+            and all(item.available and not item.default for item in options)
+            and len(set(positions)) == len(positions)
+        )
         earlier = [
             item for item in ledger.episodes.values()
             if item.family == event.family and item.scope == event.scope and item.eligible
             and item.observed_at is not None and item.observed_at <= event.occurred_at
         ]
         retained = ledger.retained_chat if event.scope == SHARED_CHAT else None
-        if retained and retained.latest_outcome and retained.latest_outcome > event.occurred_at:
+        # Without an upper bound a compacted count could include this outcome or a future one.
+        if retained and (retained.latest_outcome is None or retained.latest_outcome > event.occurred_at):
             retained = None
         episode = Episode(
             id=event.episode_id, scope=event.scope, session_id=event.session_id, family=event.family,
-            context_key=event.context_key, epoch=event.epoch, sources=frozenset({event.source_ref}),
+            context_key=event.context_key, epoch=event.epoch,
+            sources=frozenset((event.source_ref, *event.dependencies)),
             sequence=event.sequence, recorded_at=recorded_at, started_at=event.occurred_at,
             deadline_at=event.deadline_at, kind=event.kind, offered=event.offered_set,
             eligible=eligible, forecast=forecast(earlier, event.context_key, retained) if eligible else None,
@@ -252,7 +278,7 @@ def reduce_event(ledger: Ledger, event: TrustedEvent, recorded_at: AwareDatetime
             event.family, event.scope, event.epoch, event.session_id, event.context_key
         ):
             return "ignored", ledger
-        if (not previous.eligible or previous.sequence >= event.sequence
+        if (not previous.eligible or previous.kind != "opportunity" or previous.sequence >= event.sequence
                 or previous.outcome is not None or event.kind not in ("choice", "close")):
             return "ignored", ledger
         outcome = None
@@ -261,12 +287,13 @@ def reduce_event(ledger: Ledger, event: TrustedEvent, recorded_at: AwareDatetime
             if (event.actor != "user" or event.selected not in (positive, negative)
                     or event.occurred_at < previous.started_at
                     or (previous.deadline_at is not None and event.occurred_at > previous.deadline_at)
-                    or (surface == "chat" and not event.uncued)):
+                    or (surface == "chat" and (not event.uncued or event.recap in ("shown", "unknown")))):
                 return "ignored", ledger
             outcome = event.selected == positive
             observed_at = event.occurred_at
         episode = previous.model_copy(update={
-            "sources": previous.sources | {event.source_ref}, "sequence": event.sequence,
+            "sources": previous.sources.union((event.source_ref, *event.dependencies)),
+            "sequence": event.sequence, "recap": event.recap,
             "recorded_at": recorded_at, "kind": event.kind, "outcome": outcome, "observed_at": observed_at,
         })
     changed = ledger.model_copy(update={

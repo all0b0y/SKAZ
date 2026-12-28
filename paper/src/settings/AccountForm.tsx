@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { Brand, Dialog, Icon, RequestError } from '../core';
-import { addAccount, agentLabels, agents, editAccount } from './accounts';
-import type { Account, Agent, Provider } from './accounts';
+import { activeAccount, addAccount, agentLabels, agents, directUses, editAccount, routeProblem } from './accounts';
+import type { Account, AccountList, Agent, Provider } from './accounts';
+import { AccountResult } from './AccountSelection';
 import { icon } from './providers';
 
 type Close = {onClose:()=>void};
@@ -13,34 +14,56 @@ export function ProviderMark({id}:{id:string}) {
   return <Brand name={icon(aliases.get(id) ?? id)} className="pi--provider"/>;
 }
 
-export function PickProvider({providers,choose,onClose}:Close & {
-  providers:Array<Provider>;choose:(provider:Provider)=>void;
-}) {
+type ProviderChoices = {providers:Array<Provider>;choose:(provider:Provider)=>void;busy?:boolean};
+
+function ProviderGroup({title,hint,providers,choose,busy}:ProviderChoices & {title:string;hint?:string}) {
+  if (!providers.length) {return null;}
+  return <section className="p54-options" aria-label={title}>
+    <h3>{title}</h3>
+    {hint && <p>{hint}</p>}
+    <div className="p54-pick">
+      {providers.map(p=><button type="button" key={p.id} disabled={busy} onClick={()=>choose(p)}>
+        <ProviderMark id={p.id}/>{p.label}
+      </button>)}
+    </div>
+  </section>;
+}
+
+export function Subscriptions({providers,choose,busy}:ProviderChoices) {
+  return <ProviderGroup title="Subscriptions" hint="Sign in without an API key."
+    providers={providers.filter(p=>p.kind==='signin' && p.agents.length>0)} choose={choose} busy={busy}/>;
+}
+
+export function PickProvider({providers,choose,onClose}:Close & Omit<ProviderChoices,'busy'>) {
   const [query,setQuery]=useState('');
   const [all,expand]=useState(false);
   const search=query.trim().toLowerCase();
-  const matches=providers.filter(p=>(p.label+' '+p.id).toLowerCase().includes(search));
-  const entries=all || search ? matches : matches.slice(0,8);
+  const matches=providers.filter(p=>{
+    const terms=p.id==='chatgpt' ? ' OpenAI Codex' : '';
+    return p.agents.length>0 && (p.label+' '+p.id+terms).toLowerCase().includes(search);
+  });
+  const keys=matches.filter(p=>p.kind==='key');
+  const entries=all || search ? keys : keys.slice(0,8);
   return <Dialog title="Add an account" hideTitle onClose={onClose}>
     <label className="field line"><Icon name="search"/>
       <input type="search" placeholder="Find a provider" aria-label="Find a provider" value={query}
         onChange={e=>setQuery(e.target.value)}/></label>
-    <div className="p54-pick" style={{gridTemplateColumns:'1fr 1fr'}}>
-      {entries.map(p=><button type="button" key={p.id} onClick={()=>choose(p)}><ProviderMark id={p.id}/>{p.label}</button>)}
-    </div>
-    {!entries.length && <p>No providers found.</p>}
-    {entries.length<matches.length && <button type="button" className="b54-more" style={{marginTop:12}}
-      onClick={()=>expand(true)}>All {providers.length} providers</button>}
+    <Subscriptions providers={matches} choose={choose}/>
+    <ProviderGroup title="API keys" providers={entries} choose={choose}/>
+    {entries.length<keys.length && <button type="button" className="b54-more"
+      onClick={()=>expand(true)}>All {keys.length} API key providers</button>}
+    <ProviderGroup title="Local models" providers={matches.filter(p=>p.kind==='local')} choose={choose}/>
+    {!matches.length && <p>No providers found.</p>}
   </Dialog>;
 }
 
-export function Who({provider,selected,onToggle,busy}:{
-  provider:Provider;selected:Array<Agent>;onToggle:(agent:Agent)=>void;busy?:boolean;
+export function Who({provider,selected,onToggle,busy,locked=[]}:{
+  provider:Provider;selected:Array<Agent>;onToggle:(agent:Agent)=>void;busy?:boolean;locked?:Array<Agent>;
 }) {
   return <div className="p54-who" role="group" aria-label="Agents that use this account">
     {agents.map(agent=>{
       const allowed=provider.agents.includes(agent);
-      return <button type="button" key={agent} aria-pressed={selected.includes(agent)} disabled={busy || !allowed}
+      return <button type="button" key={agent} aria-pressed={selected.includes(agent)} disabled={busy || !allowed || locked.includes(agent)}
         style={allowed?undefined:{opacity:.5}} onClick={()=>onToggle(agent)}><Brand name={agent}/>{agentLabels[agent]}</button>;
     })}
   </div>;
@@ -59,13 +82,16 @@ function errorText(provider:Provider,error:unknown,value:string) {
   return 'Could not save this account. Check the connection and agent settings, then try again.';
 }
 
-export function AccountForm({provider,account,onClose,initial}:Close & {
-  provider:Provider;account?:Account;initial?:Agent;
+export function AccountForm({provider,account,onClose,initial,data}:Close & {
+  provider:Provider;account?:Account;initial?:Agent;data:AccountList;
 }) {
   const secret=useRef<HTMLInputElement>(null);
-  const [selected,setSelected]=useState<Array<Agent>>(initial?[initial]:provider.agents);
+  const [selected,setSelected]=useState<Array<Agent>>(initial && provider.agents.includes(initial)?[initial]:[]);
+  const [direct,setDirect]=useState(false);
+  const usage=directUses.get(provider.id);
   const [error,setError]=useState('');
   const [busy,wait]=useState(false);
+  const [saved,show]=useState<{snapshot:AccountList;row:Account}>();
   const key=provider.kind==='key';
   const blocked=agents.filter(a=>!provider.agents.includes(a));
   const address=account?.base_url || (provider.id==='ollama'?'http://localhost:11434':'http://localhost:1234/v1');
@@ -77,12 +103,29 @@ export function AccountForm({provider,account,onClose,initial}:Close & {
     const changes=key ? {label,key:value} : {label,base_url:value};
     wait(true); setError('');
     try {
-      if (account) {await editAccount(account.id,changes);}
-      else {await addAccount({...changes,provider:provider.id,kind:provider.kind,agents:selected});}
+      const snapshot=account ? await editAccount(account.id,changes) :
+        await addAccount({...changes,provider:provider.id,kind:provider.kind,agents:selected,...(usage && {direct})});
       if (secret.current) {secret.current.value='';}
+      if (!account && selected.length) {
+        const created=snapshot.accounts.filter(item=>item.provider===provider.id && !item.external_agent &&
+          !data.accounts.some(old=>old.id===item.id));
+        const row=created[0];
+        if (created.length===1 && row && selected.some(agent=>activeAccount(snapshot,agent,row.provider)?.id!==row.id ||
+          routeProblem(snapshot,agent,row.provider))) {
+          show({snapshot,row});
+          return;
+        }
+      }
       onClose();
-    } catch (error_) {setError(errorText(provider,error_,value));}
+    } catch (error_) {
+      if (key && secret.current) {secret.current.value='';}
+      setError(errorText(provider,error_,value));
+    }
     finally {wait(false);}
+  }
+  if (saved) {
+    return <AccountResult title={'Saved '+saved.row.label} snapshot={saved.snapshot} id={saved.row.id}
+      agents={selected} close={onClose}/>;
   }
   return <Dialog title={provider.label} hideTitle onClose={()=>{if (!busy) {onClose();}}}>
     <b style={{fontSize:15.5}}>{provider.label}</b>
@@ -93,7 +136,7 @@ export function AccountForm({provider,account,onClose,initial}:Close & {
           placeholder={provider.id==='openrouter'?'sk-or-…':undefined} defaultValue={key?undefined:address}/>
       </span></label>
       {error && <p role="alert" className="err" style={{margin:'-8px 0 0'}}>{error}</p>}
-      {key && <p className="hint" style={{margin:'-8px 0 0'}}>Kept on this computer. SKAZ gives it only to the agents you tick.</p>}
+      {key && <p className="hint" style={{margin:'-8px 0 0'}}>Encrypted in your SKAZ profile. Selected agents keep their own working copies. API usage may incur charges.</p>}
       <label><span>Name it</span><span className="field line">
         <input name="label" defaultValue={account?.label ?? provider.label} aria-label="Name" required maxLength={120} disabled={busy}/>
       </span></label>
@@ -102,6 +145,11 @@ export function AccountForm({provider,account,onClose,initial}:Close & {
           current.includes(agent)?current.filter(a=>a!==agent):[...current,agent])}/>
         {blocked.map(agent=><p className="hint" key={agent}>{agentLabels[agent]} can’t use {provider.label}.</p>)}
       </div>}
+      {!account && usage && <button type="button" className="p54-actions" role="checkbox"
+        aria-checked={direct} disabled={busy} onClick={()=>setDirect(!direct)}>
+        <span className="p54-ck" data-used={direct?'':undefined}><Icon name="check"/></span>
+        Select this key for {usage} in SKAZ
+      </button>}
       <div style={{display:'flex',gap:8}}><button type="submit" className="btn fill" disabled={busy}>Check and save</button>
         <button type="button" className="btn ghost" disabled={busy} onClick={onClose}>Cancel</button></div>
     </form>

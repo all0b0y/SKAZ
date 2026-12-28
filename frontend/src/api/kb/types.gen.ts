@@ -27,6 +27,7 @@ export interface KbAccount {
   agent_states?: Record<string, "ok" | "refused" | "unchecked">;
   checked_at: string | null;
   external_agent?: "codex" | "hermes" | "opencode" | null;
+  external_count?: number | null;
 }
 
 export interface KbAccountCreate {
@@ -36,6 +37,7 @@ export interface KbAccountCreate {
   provider: string;
   kind: "key" | "local" | "signin";
   agents?: Array<"codex" | "hermes" | "opencode">;
+  direct?: boolean | null;
 }
 
 export interface KbAccountPatch {
@@ -55,6 +57,13 @@ export interface KbAccounts {
   accounts: Array<KbAccount>;
   providers: Array<KbAccountProvider>;
   agents: Record<string, Array<string>>;
+  active?: Record<string, Record<string, string>>;
+  applied?: Record<string, Record<string, string>>;
+  revision?: string | null;
+  route_problems?: Record<string, Record<string, string>>;
+  direct?: Record<string, string>;
+  direct_selected?: Record<string, string>;
+  previous_shared?: Array<"codex" | "hermes" | "opencode">;
   problems?: Record<string, string>;
 }
 
@@ -141,6 +150,7 @@ export interface KbAgent {
 
 export interface KbAgentAccounts {
   account_ids: Array<string>;
+  select_id?: string | null;
 }
 
 export interface KbAgentDefault {
@@ -447,6 +457,7 @@ export interface KbBbPickerChanges {
 
 export interface KbBbPickerPrefs {
   default: "codex" | "claude_code" | "hermes" | "opencode";
+  requires_agent_choice?: boolean;
   hidden_agents: Array<string>;
   providers: Record<string, boolean>;
   models: Record<string, boolean>;
@@ -2016,7 +2027,15 @@ export interface KbGraphEntry {
   origin: "user" | "agent" | "restore" | "observed";
   scoped: boolean;
   enabled: boolean;
-  status: "ready" | "not_used" | "needs_context" | "shadow" | "conflict";
+  status: "ready" | "not_used" | "needs_context" | "shadow" | "conflict" | "too_large" | "historical";
+  size?: number | null;
+  size_limit?: number | null;
+  size_unit?: "bytes" | "characters" | null;
+  choices?: number | null;
+  sessions?: number | null;
+  snapshot_only?: boolean;
+  restore_allowed?: boolean;
+  depends_on_chat?: boolean;
   created_at: string | null;
   why: string;
 }
@@ -2039,6 +2058,11 @@ export interface KbGraphMaterial {
 }
 
 export interface KbGraphMe {
+  recovery_token?: string | null;
+  erase_pending?: boolean;
+  generation?: string | null;
+  study_previous?: boolean | null;
+  chat_previous?: boolean | null;
   schema_version: 2;
   status: "ready" | "migrating" | "recovery_required";
   revision: number;
@@ -2062,6 +2086,10 @@ export interface KbGraphNode {
   hub: boolean;
 }
 
+export interface KbGraphReset {
+  token: string;
+}
+
 export interface KbGraphRestore {
   expected_revision: number;
   revision: number;
@@ -2069,6 +2097,7 @@ export interface KbGraphRestore {
 
 export interface KbGraphUpdate {
   expected_revision: number;
+  independent?: boolean;
   text?: string | null;
   area?: "chat" | "practice" | "personal" | null;
   enabled?: boolean | null;
@@ -2313,6 +2342,21 @@ export interface KbKnowledgePart {
   type: "knowledge";
 }
 
+/** Libraries opened on this computer, the open one first. */
+export interface KbKnownLibraries {
+  libraries: Array<KbKnownLibrary>;
+  working: Array<string>;
+}
+
+export interface KbKnownLibrary {
+  library_id: string;
+  root: string;
+  name: string;
+  place: string;
+  current: boolean;
+  available: boolean;
+}
+
 export interface KbLibrary {
   state: "not_configured" | "ready" | "unavailable";
   root: string | null;
@@ -2320,6 +2364,7 @@ export interface KbLibrary {
   reason: string | null;
   library_id: string | null;
   indexing?: boolean;
+  name?: string | null;
 }
 
 export interface KbLibraryConnect {
@@ -4764,6 +4809,20 @@ export interface KbEndpoints {
     response: KbAccounts;
     status: 200;
   };
+  "PUT /kb/accounts/{id}/direct": {
+    path: { id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbAccounts;
+    status: 200;
+  };
+  "DELETE /kb/accounts/{id}/direct": {
+    path: { id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbAccounts;
+    status: 200;
+  };
   "GET /kb/agents": {
     path: Record<string, never>;
     query: Record<string, never>;
@@ -4915,6 +4974,20 @@ export interface KbEndpoints {
     path: { agent: "codex" | "hermes" | "opencode" };
     query: Record<string, never>;
     body: KbAgentAccounts;
+    response: KbAccounts;
+    status: 200;
+  };
+  "DELETE /kb/agents/{agent}/accounts/{id}": {
+    path: { agent: "codex" | "hermes" | "opencode"; id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbAccounts;
+    status: 200;
+  };
+  "DELETE /kb/agents/{agent}/accounts/{id}/assignment": {
+    path: { agent: "codex" | "hermes" | "opencode"; id: string };
+    query: Record<string, never>;
+    body: never;
     response: KbAccounts;
     status: 200;
   };
@@ -5968,6 +6041,13 @@ export interface KbEndpoints {
     response: KbLibrary;
     status: 200;
   };
+  "GET /kb/library/known": {
+    path: Record<string, never>;
+    query: { waiting?: boolean };
+    body: never;
+    response: KbKnownLibraries;
+    status: 200;
+  };
   "POST /kb/library/rescan": {
     path: Record<string, never>;
     query: Record<string, never>;
@@ -6467,7 +6547,7 @@ export interface KbEndpoints {
   };
   "DELETE /kb/me/data": {
     path: Record<string, never>;
-    query: { expected_revision: number };
+    query: { expected_revision: number; operation_id?: string | null };
     body: never;
     response: KbGraphMe;
     status: 200;
@@ -6532,6 +6612,13 @@ export interface KbEndpoints {
     path: Record<string, never>;
     query: Record<string, never>;
     body: KbGraphLearning;
+    response: KbGraphMe;
+    status: 200;
+  };
+  "POST /kb/me/recovery/reset": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbGraphReset;
     response: KbGraphMe;
     status: 200;
   };

@@ -72,15 +72,11 @@ def test_binding_list_reads_the_same_materials_once(ready):
 @pytest.fixture
 def account_edges(monkeypatch):
     states = {"codex": True, "opencode": True, "hermes": True}
-    calls = {"external": 0, "reconcile": 0, "signin": []}
+    calls = {"external": 0, "signin": []}
 
     async def external(_runtime):
         calls["external"] += 1
         return []
-
-    async def reconcile(_runtime, _accounts):
-        calls["reconcile"] += 1
-        return {}
 
     async def signin(_runtime, agent, provider):
         calls["signin"].append((agent, provider))
@@ -91,7 +87,6 @@ def account_edges(monkeypatch):
 
     monkeypatch.setattr(account_service, "signin_state", signin)
     monkeypatch.setattr(account_service, "external_accounts", external)
-    monkeypatch.setattr(account_service, "reconcile_agents", reconcile)
     monkeypatch.setattr(account_service, "sync_agent", delivery)
     return states, calls
 

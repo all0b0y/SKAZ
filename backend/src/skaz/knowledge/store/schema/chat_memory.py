@@ -9,7 +9,7 @@ gone. What a deleted chat had replaced stays closed, since SKAZ still knows it i
 from .chat_history import folded
 
 NAME = "chat_memory"
-VERSION = 2
+VERSION = 3
 
 
 def _folded(row: str, *columns: str) -> str:
@@ -134,3 +134,27 @@ INSERT INTO memory_episode_fts(rowid, {", ".join(_EPISODE)})
     SELECT {_folded("e", *_EPISODE)} FROM memory_episodes e;
 INSERT INTO memory_fact_fts(rowid, text, words) SELECT {_folded("f", "text", "words")} FROM memory_facts f;
 COMMIT;"""}
+
+# One monotonic stamp for everything that can change automatic recall, including cascades
+# from deleting a chat. Advancing in the writer transaction also handles restarts and rollback.
+def _bump(table: str, event: str) -> str:
+    condition = ""
+    if table == "settings":
+        key = "old" if event == "DELETE" else "new"
+        condition = f"WHEN {key}.key = 'chat_memory'"
+        if event == "UPDATE":
+            condition += " AND old.value <> new.value"
+    return f"""
+CREATE TRIGGER IF NOT EXISTS {table}_recall_{event.lower()} AFTER {event} ON {table} {condition}
+BEGIN
+    INSERT INTO settings(key, value) VALUES ('memory.revision', '1')
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
+END;
+"""
+
+
+_STAMP = "".join(_bump(table, event)
+                 for table in ("memory_facts", "memory_episodes", "memory_sources", "settings")
+                 for event in ("INSERT", "UPDATE", "DELETE"))
+SQL += _STAMP
+UPGRADES[3] = _STAMP

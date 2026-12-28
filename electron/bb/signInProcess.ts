@@ -1,26 +1,17 @@
 import { execFile, spawn } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { providerLoginEnv } from '../bbAccountEnv';
+import { prepareLoginEnv } from '../bbAccountEnv';
 import { bbProviderToolsPath } from '../bbRuntime';
-import { sharedAgents } from '../bbSharedLogins';
 import { agentSearchPath } from '../shellPath';
 import { commandFor, signedIn } from './deviceSignIn';
+import { locateProgram, prepareAgentDirectory } from './installedCli';
 import type { SignInTask } from './deviceSignIn';
 
 const run = promisify(execFile);
 type Launch = {cwd:string; env:Record<string,string>; signal:AbortSignal};
-
-async function executable(name:string, paths:Array<string>) {
-  for (const dir of paths) {
-    const file=join(dir, process.platform==='win32' ? name+'.exe' : name);
-    try {await access(file,constants.X_OK); if ((await stat(file)).isFile()) {return file;}} catch { /* Check the next installed location. */ }
-  }
-  throw new Error('Agent is not installed.');
-}
 
 function device(file:string,args:Array<string>,options:Launch,receive:SignInTask['receive']) {
   return new Promise<boolean>((resolve,reject)=>{
@@ -106,13 +97,12 @@ async function terminal(file:string,args:Array<string>,options:Launch) {
 export async function signInProcess(task:SignInTask,profile:string,cwd:string) {
   const {id,account,signal,manual,receive,finish}=task;
   if (!isAbsolute(cwd) || !isAbsolute(profile)) {throw new Error('Invalid setup directory.');}
-  const [name,...args]=commandFor(id,account);
+  const [,...args]=commandFor(id,account);
   const dirs=[bbProviderToolsPath(profile),...(await agentSearchPath()).split(delimiter).filter(isAbsolute)];
-  const shared=sharedAgents(profile);
-  const own=id==='acp-hermes-agent' ? shared.hermes : id==='acp-opencode' ? shared.opencode : undefined;
-  const file=own?.binary ?? await executable(name,dirs);
+  const file=await locateProgram(profile,id,bbProviderToolsPath(profile));
+  if (!file) {throw new Error('Enable this program in SKAZ before signing in.');}
   const env:Launch['env'] = {PATH:dirs.join(delimiter),TERM:'xterm-256color'};
-  for (const [name,value] of Object.entries(providerLoginEnv(profile,id))) {
+  for (const [name,value] of Object.entries(await prepareLoginEnv(profile,id))) {
     if (typeof value === 'string') {env[name]=value;}
   }
   for (const key of ['HOME','LANG','LC_ALL','LC_CTYPE','TMPDIR','SystemRoot','USERPROFILE','LOCALAPPDATA','APPDATA']) {
@@ -122,8 +112,7 @@ export async function signInProcess(task:SignInTask,profile:string,cwd:string) {
   // Codex requires an existing CODEX_HOME when a custom profile is supplied.
   const home = id === 'codex' ? env.CODEX_HOME : id === 'acp-hermes-agent' ? env.HERMES_HOME : env.HOME;
   if (!home || !isAbsolute(home)) {throw new Error('Agent profile unavailable.');}
-  await mkdir(home,{recursive:true,mode:0o700});
-  await mkdir(cwd,{recursive:true,mode:0o700});
+  await prepareAgentDirectory(profile,cwd);
   signal.throwIfAborted();
   const options={cwd,env,signal};
   const completed=manual ? await terminal(file,args,options) : await device(file,args,options,receive);

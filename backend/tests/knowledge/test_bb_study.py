@@ -21,6 +21,7 @@ from skaz.knowledge.study.tools import BB_STUDY_TOOL_NAMES
 
 from .chat_support import Library, connect
 from .test_bb_product_controls import _pending
+from .test_bb_turn_receipts import _packet_hash
 
 CONTROL = "/kb/internal/bb"
 ENTROPY = "мера беспорядка системы"
@@ -191,7 +192,9 @@ async def _send(client: httpx.AsyncClient, grant: dict[str, Any], fields: dict[s
     assert composed.status_code == 200, composed.text
     sent = await client.post(
         f"/kb/mcp/bb/{fields['thread_id']}/dispatch/{receipt}",
-        headers={"Authorization": f"Bearer {grant['grant']}", "X-SKAZ-Dispatch-Key": grant["dispatch_key"]},
+        headers={"Authorization": f"Bearer {grant['grant']}", "X-SKAZ-Dispatch-Key": grant["dispatch_key"],
+                 "X-SKAZ-Profile-Hash": _packet_hash(receipt, composed.json().get("question", words),
+                                                    composed.json()["text"])},
     )
     assert sent.status_code == 204, sent.text
 
@@ -246,8 +249,9 @@ async def test_a_test_is_written_only_after_the_user_sees_its_plan(
     library = await connect(kb_client, kb_app.state.runtime)
     fields = _tuple()
     grant = await _bound(kb_client, fields, "grant-plan")
-    make = {"name": "skaz_study_make_test",
-            "arguments": {"title": "Энтропия", "questions": [_source_question(library)]}}
+    name = "skaz_study_make_test"
+    arguments = {"title": "Энтропия", "questions": [_source_question(library)]}
+    make = {"name": name, "arguments": arguments}
 
     early = await _mcp(kb_client, grant, fields["thread_id"], "tools/call", make)
     assert early["isError"] and "skaz_study_plan_test" in early["content"][0]["text"]
@@ -262,7 +266,7 @@ async def test_a_test_is_written_only_after_the_user_sees_its_plan(
 
     _, changed = await _planned(kb_client, grant, fields, {"text": "5 вопросов, только определение"})
     assert changed["status"] == "approved" and changed["changes"] == "5 вопросов, только определение"
-    made = await _call(kb_client, grant, fields["thread_id"], make["name"], make["arguments"])
+    made = await _call(kb_client, grant, fields["thread_id"], name, arguments)
     assert made["questions"] == 1
 
 
@@ -341,19 +345,16 @@ async def test_own_knowledge_test_waits_for_the_dispatched_messages_choice(
 
     dispatch = await kb_client.post(
         f"/kb/mcp/bb/{fields['thread_id']}/dispatch/req-own",
-        headers={"Authorization": f"Bearer {grant['grant']}", "X-SKAZ-Dispatch-Key": grant["dispatch_key"]},
+        headers={"Authorization": f"Bearer {grant['grant']}", "X-SKAZ-Dispatch-Key": grant["dispatch_key"],
+                 "X-SKAZ-Profile-Hash": _packet_hash("req-own", OWN_WORDS + " Сразу.",
+                                                    composed.json()["text"])},
     )
     assert dispatch.status_code == 204, dispatch.text
     allowed = await _test_with_choice(kb_client, grant, fields, questions, 0)
     assert allowed["questions"] == 2 and allowed["dropped"] == []
 
     # Another message's words never carry over: a plain request is dispatched next.
-    plain = {"text": "Сделай тест по лекции сразу."}
-    await kb_client.post(f"{CONTROL}/compose", json={**fields, "request_id": "req-plain", "input": plain})
-    await kb_client.post(
-        f"/kb/mcp/bb/{fields['thread_id']}/dispatch/req-plain",
-        headers={"Authorization": f"Bearer {grant['grant']}", "X-SKAZ-Dispatch-Key": grant["dispatch_key"]},
-    )
+    await _send(kb_client, grant, fields, "req-plain", "Сделай тест по лекции сразу.")
     assert not await _test_with_choice(kb_client, grant, fields, questions, 1)
     restored = await kb_client.post(f"{CONTROL}/turn-inputs", json={
         **fields, "request_ids": ["req-own", "req-plain"],
@@ -446,14 +447,7 @@ async def test_short_confirmation_is_one_study_choice_bound_to_the_next_dispatch
 
     async def send(receipt: str, question: str, answer: str | None = None) -> None:
         body = {**fields, "request_id": receipt}
-        prepared = await kb_client.post(f"{CONTROL}/compose", json={**body, "input": {"text": question}})
-        assert prepared.is_success
-        dispatched = await kb_client.post(
-            f"/kb/mcp/bb/{fields['thread_id']}/dispatch/{receipt}",
-            headers={"Authorization": f"Bearer {grant['grant']}",
-                     "X-SKAZ-Dispatch-Key": grant["dispatch_key"]},
-        )
-        assert dispatched.status_code == 204
+        await _send(kb_client, grant, fields, receipt, question)
         if answer:
             complete = {**body, "answer_id": "answer-" + receipt, "text": answer}
             assert (await kb_client.post(f"{CONTROL}/complete-turn", json=complete)).is_success

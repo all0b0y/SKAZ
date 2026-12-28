@@ -602,6 +602,10 @@ class CodexEngine:
                 if not isinstance(thread_id, str) or not thread_id:
                     raise TypeError("thread id")
                 run.thread_id = thread_id
+            failure = await turn.account_failure()
+            if failure or run.cancelled:
+                await self._orphaned(plan, resume, run, rpc)
+                return Failed(run_id, "cancelled", STOPPED) if run.cancelled else failure
             await rpc.request("turn/start", {"threadId": run.thread_id, **turn_params}, on_result=bind)
         except CodexRpcError:
             await self._orphaned(plan, resume, run, rpc)

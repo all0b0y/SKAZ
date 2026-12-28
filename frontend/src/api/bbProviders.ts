@@ -19,6 +19,7 @@ export type BbProviderHealth = 'ready' | 'detected' | 'not_installed' | 'not_det
 
 export interface BbProviderStatus {
   id: BbProviderId;
+  installedCli?: 'allowed' | 'blocked';
   health: BbProviderHealth;
   version: string | null;
   enabled: boolean;
@@ -42,14 +43,19 @@ export type BbProviderSignInOutput =
   | { status: 'starting' | 'finished' | 'failed' | 'expired' | 'terminal' | 'disconnected' }
   | { status: 'running'; url: string; code: string };
 
+export type BbProviderInstallStage = 'prepare' | 'tools' | 'download' | 'repository' | 'venv' | 'python-deps'
+  | 'verify' | 'acp' | 'publish' | 'detect';
+
 export interface BbProviderInstallState {
   status: 'idle' | 'running' | 'completed' | 'restart_required' | 'failed';
+  stage?: BbProviderInstallStage;
+  timeoutSeconds?: 30 | 600;
 }
 
 export type BbProviderRequest =
   | { action: 'statuses'; providerId?: BbProviderId }
   | { action: 'models'; providerId: BbProviderId; selectedModel?: string }
-  | { action: 'setEnabled'; providerId: BbProviderId; enabled: boolean }
+  | { action: 'setEnabled'; providerId: BbProviderId; enabled: boolean; installedCli?: true }
   | { action: 'install'; providerId: BbProviderId; kind: 'install' | 'update' }
   | { action: 'installStatus'; providerId: BbProviderId }
   | { action: 'startSignIn' | 'openSignInTerminal'; providerId: BbProviderId; consent: boolean; account?: BbSignInAccount }
@@ -82,7 +88,8 @@ export function isBbProviderRequest(value: unknown): value is BbProviderRequest 
     case 'models':
       return !('selectedModel' in value) || value.selectedModel === undefined || (typeof value.selectedModel === 'string'
         && value.selectedModel.length > 0 && value.selectedModel.length <= MAX_MODEL_ID);
-    case 'setEnabled': return 'enabled' in value && typeof value.enabled === 'boolean';
+    case 'setEnabled': return 'enabled' in value && typeof value.enabled === 'boolean'
+      && (!('installedCli' in value) || (value.enabled && value.installedCli === true));
     case 'install': return 'kind' in value && (value.kind === 'install' || value.kind === 'update');
     case 'installStatus': return true;
     case 'startSignIn': case 'openSignInTerminal': {

@@ -16,7 +16,7 @@ import pytest
 from skaz.knowledge.account_providers import Delivery, DeliveryError
 from skaz.knowledge.agents import hermes_delivery
 from skaz.knowledge.agents.hermes import HermesEngine
-from skaz.knowledge.agents.hermes_delivery import hermes_external, sync_hermes
+from skaz.knowledge.agents.hermes_delivery import hermes_external, hermes_problems, sync_hermes
 from skaz.knowledge.agents.hermes_providers import add_command, catalog_entry
 from skaz.knowledge.install.system import Located
 
@@ -171,17 +171,33 @@ async def test_local_route_order_uses_installed_models_and_explicit_choices(tmp_
         engine.prepare()
         routes = json.loads((engine.policy_dir / "config.yaml").read_text())
         assert routes["model"] == {"provider": "openrouter", "default": "chosen"}
-        assert routes["fallback_providers"] == [
+        assert routes["fallback_providers"] == [] and routes["fallback_model"] is None
+        assert json.loads(engine.account_routes.read_text())["alternatives"] == [
             {"provider": "ollama", "base_url": "http://127.0.0.1:11434/v1", "model": "local-model"},
             {"provider": "lmstudio", "base_url": "http://localhost:1234/v1", "model": "local-model"}]
         await sync_hermes(runtime, [a, local, lm], [lm, a])
         routes = json.loads(engine.account_routes.read_text())
         assert routes["model"] == {
             "provider": "lmstudio", "base_url": "http://localhost:1234/v1", "default": "local-model"}
-        assert routes["fallback_providers"] == [{"provider": "openrouter", "model": "chosen"}]
+        assert routes["alternatives"] == [{"provider": "openrouter", "model": "chosen"}]
+        assert json.loads((engine.policy_dir / "config.yaml").read_text())["fallback_providers"] == []
         await sync_hermes(runtime, [lm, a], [])
         assert not engine.account_routes.exists()
         assert not (home / "config.yaml").exists()
+
+
+async def test_legacy_routes_cannot_fall_back_from_chatgpt_to_a_paid_api_key(tmp_path: Path) -> None:
+    runtime, _ = _fixture(tmp_path)
+    engine = runtime.kb_agents.registry.engines["hermes"]
+    previous = json.dumps({"model": {"provider": "openai-codex"},
+                           "fallback_providers": [{"provider": "openai-api"}],
+                           "fallback_model": {"provider": "other"}})
+    engine.account_routes.write_text(previous)
+    engine.prepare()
+    policy = json.loads((engine.policy_dir / "config.yaml").read_text())
+    assert policy["model"] == {"provider": "openai-codex"}
+    assert policy["fallback_providers"] == [] and policy["fallback_model"] is None
+    assert engine.account_routes.read_text() == previous
 
 
 async def test_uses_only_dependency_metadata_from_source_install(tmp_path: Path) -> None:
@@ -242,27 +258,63 @@ async def test_config_write_failure_does_not_remove_or_add_any_key(
         assert _current(home) == [(0, _hash(account))]
 
 
-async def test_hermes_uses_only_the_skaz_key_of_a_provider(tmp_path: Path) -> None:
-    """A key saved in SKAZ comes back when it is missing, and older keys of its provider leave Hermes."""
+async def test_hermes_keeps_other_credentials_on_assignment_rotation_and_revoke(tmp_path: Path) -> None:
     runtime, home = _fixture(tmp_path)
     account = Delivery("first", "openai", "key", None, secrets.token_urlsafe(24))
-    engine = runtime.kb_agents.registry.engines["hermes"]
-    (engine.agents_dir / "hermes-keys-home").write_text("/the/folder/before")
-    await hermes_delivery.reconcile_hermes(runtime, [account])
-    rows = json.loads((home / "pool.json").read_text())
-    assert [(v["pos"], v["digest"]) for v in rows] == [(0, _hash(account))]  # "Existing" is gone
-    assert await hermes_external(runtime) == []
-    (home / "pool.json").write_text("[]")
-    (home / "auth.json").touch()  # Hermes rewrites its store when a key is removed there
-    await hermes_delivery.reconcile_hermes(runtime, [account])
+    original = json.loads((home / "pool.json").read_text())
+    await sync_hermes(runtime, [], [account])
     assert _current(home) == [(0, _hash(account))]
-
-
-async def test_remove_a_key_that_was_added_in_hermes(tmp_path: Path) -> None:
-    runtime, home = _fixture(tmp_path)
-    kept = _account("kept")
-    await sync_hermes(runtime, [], [kept])
     assert await hermes_external(runtime) == ["openai"]
-    await hermes_delivery.remove_hermes_external(runtime, "openai")
-    assert await hermes_external(runtime) == []
-    assert _current(home) == [(0, _hash(kept))]  # SKAZ's own key of another provider stays
+    replaced = replace(account, key=secrets.token_urlsafe(24))
+    await sync_hermes(runtime, [account], [replaced])
+    assert _current(home) == [(0, _hash(replaced))]
+    await sync_hermes(runtime, [replaced], [])
+    assert json.loads((home / "pool.json").read_text()) == original
+
+
+async def test_count_external_hermes_keys_without_changing_them(tmp_path: Path) -> None:
+    runtime, home = _fixture(tmp_path)
+    pool = home / "pool.json"
+    first, = json.loads(pool.read_text())
+    pool.write_text(json.dumps([first, {**first, "id": "second", "label": "Two"}]))
+    original = pool.read_bytes()
+    assert await hermes_external(runtime) == ["openai", "openai"]
+    assert pool.read_bytes() == original
+
+
+async def test_hermes_retry_does_not_restore_unrelated_missing_or_unavailable_key(tmp_path: Path) -> None:
+    runtime, home = _fixture(tmp_path)
+    first, second = _account("first"), replace(_account("second"), provider="anthropic")
+    await sync_hermes(runtime, [], [first, second])
+    state = home / "pool.json"
+    external = [row for row in json.loads(state.read_text()) if row["id"] == "other"]
+    state.write_text(json.dumps(external))
+    (home / "auth.json").touch()
+    accounts = [replace(first, key=None), second]
+    await sync_hermes(runtime, accounts, accounts, retry="anthropic")
+    assert _current(home) == [(0, _hash(second))]
+    assert set(await hermes_problems(runtime, {"openrouter": first, "anthropic": second})) == {"openrouter"}
+    await sync_hermes(runtime, accounts, [accounts[0]])
+    assert json.loads(state.read_text()) == external
+
+
+async def test_hermes_changed_login_cannot_be_removed_as_the_previous_one(tmp_path: Path) -> None:
+    runtime, home = _fixture(tmp_path)
+    state = home / "pool.json"
+    first = {"provider": "openai-codex", "label": "one", "kind": "oauth", "id": "one", "pos": 0}
+    login = Delivery("login", "chatgpt", "signin", None)
+    state.write_text(json.dumps([first]))
+    await sync_hermes(runtime, [], [login])
+    assert not await hermes_problems(runtime, {"chatgpt": login})
+    state.write_text(json.dumps([{**first, "id": "other"}]))
+    (home / "auth.json").touch()
+    previous = state.read_bytes()
+    assert "chatgpt" in await hermes_problems(runtime, {"chatgpt": login})
+    with pytest.raises(DeliveryError):
+        await sync_hermes(runtime, [login], [])
+    await sync_hermes(runtime, [login], [], logout=False)
+    assert state.read_bytes() == previous
+    await sync_hermes(runtime, [], [login])
+    assert not await hermes_problems(runtime, {"chatgpt": login})
+    await sync_hermes(runtime, [login], [])
+    assert json.loads(state.read_text()) == []

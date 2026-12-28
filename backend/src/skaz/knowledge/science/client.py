@@ -13,10 +13,11 @@ the suggestion appears at most once per work, and only when the work looks usefu
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from html.parser import HTMLParser
 from typing import Any, cast
@@ -24,8 +25,10 @@ from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 import httpx
 
-from ...native_io import disk_call
+from ...native_io import disk_call, drain_on_cancel
 from ...secrets import SecretStore
+from ..account_models import KbAccount
+from ..account_service import AccountError, AccountService
 from ..api.contract_routes import ContractFailure
 from ..api.schemas_explore_common import KbPublicationDate
 from ..api.schemas_science import (
@@ -271,22 +274,29 @@ class ScienceGateway:
         *,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         transport: ScienceTransport | None = None,
-        save_key: Callable[[str, str], Awaitable[None]] | None = None,
+        accounts: AccountService | None = None,
     ) -> None:
         self.kb = kb
         self.secrets = secrets
-        self.save_key = save_key
+        self.accounts = accounts
+        self._key_lock = asyncio.Lock()
         self.store = ScienceStore(kb.db, kb.settings)
         self.now = now
         #: The secret store couldn't be read at the last try: requests go keyless and Settings says so.
         self.key_unreadable = False
         self.transport = transport or ScienceTransport(
-            self.store, http, self._key, fetcher or SafeFetcher(), now=now
+            self.store, http, self._key, fetcher or SafeFetcher(), now=now, refused=self._refused
         )
 
     # -- helpers ---------------------------------------------------------------------------------------
 
-    def _key(self) -> str | None:
+    def _account(self) -> KbAccount | None:
+        if self.accounts is None:
+            return None
+        book = self.accounts.store.read()
+        return book.accounts.get(book.direct.get(KEY_NAME) or "")
+
+    def _saved_key(self) -> str | None:
         try:
             value = self.secrets.get(KEY_NAME)
         except Exception as error:
@@ -295,8 +305,33 @@ class ScienceGateway:
             self.key_unreadable = True
             logger.warning("OpenAlex key couldn't be read: %s", type(error).__name__)
             return None
-        self.key_unreadable = False
+        row = self._account() if not value else None
+        self.key_unreadable = row is not None and row.state != "refused"
         return value.strip() or None if isinstance(value, str) else None
+
+    def _key(self) -> str | None:
+        if self.accounts is None and self.store.key_works() is False:
+            return None
+        return self._saved_key()
+
+    async def _refused(self, sent: str) -> None:
+        """A late 401 only invalidates the credential actually sent."""
+        async with self._key_lock:
+            if self.accounts is None:
+                if await disk_call(self._saved_key) == sent:
+                    await disk_call(self.store.set_key_works, False)
+                return
+            async with self.accounts.lock:
+                store = self.accounts.store
+                if await disk_call(self._saved_key) != sent:
+                    return
+                before = await disk_call(store.read)
+                ident = before.direct.get(KEY_NAME)
+                if ident:
+                    after = before.copy()
+                    after.accounts[ident] = before.accounts[ident].model_copy(
+                        update={"state": "refused", "checked_at": self.now().isoformat()})
+                    await disk_call(store.commit, before, after, None, None, None)
 
     def key_problem(self) -> bool:
         """Settings → problems: True when the secret store can't be read, so a saved key isn't used."""
@@ -400,11 +435,18 @@ class ScienceGateway:
     # -- ScienceService (routes) -------------------------------------------------------------------
 
     def _settings_now(self) -> KbScienceSettings:
+        configured = self._saved_key() is not None
+        row = self._account()
+        if row is not None:
+            configured |= row.state == "refused"
+            works = row.state == "ok" if configured and row.state != "unchecked" else None
+        else:
+            works = self.store.key_works() if configured else None
         return KbScienceSettings(
             enabled=self.store.enabled(),
             consent_at=self.store.consent_at(),
-            openalex_key_configured=self._key() is not None,
-            openalex_key_works=self.store.key_works(),
+            openalex_key_configured=configured,
+            openalex_key_works=works,
             full_text_hint_dismissed=self.store.hint_dismissed(),
         )
 
@@ -421,18 +463,33 @@ class ScienceGateway:
         """A key that OpenAlex does not know is not saved: with it every request would be refused."""
         await self._ready()
         key = body.key.get_secret_value().strip()
-        await disk_call(self.store.unblock)
-        works = await self.transport.knows(key) if key else None
-        if works is False:
+        if not key.isascii() or not key.isprintable() or any(c.isspace() for c in key):
             raise ContractFailure(422, "invalid_request")
-        if self.save_key is not None:
-            await self.save_key(KEY_NAME, key)
+        async with self._key_lock:
+            works = await self.transport.knows(key) if key else None
+            if works is False:
+                raise ContractFailure(422, "invalid_request")
+            if key and works is None and (
+                await disk_call(self._account) is not None or await disk_call(self._saved_key) is not None
+            ):
+                raise ContractFailure(502, "provider_unavailable")
+            try:
+                await drain_on_cancel(self._save_key(key, works))
+            except (AccountError, OSError):
+                raise ContractFailure(503, "not_ready") from None
+            return await disk_call(self._settings_now)
+
+    async def _save_key(self, key: str, works: bool | None) -> None:
+        if self.accounts is not None:
+            await self.accounts.legacy_key(KEY_NAME, key, verify=works is True)
         elif key:
             await disk_call(self.secrets.set, KEY_NAME, key)
         else:
             await disk_call(self.secrets.delete, KEY_NAME)
-        await disk_call(self.store.set_key_works, works)
-        return await disk_call(self._settings_now)
+        if self.accounts is None:
+            await disk_call(self.store.set_key_works, works)
+        if key:
+            await disk_call(self.store.unblock)
 
     async def journal(self, cursor: str | None = None, limit: int = 50) -> KbScienceJournal:
         await self._ready()

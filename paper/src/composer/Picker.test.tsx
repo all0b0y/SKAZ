@@ -281,3 +281,30 @@ it.each([
     expect(go).toHaveBeenCalledWith('chats',{c:'next'})
   } finally {window.removeEventListener('paper:continuation',listener)}
 })
+
+const names = () => within(screen.getByRole('group',{name:'Main'})).getAllByRole('button')
+  .filter(b => b.getAttribute('data-act') === 'pk-model').map(b => b.textContent);
+it('lists five models of a provider with the chosen one, and the rest on request', () => {
+  const extra = Array.from({length:8},(_,i) => model('openrouter:m'+i,'Model '+i));
+  const chosen = catalog[1]!;
+  catalog.splice(1,1,...extra,chosen);
+  try {
+    render(<Open/>);
+    expect(names()).toEqual(['Model 0','Model 1','Model 2','Model 3','Kimi K3']);
+    // Another provider keeps its place in the list.
+    expect(screen.getByRole('button',{name:'qwen3:14b'})).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'4 older'}));
+    expect(names()).toHaveLength(9);
+    expect(screen.queryByRole('button',{name:/older/})).toBeNull();
+  } finally {catalog.splice(1,extra.length+1,chosen);}
+});
+
+it('does not hide a single model behind a button', () => {
+  const extra = Array.from({length:5},(_,i) => model('openrouter:m'+i,'Model '+i));
+  catalog.splice(2,0,...extra);
+  try {
+    render(<Open/>);
+    expect(screen.getByRole('button',{name:'Model 4'})).toBeTruthy();
+    expect(screen.queryByRole('button',{name:/older/})).toBeNull();
+  } finally {catalog.splice(2,extra.length);}
+});

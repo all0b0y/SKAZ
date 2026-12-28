@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
+from ..knowledge.agents.runtime_mode import bb_desktop_mode
 from .codex_locate import CodexLocation, locate_codex
 from .codex_rpc import CodexRpc
 from .codex_session import DISABLED_FEATURES
@@ -100,6 +101,10 @@ class CodexConnection:
         self._login_waiter: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
 
+    def locate(self) -> CodexLocation | None:
+        """Re-read the active profile's permission even if the last check succeeded."""
+        return locate_codex(data_dir=self.root.parent.parent) if bb_desktop_mode() else locate_codex()
+
     # A successful sign-in records consent, so an expired sign-in can be renewed
     # in one click. An explicit sign-out removes it and consent is asked again.
     def _consent_marker(self) -> Path:
@@ -139,6 +144,10 @@ class CodexConnection:
         a process of its own whose one thread holds nothing but the approved query."""
         if self.binary is None:
             raise ValueError("Check the Codex connection first")
+        if bb_desktop_mode():
+            current = self.locate()
+            if current is None or current.binary != self.binary:
+                raise ValueError("The selected Codex installation changed. Check it again in Settings.")
         if web_search not in ("disabled", "live"):
             raise ValueError("Unknown Codex web search mode")
         env = self.environment(browser=browser)
@@ -161,7 +170,7 @@ class CodexConnection:
             if self.view["status"] == "unchecked":
                 self.view["status"] = "checking"
             try:
-                self.location = locate_codex()
+                self.location = self.locate()
                 self.binary = self.location.binary if self.location else None
                 self.view["path"] = self.binary
                 if self.binary is None:
@@ -278,8 +287,8 @@ class CodexConnection:
     async def logout(self) -> dict[str, Any]:
         await self.close()
         async with self._lock:
-            if self.binary is None:
-                self.location = locate_codex()
+            if self.binary is None or bb_desktop_mode():
+                self.location = self.locate()
                 self.binary = self.location.binary if self.location else None
             async with self._browser_rpc() as rpc:
                 await rpc.request("account/logout", {})

@@ -263,6 +263,15 @@ CREATE TABLE IF NOT EXISTS provider_accounts (
     checked_at TEXT,
     agent_states TEXT NOT NULL DEFAULT '{}'
 );
+CREATE TABLE IF NOT EXISTS direct_accounts (
+    provider TEXT PRIMARY KEY,
+    account_id TEXT REFERENCES provider_accounts(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS paused_account_routes (
+    agent TEXT NOT NULL CHECK (agent IN ('codex','hermes','opencode')),
+    slot TEXT NOT NULL,
+    PRIMARY KEY (agent, slot)
+);
 CREATE TABLE IF NOT EXISTS agent_accounts (
     agent TEXT NOT NULL CHECK (agent IN ('codex','hermes','opencode')),
     account_id TEXT NOT NULL REFERENCES provider_accounts(id) ON DELETE CASCADE,

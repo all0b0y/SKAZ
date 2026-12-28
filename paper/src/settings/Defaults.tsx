@@ -24,7 +24,7 @@ export default function Defaults() {
   const memory = useMemory();
   const {groups, choices} = useMemo(() => modelChoices(models.providers),[models.providers]);
   const redraw = useRedrawSettings();
-  const defaultAgent = prefs?.default;
+  const defaultAgent = prefs?.requires_agent_choice ? undefined : prefs?.default;
   const last = defaultAgent && prefs?.last_choices[defaultAgent];
   const current = models.providers.flatMap(p => p.models).find(m => m.engine === defaultAgent &&
     (last?.model ? last.model === m.id : m.isDefault));
@@ -32,11 +32,15 @@ export default function Defaults() {
   const studyGroups: Array<Group> = [['', [[SAME_AS_CHATS, 'Same as chats', chat || undefined]]], ...groups];
   const own = study.data?.agent, reader = memory.data?.agent;
   const setting = wiki.data;
+  const wikiAgent = setting && (setting.wiki_engine || defaultAgent);
   const providerCount = models.providers.filter(p => !p.local && !p.custom);
   const values = BUDGET.map(value => value * 1000);
   const budget = setting?.wiki_budget_characters;
   return <>
     {[...models.failures,wiki,recognition,study,memory,redraw].map((load,i) => <Failure key={i} {...load}/>)}
+    {prefs?.requires_agent_choice && <p role="alert" className="p54-note">
+      Choose a default agent. Your previous agent is unavailable. New chats and tasks that use the default will wait for your choice.
+    </p>}
     <Sheet tab="models" controls={{
       'default-agent': <Seg label="Default agent" value={defaultAgent} disabled={!prefs || busy || models.prefs.loading}
         items={[[ 'codex','Codex'],['claude_code','Claude Code',unsupported],['hermes','Hermes'],['opencode','OpenCode']]}
@@ -58,21 +62,21 @@ export default function Defaults() {
           <button type="button" role="radio" key={v} disabled={!setting || busy} aria-checked={budget === v}
             onClick={() => run(() => saveWiki({wiki_budget_characters:v}))}><i/><span>{v/1000}k</span></button>)}</div></>,
       decisions: <Decisions groups={groups} choices={choices}
-        fallback={{engine: setting?.wiki_engine || defaultAgent || 'codex', model: setting?.wiki_model ?? null, effort: setting?.wiki_effort ?? null}}/>,
+        fallback={wikiAgent ? {engine:wikiAgent, model:setting?.wiki_model ?? null, effort:setting?.wiki_effort ?? null} : undefined}/>,
       'redraw-model': <RedrawPicker providers={models.providers} settings={redraw.data}/>,
       'study-model': <Dropdown label="Study model" groups={studyGroups} value={study.data && (own ? choiceKey(own.engine, own.model, own.effort) : SAME_AS_CHATS)}
         placeholder={[own?.model, own?.effort].filter(Boolean).join(' · ')} disabled={busy || !study.data}
         onChange={key => {
           const agent = key === SAME_AS_CHATS ? null : choices.get(key);
           if (agent === undefined) {return;}
-          run(async () => { await send('PATCH', '/kb/study/settings', {agent}); invalidate('study:settings'); });
+          run(async () => { await send('PATCH', '/kb/study/settings', {agent}); invalidate('study:settings'); invalidate('settings:privacy'); });
         }}/>,
       'memory-model': <Dropdown label="Memory model" groups={studyGroups} value={memory.data && (reader ? choiceKey(reader.engine, reader.model, reader.effort) : SAME_AS_CHATS)}
         placeholder={[reader?.model, reader?.effort].filter(Boolean).join(' · ')} disabled={busy || !memory.data}
         onChange={key => {
           const agent = key === SAME_AS_CHATS ? null : choices.get(key);
           if (agent === undefined) {return;}
-          run(async () => { await send('PATCH', '/kb/memory', {agent}); refreshMemory(); });
+          run(async () => { await send('PATCH', '/kb/memory', {agent}); refreshMemory(); invalidate('settings:privacy'); });
         }}/>,
       'recognition-check': <Seg label="Recognition check" items={[[ 'same_as_wiki', 'Agent'],['off','Off']]}
         value={recognition.data?.engine === 'off' ? 'off':'same_as_wiki'} disabled={!recognition.data || busy}

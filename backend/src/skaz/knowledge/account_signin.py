@@ -9,7 +9,8 @@ from ..gateways import codex_locate
 from .account_models import AccountAgent
 from .agents.hermes import HermesEngine
 from .agents.hermes_providers import parse_auth_list
-from .agents.opencode import OpenCodeEngine
+from .agents.opencode import OpenCodeEngine, is_browser_login
+from .agents.runtime_mode import bb_desktop_mode
 from .install.system import run_capture
 
 if TYPE_CHECKING:
@@ -23,7 +24,8 @@ async def _codex(runtime: Runtime) -> bool | None:
         (root / part).is_symlink() for part in ("home", "profile", "work", "tmp")
     ):
         return None
-    location = connection.location or codex_locate.locate_codex()
+    location = (connection.locate() if bb_desktop_mode()
+                else connection.location or codex_locate.locate_codex())
     if location is None:
         return None
     # Explicit browser profile even when another OpenAI API key is first in the queue.
@@ -48,7 +50,9 @@ async def _hermes(engine: HermesEngine, provider: str) -> bool | None:
     if len(pools) != 1 or not header or len(pools[0].credentials) != int(header[1]):
         return None
     oauth = [item for item in pools[0].credentials if item.auth_type == "oauth"]
-    return any(not (item.detail or "").startswith("auth failed") for item in oauth)
+    if len(oauth) > 1:
+        return None
+    return bool(oauth) and not (oauth[0].detail or "").startswith("auth failed")
 
 
 def _opencode_status(text: str, provider: str) -> bool | None:
@@ -56,7 +60,7 @@ def _opencode_status(text: str, provider: str) -> bool | None:
     if not isinstance(rows, list):
         return None
     name = "openai" if provider == "chatgpt" else "github-copilot"
-    uncertain = False
+    logins = 0
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str):
             return None
@@ -71,11 +75,11 @@ def _opencode_status(text: str, provider: str) -> bool | None:
             if entry["type"] != "credential":
                 continue
             method = entry.get("method")
-            if method in ("oauth", "chatgpt", "browser", "device") or (not method and provider == "copilot"):
-                return True
-            if method not in ("api", "api_key", "key"):
-                uncertain = True
-    return None if uncertain else False
+            if is_browser_login(name, method):
+                logins += 1
+            elif method not in ("api", "api_key", "key"):
+                return None
+    return None if logins > 1 else bool(logins)
 
 
 async def signin_state(runtime: Runtime, agent: AccountAgent, provider: str) -> bool | None:
@@ -85,8 +89,7 @@ async def signin_state(runtime: Runtime, agent: AccountAgent, provider: str) -> 
             return await _codex(runtime)
         engine = runtime.kb_agents.registry.engines.get(agent)
         root = runtime.config.data_dir.resolve() / "agents"
-        if isinstance(engine, HermesEngine) and (
-                engine.shared is not None or engine.home.resolve() == root / "hermes-home"):
+        if isinstance(engine, HermesEngine) and engine.home.resolve() == root / "hermes-home":
             return await _hermes(engine, provider)
         if isinstance(engine, OpenCodeEngine) and engine.root.resolve() == root / "opencode":
             located = engine._locate("opencode")

@@ -204,11 +204,11 @@ class AutoIngest:
 
 
 def engine_resolver(engines: Mapping[EngineId, AgentEngine],
-                    default: Callable[[], str]) -> Callable[[str | None], AgentEngine | None]:
+                    default: Callable[[], str | None]) -> Callable[[str | None], AgentEngine | None]:
     """The wiki engine, or the app's default engine (Settings → Models) when none is chosen."""
     def resolve(engine_id: str | None) -> AgentEngine | None:
         wanted = engine_id or default()
-        return engines.get(wanted) if wanted in ENGINE_IDS else None
+        return engines.get(wanted) if wanted is not None and wanted in ENGINE_IDS else None
 
     return resolve
 
@@ -259,7 +259,7 @@ def wire(
     sources: SourceService,
     decisions: Callable[[], DecisionLayer | None],
     engines: Mapping[EngineId, AgentEngine],
-    default_engine: Callable[[], str] = lambda: "codex",
+    default_engine: Callable[[], str | None] = lambda: "codex",
     decisions_ready: Callable[[], bool] | None = None,
 ) -> AutoIngest:
     ingest.detector = GuardDetector()

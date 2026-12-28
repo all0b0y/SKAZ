@@ -99,16 +99,30 @@ test('Agent discovery, defaults, budget and on-device links',async ({page})=>{
   await expect(page.getByRole('heading',{name:'Agents and accounts'})).toBeVisible();
   await expect(row(page,'account-matrix')).toHaveText('Who uses what');
   await expect(page.locator('.s51-avail')).toHaveCount(0);
-  await row(page,'account-add').getByRole('button').click();
   const popup = page.getByRole('dialog');
+  const subscriptions = body(page).getByRole('region',{name:'Subscriptions'});
+  await subscriptions.getByRole('button',{name:'ChatGPT'}).click();
+  for (const name of ['Codex','OpenCode']) {
+    await expect(popup.getByRole('button',{name:'Sign in for '+name})).toBeVisible();
+  }
+  await expect(popup.getByLabel('Key',{exact:true})).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(popup).toHaveCount(0);
+  await row(page,'account-add').getByRole('button').click();
+  await expect(popup.getByRole('region',{name:'Subscriptions'}).getByRole('button',{name:'ChatGPT'})).toBeVisible();
+  await expect(popup.getByRole('region',{name:'API keys'})).toBeVisible();
   await popup.getByLabel('Find a provider').fill('OpenRouter');
   await popup.getByRole('button',{name:'OpenRouter'}).click();
   await expect(popup.getByLabel('Key',{exact:true})).toHaveAttribute('type','password');
   await expect(popup.getByRole('button',{name:'Codex'})).toBeDisabled();
   for (const name of ['Hermes','OpenCode']) {
-    await expect(popup.getByRole('button',{name})).toHaveAttribute('aria-pressed','true');
+    await expect(popup.getByRole('button',{name})).toHaveAttribute('aria-pressed','false');
   }
-  await expect(popup).toContainText('Kept on this computer. SKAZ gives it only to the agents you tick.');
+  await expect(popup.getByRole('checkbox',{name:/wiki decisions/i})).not.toBeChecked();
+  await expect(popup).toContainText('Encrypted in your SKAZ profile.');
+  await popup.getByRole('button',{name:'OpenCode'}).click();
+  await expect(popup.getByRole('button',{name:'OpenCode'})).toHaveAttribute('aria-pressed','true');
+  await expect(popup.getByRole('button',{name:'Hermes'})).toHaveAttribute('aria-pressed','false');
   await cancel(page);
   await select(page,'models');
   for (const name of ['Hermes','OpenCode','Codex']) {await choose(page,'default-agent',name);}

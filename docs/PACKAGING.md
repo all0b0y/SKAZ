@@ -67,12 +67,13 @@ The spec **includes** the Local Whisper runtime (`faster-whisper`, `ctranslate2`
 
 ## The icon
 
-The tree is drawn in code: `frontend/src/brand/treeGeometry.ts` holds the crown,
-trunk and pixel roots, and the app reuses the same geometry. `scripts/make-icon.mts`
-writes it as an Icon Composer document, `build/icon.icon`, with a teal Default
-appearance and a graphite Dark one; macOS 26 also derives Clear and Tinted from its
-layers and picks the variant from System Settings → Appearance → Icon & widget
-style. electron-builder compiles the document into `Assets.car`.
+The mark is drawn in code: `frontend/src/brand/pondGeometry.ts` holds the character looking
+out of the pond, its eyes, the butterfly on its head and the cells of water;
+`frontend/src/brand/appIcon.ts` adds the colours. `scripts/make-icon.mts` writes them as an
+Icon Composer document, `build/icon.icon`, with a day (Default) and a night (Dark)
+appearance; macOS 26 also derives Clear and Tinted from its layers and picks the variant
+from System Settings → Appearance → Icon & widget style. electron-builder compiles the
+document into `Assets.car`.
 
 The script also renders the Default appearance with Icon Composer's `ictool` on
 Apple's grid (an 824pt plate in a 1024pt canvas): every size goes into
@@ -81,7 +82,9 @@ for the README and the Dock during development. Pass `--previews <dir>` to rende
 all appearances for review.
 
 Re-run `npm run icon` after changing the geometry or colours; `build/icon.icon` and
-`build/icon.icns` are generated, not hand-maintained.
+`build/icon.icns` are generated, not hand-maintained. The tray icon is the same character
+without the butterfly, redrawn on whole points so it stays sharp at 18 pt: `npm run icon:tray`
+writes it into `electron/trayIcons.ts`.
 
 ## One app, one icon
 

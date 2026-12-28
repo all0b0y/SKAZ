@@ -21,7 +21,7 @@ export interface BbChatBinding extends BbChatTuple {
   continuation_leaf_id?: string | null;
   parent_chat_id?: string | null;
   expected_parent_scope_revision?: string | null;
-  include_history?: boolean;
+  include_history?: boolean; shared_files?: Array<string>;
   continuation_version?: string | null;
   library_id: string;
   discuss_finding?: KbDiscussFinding | null;
@@ -34,7 +34,7 @@ export interface BbChatBindings {
     model?: string | null; effort?: string | null } | null>;
   list(): Promise<Array<BbChatBinding>>;
   bind(tuple: BbChatTuple & { title: string; title_auto?: boolean; scope: BbChatScope; model?: string; effort?: string | null;
-    continuation?: boolean; include_history?: boolean; continuation_version?: string; search_rules?: KbChatSearchRulesUpdate;
+    continuation?: boolean; include_history?: boolean; shared_files?: Array<string>; continuation_version?: string; search_rules?: KbChatSearchRulesUpdate;
     parent_chat_id?: string; expected_parent_scope_revision?: string; expected_library_id?: string }): Promise<BbChatBinding>;
   authorize(binding: BbChatBinding, renewal?: boolean): Promise<void>;
   grantExpired?(binding: BbChatBinding): boolean;
@@ -55,7 +55,8 @@ export interface BbChatBindings {
   recompose?(binding: BbChatBinding, requestId: string): Promise<{ input: KbMessageInput; context: KbOpenContext } | null>;
   cancelQueued?(binding: BbChatBinding, requestId: string): Promise<void>;
   releaseProfile?(binding: BbChatBinding, requestId: string): Promise<string>;
-  checkDispatch?(binding: BbChatBinding, requestId: string, profile?: string): Promise<void>;
+  checkDispatch?(binding: BbChatBinding, requestId: string, profile?: string, question?: string,
+    prepared?: string): Promise<void>;
   completed?(binding: BbChatBinding, requestId: string, answerId: string, text: string): Promise<void>;
   resolveAnswerParts?(binding: BbChatBinding, answers: Array<BbAnswerInput>): Promise<ReadonlyArray<BbAnswerPresentation>>;
   resolveSources(binding: BbChatBinding, refs: Array<BbSourceRef>): Promise<Array<KbCitation>>;
