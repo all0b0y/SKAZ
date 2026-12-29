@@ -1,5 +1,4 @@
 import { AnimalLoader } from '../shared/AnimalLoader';
-import { elementOf } from './data';
 import { KIND_LABEL, areaButtons, redrawButton, textInside } from './r053.js';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent, ReactNode } from 'react';
@@ -13,7 +12,7 @@ import {
   untransformPoint,
 } from './imageTransform';
 import type { ImageTransform } from './imageTransform';
-import { copy, materialPath, time } from './data';
+import { copy, elementOf, materialPath, time } from './data';
 import { ask } from './Reader';
 
 export const clamp = (n: number, min = 0, max = 1) => Math.min(max, Math.max(min, n));

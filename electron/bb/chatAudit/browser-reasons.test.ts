@@ -1,7 +1,6 @@
 // Причина отказа браузера доходит до сервера подписанной, без текста ошибки.
 import { createHmac, randomBytes } from 'node:crypto';
-import { once } from 'node:events';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createConnection } from 'node:net';
 import type { Socket } from 'node:net';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
