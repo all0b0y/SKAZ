@@ -102,6 +102,21 @@ describe('the whole library', () => {
     expect(seen().some(text => text.text.startsWith('Title'))).toBe(false);
   });
 
+  it('draws the edge of a folder as one smooth curve, without a corner or a cut where it closes', async () => {
+    await open(folders([3, 2, 12]));
+    const edges = sheet.lines().filter(({ points }) => near(must(points[0]), must(points.at(-1))) <= 2 && points.length > 24);
+    expect(edges).toHaveLength(3);
+    for (const { points } of edges) {
+      const around = points.filter((point, i) => i === 0 || near(point, must(points[i - 1])) > 0.01);
+      const turns = around.slice(1).map((point, i) => {
+        const next = around[i + 2] ?? must(around[1]), from = must(around[i]);
+        const turn = Math.atan2(next.y - point.y, next.x - point.x) - Math.atan2(point.y - from.y, point.x - from.x);
+        return Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn)));
+      });
+      expect(Math.max(...turns)).toBeLessThan(0.4);
+    }
+  });
+
   it('shows all lines of the chosen folder and says how many links each stands for', async () => {
     await open(atlas);
     const rest = counts();

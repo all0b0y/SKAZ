@@ -38,11 +38,13 @@ export const ease = (x: number, from: number, to: number) => Math.min(1, Math.ma
 
 const MOST_TIES = 10
 
+/** A closed curve through the middles of the sides. It starts where its last bend ends, so it closes without a cut. */
 function smooth(points: ReadonlyArray<Point>) {
-  const path = new Path2D(), first = points[0]
+  const path = new Path2D()
   let last = points.at(-1)
-  if (!first || !last) {return path}
-  path.moveTo((last.x + first.x) / 2, (last.y + first.y) / 2)
+  const before = points.at(-2) ?? last
+  if (!last || !before) {return path}
+  path.moveTo((before.x + last.x) / 2, (before.y + last.y) / 2)
   for (const p of points) {
     path.quadraticCurveTo(last.x, last.y, (last.x + p.x) / 2, (last.y + p.y) / 2)
     last = p
