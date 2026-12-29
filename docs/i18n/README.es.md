@@ -148,7 +148,7 @@ En Explore vive un personaje redondo y negro. Cada tema que le das recibe un esp
 
 ## 📦 Instalación
 
-Pega esto en Terminal (Apple Silicon, macOS 13 o posterior):
+Pega esto en Terminal (Apple Silicon, macOS 14 o posterior):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash

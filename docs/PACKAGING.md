@@ -20,16 +20,17 @@ Result:
   installs `SKAZ.app` into `/Applications`. It is unsigned (no Developer ID
   Installer certificate here), so Gatekeeper warns on other Macs.
 
-`dist:mac` runs the following six steps.
+`dist:mac` runs the following seven steps.
 
 | Step | Command | Produces |
 |---|---|---|
 | 1. Icon | `npm run icon` | `build/icon.icon`, `build/icon.icns`, `icon/icon.png` |
-| 2. Media tools | `npm run build:media` | `backend/.runtime/media-tools/` |
-| 3. Backend | `npm run build:backend` | `backend/dist/skaz-backend/` |
-| 4. Agent runtime | `npm run build:bb` | `.runtime/bb/` (locked bb packages and local authorization database template) |
-| 5. Renderer/main/preload | `npm run build` | `dist/` |
-| 6. Bundle + DMG + PKG | `electron-builder --mac --config electron-builder.yml` | `release/*.dmg`, `release/*.pkg` |
+| 2. Python packages | `npm run build:python` | `backend/.venv` with packages built for the oldest supported macOS |
+| 3. Media tools | `npm run build:media` | `backend/.runtime/media-tools/` |
+| 4. Backend | `npm run build:backend` | `backend/dist/skaz-backend/` |
+| 5. Agent runtime | `npm run build:bb` | `.runtime/bb/` (locked bb packages and local authorization database template) |
+| 6. Renderer/main/preload | `npm run build` | `dist/` |
+| 7. Bundle + DMG + PKG | `electron-builder --mac --config electron-builder.yml` | `release/*.dmg`, `release/*.pkg` |
 
 Prerequisites: `npm install`, a populated `backend/.venv` with the Local Whisper
 runtime (`uv sync --project backend --extra local-asr`) and `pyinstaller` installed
@@ -42,6 +43,20 @@ On a fresh macOS checkout, run `npm run build:bb` before starting
 runtime lockfile or the policy seed changes. Packaged SKAZ includes these
 files in `Contents/Resources/bb-runtime/` and creates its private runtime
 database on first use.
+
+### The oldest supported macOS
+
+SKAZ needs macOS 14: ONNX Runtime and PyAV have no builds for an older one.
+`mac.minimumSystemVersion` in `electron-builder.yml` holds the number, and
+`electron/minMacos.test.ts` checks that `install.sh`, `build:python` and the READMEs
+agree with it.
+
+Build tools target the Mac they run on unless told otherwise, so two steps name the
+system themselves: `build:python` makes `uv` choose packages for macOS 14 (a plain
+`uv sync` on a newer Mac installs a `google-re2` that needs macOS 15), and
+`build:media` compiles FFmpeg for it. Before signing, `scripts/sign-mac.cjs` reads
+every program and library in `SKAZ.app` and stops the build, naming the file, if one
+needs a newer macOS.
 
 ## Why the backend is frozen
 

@@ -147,7 +147,7 @@ a memory of its own.
 
 ## 📦 Install
 
-Paste this into Terminal (Apple Silicon, macOS 13 or later):
+Paste this into Terminal (Apple Silicon, macOS 14 or later):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash

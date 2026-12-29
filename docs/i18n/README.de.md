@@ -148,7 +148,7 @@ In Explore wohnt eine runde schwarze Figur. Jedes Thema, das du ihr gibst, bekom
 
 ## 📦 Installation
 
-Füge das ins Terminal ein (Apple Silicon, macOS 13 oder neuer):
+Füge das ins Terminal ein (Apple Silicon, macOS 14 oder neuer):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash

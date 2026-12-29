@@ -139,7 +139,7 @@ Explore 里住着一个圆圆的黑色角色。你交给它的每个主题，都
 
 ## 📦 安装
 
-把下面这行粘贴到终端（Apple Silicon，macOS 13 或更高版本）：
+把下面这行粘贴到终端（Apple Silicon，macOS 14 或更高版本）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash

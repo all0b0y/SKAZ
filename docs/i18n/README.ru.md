@@ -147,7 +147,7 @@ SKAZ объединяет источники, связанную wiki, вопр�
 
 ## 📦 Установка
 
-Вставьте в Терминал (Apple Silicon, macOS 13 или новее):
+Вставьте в Терминал (Apple Silicon, macOS 14 или новее):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash

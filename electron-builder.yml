@@ -57,6 +57,9 @@ afterPack: scripts/sign-mac.cjs
 
 mac:
   category: public.app-category.productivity
+  # The oldest macOS SKAZ runs on; ONNX Runtime and PyAV have no builds for an older one.
+  # install.sh, `build:python` in package.json and the READMEs name it too (electron/minMacos.test.ts).
+  minimumSystemVersion: '14.0'
   # electron-builder only finds trusted identities, so its own signing is off and
   # the afterPack hook above signs instead.
   identity: null
