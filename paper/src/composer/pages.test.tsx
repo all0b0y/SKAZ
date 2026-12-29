@@ -16,7 +16,10 @@ vi.mock('./Picker', () => ({
 }))
 vi.mock('./Usage', () => ({ Usage: () => null }))
 vi.mock('./Animals', () => ({ Animals: () => null }))
-beforeAll(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
+beforeAll(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('skazPaper', { warmup: async () => undefined })
+})
 afterEach(() => { cleanup(); void dropDraft('new'); vi.clearAllMocks() })
 
 const field = () => screen.getByLabelText<HTMLTextAreaElement>('Message')
