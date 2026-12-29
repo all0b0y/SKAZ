@@ -42,7 +42,7 @@ function shellLiteral(value: string): string {
 
 async function verifiedScript(signal: AbortSignal): Promise<Buffer> {
   const response = await fetch(INSTALLER, {
-    headers: { accept: 'application/vnd.github.raw+json', 'user-agent': 'SKAZ/0.5.0' },
+    headers: { accept: 'application/vnd.github.raw+json', 'user-agent': 'SKAZ/0.5.1' },
     redirect: 'error', signal,
   });
   if (!response.ok || response.body === null) { throw new Error('The official Hermes installer is unavailable.'); }
