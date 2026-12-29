@@ -96,9 +96,9 @@ Eine Fußnote öffnet die zitierte Stelle neben der Antwort. So kannst du sie pr
 
 ### Sieh, was zusammenhängt
 
-Jeder Ordner ist eine Insel aus Seiten. Die Linien zeigen, wo ein Gedanke auf einen anderen trifft.
+Jeder Ordner ist eine Insel, und Seiten zu einem Thema stehen beieinander. Wähle eine Seite und sieh, auf welche Gedanken sie trifft.
 
-<img src="../images/app-graph.webp" alt="Der SKAZ-Graph: Inseln für Gedächtnis, Schlaf und Training, durch Linien verbunden" width="880">
+<img src="../images/app-graph.webp" alt="Der SKAZ-Graph: Inseln für Gedächtnis, Schlaf und Training, mit Linien von der gewählten Seite zu den verknüpften Seiten" width="880">
 
 ### Wichtiges kommt zurück
 
@@ -106,7 +106,7 @@ Karten aus deinen Materialien melden sich, wenn es Zeit ist, sie zu wiederholen.
 
 <img src="../images/app-study.webp" alt="Die Study-Ansicht von SKAZ mit fälligen Karten" width="880">
 
-<sub>SKAZ 0.5.0 mit einer vorbereiteten Demo-Bibliothek. Notizen, Antwort und Karten wurden für die Bilder geschrieben.</sub>
+<sub>SKAZ 0.5.1 mit einer vorbereiteten Demo-Bibliothek. Notizen, Antwort und Karten wurden für die Bilder geschrieben.</sub>
 
 ## 🫧 Agenten kümmern sich um den Teich
 
@@ -148,7 +148,7 @@ In Explore wohnt eine runde schwarze Figur. Jedes Thema, das du ihr gibst, bekom
 
 ## 📦 Installation
 
-Füge das ins Terminal ein (Apple Silicon, macOS 13 oder neuer):
+Füge das ins Terminal ein (Apple Silicon, macOS 14 oder neuer):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash

@@ -258,9 +258,9 @@ def export_chat(kb: KnowledgeService, chat: Chat, messages: Sequence[Message],
             question = (given.text if given is not None
                         else sources.render(_render_parts(message.parts, labels)))
             lines.append(question)
-            for quote in given.quotes if given is not None else ():
-                origin = "AI answer" if quote.source == "chat" else quote.source
-                lines += ["", f"> *Quoted ({origin}):* " + " ".join(quote.text.split())]
+            for quoted in given.quotes if given is not None else ():
+                origin = "AI answer" if quoted.source == "chat" else quoted.source
+                lines += ["", f"> *Quoted ({origin}):* " + " ".join(quoted.text.split())]
             if files:
                 for filename in files.get(message.id, []):
                     lines += ["", "- " + md.label(filename)]

@@ -96,9 +96,9 @@ Una nota al pie abre el pasaje citado junto a la respuesta, para que puedas comp
 
 ### Mira qué se conecta
 
-Cada carpeta es una isla de páginas. Las líneas muestran dónde se encuentran dos ideas.
+Cada carpeta es una isla y las páginas de un mismo tema están juntas. Elige una página para ver con qué ideas se encuentra.
 
-<img src="../images/app-graph.webp" alt="El grafo de SKAZ: islas de Memoria, Sueño y Entrenamiento unidas por líneas" width="880">
+<img src="../images/app-graph.webp" alt="El grafo de SKAZ: islas de Memoria, Sueño y Entrenamiento, con líneas desde la página elegida hasta las páginas enlazadas" width="880">
 
 ### Lo importante vuelve
 
@@ -106,7 +106,7 @@ Las tarjetas hechas con tus materiales regresan cuando toca repasarlas.
 
 <img src="../images/app-study.webp" alt="La pantalla Study de SKAZ con tarjetas listas para repasar" width="880">
 
-<sub>SKAZ 0.5.0 con una biblioteca de demostración preparada. Las notas, la respuesta y las tarjetas se escribieron para las imágenes.</sub>
+<sub>SKAZ 0.5.1 con una biblioteca de demostración preparada. Las notas, la respuesta y las tarjetas se escribieron para las imágenes.</sub>
 
 ## 🫧 Los agentes cuidan el estanque
 
@@ -148,7 +148,7 @@ En Explore vive un personaje redondo y negro. Cada tema que le das recibe un esp
 
 ## 📦 Instalación
 
-Pega esto en Terminal (Apple Silicon, macOS 13 o posterior):
+Pega esto en Terminal (Apple Silicon, macOS 14 o posterior):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash

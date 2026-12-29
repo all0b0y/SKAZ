@@ -78,3 +78,12 @@ it('can be closed while the test is written and still tells when it is ready', a
   expect(toast).toHaveBeenCalledWith('«Units c» is ready · 5 of 6 questions', 'ok', expect.anything());
   expect(close).toHaveBeenCalledOnce();
 });
+
+it('starts from several pages at once', async () => {
+  const asked = serve('d', () => Promise.resolve({ ok:true, status:200, data:{ title:'Units', cards:[] }, deckTag:'"tag"' }));
+  render(<NewDeck pages={[{ id:'pg-1', title:'Volt', kind:'concept' }, { id:'pg-2', title:'Seminar', kind:'note' }]} onClose={vi.fn()}/>);
+  await waitFor(() => expect(asked).toEqual([['/kb/study/decks/preview', expect.objectContaining({ sources:['pg-1', 'pg-2'] })]]), { timeout:3000 });
+  expect(screen.getByText('Volt')).toBeTruthy();
+  expect(screen.getByText('Seminar')).toBeTruthy();
+  expect(vi.mocked(get).mock.calls.some(([path]) => path === '/kb/wiki/catalog')).toBe(false);
+});

@@ -163,6 +163,10 @@ export function isDirect(data:AccountList,account:Account) {
 
 export function impact(data:AccountList, account:Account) {
   const names=new Intl.ListFormat('en').format(usedBy(data,account.id).map(agent=>agentLabels[agent]));
+  if (account.kind==='signin') {
+    return 'Removing this account also signs out in SKAZ’s folders of '+names+'. Your own '+names+
+      (usedBy(data,account.id).length>1 ? ' stay' : ' stays')+' signed in. No other account will be selected automatically.';
+  }
   const direct=isDirect(data,account) ? directUses.get(account.provider) : undefined;
   const first=account.kind==='key' ? 'This deletes the key from SKAZ' + (names ? ' and its copies in ' + names : '') + '.' :
     'This removes the address from SKAZ.';

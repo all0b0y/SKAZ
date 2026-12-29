@@ -13,6 +13,8 @@ type Props = {
   onClose: () => void;
   pageId?: string;
   materialId?: string;
+  /** Several pages already known to the caller. */
+  pages?: ReadonlyArray<KbPageRef>;
   misses?: { id: string; title: string };
   make?: Make;
 };
@@ -76,14 +78,14 @@ function useQuietValue<T>(value: T, ms: number) {
   return quiet;
 }
 
-export default function NewDeck({ onClose, materialId, pageId, misses, make: initialMake = 'deck' }: Props) {
+export default function NewDeck({ onClose, materialId, pageId, pages, misses, make: initialMake = 'deck' }: Props) {
   const [make, setMake] = useState<Make>(misses ? 'deck' : initialMake);
   const [wish, setWish] = useState('');
   const [instruction, setInstruction] = useState('');
   const test = make === 'test';
   const initialId = pageId || materialId;
   const initial = useData(initialId ? 'study:source:' + initialId : null, () => sourceFor(initialId ?? '', !!pageId));
-  const [selected, setSelected] = useState<Array<Source> | undefined>(misses && [{ ...misses, kind: 'Test', icon: 'list-checks' }]);
+  const [selected, setSelected] = useState<Array<Source> | undefined>(misses ? [{ ...misses, kind: 'Test', icon: 'list-checks' }] : pages?.map(fromPage));
   const sources = useMemo(() => selected ?? (initial.data ? [initial.data] : []), [initial.data, selected]);
   const [count, setCount] = useState<number | null>(misses ? null : 20);
   const [kind, setKind] = useState<KbDeckRequest['kind']>('qa');

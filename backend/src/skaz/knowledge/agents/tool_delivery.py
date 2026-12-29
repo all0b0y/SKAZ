@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from ...native_io import disk_call
+from ..account_delivery import only_leaving, program_missing
 from ..account_providers import PROVIDERS, Delivery, DeliveryError, local_models
 from .opencode import OpenCodeEngine, ensure_private_folder, is_browser_login
 
@@ -383,9 +384,10 @@ async def _bind_opencode(
             BrowserBinding(engine.root, item).save(sessions[0], undo)
 
 
-async def _logout(runtime: Runtime, agent: _Tool, item: Delivery) -> None:
+async def _logout(runtime: Runtime, agent: _Tool, item: Delivery, *, offline: bool = False) -> None:
     if agent == "codex":
-        await runtime.codex_connection.logout()
+        if not offline:
+            await runtime.codex_connection.logout()
     else:
         engine = runtime.kb_agents.registry.engines["opencode"]
         if not isinstance(engine, OpenCodeEngine):
@@ -393,7 +395,8 @@ async def _logout(runtime: Runtime, agent: _Tool, item: Delivery) -> None:
         name = _OPEN_CODE_IDS[item.provider]
         listed = await engine.connections()
         if listed is None:
-            await engine.logout_provider(name)
+            if not offline:
+                await engine.logout_provider(name)
             return
         rows = _rows(_stored(listed), name)
         logins = [r["id"] for r in rows if is_browser_login(name, r.get("method"))]
@@ -407,6 +410,50 @@ async def _logout(runtime: Runtime, agent: _Tool, item: Delivery) -> None:
             raise DeliveryError("OpenCode did not remove its sign-in.")
 
 
+async def remove_opencode(
+    runtime: Runtime, provider_id: str, owned: list[Delivery], *, foreign: bool,
+) -> None:
+    """Remove entries of one provider from SKAZ's OpenCode folder, keeping the accounts SKAZ still uses."""
+    engine = runtime.kb_agents.registry.engines.get("opencode")
+    if not isinstance(engine, OpenCodeEngine):
+        raise DeliveryError("OpenCode is not installed.")
+    name = _OPEN_CODE_IDS.get(provider_id, provider_id)
+    browser = PROVIDERS[provider_id].kind == "signin"
+    keys = [key for key in _wanted(owned).values() if key]
+    bindings = [BrowserBinding(engine.root, item) for item in owned if item.kind == "signin"]
+
+    def ours(row: dict[str, Any]) -> bool:
+        return (row.get("method") == "key" and str(row["id"]).startswith("cred_skaz")
+                and _SKAZ_LABEL.fullmatch(str(row.get("label") or "")) is not None)
+
+    def unwanted(listed: list[dict[str, Any]]) -> list[str]:
+        rows = _rows(_stored(listed), name)
+        if browser:
+            return [row["id"] for row in rows if is_browser_login(name, row.get("method"))
+                    and not any(binding.matches(row["id"]) for binding in bindings)]
+        return [row["id"] for row in rows if row.get("method") == "key" and (
+            not ours(row) if foreign else ours(row) and not any(_owns(row, key) for key in keys))]
+
+    try:
+        listed = await engine.connections()
+        if listed is None:
+            if not browser or engine._locate("opencode") is None:
+                raise DeliveryError("Update OpenCode to remove its accounts from SKAZ.")
+            await engine.logout_provider(name)
+        else:
+            found = unwanted(listed)
+            for ident in found:
+                await engine.change_credentials("logout", name, ident)
+            if found and unwanted(await engine.connections() or []):
+                raise DeliveryError("OpenCode kept this account. Try again.")
+    except DeliveryError:
+        raise
+    except Exception:
+        raise DeliveryError("OpenCode could not remove this account. Try again.") from None
+    runtime.kb_agents.registry.forget("opencode")
+    engine.reset_cache()
+
+
 async def sync_tool(runtime: Runtime, agent: str, before: list[Delivery], after: list[Delivery],
                     *, retry: str | None = None, logout: bool = True) -> None:
     if agent not in ("opencode", "codex"):
@@ -417,6 +464,7 @@ async def sync_tool(runtime: Runtime, agent: str, before: list[Delivery], after:
     removed = [a for a in before if a.kind == "signin" and a not in after]
     if logout and len(removed) > 1:
         raise DeliveryError("Choose one sign-in to remove at a time.")
+    offline = retry is None and only_leaving(before, after) and program_missing(runtime, tool)
     undo: dict[Path, bytes | None] = {}
     credentials = _UndoCredentials()
     applied = stored = False
@@ -453,7 +501,7 @@ async def sync_tool(runtime: Runtime, agent: str, before: list[Delivery], after:
         applied = True
         for item in removed:
             if logout:
-                await _logout(runtime, tool, item)
+                await _logout(runtime, tool, item, offline=offline)
             if tool == "opencode" and isinstance(engine, OpenCodeEngine):
                 BrowserBinding(engine.root, item).save(None, undo)
     except (Exception, asyncio.CancelledError) as error:

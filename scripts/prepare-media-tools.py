@@ -10,6 +10,7 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tarfile
@@ -28,6 +29,15 @@ ASSETS = {
     "ffmpeg-source.tar.xz": ("https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz",
                              "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e"),
 }
+
+
+def oldest_macos() -> str:
+    """The oldest macOS SKAZ promises. Without it the compiler targets the Mac that builds."""
+    settings = (ROOT / "electron-builder.yml").read_text()
+    found = re.search(r"^  minimumSystemVersion: '([\d.]+)'$", settings, re.M)
+    if found is None:
+        raise SystemExit("electron-builder.yml has no mac.minimumSystemVersion.")
+    return found[1]
 
 
 def fetch(name: str, url: str, digest: str) -> bytes:
@@ -54,16 +64,20 @@ def main() -> None:
     (DEST / "yt-dlp").write_bytes(payloads["yt-dlp"])
     with zipfile.ZipFile(io.BytesIO(payloads["deno.zip"])) as archive:
         (DEST / "deno").write_bytes(archive.read("deno"))
-    source = CACHE / "ffmpeg-9.0.2"
+    oldest = oldest_macos()
+    build = CACHE / f"macos-{oldest}"  # a build for another system is not reused
+    source = build / "ffmpeg-9.0.2"
+    environment = {**os.environ, "MACOSX_DEPLOYMENT_TARGET": oldest}
     if not source.exists():
+        build.mkdir(exist_ok=True)
         with tarfile.open(fileobj=io.BytesIO(payloads["ffmpeg-source.tar.xz"]), mode="r:xz") as archive:
-            archive.extractall(CACHE, filter="data")
+            archive.extractall(build, filter="data")
     if not (source / "ffprobe").is_file():
         subprocess.run(["./configure", "--disable-autodetect", "--disable-doc", "--disable-debug",
                         "--disable-ffplay", "--disable-network", "--disable-videotoolbox",
-                        "--disable-audiotoolbox", "--enable-small"], cwd=source, check=True)
+                        "--disable-audiotoolbox", "--enable-small"], cwd=source, env=environment, check=True)
         subprocess.run(["make", f"-j{min(os.cpu_count() or 2, 8)}", "ffmpeg", "ffprobe"],
-                       cwd=source, check=True)
+                       cwd=source, env=environment, check=True)
     for name in ("ffmpeg", "ffprobe"):
         shutil.copy2(source / name, DEST / name)
     for name in ("yt-dlp", "deno", "ffmpeg", "ffprobe"):
@@ -81,7 +95,7 @@ def main() -> None:
         "sources": ASSETS,
         "binaries": {name: hashlib.sha256((DEST / name).read_bytes()).hexdigest()
                      for name in ("yt-dlp", "deno", "ffmpeg", "ffprobe")},
-        "ffmpeg_config": "LGPL build, no autodetected external libraries, no networking",
+        "ffmpeg_config": f"LGPL build, no autodetected external libraries, no networking, macOS {oldest}",
     }, indent=2) + "\n")
     print(f"Media tools ready: {DEST}", flush=True)
 

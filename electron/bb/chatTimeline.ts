@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
-import type { KbFailure } from '../../frontend/src/api/kb/types.gen';
 import { citationProse, finishedProse } from '../../frontend/src/api/bbFences';
 import { planChangeNote, planQuestion } from '../../frontend/src/api/bbPlan';
 import { bbAssistantMessageId as assistantMessageId } from '../../frontend/src/api/bbCanvas';
 import type { BbChatMessage } from '../../frontend/src/api/bbChat';
-import type { KbCitation, KbMessage, KbMessagePart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
+import type { KbCitation, KbFailure, KbMessage, KbMessagePart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
 import { libraryAction, normalizeSkazToolName } from './materialActivity';
 import { record as fields, text as plainText } from './capabilityValues';
 

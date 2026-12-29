@@ -8,7 +8,7 @@ import { updateHint } from './catalog';
 import { actionLabels, AgentSetup, taskFor } from './AgentSetup';
 import { Failure, Row, Switch, useJob } from './controls';
 import { statusLabel, statusOf, useModels } from './providers';
-import { accountState, agentLabels, agents, assigned, source, useAccounts } from './accounts';
+import { accountState, agentLabels, agents, assigned, routeProblem, source, useAccounts } from './accounts';
 import type { AccountList, Agent } from './accounts';
 import { AccountModels } from './AccountModels';
 import type { Scope } from './AccountModels';
@@ -34,7 +34,9 @@ function AgentRows({catalog,initial,data,models}: {
         (accountState(a,agent)==='ok' ? '' : accountState(a,agent)==='refused' ? ' (refused)' : ' (not verified)')) : [];
       const task=taskFor(status);
       const ready=status?.enabled && status.health==='ready';
-      const text=data?.problems?.[agent] ? 'Check account settings' : task==='update'?'Update ready':ready?
+      // A disconnected provider has no account to check. Only an assigned one can need attention here.
+      const failing=data && assigned(data,agent).some(account=>routeProblem(data,agent,account.provider));
+      const text=failing && ready ? 'Check account settings' : task==='update'?'Update ready':ready?
         (uses.length ? uses.join(' · ') : 'Agent available') :
         catalog.statuses.loading && !status ? 'Checking…' : statusLabel(status);
       return <Fragment key={agent}>

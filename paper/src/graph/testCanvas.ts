@@ -208,7 +208,13 @@ export function paper(width = 900, height = 640, ratio = 1) {
       canvas.dispatchEvent(new MouseEvent('click', { clientX: x, clientY: y, bubbles: true }));
     },
     doubleClick(x: number, y: number) { canvas.dispatchEvent(new MouseEvent('dblclick', { clientX: x, clientY: y, bubbles: true })); },
-    wheel(x: number, y: number, deltaY: number) { canvas.dispatchEvent(new WheelEvent('wheel', { clientX: x, clientY: y, deltaY, ctrlKey: true, bubbles: true, cancelable: true })); },
+    /** A pinch. With `more` two fingers or a wheel of a mouse, whose step the browser reports in `wheelDeltaY` as well. */
+    wheel(x: number, y: number, deltaY: number, more: WheelEventInit & { wheelDeltaY?: number } = { ctrlKey: true }) {
+      const event = new WheelEvent('wheel', { clientX: x, clientY: y, deltaY, bubbles: true, cancelable: true, ...more });
+      Object.defineProperty(event, 'wheelDeltaY', { value: more.wheelDeltaY ?? deltaY * -3 });
+      canvas.dispatchEvent(event);
+      return event.defaultPrevented;
+    },
     texts(): Array<Text> {
       const { list, z } = marks();
       return list.flatMap(({ kind, value }) => kind === 'text' ? [{ ...value, left: value.left * z, right: value.right * z, top: value.top * z, bottom: value.bottom * z }] : []);

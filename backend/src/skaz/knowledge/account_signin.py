@@ -49,10 +49,9 @@ async def _hermes(engine: HermesEngine, provider: str) -> bool | None:
     header = re.search(rf"^{name} \((\d+) credentials?\):$", result.stdout, re.M)
     if len(pools) != 1 or not header or len(pools[0].credentials) != int(header[1]):
         return None
-    oauth = [item for item in pools[0].credentials if item.auth_type == "oauth"]
-    if len(oauth) > 1:
-        return None
-    return bool(oauth) and not (oauth[0].detail or "").startswith("auth failed")
+    # Several sign-ins can stay in this folder. Delivery checks the one SKAZ confirmed.
+    return any(item.auth_type == "oauth" and not (item.detail or "").startswith("auth failed")
+               for item in pools[0].credentials)
 
 
 def _opencode_status(text: str, provider: str) -> bool | None:

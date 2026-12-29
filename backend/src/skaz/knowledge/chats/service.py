@@ -1742,11 +1742,11 @@ class ChatService:
                                    context):
                 run.bound = None  # this answer no longer holds it
                 self._kick_deletions()  # the session was dropped meanwhile (sign-out): delete it now
-            elif now is not None and needs_reseed(context.me, now):
-                # E.g. Undo of the agent's profile line landed while the answer was finishing.
-                if await disk_call(self.sessions.drop, run.chat_id):
-                    run.bound = None
-                    self._kick_deletions()
+            # E.g. Undo of the agent's profile line landed while the answer was finishing.
+            elif (now is not None and needs_reseed(context.me, now)
+                    and await disk_call(self.sessions.drop, run.chat_id)):
+                run.bound = None
+                self._kick_deletions()
         except Exception as error:
             log.error("Recording the agent session of chat answer %s failed: %s", run.run_id,
                       error_note(error))

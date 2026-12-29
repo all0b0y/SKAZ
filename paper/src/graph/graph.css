@@ -21,8 +21,20 @@
   width: 11px; height: 11px; background: radial-gradient(circle, var(--kb-text) 0 3px, transparent 3.6px);
   box-shadow: inset 0 0 0 1.4px var(--kb-text);
 }
+.g54-corner { position: absolute; right: 14px; bottom: 14px; display: grid; justify-items: end; gap: 10px; }
+.g54-leg, .g54-corner { transition: transform .16s ease-out; }
+/* The bar for selected pages stands at the bottom of the window. */
+.g54[data-picked=true] :is(.g54-leg, .g54-corner) { transform: translateY(-56px); }
+.g54-c[data-framing=true] > canvas { cursor: crosshair !important; }
+.g54-top .btn[aria-pressed=true] { background: var(--kb-text); color: var(--kb-bg); }
+.g54-small {
+  position: relative; width: 168px; height: 118px; overflow: hidden; cursor: pointer; touch-action: none;
+  border-radius: calc(12px * var(--sqk)); corner-shape: squircle; background: var(--kb-side); box-shadow: var(--edge-line);
+}
+.g54-small canvas { display: block; width: 100%; height: 100%; }
+.g54-small i { position: absolute; left: 0; top: 0; border-radius: 3px; box-shadow: inset 0 0 0 1.6px var(--kb-accent); }
 .g54-z {
-  position: absolute; right: 14px; bottom: 14px; display: flex; gap: 2px; padding: 3px;
+  display: flex; gap: 2px; padding: 3px;
   border-radius: calc(12px * var(--sqk)); corner-shape: squircle; background: var(--kb-side); box-shadow: var(--edge-line);
 }
 .g54-card { padding: 20px 24px; overflow-y: auto; flex: 1; } .g54-card h2 { font: 700 20px/1.25 var(--kb-font-display); letter-spacing: -.018em; } .g54-card .k { margin-bottom: 4px; color: var(--kb-muted); font-size: 12.5px; } .g54-card p { margin: 10px 0 16px; color: var(--kb-muted-strong); font-size: 14.5px; line-height: 1.55; } .g54-card h3 { margin: 18px 0 2px; font-size: 13px; font-weight: 650; }
@@ -42,3 +54,31 @@
 .g54-empty > div { position: relative; max-width: 470px; padding: 20px 22px; border-radius: 16px; background: var(--kb-over); box-shadow: var(--edge-line); }
 .g54-empty h4 { font: 700 19px/1.3 var(--kb-font-display); }
 .g54-empty p { margin: 6px 0 14px; color: var(--kb-muted-strong); font-size: 14.5px; }
+
+/* Everything linked to one page, around it. */
+.g62-around { position: absolute; inset: 0; overflow: hidden auto; outline: none; }
+.g62-trail { position: sticky; z-index: 2; top: 0; height: 0; display: flex; gap: 2px; padding: 12px 14px; }
+.g62-trail .btn { flex: 0 1 auto; min-width: 0; max-width: 190px; } .g62-trail .t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.g62-plane { position: relative; }
+.g62-plane > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.g62-plane path { fill: none; stroke: var(--kb-text); opacity: .17; stroke-linecap: round; }
+.g62-core {
+  position: absolute; transform: translateY(-50%); padding: 18px 16px; text-align: center; background: var(--kb-over);
+  border-radius: 16px; box-shadow: var(--edge-line); animation: g62-core .24s ease-out;
+}
+.g62-core h2 { font: 700 20px/1.25 var(--kb-font-display); letter-spacing: -.018em; overflow-wrap: anywhere; }
+.g62-core p { margin-top: 6px; color: var(--kb-muted); font-size: 12.5px; line-height: 1.4; }
+.g62-core div { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 14px; }
+.g62-plane section { position: absolute; animation: g62-in .24s ease-out; }
+.g62-plane h3 { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px; font-size: 13.5px; font-weight: 450; white-space: nowrap; }
+.g62-plane h3 b { flex: 0 1 auto; min-width: 0; font-weight: 660; } .g62-plane h3 span { flex: 0 2 auto; min-width: 0; color: var(--kb-muted); }
+.g62-plane h3 :is(b, span), .g62-row .t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.g62-plane h3 small, .g62-row small { margin-left: auto; color: var(--kb-muted); font-size: 12.5px; font-weight: 450; }
+.g62-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 9px; border-radius: 9px; text-align: left; font-size: 13.5px; transition: opacity .12s; }
+.g62-row:hover { background: color-mix(in oklab, var(--kb-text) 6%, transparent); }
+.g62-row .t { flex: 1; min-width: 0; } .g62-row[data-off=true] { opacity: .28; }
+.g62-row[aria-pressed=true] { background: var(--kb-accent-soft); color: var(--kb-accent); font-weight: 600; }
+.g62-plane .b54-more { height: 26px; margin: 0; padding: 0 9px; color: var(--kb-muted); font-size: 13px; }
+.g62-plane .b54-more:hover { color: var(--kb-text); text-decoration: underline; text-underline-offset: 3px; }
+@keyframes g62-core { from { opacity: 0; transform: translateY(-50%) scale(.96); } }
+@keyframes g62-in { from { opacity: 0; } }

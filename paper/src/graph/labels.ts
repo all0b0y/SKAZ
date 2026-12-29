@@ -27,10 +27,10 @@ export function textPen(ctx: CanvasRenderingContext2D, widths: Map<string, numbe
     widths.set(key, width);
     return width;
   }
-  function write(text: string, x: number, y: number, color: string, weight: number, size: number) {
+  function write(text: string, x: number, y: number, color: string, weight: number, size: number, halo = true) {
     ctx.font = `${weight} ${size}px ${FONT}`;
     ctx.fillStyle = color;
-    ctx.strokeText(text, x, y);
+    if (halo) { ctx.strokeText(text, x, y); }
     ctx.fillText(text, x, y);
   }
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round';

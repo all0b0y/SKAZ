@@ -106,7 +106,7 @@ chatTest('G1–G3 · zoom, search, filter, follow connections and return to the 
     expect((await calls()).at(-1)?.graphTag).toMatch(/^"[a-f0-9]{64}"$/);
   });
 
-  await test.step('R061 · choose the lines, open a folder by its island and group it by theme', async () => {
+  await test.step('R061 · choose the lines', async () => {
     await page.getByRole('button', { name: 'Lines', exact: true }).click();
     const lines = page.getByLabel('Lines on the graph');
     await lines.getByRole('switch', { name: 'Links in the text' }).click();
@@ -118,14 +118,48 @@ chatTest('G1–G3 · zoom, search, filter, follow connections and return to the 
     await expect(page.locator('.g54-leg')).toContainText('Concept');
   });
 
-  await test.step('G2 · arrow keys follow degree order and Enter opens the selected wiki page', async () => {
+  await test.step('R062 · two fingers move the map, a click chooses without moving it, a frame selects', async () => {
+    const box = await canvas.boundingBox();
+    if (!box) {throw new Error('No sheet');}
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const bar = page.getByRole('toolbar', { name: 'Selection actions' });
+    await page.keyboard.down('Shift');
+    await page.mouse.move(box.x + 8, box.y + 60);
+    await page.mouse.down();
+    await page.mouse.move(middle.x, middle.y, { steps: 4 });
+    await page.mouse.move(box.x + box.width - 8, box.y + box.height - 60, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+    await expect(bar).toContainText('5 selected');
+    // The bar stands clear of the buttons of the sheet.
+    await expect(async () => {
+      const [low, high] = await Promise.all([bar.boundingBox(), page.locator('.g54-z').boundingBox()]);
+      expect((high?.y ?? 0) + (high?.height ?? 0)).toBeLessThanOrEqual(low?.y ?? 0);
+    }).toPass({ timeout: 2000 });
+    await bar.getByRole('button', { name: 'Clear selection' }).click();
+    await expect(bar).toHaveCount(0);
+  });
+
+  await test.step('R062 · arrow keys go to a neighbour, Enter shows the links around a page, Open page leads to the wiki', async () => {
     await canvas.press('ArrowRight');
     await expect(title).toHaveText('Spacing');
-    await canvas.press('ArrowDown');
-    await expect(title).toHaveText('Review');
-    await canvas.press('ArrowLeft');
+    const next = async () => { for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp']) { await canvas.press(key); if (await title.textContent() !== 'Spacing') {return;} } };
+    await next();
+    await expect(title).not.toHaveText('Spacing');
+    await search.fill('Spacing');
+    await expect(title).toHaveText('Spacing');
+    await search.press('Enter');
+    const middle = page.locator('.g62-core h2');
+    await expect(middle).toHaveText('Spacing');
+    await expect(page.locator('.g62-around [data-page]')).toHaveCount(3);
+    await page.locator('.g62-around [data-page=pg-1]').click();
+    await expect(middle).toHaveText('Review');
+    await page.getByRole('navigation', { name: 'Pages before this one' }).getByRole('button', { name: 'Spacing' }).click();
+    await expect(middle).toHaveText('Spacing');
+    await page.getByRole('button', { name: 'On the map' }).click();
     await expect(title).toHaveText('Spacing');
     await canvas.press('Enter');
+    await page.locator('.g62-core').getByRole('button', { name: 'Open page' }).click();
     await expect(pageTitle).toHaveText('Spacing');
   });
 

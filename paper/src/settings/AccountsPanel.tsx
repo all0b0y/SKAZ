@@ -50,36 +50,25 @@ function summary(account:Account,count:number) {
 
 function manageScience() {go('settings',{tab:'search',row:'openalex-key'});}
 
-function issues(data:AccountList,agent:Agent) {
-  const failures=Object.entries(data.route_problems?.[agent] ?? {});
-  if (!failures.length) {
-    const message=data.problems?.[agent];
-    return message ? <p key={agent} role="alert">{agentLabels[agent]} · {message}</p> : null;
-  }
-  return failures.map(([slot,message])=>{
-    const account=activeAccount(data,agent,slot);
-    const label=account?.label ?? data.providers.find(p=>p.id===slot)?.label ?? slot;
-    return <p key={agent+'/'+slot} role="alert">{agentLabels[agent]} · {label} · {message}</p>;
-  });
-}
+const list=(names:Array<string>)=>new Intl.ListFormat('en').format(names);
 
-function unavailable(data:AccountList,account:Account) {
+function unavailable(data:AccountList,account:Account,unset:Array<Agent>) {
   if (isDirect(data,account) && data.direct?.[account.provider]!==account.id) {return 'Unavailable for '+directUses.get(account.provider);}
-  const pending=usedBy(data,account.id).filter(agent=>activeAccount(data,agent,account.provider)?.id===account.id &&
+  const pending=usedBy(data,account.id).filter(agent=>!unset.includes(agent) && activeAccount(data,agent,account.provider)?.id===account.id &&
     routeProblem(data,agent,account.provider));
-  return pending.length ? 'Not applied in '+new Intl.ListFormat('en').format(pending.map(agent=>agentLabels[agent])) : '';
+  return pending.length ? 'Not applied in '+list(pending.map(agent=>agentLabels[agent])) : '';
 }
 
-function Detail({account,data,catalog,provider,models,close,replace,check,toggle,remove,busy,choose,logout,detach}:{
+function Detail({account,data,catalog,provider,models,close,replace,check,toggle,remove,busy,problem,choose,logout,detach}:{
   account:Account;data:AccountList;catalog:Catalog;provider?:Provider;models:Props['models'];
-  close:()=>void;replace:()=>void;check:()=>void;toggle:(agent:Agent)=>void;remove:()=>void;busy:boolean;
+  close:()=>void;replace:()=>void;check:()=>void;toggle:(agent:Agent)=>void;remove:()=>void;busy:boolean;problem?:string;
   choose:(agent:Agent)=>void;logout:(agent:Agent)=>void;detach:(agent:Agent)=>void;
 }) {
   const users=usedBy(data,account.id);
   const locked=users.filter(agent=>mustSwitchFirst(data,agent,account));
   const scope={account,agents:users.filter(agent=>activeAccount(data,agent,account.provider)?.id===account.id &&
     !routeProblem(data,agent,account.provider) && accountState(account,agent)==='ok')};
-  const list=modelsFor(catalog,scope).flatMap(p=>p.models);
+  const available=modelsFor(catalog,scope).flatMap(p=>p.models);
   const external=account.external_agent;
   const signin=account.kind==='signin';
   return <Dialog title={account.label} hideTitle onClose={()=>{if (!busy) {close();}}}>
@@ -88,7 +77,11 @@ function Detail({account,data,catalog,provider,models,close,replace,check,toggle
       <b style={{flex:1,overflowWrap:'anywhere'}}>{account.label}</b>
       <button type="button" className="ib sm" aria-label="Close" disabled={busy} onClick={close}><Icon name="x"/></button>
     </div>
-    {external ? <p className="p54-note">Manage {account.external_count || 'these'} {account.external_count===1?'connection':'connections'} in {agentLabels[external]}. SKAZ cannot edit them.</p>
+    {problem && <p role="alert">{problem}</p>}
+    {external ? <>
+      <p className="p54-note">{account.external_count===1 ? 'This connection was' : (account.external_count || 'These')+' connections were'} added in {agentLabels[external]}, in SKAZ’s folder for it. Your own {agentLabels[external]} keeps its accounts.</p>
+      <button type="button" className="btn danger sm" disabled={busy} onClick={remove}>Remove from {agentLabels[external]}</button>
+    </>
       : account.provider==='openalex' ? <button type="button" className="btn line sm" onClick={manageScience}>Manage OpenAlex</button>
       : <>
         <dl className="b54-gl" style={{margin:'14px 0 18px'}}>
@@ -100,12 +93,12 @@ function Detail({account,data,catalog,provider,models,close,replace,check,toggle
           <dt>Last check</dt><dd>{checkedAt(account,true)}
             <button type="button" className="b54-more" style={{margin:'0 0 0 8px'}} disabled={busy} onClick={check}>Check now</button>
           </dd>
-          <dt>Models</dt><dd>{list.length} available, {list.filter(m=>m.visible).length} shown
-            {list.length>0 && <button type="button" className="b54-more" style={{margin:'0 0 0 8px'}}
+          <dt>Models</dt><dd>{available.length} available, {available.filter(m=>m.visible).length} shown
+            {available.length>0 && <button type="button" className="b54-more" style={{margin:'0 0 0 8px'}}
               disabled={busy} onClick={()=>{close();models(scope);}}>Choose</button>}
           </dd>
         </dl>
-        {account.state==='refused' && <p role="alert">{summary(account,list.length)}</p>}
+        {account.state==='refused' && <p role="alert">{summary(account,available.length)}</p>}
         <b>{signin?'Signed in separately':'Assigned to'}</b>
         {signin && <p className="p54-note">Stop using a sign-in to disconnect it in SKAZ. Signing out also ends the session in that agent’s SKAZ profile.</p>}
         {provider && !signin && <Who provider={provider} selected={users} onToggle={toggle} busy={busy} locked={locked}/>}
@@ -118,11 +111,9 @@ function Detail({account,data,catalog,provider,models,close,replace,check,toggle
               onClick={()=>logout(agent)}>Sign out of {agentLabels[agent]}</button>
           </div>}
         </div>)}
-        {locked.length>0 && <p className="p54-note">Before disconnecting, select another account for this provider or unassign the other one in {new Intl.ListFormat('en').format(locked.map(a=>agentLabels[a]))}.</p>}
-        {!signin && <>
-          <p className="p54-note">{impact(data,account)}</p>
-          <button type="button" className="btn danger sm" disabled={busy || !!locked.length} onClick={remove}>Remove account</button>
-        </>}
+        {locked.length>0 && <p className="p54-note">Before disconnecting, select another account for this provider or unassign the other one in {list(locked.map(a=>agentLabels[a]))}.</p>}
+        <p className="p54-note">{impact(data,account)}</p>
+        <button type="button" className="btn danger sm" disabled={busy || !!locked.length} onClick={remove}>Remove account</button>
       </>}
   </Dialog>;
 }
@@ -185,11 +176,32 @@ export function Accounts({data,catalog,target,requested,open,models}:Props) {
   const prepare=signInStatus && (!signInStatus.enabled || signInStatus.canInstall || signInStatus.health==='needs_restart');
   const [success,done]=useState<SignIn & {snapshot:AccountList}>();
   const [choice,choose]=useState<Provider>();
+  const [setup,prepareAgent]=useState<Agent>();
+  const [problem,fail]=useState<string>();
+  // One question about the agent itself, instead of the same reason under each of its accounts.
+  const unset=agents.filter(agent=>{
+    const status=statusOf(catalog.statuses.data,agent);
+    return status && data.agents[agent].some(id=>data.accounts.some(row=>row.id===id && !row.external_agent)) &&
+      (!status.enabled || status.canInstall || status.installedCli==='blocked');
+  });
   const providers=new Map(data.providers.map(p=>[p.id,p]));
   const available=requested ? data.providers.filter(p=>p.agents.includes(requested)) : data.providers;
   const current=data.accounts.find(a=>a.id===target);
   const provider=current && providers.get(current.provider);
-  function close() {open();edit(undefined);choose(undefined);signin(undefined);done(undefined);}
+  function close() {
+    open();edit(undefined);choose(undefined);signin(undefined);done(undefined);prepareAgent(undefined);fail(undefined);
+  }
+  function remove(id:string) {
+    fail(undefined);
+    run(async()=>{
+      try {await removeAccount(id);}
+      catch (error) {
+        fail(error instanceof Error ? error.message : 'Couldn’t remove this account. Try again.');
+        return;
+      }
+      close();
+    });
+  }
   function pick(p:Provider) {
     open();
     if (p.kind!=='signin') {edit({provider:p,initial:requested});}
@@ -206,14 +218,16 @@ export function Accounts({data,catalog,target,requested,open,models}:Props) {
   }
   return <>
     <Subscriptions providers={available} choose={pick} busy={busy}/>
-    {!!data.previous_shared?.length && <p role="status" className="p54-note">
-      SKAZ now keeps separate profiles for {new Intl.ListFormat('en').format(data.previous_shared.map(agent=>agentLabels[agent]))}. Nothing was deleted. Sign in again here to reconnect.
-    </p>}
-    {agents.map(agent=>issues(data,agent))}
+    {unset.length>0 && <div role="status" className="p54-note">
+      <p>Set up {list(unset.map(agent=>agentLabels[agent]))} to use the accounts you added. Your sign-ins and keys are kept.</p>
+      <div className="p54-actions">{unset.map(agent=><button type="button" key={agent} className="btn line sm"
+        onClick={()=>prepareAgent(agent)}>Set up {agentLabels[agent]}</button>)}</div>
+    </div>}
     {data.accounts.map(account=>{
       const option=providers.get(account.provider);
       const retry=signInAgain(data,account);
-      const warning=account.state==='ok' ? unavailable(data,account) : '';
+      const warning=account.state==='ok' ? unavailable(data,account,unset) : '';
+      const expired=account.kind==='signin' ? usedBy(data,account.id).find(agent=>accountState(account,agent)==='refused') : undefined;
       const bad=account.state==='refused' || !!retry;
       const count=account.kind==='local' ? modelsFor(catalog,{account,agents:usedBy(data,account.id)}).flatMap(p=>p.models).length : 0;
       const science=account.provider==='openalex';
@@ -226,6 +240,9 @@ export function Accounts({data,catalog,target,requested,open,models}:Props) {
             <>
               {!account.external_agent && (bad && account.kind==='key' && option ?
                 <button type="button" className="btn sm" disabled={busy} onClick={()=>edit({account,provider:option})}>Replace key</button> :
+                expired && option ?
+                <button type="button" className="btn sm" disabled={busy} onClick={()=>signin({provider:option,agent:expired})}
+                  aria-label={'Sign in to '+account.label+' again for '+agentLabels[expired]}>Sign in</button> :
                 <button type="button" className="btn ghost sm" disabled={busy} onClick={()=>run(()=>checkAccount(account.id))}>Check</button>)}
               <button type="button" className="ib sm" aria-label={'More for '+account.label} onClick={()=>open(account.id)}>
                 <Icon name="ellipsis"/></button>
@@ -253,19 +270,23 @@ export function Accounts({data,catalog,target,requested,open,models}:Props) {
       </tr>;
     })}</tbody></table></div>
     {target==='add' && <PickProvider providers={available} choose={pick} onClose={close}/>}
-    {current && <Detail account={current} provider={provider} data={data} catalog={catalog} models={models} busy={busy} close={close}
+    {current && <Detail account={current} problem={problem} provider={provider} data={data} catalog={catalog} models={models} busy={busy} close={close}
       replace={()=>{if (provider) {open();edit({account:current,provider});}}} check={()=>run(()=>checkAccount(current.id))}
       toggle={agent=>run(()=>toggleAccount(data,agent,current.id))}
       choose={agent=>run(()=>selectAccount(data,agent,current))}
       logout={agent=>run(async()=>{await signOut(agent,current.id);close();})}
       detach={agent=>run(async()=>{await detachSignIn(agent,current.id);close();})}
-      remove={()=>run(async()=>{await removeAccount(current.id);close();})}/>}
+      remove={()=>remove(current.id)}/>}
     {form && <AccountForm {...form} data={data} onClose={close}/>}
     {choice && <Dialog title={'Sign in to '+choice.label} onClose={close}>
       <p className="p54-note">Choose one agent for this subscription. Other agents keep their own sign-ins.</p>
       {choice.agents.map(agent=><button type="button" key={agent} className="mi" onClick={()=>{
         choose(undefined);signin({provider:choice,agent});
       }}><Brand name={agent}/><span className="t">Sign in for {agentLabels[agent]}</span></button>)}
+    </Dialog>}
+    {setup && <Dialog title={'Set up '+agentLabels[setup]} onClose={close} hideTitle>
+      <AgentSetup engine={setup}/>
+      <button type="button" className="btn ghost sm" onClick={close}>Close</button>
     </Dialog>}
     {login && (prepare ? <Dialog title={'Set up '+agentLabels[login.agent]} onClose={close} hideTitle>
       <AgentSetup engine={login.agent}/>

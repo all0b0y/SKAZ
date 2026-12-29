@@ -27,7 +27,7 @@ main() {
   [ "$(uname -s)" = Darwin ] || die "SKAZ runs on macOS only."
   [ "$(uname -m)" = arm64 ] || die "SKAZ needs a Mac with Apple silicon."
   local os; os=$(sw_vers -productVersion)
-  [ "${os%%.*}" -ge 13 ] || die "SKAZ needs macOS 13 or later; this Mac has macOS ${os}."
+  [ "${os%%.*}" -ge 14 ] || die "SKAZ needs macOS 14 or later; this Mac has macOS ${os}."
 
   local tag
   if [ -n "${SKAZ_VERSION:-}" ]; then

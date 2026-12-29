@@ -4,7 +4,7 @@ import { AnimalLoader } from '../shared/AnimalLoader'
 import type { ReactNode } from 'react';
 import { Formatted, go, Icon, invalidate, openReader, report, send } from '../core'
 import { compactWebNotices, finalAnswerText, knowledgeLabel, markAt, unavailableWeb } from '../shared/liveMarkdown'
-import type { BbChatMessage, KbAnswerBlockPart, KbCitation, KbMessagePart, KbPagePart, KbWebLink, KbWikiFixPart } from '../types'
+import type { BbChatMessage, BbProductInteraction, KbAnswerBlockPart, KbCitation, KbMessagePart, KbPagePart, KbWebLink, KbWikiFixPart } from '../types'
 import { useBeside } from './beside'
 import { chatPath, engineNames } from './model'
 import { citationRows, citedLocations, groupCitations, locationLabel, sameLocation } from './citations'
@@ -19,7 +19,6 @@ import { studyRoute, studyStart } from '../study/route'
 import type { Evidence } from './blocks/types'
 import { ClosedQuestion } from './question'
 import { EverywhereOnce, HiddenSites } from './WebRules'
-import type { BbProductInteraction } from '../types'
 import type { FollowUp } from './question'
 
 const ResultFile = lazy(() => import('./files'))

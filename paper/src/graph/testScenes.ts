@@ -1,8 +1,8 @@
-/** Graphs for the island tests and the rules an arrangement has to keep. Test code only. */
+/** Graphs for the tests of the map and the rules an arrangement has to keep. Test code only. */
+import type { Atlas } from './atlas';
 import type { LineKind, SheetGraph, SheetNode } from './data';
 import { ISLAND_GAP, PAGE_GAP } from './islands';
-import type { Arrangement, Point } from './islands';
-import type { Island, Scene } from './scene';
+import type { Ground, Point } from './islands';
 
 export function random(seed: number) {
   let s = seed >>> 0;
@@ -45,17 +45,19 @@ export function graphOf(pages: ReadonlyArray<Draft>, links: ReadonlyArray<Link> 
 }
 
 /** A library with folders of different size, pages in two folders and all three kinds of lines. */
-export function library(seed: number, { folders, pages, shared = 0.04, loose = 0.03, links = 2 }: {
-  folders: number; pages: number; shared?: number; loose?: number; links?: number;
-}): SheetGraph {
+export interface Size { folders: number; pages: number; shared?: number; loose?: number; links?: number; themes?: number }
+export function library(seed: number, { folders, pages, shared = 0.04, loose = 0.03, links = 2, themes = 0 }: Size): SheetGraph {
   const next = random(seed);
   const pick = (count: number) => Math.floor(next() * count);
+  const topics: Record<string, string> = {};
   const drafts = Array.from({ length: pages }, (_, i): Draft => {
     const own = Math.floor(folders * next() ** 1.6);
     const other = (own + 1 + pick(Math.max(1, folders - 1))) % folders;
     const chance = next();
+    const theme = Math.floor(themes * next() ** 1.4), material = `m${own}-${theme}`;
+    if (themes) { topics[material] = 't' + theme; }
     return {
-      id: 'p' + i, kind: next() < 0.2 ? 'note' : 'concept',
+      id: 'p' + i, material_ids: themes ? [material] : [], kind: next() < 0.2 ? 'note' : 'concept',
       folder_ids: chance < loose ? [] : chance < loose + shared && other !== own ? ['f' + own, 'f' + other] : ['f' + own],
     };
   });
@@ -65,7 +67,7 @@ export function library(seed: number, { folders, pages, shared = 0.04, loose = 0
     const b = next() < 0.8 ? Math.min(pages - 1, a + 1 + pick(6)) : pick(pages);
     if (a !== b) { lines.push(['p' + a, 'p' + b, (['connection', 'text', 'auto'] as const)[pick(3)] ?? 'text']); }
   }
-  return graphOf(drafts, lines);
+  return graphOf(drafts, lines, topics);
 }
 
 const cross = (o: Point, a: Point, b: Point) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
@@ -96,8 +98,10 @@ function apart(one: ReadonlyArray<Point>, two: ReadonlyArray<Point>): boolean {
   }));
 }
 
+const square = (point: Point) => [Math.floor(point.x / ISLAND_GAP), Math.floor(point.y / ISLAND_GAP)] as const;
+
 /** Every broken rule in words, a few of each kind. An empty list means the arrangement is right. */
-export function problems(scene: Scene, { places, outlines }: Arrangement): Array<string> {
+export function problems(atlas: Atlas, { places, circles, outlines }: Ground): Array<string> {
   const found: Array<string> = [];
   const counts = new Map<string, number>();
   const say = (rule: string, detail: string) => {
@@ -105,38 +109,58 @@ export function problems(scene: Scene, { places, outlines }: Arrangement): Array
     counts.set(rule, count);
     if (count <= 3) { found.push(rule + ': ' + detail); }
   };
-  const all = scene.graph.nodes.map(node => node.id);
+  const all = atlas.graph.nodes.map(node => node.id);
   if (places.size !== all.length) { say('one place for each page', places.size + ' places for ' + all.length + ' pages'); }
   const points = all.flatMap(id => {
     const point = places.get(id);
     if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) { say('a finite place', id); return []; }
     return [{ id, ...point }];
   });
-  const home = new Map(scene.islands.flatMap(island => island.pages.map(page => [page, island.id] as const)));
-  for (let i = 0; i < points.length; i += 1) {
-    const a = must(points[i]);
-    for (let j = i + 1; j < points.length; j += 1) {
-      const b = must(points[j]);
-      const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y);
-      if (dx >= ISLAND_GAP || dy >= ISLAND_GAP) { continue; }
-      const d = Math.hypot(dx, dy), one = home.get(a.id), two = home.get(b.id);
-      if (d < PAGE_GAP - 1e-3) { say('pages keep their distance', `${a.id} and ${b.id} are ${d.toFixed(1)} apart`); }
-      else if (one !== undefined && two !== undefined && one !== two && d < ISLAND_GAP - 1e-3) {
-        say('islands keep their distance', `${a.id} and ${b.id} are ${d.toFixed(1)} apart`);
+  const groups = atlas.areas.flatMap(area => area.groups);
+  const area = new Map(groups.flatMap(group => group.pages.map(page => [page, group.area] as const)));
+  const own = new Map(groups.flatMap(group => group.pages.map(page => [page, group.id] as const)));
+  // Neighbours by squares of the sheet: ten thousand pages are compared only with those near them.
+  const squares = new Map<string, Array<(typeof points)[number]>>();
+  for (const a of points) {
+    const [column, row] = square(a);
+    for (let x = column - 1; x <= column + 1; x += 1) {
+      for (let y = row - 1; y <= row + 1; y += 1) {
+        for (const b of squares.get(x + ':' + y) ?? []) {
+          const d = Math.hypot(a.x - b.x, a.y - b.y), one = area.get(a.id), two = area.get(b.id);
+          if (d < PAGE_GAP - 1e-3) { say('pages keep their distance', `${a.id} and ${b.id} are ${d.toFixed(1)} apart`); }
+          else if (one !== undefined && two !== undefined && one !== two && d < ISLAND_GAP - 1e-3) {
+            say('folders keep their distance', `${a.id} and ${b.id} are ${d.toFixed(1)} apart`);
+          }
+        }
       }
     }
+    const key = column + ':' + row;
+    squares.set(key, [...squares.get(key) ?? [], a]);
   }
-  if (outlines.size !== scene.islands.length) { say('one outline for each island', outlines.size + ' for ' + scene.islands.length); }
-  for (const [i, island] of scene.islands.entries()) {
-    const outline = outlines.get(island.id);
-    if (!outline || !convex(outline)) { say('a convex outline', island.id); continue; }
+  if (circles.size !== groups.length) { say('one circle for each group', circles.size + ' for ' + groups.length); }
+  for (const [i, group] of groups.entries()) {
+    const circle = circles.get(group.id);
+    if (!circle) { say('a circle', group.id); continue; }
     for (const point of points) {
-      const own = home.get(point.id) === island.id;
-      if (inside(outline, point) !== own) { say(own ? 'an outline holds its pages' : 'an outline holds no other page', island.id + ', ' + point.id); }
+      const holds = Math.hypot(point.x - circle.x, point.y - circle.y) <= circle.r;
+      if (holds !== (own.get(point.id) === group.id)) { say(holds ? 'a circle holds no other page' : 'a circle holds its pages', group.id + ', ' + point.id); }
     }
-    for (const other of scene.islands.slice(i + 1)) {
+    for (const other of groups.slice(i + 1)) {
+      const second = circles.get(other.id);
+      if (second && Math.hypot(second.x - circle.x, second.y - circle.y) < second.r + circle.r - 1e-6) { say('circles do not cross', group.id + ' and ' + other.id); }
+    }
+  }
+  if (outlines.size !== atlas.areas.length) { say('one outline for each folder', outlines.size + ' for ' + atlas.areas.length); }
+  for (const [i, { id }] of atlas.areas.entries()) {
+    const outline = outlines.get(id);
+    if (!outline || !convex(outline)) { say('a convex outline', id); continue; }
+    for (const point of points) {
+      const holds = inside(outline, point);
+      if (holds !== (area.get(point.id) === id)) { say(holds ? 'an outline holds no other page' : 'an outline holds its pages', id + ', ' + point.id); }
+    }
+    for (const other of atlas.areas.slice(i + 1)) {
       const second = outlines.get(other.id);
-      if (second && !apart(outline, second)) { say('outlines do not cross', island.id + ' and ' + other.id); }
+      if (second && !apart(outline, second)) { say('outlines do not cross', id + ' and ' + other.id); }
     }
   }
   return found;
@@ -153,10 +177,10 @@ export function proportion(places: ReadonlyMap<string, Point>): number {
   const points = [...places.values()];
   return span(points.map(point => point.x)) / Math.max(1, span(points.map(point => point.y)));
 }
-/** How far each page has moved inside its island, whatever way the island itself went. */
-export function shifts(island: Island, before: ReadonlyMap<string, Point>, after: ReadonlyMap<string, Point>): Array<number> {
-  const known = island.pages.filter(page => before.has(page) && after.has(page));
-  const a = middle(known, before), b = middle(known, after);
+/** How far each of these pages has moved, `together`: apart from the way their group itself went. */
+export function shifts(pages: ReadonlyArray<string>, before: ReadonlyMap<string, Point>, after: ReadonlyMap<string, Point>, together = false): Array<number> {
+  const known = pages.filter(page => before.has(page) && after.has(page));
+  const zero = { x: 0, y: 0 }, a = together ? middle(known, before) : zero, b = together ? middle(known, after) : zero;
   return known.map(page => {
     const from = must(before.get(page)), to = must(after.get(page));
     return Math.hypot(to.x - b.x - from.x + a.x, to.y - b.y - from.y + a.y);

@@ -1,11 +1,10 @@
 import { AnimalLoader } from '../shared/AnimalLoader';
-import { elementOf } from './data';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { get, Icon, useData } from '../core';
 import type { KbClip, KbClipRect, KbMaterialDisplay, KbSlides, KbTextRegion, KbTextRegions } from '../types';
 import { Area, ClipCards, Crop, rectStyle, useClips } from './Clips';
-import { materialPath } from './data';
+import { elementOf, materialPath } from './data';
 import { SlideFigures } from './Figure';
 import { OrientationControls } from './OrientationControls';
 import { cssImageTransform, photoTransformKey, setImageTransform, slideTransformKey, useImageTransform } from './imageTransform';
@@ -15,7 +14,6 @@ import type { ViewerProps } from './Reader';
 import { storedDocument } from './ScanGap';
 import { Tools } from './Tools';
 
-import { lazy } from 'react';
 const Article = lazy(() => import('./Article'));
 
 function SlideThumb({ materialId, slideNumber, image }: { materialId: string; slideNumber: number; image: string }) {

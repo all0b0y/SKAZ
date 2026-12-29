@@ -1,5 +1,4 @@
 import { AnimalLoader } from '../shared/AnimalLoader';
-import { elementOf } from './data';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, get, Icon, report, send, toast, useData } from '../core';
 import { openSource } from '../materials/actions';
@@ -7,7 +6,7 @@ import type { KbClip, KbClipMoment, KbFragment, KbMaterial, KbPlayback } from '.
 import { PointMenu } from './Annotations';
 import { clamp, ClipCards, useClips } from './Clips';
 import type { Clips } from './Clips';
-import { materialPath, time } from './data';
+import { elementOf, materialPath, time } from './data';
 import { MediaShell } from './MediaShell';
 import { ask } from './Reader';
 import type { ViewerProps } from './Reader';

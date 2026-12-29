@@ -51,11 +51,33 @@ function memory() {
 it('keeps the places of materials and themes of one folder apart', async () => {
   const keys = memory();
   await savePlaces('lib', undefined, at(1), 'folder');
-  await savePlaces('lib', 'f', at(2), 'material');
-  await savePlaces('lib', 'f', at(3), 'theme');
+  await savePlaces('lib', 'f', at(2), 'theme');
+  await savePlaces('lib', 'f', at(3), 'material');
   expect(await loadPlaces('lib', undefined, 'folder')).toEqual(at(1));
-  expect(await loadPlaces('lib', 'f', 'material')).toEqual(at(2));
-  expect(await loadPlaces('lib', 'f', 'theme')).toEqual(at(3));
+  expect(await loadPlaces('lib', 'f', 'theme')).toEqual(at(2));
+  expect(await loadPlaces('lib', 'f', 'material')).toEqual(at(3));
   expect(await loadPlaces('lib', 'other', 'theme')).toEqual(new Map());
-  expect(keys).toEqual([['lib', ''], ['lib', 'f'], ['lib', 'f', 'theme']]);
+  expect(keys).toEqual([['lib', ''], ['lib', 'f'], ['lib', 'f', 'material']]);
+});
+
+it('starts the places anew once: the last version arranged folders without themes', async () => {
+  const made: Array<string> = [];
+  const upgrade = (stores: Array<string>) => {
+    const request = {
+      result: { close() {}, objectStoreNames: { contains: (name: string) => stores.includes(name) }, deleteObjectStore: (name: string) => { made.push('-' + name); }, createObjectStore: (name: string) => { made.push('+' + name); } },
+      onupgradeneeded: null as Handler, onsuccess: null as Handler,
+    };
+    queueMicrotask(() => { request.onupgradeneeded?.(); });
+    return request;
+  };
+  const open = vi.fn((_name: string, _version: number) => upgrade(['places']));
+  vi.stubGlobal('indexedDB', { open });
+  void loadPlaces('lib');
+  await Promise.resolve(); await Promise.resolve();
+  expect(open).toHaveBeenLastCalledWith('skaz-graph', 2);
+  expect(made).toEqual(['-places', '+places']);
+  open.mockImplementation(() => upgrade([]));
+  void loadPlaces('lib');
+  await Promise.resolve(); await Promise.resolve();
+  expect(made).toEqual(['-places', '+places', '+places']);
 });

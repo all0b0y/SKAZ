@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 
 from ..native_io import disk_call, drain_on_cancel
-from .account_delivery import external_accounts, sync_agent
+from .account_delivery import bound_login, external_accounts, program_missing, remove_copies, sync_agent
 from .account_models import (
     AGENTS,
     AccountAgent,
@@ -24,6 +24,7 @@ from .account_models import (
     KbAgentAccounts,
 )
 from .account_providers import PROVIDERS, Delivery, DeliveryError, check_provider
+from .account_restore import Leftover, RestoreState
 from .account_routes import account_revision, credential, model_slot, route_issues, selected_accounts
 from .account_signin import signin_state
 from .account_store import AccountStore, Book, suffix
@@ -128,8 +129,13 @@ def _visible_external(book: Book, entries: list[KbAccount]) -> list[KbAccount]:
         (agent, book.accounts[ident].provider)
         for agent, ids in book.agents.items() for ident in ids if book.accounts[ident].kind == "signin"
     }
-    return [row for row in entries if (row.external_agent, row.provider) not in managed
-            or (row.external_count or 0) > 1]
+    rows = []
+    for row in entries:
+        # One entry of a managed sign-in is SKAZ's own. The row speaks about the others.
+        others = (row.external_count or 0) - ((row.external_agent, row.provider) in managed)
+        if others > 0:
+            rows.append(row.model_copy(update={"external_count": others}))
+    return rows
 
 
 def _with_signin_states(row: KbAccount, states: dict[AccountAgent, str]) -> KbAccount:
@@ -144,6 +150,8 @@ class AccountService:
         self.runtime = runtime
         self.store = AccountStore(runtime.db, runtime.secrets)
         self.lock = asyncio.Lock()
+        self.restoring = RestoreState(runtime.config.data_dir)
+        self._restoring: asyncio.Task[None] | None = None
         try:
             self._migrate()
         except OSError:
@@ -440,14 +448,19 @@ class AccountService:
             if command is not None:
                 await disk_call(self._migrate)
             before = await disk_call(self.store.read)
-            external = _visible_external(before, await self._external())
+            found = await self._external()
+            external = _visible_external(before, found)
             values = await disk_call(self.runtime.secrets.stored_values)
             if command is None:
-                return await self._list(before, external, values)
+                return await self._list(before, found, values)
             if ident.startswith("external-"):
-                if any(row.id == ident for row in external):
+                entry = next((row for row in external if row.id == ident), None)
+                if entry is None or entry.external_agent is None:
+                    raise AccountError("Account not found.", 404)
+                if command != "remove":
                     raise AccountError("Manage this account in the agent that owns it.", 409)
-                raise AccountError("Account not found.", 404)
+                await self._remove_copies(before, entry.external_agent, entry.provider, values, foreign=True)
+                return await self._list(before, await self._external(), values)
             after = before.copy()
             if isinstance(command, KbAccountPatch) and command.label:
                 _require(not any(key and key in command.label for key in values.values()))
@@ -493,17 +506,18 @@ class AccountService:
                              and values.get("account:" + ident))
                     after.direct[row.provider] = ident
                 else:
-                    if command == "remove" and row.kind == "signin" and sum(
-                            ident in ids for ids in after.agents.values()) > 1:
-                        raise AccountError("Choose one agent to sign out of.", 409)
                     if row.provider == "openalex" and command != "remove":
                         raise AccountError("Manage this key in OpenAlex settings.")
                     change = await self._edit(after, row, command, values)
                     if command == "check":
                         checked = row.provider
+            # Removing a sign-in never waits for the agent: SKAZ forgets it first, then signs out there.
+            whole = before.accounts[ident] if command == "remove" else None
+            if whole is not None and whole.kind != "signin":
+                whole = None
+            logout = whole is None and (not isinstance(command, Detach) or command.logout)
             try:
-                await self._commit(before, after, change, values, retry=retry,
-                                   logout=not isinstance(command, Detach) or command.logout)
+                await self._commit(before, after, change, values, retry=retry, logout=logout)
             except AccountError:
                 if (command == "check" and after.accounts[ident].kind == "key"
                         and after.accounts[ident].state == "refused"):
@@ -513,5 +527,112 @@ class AccountService:
                     await self._disable_removed(before, after)
                 raise
             await self._disable_removed(before, after)
+            missing = {agent for agent in AGENTS if program_missing(self.runtime, agent)}
+            if not isinstance(command, Detach) or command.logout:
+                left: list[Leftover] = [
+                    (agent, before.accounts[old].provider) for agent in AGENTS if agent in missing
+                    for old in before.agents[agent]
+                    if old not in after.agents[agent] and before.accounts[old].kind != "local"
+                ]
+                if left:
+                    await disk_call(self.restoring.remember, left)
             saved = await disk_call(self.runtime.secrets.stored_values)
+            if whole is not None:
+                kept = []
+                for agent in AGENTS:
+                    if ident in before.agents[agent] and agent not in missing:
+                        try:
+                            await self._remove_copies(after, agent, whole.provider, saved, foreign=True)
+                        except AccountError:
+                            kept.append({"codex": "Codex", "hermes": "Hermes", "opencode": "OpenCode"}[agent])
+                if kept:
+                    raise AccountError(f"{whole.label} was removed from SKAZ, but {' and '.join(kept)} "
+                                       "did not sign out. Try again.", 503)
             return await self._list(after, await self._external(), saved, checked=checked)
+
+    async def _remove_copies(self, book: Book, agent: AccountAgent, provider: str,
+                             values: dict[str, str], *, foreign: bool) -> None:
+        owned = [item for item in _delivery(book, agent, values) if item.provider == provider]
+        try:
+            await remove_copies(self.runtime, agent, provider, owned, foreign=foreign)
+            await disk_call(self._advance_revision)
+        except DeliveryError as error:
+            raise AccountError(str(error), 503) from None
+
+    def on_start(self) -> None:
+        async def run() -> None:
+            try:
+                await self.restore()
+            except Exception as error:  # the accounts say themselves what is still missing
+                log = logging.getLogger(__name__)
+                log.warning("Could not reconnect the agents: %s", type(error).__name__)
+
+        self._restoring = asyncio.create_task(run(), name="kb-accounts-restore")
+
+    async def aclose(self) -> None:
+        """Quit gives a started change in an agent's folder a moment to be undone."""
+        if self._restoring is not None:
+            self._restoring.cancel()
+            await asyncio.wait({self._restoring}, timeout=3)
+
+    async def restore(self) -> None:
+        """Once after an update, and whenever a missing program is back. Asks nobody to sign in.
+
+        Uses only this profile's folders, never deletes an entry SKAZ did not make, and leaves whatever
+        it could not do to the account's own row in Settings.
+        """
+        async with self.runtime.native_settings_lock, self.lock:
+            restored = await disk_call(self.restoring.restored)
+            pending = await disk_call(self.restoring.pending)
+            agents = [a for a in AGENTS if a not in restored or any(owner == a for owner, _ in pending)]
+            agents = [a for a in agents if not program_missing(self.runtime, a)]
+            if not agents:
+                return
+            values = await disk_call(self.runtime.secrets.stored_values)
+            for agent in agents:
+                book = await disk_call(self.store.read)
+                done = [row for row in pending if row[0] == agent]
+                for _, provider in done.copy():
+                    try:
+                        await self._remove_copies(book, agent, provider, values, foreign=False)
+                    except AccountError:
+                        done.remove((agent, provider))
+                if done:
+                    await disk_call(self.restoring.settle, done)
+                if agent not in restored and await self._reconnect(book, agent, values):
+                    await disk_call(self.restoring.finish, {agent})
+
+    async def _keep_codex(self, book: Book, values: dict[str, str]) -> bool:
+        """Codex was signed in here before SKAZ listed its accounts. Its folder never moved."""
+        if book.agents["codex"] or ("codex", "openai") in book.paused:
+            return True
+        state = await signin_state(self.runtime, "codex", "chatgpt")
+        if state:
+            after = book.copy()
+            await self._create(after, KbAccountCreate(provider="chatgpt", kind="signin", agents=["codex"]))
+            try:
+                await self._commit(book, after, None, values)
+            except AccountError:
+                return False
+        return state is not None
+
+    async def _reconnect(self, book: Book, agent: AccountAgent, values: dict[str, str]) -> bool:
+        """Apply the selected accounts of one agent again. False when a key is worth another attempt."""
+        if agent == "codex":
+            return await self._keep_codex(book, values)
+        items = _delivery(book, agent, values)
+        chosen = {slot: book.accounts[ident] for slot, ident in selected_accounts(book, agent).items()}
+        issues = await route_issues(self.runtime, book, agent, values, {s: r.id for s, r in chosen.items()})
+        complete, changed = True, False
+        for slot, row in chosen.items():
+            if slot not in issues or row.state != "ok" or (
+                    row.kind == "signin" and bound_login(self.runtime, agent, credential(row, values))):
+                continue
+            try:
+                await sync_agent(self.runtime, agent, items, items, retry=row.provider)
+                changed = True
+            except DeliveryError:
+                complete = complete and row.kind == "signin"
+        if changed:
+            await disk_call(self._advance_revision)
+        return complete

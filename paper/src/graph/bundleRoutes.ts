@@ -1,8 +1,9 @@
 import { boundsOf, centre, cross, distance, inside, outlineOf, overlap } from './geometry'
-import type { Arrangement, Point } from './islands'
-import type { Bundle, Scene } from './scene'
+import type { Ground, Point } from './islands'
+import type { Bundle } from './scene'
 
-export interface BundleRoute extends Bundle { path: Path2D; spots: Array<Point> }
+/** The way a line takes around the folders between its ends, and places for its number, from `a` to `b`. */
+export interface BundleRoute { path: Path2D; spots: Array<Point> }
 interface Arc { from: Point; control: Point; to: Point }
 
 const mix = (a: Point, b: Point, t = 0.5) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
@@ -140,20 +141,23 @@ function draw(arcs: Array<Arc>) {
   return { path, spots }
 }
 
-export function bundleRoutes(scene: Scene, arrangement: Arrangement): Array<BundleRoute> {
-  if (!scene.bundles.length) {return []}
-  const walls = [...arrangement.outlines.values()].map(shape)
-  const shield = shields(walls)
-  const index = new Map([...arrangement.outlines.keys()].map((id, i) => [id, i]))
-  const centres = new Map(scene.islands.map(island =>
-    [island.id, centre(island.pages.flatMap(page => arrangement.places.get(page) ?? []))]))
-  return scene.bundles.flatMap(bundle => {
-    const i = index.get(bundle.a), j = index.get(bundle.b)
-    const a = centres.get(bundle.a), b = centres.get(bundle.b)
-    const left = walls[i ?? -1], right = walls[j ?? -1]
-    if (!left || !right || !a || !b) {return []}
+/** Lines are laid when they are first asked for: a library of forty folders can have hundreds, and shows a few. */
+export function bundleRoutes({ outlines }: Ground) {
+  const walls = [...outlines.values()].map(shape)
+  const index = new Map([...outlines.keys()].map((id, i) => [id, i]))
+  const known = new Map<Bundle, BundleRoute | undefined>()
+  let around: Array<Shape> | undefined
+  function lay(bundle: Bundle) {
+    const i = index.get(bundle.a) ?? -1, j = index.get(bundle.b) ?? -1
+    const left = walls[i], right = walls[j]
+    if (!left || !right) {return}
+    around ??= shields(walls)
     const other = (_: Shape, k: number) => k !== i && k !== j
-    const arcs = route(border(left, a, b), border(right, b, a), shield.filter(other), walls.filter(other))
-    return [{ ...bundle, ...draw(arcs) }]
-  })
+    const a = centre(left.points), b = centre(right.points)
+    return draw(route(border(left, a, b), border(right, b, a), around.filter(other), walls.filter(other)))
+  }
+  return (bundle: Bundle) => {
+    if (!known.has(bundle)) {known.set(bundle, lay(bundle))}
+    return known.get(bundle)
+  }
 }

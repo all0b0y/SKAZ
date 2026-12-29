@@ -94,9 +94,9 @@ A footnote opens the quoted passage next to the answer, so you can check it and 
 
 ### See what connects
 
-Every folder is an island of pages. The lines show where one idea meets another.
+Every folder is an island, and pages on one theme stand together. Choose a page to see which ideas it meets.
 
-<img src="docs/images/app-graph.webp" alt="The SKAZ graph: islands for Memory, Sleep and Training joined by lines" width="880">
+<img src="docs/images/app-graph.webp" alt="The SKAZ graph: islands for Memory, Sleep and Training, with lines from the chosen page to the pages it is linked to" width="880">
 
 ### Let what matters come back
 
@@ -104,7 +104,7 @@ Cards made from your materials return when it is time to review them.
 
 <img src="docs/images/app-study.webp" alt="The Study screen of SKAZ with cards that are ready for review" width="880">
 
-<sub>SKAZ 0.5.0 with an authored demonstration library. The notes, the answer and the cards were written for the pictures.</sub>
+<sub>SKAZ 0.5.1 with an authored demonstration library. The notes, the answer and the cards were written for the pictures.</sub>
 
 ## 🫧 Agents look after the pond
 
@@ -147,7 +147,7 @@ a memory of its own.
 
 ## 📦 Install
 
-Paste this into Terminal (Apple Silicon, macOS 13 or later):
+Paste this into Terminal (Apple Silicon, macOS 14 or later):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/all0b0y/SKAZ/main/install.sh | bash

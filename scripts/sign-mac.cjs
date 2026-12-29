@@ -10,15 +10,25 @@
 //
 //   SKAZ_SIGN_IDENTITY=<certificate SHA-1 or name> npm run dist:mac
 //
+// Before signing it makes sure that every file inside runs on the macOS SKAZ promises
+// (scripts/min-macos.mts); signing takes long, so a wrong file must stop the build first.
+//
 // Without SKAZ_SIGN_IDENTITY the app is signed ad hoc. That build runs on this Mac,
 // but macOS asks for its permissions again after every update, and install.sh
 // refuses it.
 exports.default = async function signApp(context) {
   if (context.electronPlatformName !== 'darwin') { return; }
-  const [{ basename, join }, { sign }] = await Promise.all([
-    import('node:path'), import('app-builder-lib/out/codeSign/macCodeSign.js'),
+  const [{ basename, join }, { sign }, { newerThan }] = await Promise.all([
+    import('node:path'), import('app-builder-lib/out/codeSign/macCodeSign.js'), import('./min-macos.mts'),
   ]);
   const packager = context.packager;
+  const app = join(context.appOutDir, `${packager.appInfo.productFilename}.app`);
+  const minimum = packager.platformSpecificBuildOptions.minimumSystemVersion;
+  if (!minimum) { throw new Error('sign-mac: electron-builder.yml has no mac.minimumSystemVersion'); }
+  const newer = newerThan(app, minimum);
+  if (newer.length) {
+    throw new Error(`sign-mac: SKAZ promises macOS ${minimum}, but inside ${basename(app)}\n  ${newer.join('\n  ')}`);
+  }
   if (typeof packager.helper?.buildSignOptions !== 'function') {
     throw new Error('sign-mac: this electron-builder version has no MacTargetHelper.buildSignOptions');
   }
@@ -26,7 +36,6 @@ exports.default = async function signApp(context) {
   if (identity === '-') {
     process.stderr.write('  • sign-mac: SKAZ_SIGN_IDENTITY is not set, signing ad hoc (not for releases)\n');
   }
-  const app = join(context.appOutDir, `${packager.appInfo.productFilename}.app`);
   const options = await packager.helper.buildSignOptions(
     app, { name: identity, hash: identity }, 'distribution', false,
     packager.platformSpecificBuildOptions, undefined, context.arch,
