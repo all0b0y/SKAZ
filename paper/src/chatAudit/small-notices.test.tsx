@@ -97,7 +97,7 @@ it.each([
 })
 
 it('names the agent that needs to sign in again', async () => {
-  render(<Accounts data={fake(list(account({ state: 'ok', agent_states: { codex: 'ok', opencode: 'refused' } })))} catalog={fake({ agents: [], bb: [], loading: false })}
+  render(<Accounts data={fake(list(account({ state: 'ok', agent_states: { codex: 'ok', opencode: 'refused' } })))} catalog={fake({ agents: [], bb: [], loading: false, statuses: {} })}
     target={fake(undefined)} open={() => {}} models={() => {}}/>)
   await sleep(100)
   const row = document.querySelector('.p54-r')!.textContent

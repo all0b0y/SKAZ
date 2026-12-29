@@ -23,7 +23,11 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...actual, default: { ...actual, spawn }, spawn };
 });
 vi.mock('electron', () => ({ app: { isPackaged: false, getVersion: () => '9.8.7', getPath: (name: string) => `/tmp/skaz-restart-test/${name}` } }));
-vi.mock('./shellPath', () => ({ readLoginShellPath: async () => null }));
+vi.mock('./shellPath', () => ({ agentSearchPath: async () => '/usr/bin', readLoginShellPath: async () => null }));
+const programs = vi.hoisted(() => ({ kept: [] as Array<{ profile: string; children: number }> }));
+vi.mock('./bb/usedPrograms', () => ({
+  keepUsedPrograms: async (profile: string) => { programs.kept.push({ profile, children: children.length }); },
+}));
 vi.mock('./logFile', () => ({
   AppLog: class {
     directory = '/tmp/skaz-restart-test/logs';
@@ -55,6 +59,20 @@ describe('BackendManager checkout provenance', () => {
       children.at(-1)?.emit('exit', 0, null);
       Object.assign(app, { isPackaged: false });
     }
+  });
+});
+
+describe('BackendManager after an update', () => {
+  it('knows the programs this profile already used before the server starts', async () => {
+    const { BackendManager } = await import('./backend');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ status: 'ok' }) })));
+    programs.kept.length = 0;
+    const manager = new BackendManager({ repoRoot: '/repo', dataDir: '/tmp/skaz-restart-test/data' });
+    await manager.start();
+    expect(programs.kept).toEqual([{ profile: '/tmp/skaz-restart-test', children: 0 }]);
+    const stopped = manager.stop();
+    children[0]!.emit('exit', 0, null);
+    await stopped;
   });
 });
 

@@ -190,7 +190,7 @@ async def test_old_default_in_bb(kb_client: httpx.AsyncClient, kb_app: Any) -> N
     assert background.default() == "hermes"
 
 
-async def test_two_external_connections_are_counted_and_read_only(
+async def test_two_external_connections_are_counted_and_only_removable(
     kb_client: httpx.AsyncClient,
     setup: Any,
     monkeypatch: pytest.MonkeyPatch,
@@ -207,10 +207,13 @@ async def test_two_external_connections_are_counted_and_read_only(
     row = result["accounts"][0]
     assert row["external_agent"] == "opencode" and row["provider"] == "openrouter"
     assert len(store.rows["openrouter"]) == 2 and not store.argv
-    response = await kb_client.delete(f"{ACCOUNTS}/{row['id']}")
+    response = await kb_client.post(f"{ACCOUNTS}/{row['id']}/check")
     assert response.status_code == 409
     assert row["external_count"] == 2
     assert not store.argv and len(store.rows["openrouter"]) == 2
+    # They live in SKAZ's own OpenCode folder, so SKAZ can remove them there.
+    assert not (await kb_client.delete(f"{ACCOUNTS}/{row['id']}")).json()["accounts"]
+    assert not store.rows["openrouter"]
 
 
 async def test_no_assigned_agent_is_not_a_direct_client_preference(

@@ -93,6 +93,8 @@ def create_app(
             await runtime.kb_speech.start()
             # The decision model SKAZ no longer offers gives way to the one it suggests, in the background.
             await runtime.kb_decisions.on_start()
+            # An update can leave the agents without their connections. They come back in the background.
+            runtime.accounts.on_start()
             # Agents' housekeeping in the background (Hermes' leftover sessions, once prepared).
             if os.environ.get("SKAZ_AGENT_RUNTIME") != "bb":
                 runtime.kb_agents.start()
@@ -115,6 +117,7 @@ def create_app(
                 await runtime.kb_me_migration
             # Agents and llama-server first, then the wiki services, within Electron's grace.
             await close_knowledge(runtime)
+            await runtime.accounts.aclose()
             await runtime.codex_connection.close()
             await runtime.imports.close()
             await runtime.stop_native()

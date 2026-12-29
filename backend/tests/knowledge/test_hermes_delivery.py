@@ -36,7 +36,8 @@ if cmd == "list":
         group = [v for v in rows if v["provider"] == name]
         print(f"{name} ({len(group)} credentials):")
         for n, v in enumerate(group, 1):
-            print(f"  #{n}  {v['label']:<20} {v['kind']:<7} id={v['id']} priority={v['pos']} manual")
+            status = " " + v["status"] if v.get("status") else ""
+            print(f"  #{n}  {v['label']:<20} {v['kind']:<7} id={v['id']} priority={v['pos']} manual{status}")
         print()
     sys.exit(0)
 if cmd == "add":
@@ -47,6 +48,9 @@ if cmd == "add":
     label = args[args.index("--label") + 1]
     assert not any(v["label"] == label for v in rows)
     position = int(args[args.index("--priority") + 1]) if "--priority" in args else len(rows)
+    for v in rows:
+        if v["provider"] == args[2] and v["pos"] >= position:
+            v["pos"] += 1
     rows.append(dict(provider=args[2], label=label, id=os.urandom(4).hex(), pos=position, kind="api_key",
                      digest=hashlib.sha256(value.encode()).hexdigest()))
     if Path("fail-add").exists():
@@ -59,8 +63,14 @@ elif cmd in {"remove", "priority"}:
         if Path("keep").exists():
             sys.exit(0)
         rows.remove(row)
+        for n, v in enumerate(sorted((v for v in rows if v["provider"] == args[2]), key=lambda v: v["pos"])):
+            v["pos"] = n
     else:
-        row["pos"] = int(args[4])
+        # As Hermes 0.23: the moved one takes the place, the others follow in their order.
+        group = sorted((v for v in rows if v["provider"] == args[2] and v is not row), key=lambda v: v["pos"])
+        group.insert(int(args[4]), row)
+        for n, v in enumerate(group):
+            v["pos"] = n
 else:
     sys.exit(5)
 state.write_text(json.dumps(rows))
@@ -230,13 +240,11 @@ async def test_oauth_logout_only_removes_the_selected_agent_sign_in(tmp_path: Pa
     state.write_text(json.dumps([*existing, login]))
     assert await hermes_external(runtime) == ["chatgpt", "openai"]
     await sync_hermes(runtime, [], [sign_in])
-    state.write_text(json.dumps([*existing, login, {**login, "id": "next", "label": "second"}]))
-    with pytest.raises(DeliveryError):
-        await sync_hermes(runtime, [sign_in], [])
-    assert len(json.loads(state.read_text())) == 3
-    state.write_text(json.dumps([*existing, login]))
+    second = {**login, "id": "next", "label": "second"}
+    state.write_text(json.dumps([*existing, login, second]))
     await sync_hermes(runtime, [sign_in], [])
-    assert json.loads(state.read_text()) == existing
+    assert json.loads(state.read_text()) == [*existing, second]
+    state.write_text(json.dumps(existing))
     with pytest.raises(DeliveryError):
         await sync_hermes(runtime, [], [sign_in])
 

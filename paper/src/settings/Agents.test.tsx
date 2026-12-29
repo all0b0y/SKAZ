@@ -237,14 +237,14 @@ it('edits the selected provider key once, without sending a fresh list of agents
   expect(document.body.textContent?.includes(secret)).toBe(false);
 });
 
-it('leaves external accounts read-only even when an older snapshot contains one',async()=>{
+it('never edits external accounts, even when an older snapshot contains one',async()=>{
   const external:Account={...key,external_agent:'hermes'};
   await start({...initial,accounts:[external],agents:{codex:[],hermes:['a'],opencode:[]}});
   expect(screen.getByText('Added in Hermes')).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'More for OpenRouter'}));
   const picker=within(screen.getByRole('dialog'));
-  expect(picker.getByText(/Manage .* in Hermes/)).toBeTruthy();
-  expect(picker.queryByRole('button',{name:/Remove|Sign out|Change|Replace|Check/})).toBeNull();
+  expect(picker.getByText(/connections were added in Hermes/)).toBeTruthy();
+  expect(picker.queryByRole('button',{name:/Remove account|Sign out|Change|Replace|Check/})).toBeNull();
   expect(screen.queryByRole('button',{name:'Add key'})).toBeNull();
   expect(send).not.toHaveBeenCalled();
 });
@@ -337,9 +337,95 @@ it('signs out of one named agent without removing the other login',async()=>{
   vi.mocked(send).mockResolvedValue({...codex,agents:{...codex.agents,opencode:[]}});
   fireEvent.click(screen.getByRole('button',{name:'More for ChatGPT'}));
   const detail=within(screen.getByRole('dialog'));
-  expect(detail.queryByRole('button',{name:'Remove account'})).toBeNull();
   fireEvent.click(detail.getByRole('button',{name:'Sign out of OpenCode'}));
   await waitFor(()=>expect(send).toHaveBeenCalledExactlyOnceWith('DELETE','/kb/agents/opencode/accounts/login'));
+});
+
+it('removes a sign-in as a whole, like any other account',async()=>{
+  const alone={...codex,agents:{codex:['login'],hermes:[],opencode:['login']},accounts:[browser]};
+  await start(alone);
+  vi.mocked(send).mockResolvedValue({...alone,accounts:[],agents:{codex:[],hermes:[],opencode:[]}});
+  fireEvent.click(screen.getByRole('button',{name:'More for ChatGPT'}));
+  const detail=within(screen.getByRole('dialog'));
+  expect(detail.getByText(/signs out in SKAZ’s folders of Codex and OpenCode/)).toBeTruthy();
+  expect(detail.getByText(/Your own Codex and OpenCode stay signed in/)).toBeTruthy();
+  fireEvent.click(detail.getByRole('button',{name:'Remove account'}));
+  await waitFor(()=>expect(screen.queryByRole('button',{name:'More for ChatGPT'})).toBeNull());
+  expect(send).toHaveBeenCalledExactlyOnceWith('DELETE','/kb/accounts/login');
+});
+
+it('removes what was added in the agent itself, and only from the SKAZ folder',async()=>{
+  const outside:Account={...key,id:'external-hermes-openrouter',external_agent:'hermes',external_count:2};
+  await start({...initial,accounts:[outside],agents:{codex:[],hermes:[outside.id],opencode:[]}});
+  vi.mocked(send).mockResolvedValue({...initial,accounts:[],agents:{codex:[],hermes:[],opencode:[]}});
+  fireEvent.click(screen.getByRole('button',{name:'More for OpenRouter'}));
+  const detail=within(screen.getByRole('dialog'));
+  expect(detail.getByText(/2 connections/)).toBeTruthy();
+  expect(detail.getByText(/Your own Hermes keeps its accounts/)).toBeTruthy();
+  expect(detail.queryByRole('button',{name:'Check now'})).toBeNull();
+  fireEvent.click(detail.getByRole('button',{name:'Remove from Hermes'}));
+  await waitFor(()=>expect(send).toHaveBeenCalledExactlyOnceWith('DELETE','/kb/accounts/external-hermes-openrouter'));
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('says in the open card why an account was not removed',async()=>{
+  await start();
+  vi.mocked(send).mockRejectedValue(new Error('Hermes could not update its accounts.'));
+  fireEvent.click(screen.getByRole('button',{name:'More for OpenRouter'}));
+  fireEvent.click(screen.getByText('Remove account'));
+  const detail=within(screen.getByRole('dialog'));
+  expect((await detail.findByRole('alert')).textContent).toBe('Hermes could not update its accounts.');
+  fireEvent.click(detail.getByRole('button',{name:'Close'}));
+  fireEvent.click(screen.getByRole('button',{name:'More for OpenRouter'}));
+  expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull();
+});
+
+type Status=NonNullable<ReturnType<typeof statusOf>>;
+const works:Status={id:'acp-hermes-agent',version:null,enabled:true,installedCli:'allowed',
+  health:'ready',canInstall:false,canUpdate:false,canSignIn:false};
+const unset:Status={...works,enabled:false,installedCli:'blocked',health:'detected'};
+const failing={hermes:{openrouter:'Could not verify the selected Hermes connection.',ollama:'Has not been verified.'},
+  opencode:{openrouter:'OpenCode is unavailable. Check the installation.',old:'This connection was disconnected in SKAZ.'}};
+
+it('asks once to set up the agents instead of repeating a line for every account',async()=>{
+  vi.mocked(statusOf).mockReturnValue(unset);
+  await start({...initial,route_problems:failing,previous_shared:['hermes','opencode']});
+  expect(screen.queryAllByRole('alert')).toHaveLength(0);
+  const note=within(screen.getByRole('status'));
+  expect(note.getByText('Set up Hermes and OpenCode to use the accounts you added. Your sign-ins and keys are kept.')).toBeTruthy();
+  expect(screen.queryByText(/Not applied in/)).toBeNull();
+  fireEvent.click(note.getByRole('button',{name:'Set up OpenCode'}));
+  expect(within(screen.getByRole('dialog')).getByText('Setup for opencode')).toBeTruthy();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('keeps a real problem in the row and card of its account, and forgets the disconnected ones',async()=>{
+  vi.mocked(statusOf).mockReturnValue(works);
+  await start({...initial,route_problems:failing});
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.queryAllByRole('alert')).toHaveLength(0);
+  expect(screen.getByText('Not applied in Hermes and OpenCode')).toBeTruthy();
+  expect(screen.queryByText(/disconnected in SKAZ/)).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'More for OpenRouter'}));
+  expect(within(screen.getByRole('dialog')).getByText(failing.hermes.openrouter)).toBeTruthy();
+});
+
+it('does not send an agent to account settings for an account that is no longer there',async()=>{
+  vi.mocked(statusOf).mockReturnValue(works);
+  const problem='This connection was disconnected in SKAZ.';
+  await start({...initial,agents:{codex:[],hermes:[],opencode:[]},accounts:[],
+    problems:{hermes:problem},route_problems:{hermes:{openrouter:problem}}});
+  expect(screen.queryByText('Check account settings')).toBeNull();
+});
+
+it('offers to sign in right in the row of an expired subscription',async()=>{
+  const expired:Account={...browser,state:'refused',agent_states:{codex:'ok',opencode:'refused'}};
+  await start({...codex,accounts:[expired,openAI]});
+  vi.mocked(send).mockResolvedValue(codex);
+  fireEvent.click(screen.getByRole('button',{name:'Sign in to ChatGPT again for OpenCode'}));
+  fireEvent.click(screen.getByRole('button',{name:'Finish'}));
+  await waitFor(()=>expect(send).toHaveBeenCalledExactlyOnceWith('POST','/kb/accounts',
+    {provider:'chatgpt',kind:'signin',agents:['opencode']}));
 });
 
 it('selects a direct key without sharing it with any agent',async()=>{
@@ -360,10 +446,9 @@ it('opens the dedicated OpenAlex editor and does not offer generic key operation
   expect(send).not.toHaveBeenCalled();
 });
 
-it('preselects only the requested agent after setup and explains profile isolation',async()=>{
+it('preselects only the requested agent after setup',async()=>{
   route={agent:'hermes',account:'add'};
-  await start({...initial, previous_shared:['hermes','opencode']});
-  expect(screen.getByText(/Nothing was deleted/)).toBeTruthy();
+  await start(initial);
   fireEvent.click(within(screen.getByRole('dialog')).getByText('OpenRouter'));
   const choices=within(screen.getByRole('group',{name:'Agents that use this account'}));
   expect(choices.getAllByRole('button',{pressed:true})).toHaveLength(1);
@@ -457,8 +542,12 @@ it('reports failures by agent and provider without saying an unavailable key wor
     problems:{hermes:'Key missing'},route_problems:{hermes:{openrouter:'Key missing',ollama:'Address changed'}}};
   await start(data);
   expect(screen.queryByText(/API key · works/)).toBeNull();
-  expect(screen.getByText('Hermes · OpenRouter · Key missing')).toBeTruthy();
-  expect(screen.getByText('Hermes · Ollama · Address changed')).toBeTruthy();
+  expect(screen.getAllByText('Not applied in Hermes')).toHaveLength(2);
+  for (const [account,reason] of [['OpenRouter','Key missing'],['Ollama','Address changed']]) {
+    fireEvent.click(screen.getByRole('button',{name:'More for '+account}));
+    expect(within(screen.getByRole('dialog')).getByText(reason!)).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Close'}));
+  }
 });
 
 it('asks for permission before opening sign-in for a blocked installed program',async()=>{

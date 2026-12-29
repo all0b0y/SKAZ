@@ -198,6 +198,9 @@ async def test_opencode_logout_failure_preserves_active_key(
     signin = Delivery("browser", "copilot", "signin", None)
     await sync_tool(runtime, "opencode", [], [key, signin])
     logout = AsyncMock(side_effect=ValueError(key.key))
+    # The program is there (an older one, without a list) and refuses. A missing one is another case.
+    monkeypatch.setattr(engine, "_locate", Mock())
+    monkeypatch.setattr(engine, "connections", AsyncMock(return_value=None))
     monkeypatch.setattr(engine, "logout_provider", logout)
     with pytest.raises(DeliveryError, match="sign out of OpenCode") as error:
         await sync_tool(runtime, "opencode", [key, signin], [])

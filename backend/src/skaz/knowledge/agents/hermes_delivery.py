@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from weakref import WeakKeyDictionary
 
+from ..account_delivery import only_leaving
 from ..account_providers import PROVIDERS, Delivery, DeliveryError, first_local_model
 from .hermes import HermesEngine
 from .hermes_launchers import install_root
@@ -46,6 +47,10 @@ def _provider(item: Delivery) -> str:
     return _ALIASES.get(item.provider, item.provider)
 
 
+def _label(ident: str) -> str:
+    return "SKAZ-" + hashlib.sha256(ident.encode()).hexdigest()[:15]
+
+
 def _keys(items: list[Delivery]) -> _Keys:
     """Stable labels distinguish two keys of one provider. They contain no hint of the key."""
     keys: _Keys = {}
@@ -55,8 +60,7 @@ def _keys(items: list[Delivery]) -> _Keys:
             if item.key == "" or (item.key and any(c in item.key for c in "\n\r\0")):
                 raise DeliveryError("The key for Hermes is missing or invalid.")
             provider = _provider(item)
-            label = "SKAZ-" + hashlib.sha256(item.id.encode()).hexdigest()[:15]
-            keys[provider, label] = item, positions[provider]
+            keys[provider, _label(item.id)] = item, positions[provider]
             positions[provider] += 1
     return keys
 
@@ -147,6 +151,16 @@ async def _list(engine: HermesEngine, *, display: bool = False) -> list[tuple[st
     return rows
 
 
+def _login(logins: list[Credential], binding: BrowserBinding) -> Credential | None:
+    """The sign-in SKAZ confirmed, else the one Hermes itself would use next."""
+    for row in logins:
+        if binding.matches(row.id):
+            return row
+    usable = [row for row in logins if row.state != "signed_out"]
+    current = [row for row in usable if row.current]
+    return min(current or usable, key=lambda row: (row.priority, row.index), default=None)
+
+
 async def hermes_external(runtime: Runtime) -> list[str]:
     """Import provider IDs only. No secret, OAuth token, email, or custom label crosses the API."""
     engine = runtime.kb_agents.registry.engines.get("hermes")
@@ -205,11 +219,13 @@ async def hermes_problems(runtime: Runtime, chosen: dict[str, Delivery]) -> dict
                 problems[slot] = "Hermes gives another key priority. Apply the selected key again."
                 continue
         else:
-            selected = [row for row in pool if row.auth_type == "oauth"]
-            if len(selected) != 1:
-                problems[slot] = "Hermes needs one verified browser sign-in for this provider."
+            binding = BrowserBinding(engine.policy_dir, item)
+            logins = [row for row in pool if row.auth_type == "oauth"]
+            selected = [row for row in logins if binding.matches(row.id)]
+            if not logins:
+                problems[slot] = "Hermes needs a browser sign-in for this provider."
                 continue
-            if not BrowserBinding(engine.policy_dir, item).matches(selected[0].id):
+            if not selected:
                 problems[slot] = "Hermes has an unconfirmed browser sign-in. Choose it again."
                 continue
         if selected[0].state != "ready":
@@ -330,15 +346,50 @@ async def _routes(runtime: Runtime, items: list[Delivery], existing: dict[str, d
 async def _logout(engine: HermesEngine, item: Delivery) -> None:
     provider = _provider(item)
     rows = await _list(engine)
-    matches = [c for name, c in rows if name == provider and c.auth_type == "oauth"]
-    if not matches:
+    logins = [c for name, c in rows if name == provider and c.auth_type == "oauth"]
+    if not logins:
         return
-    if (len(matches) != 1 or not SAFE_CREDENTIAL.fullmatch(matches[0].id)
-            or not BrowserBinding(engine.policy_dir, item).matches(matches[0].id)):
+    binding = BrowserBinding(engine.policy_dir, item)
+    matches = [c for c in logins if binding.matches(c.id)]
+    if len(matches) != 1 or not SAFE_CREDENTIAL.fullmatch(matches[0].id):
         raise DeliveryError("Hermes has a different sign-in. Disconnect without signing out.")
     await _auth(engine, "remove", provider, matches[0].id)
     if any(name == provider and c.id == matches[0].id for name, c in await _list(engine)):
         raise DeliveryError("Hermes did not remove its sign-in.")
+
+
+async def remove_hermes(runtime: Runtime, provider_id: str, owned: list[Delivery], *, foreign: bool) -> None:
+    """Remove entries of one provider from SKAZ's Hermes folder, keeping the accounts SKAZ still uses."""
+    engine = runtime.kb_agents.registry.engines.get("hermes")
+    if not isinstance(engine, HermesEngine):
+        raise DeliveryError("Hermes is not installed.")
+    name = _ALIASES.get(provider_id, provider_id)
+    labels = {_label(item.id) for item in owned if item.kind == "key"}
+    bindings = [BrowserBinding(engine.policy_dir, item) for item in owned if item.kind == "signin"]
+
+    def unwanted(rows: list[tuple[str, Credential]]) -> list[Credential]:
+        found = [row for provider, row in rows if provider == name]
+        if PROVIDERS[provider_id].kind == "signin":
+            return [row for row in found if row.auth_type == "oauth"
+                    and not any(binding.matches(row.id) for binding in bindings)]
+        return [row for row in found if row.auth_type == "api_key" and (
+            not _MANAGED.fullmatch(row.label) if foreign
+            else _MANAGED.fullmatch(row.label) and row.label not in labels)]
+
+    try:
+        _prepare(engine)
+        rows = unwanted(await _list(engine))
+        if any(not SAFE_CREDENTIAL.fullmatch(row.id) for row in rows):
+            raise DeliveryError(_ERROR)
+        for row in rows:
+            await _auth(engine, "remove", name, row.id)
+        if rows and unwanted(await _list(engine)):
+            raise DeliveryError("Hermes kept this account. Try again.")
+    except DeliveryError:
+        raise
+    except Exception:
+        raise DeliveryError(_ERROR) from None
+    runtime.kb_agents.registry.forget("hermes")
 
 
 async def sync_hermes(runtime: Runtime, before: list[Delivery], after: list[Delivery],
@@ -360,8 +411,10 @@ async def sync_hermes(runtime: Runtime, before: list[Delivery], after: list[Deli
     removed = [i for i in before if i.kind == "signin" and i not in after]
     if logout and len(removed) > 1:
         raise DeliveryError("Remove one Hermes sign-in at a time.")
+    # A missing program cannot use a copy. SKAZ removes the copy when the program is back.
+    offline = retry is None and only_leaving(before, after) and engine._locate("hermes") is None
     try:
-        if removed and not logout and not touched and not bind:
+        if offline or (removed and not logout and not touched and not bind):
             # Detaching only stops SKAZ using the sign-in. The CLI can be offline or uninstalled.
             _validate(engine)
             engine.prepare()
@@ -376,16 +429,20 @@ async def sync_hermes(runtime: Runtime, before: list[Delivery], after: list[Deli
         undo: dict[Path, bytes | None] = {}
         try:
             for item in bind:
-                sessions = [row for p, row in rows if p == _provider(item) and row.auth_type == "oauth"]
-                if len(sessions) != 1:
-                    raise DeliveryError("Choose one browser sign-in in Hermes and try again.")
-                BrowserBinding(engine.policy_dir, item).save(sessions[0].id, undo)
+                pool = [row for p, row in rows if p == _provider(item)]
+                binding = BrowserBinding(engine.policy_dir, item)
+                login = _login([row for row in pool if row.auth_type == "oauth"], binding)
+                if login is None or not SAFE_CREDENTIAL.fullmatch(login.id):
+                    raise DeliveryError("Finish the browser sign-in in Hermes and try again.")
+                if any(row != login and row.priority <= login.priority for row in pool):
+                    await _auth(engine, "priority", _provider(item), login.id, "0")
+                binding.save(login.id, undo)
             engine.prepare()
-            if old != new or (retry and new):
+            if not offline and (old != new or (retry and new)):
                 changing_keys = True
                 await _change(engine, old, new)
             for item in removed:
-                if logout:
+                if logout and not offline:
                     await _logout(engine, item)
                 BrowserBinding(engine.policy_dir, item).save(None, undo)
         except (Exception, asyncio.CancelledError):

@@ -8,7 +8,8 @@ import type { BackendStatus } from '../frontend/src/api/bridge';
 import { AppLog } from './logFile';
 import { startBrowserBridge } from './browserBridge';
 import type { BrowserBridge, BrowserDriver } from './browserBridge';
-import { readLoginShellPath } from './shellPath';
+import { keepUsedPrograms } from './bb/usedPrograms';
+import { agentSearchPath, readLoginShellPath } from './shellPath';
 import { app } from 'electron';
 
 // Owns the lifecycle of the Python backend subprocess: pick a free loopback
@@ -244,6 +245,8 @@ export class BackendManager {
 
     const { command, args } = this.resolveSpawn(port);
     const userPath = await this.userPath;
+    // The server connects the agents again right after an update, so their programs must be known by then.
+    await keepUsedPrograms(path.dirname(this.dataDir), agentSearchPath);
     this.log.write('INFO', 'app', userPath ? 'login shell PATH read' : 'login shell PATH unavailable; standard folders only');
     // In a packaged app `repoRoot` points inside app.asar, which is a virtual
     // archive rather than a real directory: spawning with it as cwd fails

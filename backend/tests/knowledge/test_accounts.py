@@ -243,7 +243,7 @@ async def test_fallback_reorders_and_skips_refused_until_confirmed(
     assert kb_app.state.runtime.api_key("openrouter") == b
 
 
-async def test_external_accounts_are_read_only_and_signin_cannot_be_transferred(
+async def test_external_accounts_are_only_removable_and_signin_cannot_be_transferred(
     kb_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rows = [("hermes", "openrouter"), ("hermes", "chatgpt")]
@@ -257,7 +257,12 @@ async def test_external_accounts_are_read_only_and_signin_cannot_be_transferred(
     async def sync(_: Any, agent: str, before: list[Delivery], after: list[Delivery]) -> None:
         assert all(row.kind == "signin" and row.key is None for row in [*before, *after])
 
+    async def remove(_: Any, agent: str, provider: str, owned: list[Delivery], *, foreign: bool) -> None:
+        assert foreign and not owned
+        rows.remove((agent, provider))
+
     monkeypatch.setattr("skaz.knowledge.account_service.external_accounts", external)
+    monkeypatch.setattr("skaz.knowledge.account_service.remove_copies", remove)
     monkeypatch.setattr("skaz.knowledge.account_service.signin_state", signed_in)
     monkeypatch.setattr("skaz.knowledge.account_service.sync_agent", sync)
     result = await kb_client.post(ROOT, json={"provider": "chatgpt", "kind": "signin", "agents": ["hermes"]})
@@ -269,15 +274,14 @@ async def test_external_accounts_are_read_only_and_signin_cannot_be_transferred(
     assert moved.status_code == 422
     result = await kb_client.post(ROOT, json={"provider": "chatgpt", "kind": "signin", "agents": ["codex"]})
     assert result.json()["agents"]["codex"] == [owned]
-    assert (await kb_client.delete(f"{ROOT}/{owned}")).status_code == 409
     removed = (await kb_client.delete(f"/kb/agents/hermes/accounts/{owned}")).json()
     assert removed["agents"]["codex"] == [owned]
     # Hermes keeps the user's own ChatGPT sign-in: it shows again as added in Hermes.
     assert removed["agents"]["hermes"] == [existing, "external-hermes-chatgpt"]
     assert (await kb_client.delete(f"{ROOT}/external-codex-openrouter")).status_code == 404
+    assert (await kb_client.post(f"{ROOT}/{existing}/check")).status_code == 409
     gone = await kb_client.delete(f"{ROOT}/{existing}")
-    assert gone.status_code == 409
-    assert (await kb_client.get(ROOT)).json()["agents"]["hermes"] == removed["agents"]["hermes"]
+    assert gone.json()["agents"]["hermes"] == ["external-hermes-chatgpt"]
 
 
 async def test_signin_does_not_assume_success_when_the_cli_is_missing(

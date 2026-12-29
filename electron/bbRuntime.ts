@@ -1,6 +1,7 @@
 import { signalLauncher } from './bb/developmentQuit';
 import { invalidateSkazMcpGrants } from './bb/grants';
 import { agentAccounts, prepareAccountTools, stopOpenCodeService } from './bbAccountEnv';
+import { keepUsedPrograms } from './bb/usedPrograms';
 import { agentSearchPath } from './shellPath';
 import { execFile, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -378,6 +379,7 @@ export class BbRuntime {
       || (win32 ? (process.env.PATH ?? process.env.Path ?? '') : SYSTEM_PATH);
     signal.throwIfAborted();
     const tools = [bbProviderToolsPath(profile), userPath].join(path.delimiter);
+    await keepUsedPrograms(profile, () => Promise.resolve(userPath));
     const wrappers = await prepareAccountTools(profile, tools);
     attempt.accounts = await agentAccounts(profile);
     signal.throwIfAborted();
