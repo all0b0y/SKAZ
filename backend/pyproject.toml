@@ -22,7 +22,7 @@ dependencies = [
     "onnxruntime>=1.29,<1.33",
     "tokenizers>=0.23.2,<0.24",
     # Last release with Apple Silicon wheels for macOS 14.
-    "google-re2==1.1.20251105",
+    "google-re2==1.1.20261208",
     "numpy>=1.26",
     "watchdog>=6,<7",
 ]
