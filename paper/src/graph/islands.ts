@@ -1,12 +1,15 @@
+import type { Atlas } from './atlas'
 import { boundsOf, centre, distance, Grid, inside, outlineOf, overlap } from './geometry'
 import type { Point } from './geometry'
 import { ISLAND_GAP, pack, PAGE_GAP } from './packing'
-import type { Scene } from './scene'
 
 export { ISLAND_GAP, PAGE_GAP }
 export type { Point }
-export interface Arrangement {
+export interface Circle extends Point { r: number }
+/** Where everything stands: pages, the circle of each group and the outline of each folder. */
+export interface Ground {
   places: Map<string, Point>
+  circles: Map<string, Circle>
   outlines: Map<string, Array<Point>>
 }
 interface Options { aspect: number; prior?: ReadonlyMap<string, Point> }
@@ -15,19 +18,21 @@ interface Options { aspect: number; prior?: ReadonlyMap<string, Point> }
 export interface LayoutInput {
   aspect: number
   size: number
-  groups: Array<Array<number>>
-  shared: Array<{ page: number; groups: Array<number> }>
+  /** Pages of each group of each folder. */
+  areas: Array<Array<Array<number>>>
+  shared: Array<{ page: number; areas: Array<number> }>
   edges: Array<[number, number]>
-  bundles: Array<[number, number, number]>
+  ties: Array<[number, number, number]>
   prior: Map<number, Point>
 }
-export interface LayoutResult {
-  places: Map<number, Point>
-  outlines: Array<Array<Point>>
-}
+export type Spots = Map<number, Point>
 
-function indices(items: ReadonlyArray<{ id: string }>) {
-  const index = new Map(items.map(({ id }, i) => [id, i]))
+const OUTLINE = 64
+/** From the last page of a group to its circle, less where a neighbour stands closer. */
+const RIM = 28, THIN = 10
+
+function indices(ids: Iterable<string>) {
+  const index = new Map([...ids].map((id, i) => [id, i]))
   return (id: string) => {
     const i = index.get(id)
     if (i === undefined) {throw new Error('Unknown graph item')}
@@ -35,104 +40,97 @@ function indices(items: ReadonlyArray<{ id: string }>) {
   }
 }
 
-export function layoutInput(scene: Scene, options: Options): LayoutInput {
-  const { nodes, edges } = scene.graph
-  const page = indices(nodes), island = indices(scene.islands)
-  const prior = new Map<number, Point>()
-  nodes.forEach(({ id }, i) => {
-    const p = options.prior?.get(id)
-    if (p) {prior.set(i, { x: p.x, y: p.y })}
-  })
+export function layoutInput({ graph, areas, between, ties }: Atlas, { aspect, prior: saved }: Options): LayoutInput {
+  const page = indices(graph.nodes.map(node => node.id)), area = indices(areas.map(item => item.id))
+  const prior: Spots = new Map()
+  for (const [i, { id }] of graph.nodes.entries()) {
+    const p = saved?.get(id)
+    // Values too large for a grid index to advance by one cell are as useless as NaN.
+    if (p && Math.abs(p.x) < Number.MAX_SAFE_INTEGER && Math.abs(p.y) < Number.MAX_SAFE_INTEGER) {prior.set(i, { x: p.x, y: p.y })}
+  }
   return {
-    aspect: options.aspect, size: nodes.length, prior,
-    groups: scene.islands.map(group => group.pages.map(page)),
-    shared: scene.between.map(item => ({ page: page(item.page), groups: item.islands.map(island) })),
-    edges: edges.map(edge => [page(edge.source), page(edge.target)]),
-    bundles: scene.bundles.map(({ a, b, count }) => [island(a), island(b), count]),
+    aspect, size: graph.nodes.length, prior,
+    areas: areas.map(item => item.groups.map(group => group.pages.map(page))),
+    shared: between.map(item => ({ page: page(item.page), areas: item.islands.map(area) })),
+    edges: graph.edges.map(edge => [page(edge.source), page(edge.target)]),
+    ties: ties.map(({ a, b, count }) => [area(a), area(b), count]),
   }
 }
 
-export function unpack(scene: Scene, result: LayoutResult): Arrangement {
-  const places = new Map<string, Point>(), outlines = new Map<string, Array<Point>>()
-  scene.graph.nodes.forEach(({ id }, i) => {
-    const point = result.places.get(i)
-    if (!point) {throw new Error('Missing page position')}
-    places.set(id, point)
-  })
-  scene.islands.forEach(({ id }, i) => {
-    const outline = result.outlines[i]
-    if (!outline) {throw new Error('Missing island outline')}
-    outlines.set(id, outline)
-  })
-  return { places, outlines }
+/** The circle around points: the middle of them and the farthest one. */
+function round(points: ReadonlyArray<Point>): Circle {
+  const mid = centre(points)
+  return { ...mid, r: points.reduce((r, p) => Math.max(r, distance(p, mid)), 0) }
 }
 
-function spaced({ groups, prior }: LayoutInput) {
-  const home = new Map<number, number>()
-  groups.forEach((pages, i) => {for (const page of pages) {home.set(page, i)}})
-  const grid = new Grid<Point & { island?: number }>(ISLAND_GAP)
-  for (const [id, point] of prior) {
-    // Also reject values too large for a grid index to advance by one cell.
-    if (![point.x, point.y].every(n => Number.isFinite(n) && Math.abs(n) < Number.MAX_SAFE_INTEGER)) {return false}
-    const island = home.get(id)
-    if (grid.some(point, ISLAND_GAP, other => {
-      const gap = island === undefined || other.island === undefined || island === other.island ? PAGE_GAP : ISLAND_GAP
-      return distance(point, other) < gap - 1e-6
-    })) {return false}
-    grid.add({ ...point, island })
-  }
-  return true
-}
-
-function validOutlines(groups: Array<Array<Point>>, shared: Array<Point>, pad: number) {
-  const outlines = groups.map(points => outlineOf(points, pad))
-  const boxes = outlines.map(hull => ({ ...boundsOf(hull), hull })).sort((a, b) => a.left - b.left)
-  for (const [i, box] of boxes.entries()) {
-    for (let j = i + 1; j < boxes.length; j++) {
-      const other = boxes[j]
-      if (!other || other.left > box.right) {break}
-      if (other.bottom >= box.top && other.top <= box.bottom && overlap(box.hull, other.hull)) {return}
+function apart(circles: Array<Circle>) {
+  const sorted = [...circles].sort((a, b) => a.x - a.r - b.x + b.r)
+  return sorted.every((a, i) => {
+    for (let j = i + 1; j < sorted.length; j++) {
+      const b = sorted[j]
+      if (!b || b.x - b.r > a.x + a.r + THIN * 2) {return true}
+      if (distance(a, b) < a.r + b.r + THIN * 2) {return false}
     }
-    if (shared.some(p => p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom &&
-      inside(box.hull, p))) {return}
+    return true
+  })
+}
+
+/** The saved places, when each page has one and together they still keep the rules of the map. */
+export function restore({ size, areas, shared, prior }: LayoutInput): Spots | undefined {
+  if (prior.size !== size) {return}
+  const home = new Map<number, number>()
+  areas.forEach((groups, i) => {for (const pages of groups) {for (const page of pages) {home.set(page, i)}}})
+  const grid = new Grid<Point & { area?: number }>(ISLAND_GAP)
+  for (const [page, point] of prior) {
+    const area = home.get(page)
+    if (grid.some(point, ISLAND_GAP, other =>
+      distance(point, other) < (area === undefined || other.area === undefined || area === other.area ? PAGE_GAP : ISLAND_GAP) - 1e-6)) {return}
+    grid.add({ ...point, area })
   }
-  return outlines
-}
-
-function savedOutlines(input: LayoutInput) {
-  if (!input.size) {return []}
-  if (!input.prior.size || !spaced(input)) {return}
-  const known = (page: number) => input.prior.get(page) ?? []
-  const groups = input.groups.map(pages => pages.flatMap(known))
-  const centres = groups.map(points => points.length ? centre(points) : undefined)
-  const shared: Array<Point> = []
-  for (const item of input.shared) {
-    const p = input.prior.get(item.page)
-    if (!p) {continue}
-    shared.push(p)
-    if (item.groups.length !== 2) {continue}
-    const [a, b] = item.groups.map(i => centres[i])
-    if (!a || !b) {continue}
-    const dx = b.x - a.x, dy = b.y - a.y
-    const along = (p.x - a.x) * dx + (p.y - a.y) * dy
-    if (along < 0 || along > dx * dx + dy * dy) {return}
+  const points = (pages: Array<number>) => pages.flatMap(page => prior.get(page) ?? [])
+  if (!areas.every(groups => apart(groups.map(pages => round(points(pages)))))) {return}
+  const outlines = areas.map(groups => outlineOf(points(groups.flat()), OUTLINE)).map(hull => ({ ...boundsOf(hull), hull }))
+  const standing = shared.flatMap(item => prior.get(item.page) ?? [])
+  for (const [i, a] of outlines.entries()) {
+    if (standing.some(p => p.x >= a.left && p.x <= a.right && inside(a.hull, p))) {return}
+    if (outlines.slice(i + 1).some(b => a.left <= b.right && b.left <= a.right && a.top <= b.bottom && b.top <= a.bottom && overlap(a.hull, b.hull))) {return}
   }
-  // A tight imported arrangement can leave less room for decoration than a fresh one.
-  return validOutlines(groups, shared, 34) ?? validOutlines(groups, shared, 1)
+  for (const item of shared) {
+    const p = prior.get(item.page), [a, b] = item.areas.map(i => centre(points(areas[i]?.flat() ?? [])))
+    if (!p || !a || !b || item.areas.length !== 2) {continue}
+    const along = (p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)
+    if (along < 0 || along > distance(a, b) ** 2) {return}
+  }
+  return prior
 }
 
-export function restore(input: LayoutInput): LayoutResult | undefined {
-  if (input.prior.size !== input.size) {return}
-  const outlines = savedOutlines(input)
-  if (outlines) {return { places: input.prior, outlines }}
+export function layout(input: LayoutInput): Spots {
+  return restore(input) ?? pack(input)
 }
 
-export function layout(input: LayoutInput): LayoutResult {
-  const outlines = savedOutlines(input)
-  if (outlines && input.prior.size === input.size) {return { places: input.prior, outlines }}
-  return pack(input, outlines ? input.prior : new Map<number, Point>())
+function circlesOf(groups: ReadonlyArray<{ id: string; points: Array<Point> }>) {
+  const circles = groups.map(({ id, points }) => ({ ...round(points), id }))
+  return circles.map(({ id, x, y, r }) => {
+    const rim = circles.reduce((least, other) => other.id === id ? least : Math.min(least, (Math.hypot(other.x - x, other.y - y) - other.r - r) / 2), RIM)
+    return [id, { x, y, r: r + rim }] as const
+  })
 }
 
-export function arrange(scene: Scene, options: Options): Arrangement {
-  return unpack(scene, layout(layoutInput(scene, options)))
+/** Circles and outlines follow from the places, so only the places are sent and saved. */
+export function groundOf({ graph, areas }: Atlas, spots: Spots): Ground {
+  const places = new Map(graph.nodes.map(({ id }, i) => {
+    const point = spots.get(i)
+    if (!point) {throw new Error('Missing page position')}
+    return [id, point]
+  }))
+  const points = (pages: Array<string>) => pages.flatMap(page => places.get(page) ?? [])
+  return {
+    places,
+    circles: new Map(areas.flatMap(area => circlesOf(area.groups.map(({ id, pages }) => ({ id, points: points(pages) }))))),
+    outlines: new Map(areas.map(area => [area.id, outlineOf(points(area.groups.flatMap(group => group.pages)), OUTLINE)])),
+  }
+}
+
+export function arrange(atlas: Atlas, options: Options): Ground {
+  return groundOf(atlas, layout(layoutInput(atlas, options)))
 }

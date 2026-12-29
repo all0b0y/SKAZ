@@ -1,5 +1,5 @@
 import type { Point } from './islands';
-import type { By } from './scene';
+import type { By } from './atlas';
 
 export type Places = ReadonlyMap<string, Point>;
 
@@ -25,9 +25,13 @@ function coordinates(value: unknown): Places {
 
 function openDatabase(): Promise<IDBDatabase | null> {
   return new Promise((resolve) => {
-    const request = indexedDB.open('skaz-graph', 1);
+    // Version 1 kept folders as heaps of pages without themes: such places cannot be continued.
+    const request = indexedDB.open('skaz-graph', 2);
     let blocked = false;
-    request.onupgradeneeded = () => { request.result.createObjectStore(STORE); };
+    request.onupgradeneeded = () => {
+      if (request.result.objectStoreNames.contains(STORE)) { request.result.deleteObjectStore(STORE); }
+      request.result.createObjectStore(STORE);
+    };
     request.onerror = () => resolve(null);
     request.onblocked = () => { blocked = true; resolve(null); };
     request.onsuccess = () => {
@@ -44,7 +48,7 @@ async function access(libraryId: string, folderId?: string, by?: By, places?: Pl
     db = await openDatabase();
     if (!db) { return; }
     const key = [libraryId, folderId ?? ''];
-    if (by === 'theme') { key.push(by); }
+    if (by === 'material') { key.push(by); }
     const tx = db.transaction(STORE, places ? 'readwrite' : 'readonly');
     const store = tx.objectStore(STORE);
     const request = places ? store.put(coordinates(places), key) : store.get(key);

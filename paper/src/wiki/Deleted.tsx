@@ -6,6 +6,7 @@ const base = '/kb/wiki/recently-deleted';
 
 export function pagesChanged() {
   for (const key of ['wiki','materials','chats','study','graph']) {invalidate(key);}
+  window.dispatchEvent(new Event('paper:wiki-changed'));
 }
 
 async function restore(pages: ReadonlyArray<KbDeletedPage>) {

@@ -1,15 +1,19 @@
-import { centre, distance, Grid, outlineOf } from './geometry'
+import { boundsOf, centre, distance, Grid } from './geometry'
 import type { Point } from './geometry'
-import type { LayoutInput, LayoutResult } from './islands'
+import type { LayoutInput, Spots } from './islands'
 
 export const PAGE_GAP = 44
 export const ISLAND_GAP = 120
 const ANGLE = Math.PI * (3 - Math.sqrt(5))
 const STEP = 34
+/** Between the circles of two groups, and from the last page of a folder to its edge. */
+const GROUP_GAP = 46
+const MARGIN = 40
+const FOLDER_GAP = ISLAND_GAP + 80
 
-function spiral(i: number, aspect = 1): Point {
+function spiral(i: number): Point {
   const r = STEP * Math.sqrt(i + 0.5)
-  return { x: Math.cos(i * ANGLE) * r * Math.max(1, aspect), y: Math.sin(i * ANGLE) * r / Math.min(1, aspect) }
+  return { x: Math.cos(i * ANGLE) * r, y: Math.sin(i * ANGLE) * r }
 }
 
 type Site = Point & { page: number }
@@ -79,23 +83,35 @@ interface Disc extends Point {
   local: Map<number, Point>
   weights: Map<number, number>
   gaps: Map<number, number>
+  /** It stood here the last time. */
+  kept: boolean
 }
 
-function makeDisc(pages: Array<number>, id: number, links: Links, prior: Map<number, Point>, aspect: number): Disc {
+const middle = (values: Array<number>) => values.sort((a, b) => a - b)[values.length >> 1] ?? 0
+
+/** Pages of one group. Those that stood together before keep their places, the others fill the room around them. */
+function makeDisc(pages: Array<number>, id: number, links: Links, prior: Spots): Disc {
   const local = new Map<number, Point>()
   const grid = new Grid<Point>(PAGE_GAP)
   const missing: Array<number> = []
+  const known = pages.flatMap(page => prior.get(page) ?? [])
+  const heart = { x: middle(known.map(p => p.x)), y: middle(known.map(p => p.y)) }
+  // A page that came from another group is far from this one and gets a new place.
+  const reach = STEP * 1.5 * Math.sqrt(pages.length) + PAGE_GAP * 2
   for (const page of pages) {
     const point = prior.get(page)
-    if (point) {local.set(page, point); grid.add(point)}
-    else {missing.push(page)}
+    if (point && distance(point, heart) <= reach && !grid.some(point, PAGE_GAP, p => distance(p, point) < PAGE_GAP - 1e-6)) {
+      local.set(page, point)
+      grid.add(point)
+    } else {missing.push(page)}
   }
-  const origin = local.size ? centre([...local.values()]) : { x: 0, y: 0 }
+  const kept = local.size > 0
+  const origin = kept ? centre([...local.values()]) : { x: 0, y: 0 }
   const sites: Array<Site> = []
   let i = 0
   for (const page of missing) {
     for (;;) {
-      const offset = spiral(i++, aspect)
+      const offset = spiral(i++)
       const site = { page, x: origin.x + offset.x, y: origin.y + offset.y }
       if (grid.some(site, PAGE_GAP, p => distance(p, site) < PAGE_GAP)) {continue}
       grid.add(site)
@@ -110,23 +126,57 @@ function makeDisc(pages: Array<number>, id: number, links: Links, prior: Map<num
     radius = Math.max(radius, distance(point, mid))
     local.set(page, { x: point.x - mid.x, y: point.y - mid.y })
   }
-  return { id, x: 0, y: 0, radius, local, weights: new Map(), gaps: new Map() }
+  return { ...mid, id, radius: radius + PAGE_GAP / 2, local, weights: new Map(), gaps: new Map(), kept }
 }
 
-const gap = (a: Disc, b: Disc) => a.radius + b.radius + (a.gaps.get(b.id) ?? ISLAND_GAP + 80)
 const around = Array.from({ length: 24 }, (_, i) => ({
   x: Math.cos(i * Math.PI / 12), y: Math.sin(i * Math.PI / 12),
 }))
 
-function packDiscs(discs: Array<Disc>, aspect: number) {
+/** Discs that stood somewhere stay there. Those that have grown push their neighbours just far enough away. */
+function settle(discs: Array<Disc>, gap: (a: Disc, b: Disc) => number) {
+  const close = (a: Disc, b: Disc) => distance(a, b) < gap(a, b) - 1e-6
+  for (let pass = 0; pass < 60; pass++) {
+    let calm = true
+    for (const [i, a] of discs.entries()) {
+      for (let j = i + 1; j < discs.length; j++) {
+        const b = discs[j]
+        if (!b || !close(a, b)) {continue}
+        calm = false
+        const d = distance(a, b), push = (gap(a, b) - d) / 2 + 0.01
+        const x = d ? (b.x - a.x) / d : Math.cos(j * ANGLE), y = d ? (b.y - a.y) / d : Math.sin(j * ANGLE)
+        a.x -= x * push; a.y -= y * push
+        b.x += x * push; b.y += y * push
+      }
+    }
+    if (calm) {return discs}
+  }
+  // Too crowded to be repaired by pushing: whoever still overlaps finds a new place.
+  const free: Array<Disc> = []
+  for (const disc of discs) {if (!free.some(other => close(other, disc))) {free.push(disc)}}
+  return free
+}
+
+function packDiscs(discs: Array<Disc>, aspect: number, room: number) {
+  const gap = (a: Disc, b: Disc) => a.radius + b.radius + (a.gaps.get(b.id) ?? room)
   const frontier = new Set<Disc>()
   const waiting = new Set(discs)
   const scores = new Map<number, number>()
-  const biggest = discs.reduce((r, d) => Math.max(r, d.radius), 0)
-  const maxGap = discs.reduce((n, d) => Math.max(n, ...d.gaps.values()), ISLAND_GAP + 80)
+  const biggest = discs.reduce((r, d) => Math.max(r, d.radius), 0), smallest = discs.reduce((r, d) => Math.min(r, d.radius), biggest)
+  const maxGap = discs.reduce((n, d) => Math.max(n, ...d.gaps.values()), room)
   const grid = new Grid<Disc>(biggest + maxGap)
   const stretch = Math.sqrt(aspect)
   let cx = 0, cy = 0
+  function put(disc: Disc) {
+    waiting.delete(disc)
+    const count = discs.length - waiting.size
+    cx += (disc.x - cx) / count
+    cy += (disc.y - cy) / count
+    frontier.add(disc)
+    grid.add(disc)
+    for (const [id, value] of disc.weights) {scores.set(id, (scores.get(id) ?? 0) + value)}
+  }
+  for (const disc of settle(discs.filter(d => d.kept), gap)) {put(disc)}
   while (waiting.size) {
     let next = waiting.values().next().value
     if (!next) {break}
@@ -134,7 +184,7 @@ function packDiscs(discs: Array<Disc>, aspect: number) {
       if ((scores.get(d.id) ?? 0) > (scores.get(next.id) ?? 0)) {next = d}
     }
     const disc = next
-    waiting.delete(disc)
+    disc.x = disc.y = 0
     let least = Infinity
     const weights = scores.get(disc.id) ?? 0
     const neighbours = [...disc.weights.keys()].flatMap(id => {
@@ -158,26 +208,21 @@ function packDiscs(discs: Array<Disc>, aspect: number) {
         }
         if (cost < least) {least = cost; disc.x = p.x; disc.y = p.y}
       }
-      // Once even a single page cannot touch this island, it is inside the pack.
-      if (!open && !disc.radius && !disc.gaps.size && !anchor.gaps.size) {frontier.delete(anchor)}
+      // Once even the smallest disc cannot touch this one, it is inside the pack.
+      if (!open && disc.radius === smallest && !disc.gaps.size && !anchor.gaps.size) {frontier.delete(anchor)}
     }
-    const count = discs.length - waiting.size
-    cx += (disc.x - cx) / count
-    cy += (disc.y - cy) / count
-    frontier.add(disc)
-    grid.add(disc)
-    for (const [id, value] of disc.weights) {scores.set(id, (scores.get(id) ?? 0) + value)}
+    put(disc)
   }
 }
 
-function standBetween(discs: Array<Disc>, shared: LayoutInput['shared'], places: Map<number, Point>) {
+function standBetween(discs: Array<Disc>, shared: LayoutInput['shared'], prior: Spots, places: Spots) {
   const grid = new Grid<Point>(PAGE_GAP)
   const reach = discs.reduce((max, d) => Math.max(max, d.radius + PAGE_GAP), ISLAND_GAP)
   const occupied = new Grid<Disc>(reach)
   for (const d of discs) {occupied.add(d)}
   const starts = new Map<string, number>()
-  for (const { page, groups } of shared) {
-    const parents = groups.flatMap(i => discs[i] ?? [])
+  for (const { page, areas } of shared) {
+    const parents = areas.flatMap(i => discs[i] ?? [])
     const [a, b] = parents
     if (!a || !b) {continue}
     const length = distance(a, b)
@@ -188,12 +233,12 @@ function standBetween(discs: Array<Disc>, shared: LayoutInput['shared'], places:
       middle.x += (b.x - a.x) * offset
       middle.y += (b.y - a.y) * offset
     }
-    const key = [...groups].sort((i, j) => i - j).join(',')
-    let i = starts.get(key) ?? 0
+    const key = [...areas].sort((i, j) => i - j).join(',')
+    let i = starts.get(key) ?? 0, before = prior.get(page)
     for (;;) {
       const offset = i === 0 ? { x: 0, y: 0 } : spiral(i)
-      i++
-      const p = { x: middle.x + offset.x, y: middle.y + offset.y }
+      const p = before ?? { x: middle.x + offset.x, y: middle.y + offset.y }
+      if (before) {before = undefined} else {i++}
       if (parents.length === 2) {
         const along = ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / (length * length)
         if (along <= 0.1 || along >= 0.9) {continue}
@@ -208,50 +253,55 @@ function standBetween(discs: Array<Disc>, shared: LayoutInput['shared'], places:
   }
 }
 
-export function pack(input: LayoutInput, prior: Map<number, Point>): LayoutResult {
-  const { groups, edges, bundles, shared } = input
-  const aspect = Math.min(3, Math.max(1 / 3, input.aspect || 1))
-  const home = new Map<number, number>(), links: Links = new Map()
-  groups.forEach((pages, i) => {
-    for (const page of pages) {home.set(page, i); links.set(page, [])}
+/** Groups inside a folder become one disc, and the folders are packed in the same way. */
+function folderDisc(id: number, discs: Array<Disc>): Disc {
+  const points = new Map(discs.flatMap(disc => [...disc.local].map(([page, p]) => [page, { x: disc.x + p.x, y: disc.y + p.y }] as const)))
+  const box = boundsOf([...points.values()]), x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2
+  const local = new Map([...points].map(([page, p]) => [page, { x: p.x - x, y: p.y - y }]))
+  const radius = [...local.values()].reduce((r, p) => Math.max(r, Math.hypot(p.x, p.y)), 0) + MARGIN
+  return { id, x, y, radius, local, weights: new Map(), gaps: new Map(), kept: discs.some(disc => disc.kept) }
+}
+
+const connect = (disc: Disc | undefined, to: number, weight: number) => disc?.weights.set(to, (disc.weights.get(to) ?? 0) + weight)
+
+export function pack({ areas, edges, ties, shared, aspect, prior }: LayoutInput): Spots {
+  const wide = Math.min(3, Math.max(1 / 3, aspect || 1))
+  const home = new Map<number, { area: number; group: number }>(), links: Links = new Map()
+  areas.forEach((groups, area) => groups.forEach((pages, group) => {
+    for (const page of pages) {home.set(page, { area, group }); links.set(page, [])}
+  }))
+  const pulls: Array<[area: number, a: number, b: number]> = []
+  for (const [from, to] of edges) {
+    const a = home.get(from), b = home.get(to)
+    if (!a || !b || a.area !== b.area) {continue}
+    if (a.group === b.group) {links.get(from)?.push(to); links.get(to)?.push(from)}
+    else {pulls.push([a.area, a.group, b.group])}
+  }
+  const groups = areas.map(area => area.map((pages, i) => makeDisc(pages, i, links, prior)))
+  for (const [area, a, b] of pulls) {connect(groups[area]?.[a], b, 1); connect(groups[area]?.[b], a, 1)}
+  const discs = groups.map((list, i) => {
+    packDiscs(list, areas.length === 1 ? wide : 1.15, GROUP_GAP)
+    return folderDisc(i, list)
   })
-  for (const [a, b] of edges) {
-    if (home.get(a) === home.get(b)) {links.get(a)?.push(b); links.get(b)?.push(a)}
-  }
-  const discs = groups.map((pages, i) => makeDisc(pages, i, links, prior, groups.length === 1 ? aspect : 1))
-  const connect = (a: number, b: number, weight: number) => {
-    const d = discs[a]
-    if (d) {d.weights.set(b, (d.weights.get(b) ?? 0) + weight)}
-  }
-  for (const [a, b, count] of bundles) {connect(a, b, count); connect(b, a, count)}
+  for (const [a, b, count] of ties) {connect(discs[a], b, count); connect(discs[b], a, count)}
   const counts = new Map<number, number>()
   for (const item of shared) {
-    for (const a of item.groups) {
-      for (const b of item.groups) {
-        if (a === b) {continue}
-        connect(a, b, 1.5)
-        const key = a * groups.length + b
-        const count = (counts.get(key) ?? 0) + 1
-        counts.set(key, count)
+    for (const a of item.areas) {
+      for (const b of item.areas) {
         const one = discs[a], two = discs[b]
-        if (one && two) {
-          const room = 2 * (STEP * Math.sqrt(count) + PAGE_GAP)
-          one.gaps.set(b, Math.max(ISLAND_GAP + 80, room, Math.abs(one.radius - two.radius) / 2))
-        }
+        if (!one || !two || one === two) {continue}
+        connect(one, b, 1.5)
+        const key = a * discs.length + b, count = (counts.get(key) ?? 0) + 1
+        counts.set(key, count)
+        one.gaps.set(b, Math.max(FOLDER_GAP, 2 * (STEP * Math.sqrt(count) + PAGE_GAP), Math.abs(one.radius - two.radius) / 2))
       }
     }
   }
-  packDiscs(discs, aspect)
-  const places = new Map<number, Point>()
-  const outlines = discs.map(d => {
-    const points: Array<Point> = []
-    for (const [page, local] of d.local) {
-      const p = { x: d.x + local.x, y: d.y + local.y }
-      places.set(page, p)
-      points.push(p)
-    }
-    return outlineOf(points)
-  })
-  standBetween(discs, shared, places)
-  return { places, outlines }
+  packDiscs(discs, wide, FOLDER_GAP)
+  const places: Spots = new Map()
+  for (const disc of discs) {
+    for (const [page, p] of disc.local) {places.set(page, { x: disc.x + p.x, y: disc.y + p.y })}
+  }
+  standBetween(discs, shared, prior, places)
+  return places
 }

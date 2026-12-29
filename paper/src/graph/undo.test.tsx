@@ -16,7 +16,7 @@ vi.mock('../chats/model', () => ({ capability: async () => ({ kind: 'ok' }) }))
 vi.mock('./FolderPicker', () => ({ FolderPicker: () => null }))
 vi.mock('./places', () => ({ loadPlaces: async () => new Map() }))
 vi.mock('./graphView', () => ({ graphView: () => ({ dispose: vi.fn() }) }))
-vi.mock('./islandView', () => ({ islandView: () => ({ camera: { x: 0, y: 0, k: 1 }, order: [], select: vi.fn(), repaint: vi.fn(), dispose: vi.fn() }) }))
+vi.mock('./mapView', () => ({ mapView: () => ({ camera: { x: 0, y: 0, k: 1 }, select: vi.fn(), pick: vi.fn(), repaint: vi.fn(), dispose: vi.fn() }) }))
 
 it('refreshes the open graph when the chat’s Undo toast is clicked after navigation', async () => {
   const item: BbProductInteraction = {

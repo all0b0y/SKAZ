@@ -1,16 +1,13 @@
-import type { LineKind, SheetEdge, SheetGraph, SheetNode } from './data'
+import type { LineKind, SheetEdge, SheetGraph } from './data'
 
 export type Lines = Record<LineKind, boolean>
 export const DEFAULT_LINES: Lines = { connection: true, text: true, auto: false }
 const strength: Record<LineKind, number> = { connection: 3, text: 2, auto: 1 }
 
-export type By = 'folder' | 'material' | 'theme'
 export interface Island { id: string; name: string; pages: Array<string> }
 export interface Between { page: string; islands: Array<string> }
 export interface Bundle { a: string; b: string; count: number }
 export interface Scene {
-  by: By
-  graph: SheetGraph
   islands: Array<Island>
   between: Array<Between>
   bundles: Array<Bundle>
@@ -67,18 +64,11 @@ function connections(graph: SheetGraph, islands: Array<Island>, groups: Map<stri
   return [...counts].sort(([i, a], [j, b]) => b.count - a.count || i - j).map(([, bundle]) => bundle)
 }
 
-export function sceneOf(graph: SheetGraph, by: By): Scene {
-  const names = new Map((by === 'folder' ? graph.folders : by === 'material' ? graph.materials : graph.topics)
-    .map(({ id, name }) => [id, name]))
-  names.set('', 'No ' + by)
-  const themes = new Map(graph.materials.map(({ id, topic }) => [id, topic]))
-  function memberships(node: SheetNode) {
-    const ids = by === 'folder' ? node.folder_ids : by === 'material' ? node.material_ids
-      : node.material_ids.flatMap(id => themes.get(id) ?? [])
-    return ids.length ? [...new Set(ids)] : ['']
-  }
-
-  const groups = new Map(graph.nodes.map(node => [node.id, memberships(node)]))
+/** Folders stand apart from each other, and a page of two folders stands between them. */
+export function sceneOf(graph: SheetGraph): Scene {
+  const names = new Map(graph.folders.map(({ id, name }) => [id, name]))
+  names.set('', 'No folder')
+  const groups = new Map(graph.nodes.map(({ id, folder_ids }) => [id, folder_ids.length ? [...new Set(folder_ids)] : ['']]))
   const occupied = new Map<string, Island>()
   const between: Array<Between> = []
   function put(page: string, id: string) {
@@ -97,5 +87,5 @@ export function sceneOf(graph: SheetGraph, by: By): Scene {
   }
   const islands = [...occupied.values()].sort((a, b) => Number(!a.id) - Number(!b.id) ||
     b.pages.length - a.pages.length || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-  return { graph, by, islands, between, bundles: connections(graph, islands, groups) }
+  return { islands, between, bundles: connections(graph, islands, groups) }
 }

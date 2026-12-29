@@ -58,18 +58,23 @@ function place(old: Content, item: Item, at: number, end: number) {
   tokens.push({item,start:at,label})
   return { ...old,text,tokens:tokens.sort((a,b) => a.start-b.start) }
 }
-async function routeItem(p: Record<string,string>): Promise<Item | undefined> {
+async function routeItems(p: Record<string,string>): Promise<Array<Item>> {
   const {m,d,p:wiki,title} = p
   if (m) {
     const name = title || (await get<Page<Material>>('/kb/paper/materials',{id:m,limit:1})).items[0]?.title
-    if (name) {return refItem('material',m,name)}
+    if (name) {return [refItem('material',m,name)]}
   } else if (wiki) {
-    const name = title || (await get<Array<KbPageRef>>('/kb/wiki/catalog',{ids:wiki})).find(x => x.id === wiki)?.title
-    if (name) {return refItem('wiki',wiki,name)}
+    // The graph sends several pages at once.
+    const names = new Map(title ? [[wiki,title]] : (await get<Array<KbPageRef>>('/kb/wiki/catalog',{ids:wiki})).map(x => [x.id,x.title]))
+    const items = (title ? [wiki] : wiki.split(',')).flatMap(id => {
+      const name = names.get(id)
+      return name ? [refItem('wiki',id,name)] : []
+    })
+    if (items.length) {return items}
   } else if (d) {
     const name = title || (await get<KbStudyPart>('/kb/study/' + encodeURIComponent(d))).title
-    return {...refItem('study',d,name),block:true}
-  } else {return undefined}
+    return [{...refItem('study',d,name),block:true}]
+  } else {return []}
   throw new Error('This reference is no longer available.')
 }
 
@@ -404,11 +409,14 @@ function Editor({ home, chat, adoptable, busy, onSend, onStop, queue, question, 
     if (p.f && !p.title) {void get<Array<KbFolder>>('/kb/folders',{id:p.f}).then(rows => {
       if (active) {nameFolder(rows[0]?.name)}
     }).catch(report)}
-    if (p.m || p.p || p.d) {void routeItem(p).then(item => {
-      if (!item || !active) {return}
+    if (p.m || p.p || p.d) {void routeItems(p).then(items => {
+      if (!active) {return}
       setDraft(old => {
-        if (old.tokens.some(t => t.item.type === item.type && t.item.id === item.id)) {return old}
-        const next = place(old,p.readerAnchor && item.type === 'material' ? {...item,readerAnchor:p.readerAnchor} : item,0,0)
+        const missing = items.filter(item => !old.tokens.some(t => t.item.type === item.type && t.item.id === item.id))
+        if (!missing.length) {return old}
+        // Each one goes to the start of the field, so the last one is placed first.
+        const next = missing.reduceRight((draft,item) =>
+          place(draft,p.readerAnchor && item.type === 'material' ? {...item,readerAnchor:p.readerAnchor} : item,0,0),old)
         caret.current = next.text.length
         return next
       })

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { get, go } from '../core';
 import type { KbPageHistory } from '../types';
+import { pagesChanged } from './Deleted';
 import { History } from './PageActions';
 
 vi.hoisted(() => {vi.stubGlobal('matchMedia', () => ({matches:false,addEventListener() {},removeEventListener() {}}))});
@@ -28,4 +29,12 @@ it('names the material behind an agent’s change and opens it; the user’s own
   fireEvent.click(screen.getByRole('button', {name:'«Textbook»'}));
   expect(close).toHaveBeenCalledOnce();
   expect(go).toHaveBeenCalledExactlyOnceWith('materials', {m:'mat-2'});
+});
+
+it('tells the open graph that pages were deleted or brought back', () => {
+  const changed = vi.fn();
+  window.addEventListener('paper:wiki-changed', changed);
+  pagesChanged();
+  window.removeEventListener('paper:wiki-changed', changed);
+  expect(changed).toHaveBeenCalledOnce();
 });
